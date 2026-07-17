@@ -1,0 +1,2173 @@
+{
+  "version": 2,
+  "nodes": [
+    {
+      "type": "frame",
+      "width": 1600,
+      "height": "fit-content",
+      "layout": "vertical",
+      "gap": 32,
+      "padding": [
+        32,
+        32,
+        40,
+        32
+      ],
+      "children": [
+        {
+          "type": "text",
+          "width": "fill-container",
+          "height": "fit-content",
+          "text": [
+            {
+              "content": "MyCC Session Lifecycle\n",
+              "bold": true,
+              "fontSize": 28,
+              "color": "#1F2329"
+            },
+            {
+              "content": "Claude Code 启动 → 任务执行 → Session 结束  Top 30 文件调用流程",
+              "fontSize": 16,
+              "color": "#646A73"
+            }
+          ],
+          "textAlign": "center"
+        },
+        {
+          "type": "frame",
+          "id": "p1",
+          "width": "fill-container",
+          "height": "fit-content",
+          "layout": "horizontal",
+          "gap": 16,
+          "padding": 20,
+          "alignItems": "stretch",
+          "fillColor": "#F0F4FC",
+          "borderColor": "#5178C6",
+          "borderWidth": 2,
+          "borderRadius": 12,
+          "children": [
+            {
+              "type": "text",
+              "width": 160,
+              "height": "fit-content",
+              "text": [
+                {
+                  "content": "Phase 1\n系统初始化",
+                  "bold": true,
+                  "fontSize": 16,
+                  "color": "#5178C6"
+                }
+              ],
+              "textAlign": "center",
+              "verticalAlign": "middle"
+            },
+            {
+              "type": "frame",
+              "width": "fill-container",
+              "height": "fit-content",
+              "layout": "horizontal",
+              "gap": 16,
+              "padding": 0,
+              "alignItems": "stretch",
+              "borderWidth": 0,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n1",
+                  "width": 263,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#5178C6",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "1",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#5178C6"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": ".mcp.json\nMCP服务器加载",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n2",
+                  "width": 263,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#5178C6",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "2",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#5178C6"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "settings.local.json\n权限/Hooks/MCP",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n3",
+                  "width": 263,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#5178C6",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "3",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#5178C6"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "CLAUDE.md\n全局行为规则",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n4",
+                  "width": 263,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#5178C6",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "4",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#5178C6"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "~/.claude/rules/*.md\n编码/测试/安全规则",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n5",
+                  "width": 263,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#5178C6",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "5",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#5178C6"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "MEMORY.md\nauto-memory索引",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "p2",
+          "width": "fill-container",
+          "height": "fit-content",
+          "layout": "horizontal",
+          "gap": 16,
+          "padding": 20,
+          "alignItems": "stretch",
+          "fillColor": "#EAE2FE",
+          "borderColor": "#8569CB",
+          "borderWidth": 2,
+          "borderRadius": 12,
+          "children": [
+            {
+              "type": "text",
+              "width": 160,
+              "height": "fit-content",
+              "text": [
+                {
+                  "content": "Phase 2\n记忆注入",
+                  "bold": true,
+                  "fontSize": 16,
+                  "color": "#8569CB"
+                }
+              ],
+              "textAlign": "center",
+              "verticalAlign": "middle"
+            },
+            {
+              "type": "frame",
+              "width": "fill-container",
+              "height": "fit-content",
+              "layout": "horizontal",
+              "gap": 16,
+              "padding": 0,
+              "alignItems": "stretch",
+              "borderWidth": 0,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n6",
+                  "width": 263,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#8569CB",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "6",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#8569CB"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "RECENT_EVENTS.md\n最近24h事件流",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n7",
+                  "width": 263,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#8569CB",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "7",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#8569CB"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "status.md\n当前焦点/系统状态",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n8",
+                  "width": 263,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#8569CB",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "8",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#8569CB"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "memory-items.md\nTF-IDF语义匹配注入",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n9",
+                  "width": 263,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#8569CB",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "9",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#8569CB"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "user-profile.md\n用户画像注入",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n10",
+                  "width": 263,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#8569CB",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "10",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#8569CB"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "blackboard.md\n多Agent共享状态",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "p3",
+          "width": "fill-container",
+          "height": "fit-content",
+          "layout": "horizontal",
+          "gap": 16,
+          "padding": 20,
+          "alignItems": "stretch",
+          "fillColor": "#DFF5E5",
+          "borderColor": "#509863",
+          "borderWidth": 2,
+          "borderRadius": 12,
+          "children": [
+            {
+              "type": "text",
+              "width": 160,
+              "height": "fit-content",
+              "text": [
+                {
+                  "content": "Phase 3\n任务接收",
+                  "bold": true,
+                  "fontSize": 16,
+                  "color": "#509863"
+                }
+              ],
+              "textAlign": "center",
+              "verticalAlign": "middle"
+            },
+            {
+              "type": "frame",
+              "width": "fill-container",
+              "height": "fit-content",
+              "layout": "horizontal",
+              "gap": 16,
+              "padding": 0,
+              "alignItems": "stretch",
+              "borderWidth": 0,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n11",
+                  "width": 333,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#509863",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "11",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#509863"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "用户输入\nBRO-PDCA档位判断",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n12",
+                  "width": 333,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#509863",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "12",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#509863"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "BRO-PDCA方法论.md\n任务分解参考",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n13",
+                  "width": 333,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#509863",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "13",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#509863"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "status.md\nGoal Cascading对照",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n14",
+                  "width": 333,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#509863",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "14",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#509863"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "HOT置信度自评\n高/中/低标注",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "p4",
+          "width": "fill-container",
+          "height": "fit-content",
+          "layout": "horizontal",
+          "gap": 16,
+          "padding": 20,
+          "alignItems": "stretch",
+          "fillColor": "#FEF1CE",
+          "borderColor": "#D4B45B",
+          "borderWidth": 2,
+          "borderRadius": 12,
+          "children": [
+            {
+              "type": "text",
+              "width": 160,
+              "height": "fit-content",
+              "text": [
+                {
+                  "content": "Phase 4\n任务路由",
+                  "bold": true,
+                  "fontSize": 16,
+                  "color": "#D4B45B"
+                }
+              ],
+              "textAlign": "center",
+              "verticalAlign": "middle"
+            },
+            {
+              "type": "frame",
+              "width": "fill-container",
+              "height": "fit-content",
+              "layout": "horizontal",
+              "gap": 16,
+              "padding": 0,
+              "alignItems": "stretch",
+              "borderWidth": 0,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n15",
+                  "width": 449,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#D4B45B",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "15",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#D4B45B"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "multi-agent/RULES.md\n多Agent路由规则",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n16",
+                  "width": 449,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#D4B45B",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "16",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#D4B45B"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "skills/*/SKILL.md\n匹配相关Skill",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n17",
+                  "width": 449,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#D4B45B",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "17",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#D4B45B"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "harness/routing.md\n路由决策参考",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "p5",
+          "width": "fill-container",
+          "height": "fit-content",
+          "layout": "horizontal",
+          "gap": 16,
+          "padding": 20,
+          "alignItems": "stretch",
+          "fillColor": "#FEE3E2",
+          "borderColor": "#D25D5A",
+          "borderWidth": 2,
+          "borderRadius": 12,
+          "children": [
+            {
+              "type": "text",
+              "width": 160,
+              "height": "fit-content",
+              "text": [
+                {
+                  "content": "Phase 5\n任务执行",
+                  "bold": true,
+                  "fontSize": 16,
+                  "color": "#D25D5A"
+                }
+              ],
+              "textAlign": "center",
+              "verticalAlign": "middle"
+            },
+            {
+              "type": "frame",
+              "width": "fill-container",
+              "height": "fit-content",
+              "layout": "horizontal",
+              "gap": 16,
+              "padding": 0,
+              "alignItems": "stretch",
+              "borderWidth": 0,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n18",
+                  "width": 216,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#D25D5A",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "18",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#D25D5A"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "环境前置检查\nproxy/端口/进程",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n19",
+                  "width": 216,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#D25D5A",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "19",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#D25D5A"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "harness/lifecycle.md\n生命周期参考",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n20",
+                  "width": 216,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#D25D5A",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "20",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#D25D5A"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "trajectories/*.jsonl\n创建轨迹文件",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n21",
+                  "width": 216,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#D25D5A",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "21",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#D25D5A"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "工具/Skill调用\n执行核心操作",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n22",
+                  "width": 216,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#D25D5A",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "22",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#D25D5A"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "RPT循环验证\n中间结果检查",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n23",
+                  "width": 216,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#D25D5A",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "23",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#D25D5A"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "RECENT_EVENTS.md\n实时写入关键事件",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "p6",
+          "width": "fill-container",
+          "height": "fit-content",
+          "layout": "horizontal",
+          "gap": 16,
+          "padding": 20,
+          "alignItems": "stretch",
+          "fillColor": "#F0F4FC",
+          "borderColor": "#5178C6",
+          "borderWidth": 2,
+          "borderRadius": 12,
+          "children": [
+            {
+              "type": "text",
+              "width": 160,
+              "height": "fit-content",
+              "text": [
+                {
+                  "content": "Phase 6\n验证收尾",
+                  "bold": true,
+                  "fontSize": 16,
+                  "color": "#5178C6"
+                }
+              ],
+              "textAlign": "center",
+              "verticalAlign": "middle"
+            },
+            {
+              "type": "frame",
+              "width": "fill-container",
+              "height": "fit-content",
+              "layout": "horizontal",
+              "gap": 16,
+              "padding": 0,
+              "alignItems": "stretch",
+              "borderWidth": 0,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n24",
+                  "width": 333,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#5178C6",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "24",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#5178C6"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "Verify 目标验证\n测试通过/指标改善",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n25",
+                  "width": 333,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#5178C6",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "25",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#5178C6"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "Guard 回归防护\nlint/test/build",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n26",
+                  "width": 333,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#5178C6",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "26",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#5178C6"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "task-log.md\n记录任务结果",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n27",
+                  "width": 333,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#5178C6",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "27",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#5178C6"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "元认知检查\n振荡/纠正/惊讶度",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "p7",
+          "width": "fill-container",
+          "height": "fit-content",
+          "layout": "horizontal",
+          "gap": 16,
+          "padding": 20,
+          "alignItems": "stretch",
+          "fillColor": "#EAE2FE",
+          "borderColor": "#8569CB",
+          "borderWidth": 2,
+          "borderRadius": 12,
+          "children": [
+            {
+              "type": "text",
+              "width": 160,
+              "height": "fit-content",
+              "text": [
+                {
+                  "content": "Phase 7\nSession结束",
+                  "bold": true,
+                  "fontSize": 16,
+                  "color": "#8569CB"
+                }
+              ],
+              "textAlign": "center",
+              "verticalAlign": "middle"
+            },
+            {
+              "type": "frame",
+              "width": "fill-container",
+              "height": "fit-content",
+              "layout": "horizontal",
+              "gap": 16,
+              "padding": 0,
+              "alignItems": "stretch",
+              "borderWidth": 0,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n28",
+                  "width": 449,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#8569CB",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "28",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#8569CB"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "stop-memory-check.sh\n退出验证钩子",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n29",
+                  "width": 449,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#8569CB",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "29",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#8569CB"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "RECENT_EVENTS.md\n追加Session摘要",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "n30",
+                  "width": 449,
+                  "height": 80,
+                  "layout": "vertical",
+                  "gap": 2,
+                  "padding": [
+                    4,
+                    8,
+                    8,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "justifyContent": "center",
+                  "fillColor": "#FFFFFF",
+                  "borderColor": "#8569CB",
+                  "borderWidth": 2,
+                  "borderRadius": 8,
+                  "children": [
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": [
+                        {
+                          "content": "30",
+                          "bold": true,
+                          "fontSize": 24,
+                          "color": "#8569CB"
+                        }
+                      ],
+                      "textAlign": "center"
+                    },
+                    {
+                      "type": "text",
+                      "width": "fill-container",
+                      "height": "fit-content",
+                      "text": "memory-items.md\n提取原子事实",
+                      "fontSize": 12,
+                      "textColor": "#1F2329",
+                      "textAlign": "center"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "width": "fill-container",
+          "height": "fit-content",
+          "layout": "horizontal",
+          "gap": 24,
+          "padding": 16,
+          "justifyContent": "center",
+          "alignItems": "center",
+          "borderWidth": 0,
+          "children": [
+            {
+              "type": "text",
+              "width": "fit-content",
+              "height": "fit-content",
+              "text": "图例：",
+              "fontSize": 14,
+              "textColor": "#646A73"
+            },
+            {
+              "type": "rect",
+              "width": 20,
+              "height": 20,
+              "fillColor": "#F0F4FC",
+              "borderColor": "#5178C6",
+              "borderWidth": 2,
+              "borderRadius": 4
+            },
+            {
+              "type": "text",
+              "width": "fit-content",
+              "height": "fit-content",
+              "text": "初始化/验证",
+              "fontSize": 13,
+              "textColor": "#646A73"
+            },
+            {
+              "type": "rect",
+              "width": 20,
+              "height": 20,
+              "fillColor": "#EAE2FE",
+              "borderColor": "#8569CB",
+              "borderWidth": 2,
+              "borderRadius": 4
+            },
+            {
+              "type": "text",
+              "width": "fit-content",
+              "height": "fit-content",
+              "text": "记忆/收尾",
+              "fontSize": 13,
+              "textColor": "#646A73"
+            },
+            {
+              "type": "rect",
+              "width": 20,
+              "height": 20,
+              "fillColor": "#DFF5E5",
+              "borderColor": "#509863",
+              "borderWidth": 2,
+              "borderRadius": 4
+            },
+            {
+              "type": "text",
+              "width": "fit-content",
+              "height": "fit-content",
+              "text": "任务接收",
+              "fontSize": 13,
+              "textColor": "#646A73"
+            },
+            {
+              "type": "rect",
+              "width": 20,
+              "height": 20,
+              "fillColor": "#FEF1CE",
+              "borderColor": "#D4B45B",
+              "borderWidth": 2,
+              "borderRadius": 4
+            },
+            {
+              "type": "text",
+              "width": "fit-content",
+              "height": "fit-content",
+              "text": "路由",
+              "fontSize": 13,
+              "textColor": "#646A73"
+            },
+            {
+              "type": "rect",
+              "width": 20,
+              "height": 20,
+              "fillColor": "#FEE3E2",
+              "borderColor": "#D25D5A",
+              "borderWidth": 2,
+              "borderRadius": 4
+            },
+            {
+              "type": "text",
+              "width": "fit-content",
+              "height": "fit-content",
+              "text": "执行",
+              "fontSize": 13,
+              "textColor": "#646A73"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n1",
+        "to": "n2",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n2",
+        "to": "n3",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n3",
+        "to": "n4",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n4",
+        "to": "n5",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n6",
+        "to": "n7",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n7",
+        "to": "n8",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n8",
+        "to": "n9",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n9",
+        "to": "n10",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n11",
+        "to": "n12",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n12",
+        "to": "n13",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n13",
+        "to": "n14",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n15",
+        "to": "n16",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n16",
+        "to": "n17",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n18",
+        "to": "n19",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n19",
+        "to": "n20",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n20",
+        "to": "n21",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n21",
+        "to": "n22",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n22",
+        "to": "n23",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n24",
+        "to": "n25",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n25",
+        "to": "n26",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n26",
+        "to": "n27",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n28",
+        "to": "n29",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n29",
+        "to": "n30",
+        "fromAnchor": "right",
+        "toAnchor": "left",
+        "lineShape": "polyline",
+        "lineColor": "#BBBFC4",
+        "lineWidth": 2,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n5",
+        "to": "n6",
+        "fromAnchor": "bottom",
+        "toAnchor": "top",
+        "lineShape": "polyline",
+        "lineColor": "#8569CB",
+        "lineWidth": 3,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n10",
+        "to": "n11",
+        "fromAnchor": "bottom",
+        "toAnchor": "top",
+        "lineShape": "polyline",
+        "lineColor": "#8569CB",
+        "lineWidth": 3,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n14",
+        "to": "n15",
+        "fromAnchor": "bottom",
+        "toAnchor": "top",
+        "lineShape": "polyline",
+        "lineColor": "#8569CB",
+        "lineWidth": 3,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n17",
+        "to": "n18",
+        "fromAnchor": "bottom",
+        "toAnchor": "top",
+        "lineShape": "polyline",
+        "lineColor": "#8569CB",
+        "lineWidth": 3,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n23",
+        "to": "n24",
+        "fromAnchor": "bottom",
+        "toAnchor": "top",
+        "lineShape": "polyline",
+        "lineColor": "#8569CB",
+        "lineWidth": 3,
+        "endArrow": "triangle"
+      }
+    },
+    {
+      "type": "connector",
+      "connector": {
+        "from": "n27",
+        "to": "n28",
+        "fromAnchor": "bottom",
+        "toAnchor": "top",
+        "lineShape": "polyline",
+        "lineColor": "#8569CB",
+        "lineWidth": 3,
+        "endArrow": "triangle"
+      }
+    }
+  ]
+}

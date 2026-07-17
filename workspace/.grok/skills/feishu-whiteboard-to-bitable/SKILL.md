@@ -1,0 +1,197 @@
+---
+name: feishu-whiteboard-to-bitable
+description: >
+  将「产品研究部 4.0 2026」飞书画板中的部门目标/子目标/月度里程碑，按 kidshub AI 闭环样板
+  搬运到多维表格「2026年公司&部门目标/计划/任务管理表」。用于画板→多维表结构化入库、
+  创建 4.x 里程碑树、补全子记录。Triggers: 画板到多维表、搬运目标、bitable 里程碑、
+  whiteboard to base、按样板填表、kidshub 样板格式、/feishu-whiteboard-to-bitable。
+---
+
+# 飞书画板 → 多维表格（4.x 目标树）
+
+按 **kidshub AI 闭环样板**（用户手工填入的标准格式）搬运。只写画板/用户给定原文，禁止猜补。
+
+## 何时使用
+
+- 用户说：画板搬到多维表 / 按样板创建子目标与里程碑 / 继续 4.1-x 入库
+- 源：飞书 wiki 画板（部门 4.0 目标表 + 月度卡片）
+- 目标：多维表任务管理表中的 **4.x 里程碑 / 4.x 任务** 树
+
+## 先读参考（必读）
+
+1. `references/template-sample.md` — 金样板字段与树形（recvcCzKMMHWFv）
+2. `references/field-mapping.md` — 画板列/月卡 → 表字段映射
+3. 需要写记录时：`lark-cli base +record-upsert --help` / `+record-batch-create --help`（CellValue 约定）
+
+## 目标表（默认）
+
+| 项 | 值 |
+|---|---|
+| 标题 | 🪐 2026年公司&部门目标/计划/任务管理表 - P2 |
+| Wiki | `https://futurus.feishu.cn/wiki/OP4wwwuv8iIxHJkRswCccBHbnGe` |
+| table | `tblWV1bopvDT6DTr` |
+| view（参考） | `vewtgglpKH` |
+| base_token | 用 `lark-cli base +url-resolve --url "<url>" --as bot` 解析（当前曾解析为 `UVtzbzTSta1eiMs0Fytcd4BIn7e`，以实时返回为准） |
+
+画板源（参考）：
+
+| 项 | 值 |
+|---|---|
+| 文档 | 产品研究部 - 4.0 2026 |
+| Wiki | `https://futurus.feishu.cn/wiki/Z7Gmw9jMGiHoyrkYt96cLYFtnkg` |
+| whiteboard_token | URL 的 `blockToken` 或 `docs +fetch` / 画板节点 |
+
+## 树形结构（样板强制）
+
+三层（可缺任务层，但里程碑层必须按月拆开）：
+
+```
+L0  4.1-x 部门年度业务目标（通常已存在；层级=4.1部门年度业务目标）
+ └── L1  子目标 / 4.x里程碑（如 kidshub AI 闭环整段 Q3-Q4）
+      ├── L2a 月度 4.x里程碑（7–12 月各一条，或画板给出的月份）
+      │    └── L3  4.x任务（可选；可先建占位「任务 1：」）
+      └── L2b …
+```
+
+关系字段（样板实测）：
+
+| 关系 | 字段 | 值 |
+|---|---|---|
+| L2/L3 → L1 | `承接里程碑` | `[{"id":"<L1_record_id>"}]` |
+| L2 → L1 或 L3 → L2 | `父记录 8` | `[{"id":"<直接父级 record_id>"}]` |
+| L1 → L0 | `承接4.x` | `[{"id":"<4.1-x record_id>"}]` |
+
+> 样板中 L1 的 `承接里程碑` 曾自指；L2/L3 的 `承接里程碑` 一律指向 **L1**。新建时：L2/L3 必填 `承接里程碑=L1`；L3 的 `父记录 8=对应 L2`；L2 的 `父记录 8=L1`。
+
+## 字段填写规则（按层）
+
+### L1 子目标（4.x里程碑）
+
+| 字段 | 来源 / 规则 |
+|---|---|
+| `层级分类*` | 固定选项：`4.x里程碑` |
+| **`3.1 公司目标`** | **主列**：必须以 **`子目标：`** 开头 + 画板子目标全文（与 kidshub 样板一致，例：`子目标：Q3-Q4 完成 kidshub AI 闭环…`） |
+| `目标描述*` | 子目标全文**不加**「子目标：」前缀（与样板一致，便于检索） |
+| `关键指标*` | 画板「完成标准」条目，多条用换行 |
+| `任务/目标交付物要求*` | 画板「指标定义」；**月度拆到 L2，L1 不塞月卡** |
+| `责任部门` | 默认 `产品研究部`（除非用户/画板另有） |
+| `状态` | 已开始写 `进行中`，否则 `未开始`（勿猜进度） |
+| `任务关注度*` | 按用户/组织约定；样板 L1：`公司重点关注工作` + `CEO重点关注工作` |
+| `主责人*` | 用户指定；ID 必须已解析，禁止编造 ou_ |
+| `预计开始/完成时间*` | L1 可空；月度写在 L2 |
+| `下半年调整` | formula 只读时勿写 |
+| `承接4.x` | 指向已有 4.1-x 记录 |
+
+### L2 月度里程碑（4.x里程碑）— 字段分工（用户更正 2026-07-17）
+
+| 字段 | 来源 / 规则 |
+|---|---|
+| `层级分类*` | `4.x里程碑` |
+| **`3.1 公司目标`** | **月份标题/里程碑描述**（与 L1 同列），如 `7 月（现状梳理与体系框架搭建）` |
+| **`目标描述*`** | **仅阶段性目标句**，如 `阶段性目标：体系框架完成，高优先级玩法初步明确。` |
+| **`任务/目标交付物要求*`** | **月份标题下的具体动作 bullets**（不要带月份标题行、不要带阶段性目标句） |
+| `关键指标*` | 该月若有独立指标则填；否则可空 |
+| `预计开始时间*` / `预计完成时间*` | 该月区间；`YYYY-MM-DD HH:mm:ss` |
+| `主责人*` / `责任部门` / `状态` | 同组织约定 |
+| `承接里程碑` | L1 id |
+| `父记录 8` | L1 id |
+
+### L3 任务（4.x任务）
+
+| 字段 | 来源 / 规则 |
+|---|---|
+| `层级分类*` | `4.x任务` |
+| **`3.1 公司目标`** | 任务正文主列（如 `任务 1：…`），与 L1/L2 同列 |
+| `目标描述*` | 建议与 `3.1 公司目标` 同步写，便于检索 |
+| `承接里程碑` | L1 id |
+| `父记录 8` | **对应 L2** id |
+| 时间 | 可空 |
+
+## 工作流（严格执行）
+
+### Step 0 — 身份与表确认
+
+1. `lark-cli base +url-resolve --url "<多维表url>" --as bot`（user 可用时优先 user 写）
+2. `+field-list` 核对字段名与 select 选项真实值（`4.x里程碑` / `4.x任务` / `进行中` / `未开始` / 部门名）
+3. 定位 L0：`+record-search --keyword "4.1-x…" --search-field 目标描述*`，拿到 `record_id`
+
+### Step 1 — 读画板（只摘目标）
+
+1. `lark-cli whiteboard +query --whiteboard-token <T> --output_as raw --as bot --output ./wb_raw`
+2. 解析表单元格：年度目标 / 子目标 / 完成标准 / 指标定义 / 依赖
+3. 解析月度 composite 卡：只取**当前子目标**对应 y 层卡片，禁止混入其它子目标月卡
+4. 输出「搬运草案」Markdown 给用户确认（或用户说「按样板直接写」再写）
+
+### Step 2 — 建 L1（若不存在）
+
+1. 先 search 是否已有相同 `目标描述*` / kidshub 关键词 → 有则 **update**，禁止重复建
+2. `+record-upsert` 或 `+record-batch-create` 写入 L1 字段
+3. 记下 `record_id` = L1
+
+### Step 3 — 建 L2 月度（1 月 1 条）
+
+1. 按时间排序 7→12（或画板实际月份）
+2. 每条：`承接里程碑=L1`，`父记录 8=L1`，`层级分类*=4.x里程碑`
+3. 批量创建后回读校验条数与时间轴
+
+### Step 4 — 建 L3 任务（可选）
+
+1. 仅当画板/用户给出任务拆解，或用户要求占位
+2. 每条：`承接里程碑=L1`，`父记录 8=对应 L2`
+3. 占位文案保持样板风格：`任务 1：` / `任务 2：…`，**不要编造具体任务**
+
+### Step 5 — 校验（必须全部通过再汇报完成）
+
+```bash
+# 子记录数量（含 L1 自身时注意过滤）
+lark-cli base +record-list --base-token <BT> --table-id <TBL> --as bot \
+  --filter-json '{"logic":"and","conditions":[["承接里程碑","==","<L1>"]]}' \
+  --limit 100 --format json
+```
+
+校验清单：
+
+- [ ] L1 唯一；`3.1 公司目标` 以 `子目标：` 开头；`目标描述*` 为无前缀全文；`关键指标*` 与完成标准一致
+- [ ] L2 条数 = 画板该子目标月卡数；月份区间不交叉错位
+- [ ] 每条 L2/L3 的 `承接里程碑` 指向 L1
+- [ ] 每条 L3 的 `父记录 8` 指向正确 L2
+- [ ] 无把其它子目标月卡粘进本 L1/L2 的交付物字段
+- [ ] 未写 formula/lookup/系统字段
+- [ ] 未编造用户 ou_ / record id
+- [ ] 将 L1 id、L2/L3 列表写入 memory：`plans/<slug>-bitable.md`（pinned）
+
+### Step 6 — 通知用户
+
+回报：新建/更新了哪些 record_id、树形摘要、校验结果、已知空字段（如实）。
+
+## 禁止事项
+
+1. **禁止猜测**完成标准、指标数字、负责人、时间
+2. **禁止**把整块画板所有月卡塞进单条 L1 而不拆 L2（样板 L1 曾混粘，**新建应以拆 L2 为准**）
+3. **禁止**覆盖用户已有非空正文，除非用户明确要求 overwrite
+4. **禁止**在 user 未授权时反复尝试破坏性写；写失败先报告权限
+
+## 命令速查
+
+```bash
+# 解析
+lark-cli base +url-resolve --url '…' --as bot
+
+# 读画板
+lark-cli whiteboard +query --whiteboard-token TOKEN --output_as raw --as bot --output ./raw
+
+# 查重 / 读子树
+lark-cli base +record-search --base-token BT --table-id TBL --keyword '…' --search-field '目标描述*' --as bot
+lark-cli base +record-list --base-token BT --table-id TBL --as bot \
+  --filter-json '{"logic":"and","conditions":[["承接里程碑","==","recXXX"]]}' --limit 100 --format json
+
+# 写（确认后）
+lark-cli base +record-upsert --base-token BT --table-id TBL --as bot \
+  --json '{"目标描述*":"…","层级分类*":"4.x里程碑","责任部门":"产品研究部","承接里程碑":[{"id":"recL1"}],"父记录 8":[{"id":"recL1"}]}'
+```
+
+## 与记忆
+
+- 样板详情：`plans/kidshub-ai-loop-bitable.md`、`plans/kidshub-ai-loop-children.md`
+- 画板全量：`plans/product-research-dept-4.0-2026.md`
+- 每次成功搬运后更新/追加对应 `plans/*-bitable.md`

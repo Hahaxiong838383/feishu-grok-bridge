@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+node_modules/
+logs/
+*.log
+*.bak
+*.bak-*
+bridge.mjs.bak*
+.DS_Store
+workspace/.data/
+workspace/**/__pycache__/
+# local runtime only
+workspace/demo.txt

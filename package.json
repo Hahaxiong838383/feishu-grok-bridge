@@ -1,0 +1,14 @@
+{
+  "name": "feishu-grok-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node bridge.mjs",
+    "check": "node bridge.mjs --check"
+  },
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.50.0"
+  }
+}
