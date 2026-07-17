@@ -12,3 +12,10 @@ workspace/.data/
 workspace/**/__pycache__/
 # local runtime only
 workspace/demo.txt
+
+# skill 内部导出（含真实 record/token，勿提交）
+workspace/exports/feishu-whiteboard-to-bitable-skill.md
+workspace/exports/SKILL.md
+workspace/exports/field-mapping.md
+workspace/exports/template-sample.md
+workspace/exports/validation-checklist.md
