@@ -19,3 +19,7 @@ workspace/exports/SKILL.md
 workspace/exports/field-mapping.md
 workspace/exports/template-sample.md
 workspace/exports/validation-checklist.md
+
+# local auth QR / secrets artifacts
+workspace/exports/lark-user-auth-qr.png
+workspace/plans/_last-defrag-report.txt

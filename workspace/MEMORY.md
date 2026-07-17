@@ -108,3 +108,8 @@
 - ★★★ `ipo-report` 的飞书发送通道已从 `tell-me/send.js` webhook 切换为 `open-feishu-mcp` `send_message` [2026-03-10] #MCP #消息
 - Ghost OS 接入 mycc 的 MCP 注册点是 `.mcp.json`（按 `open-feishu-mcp-server` 同类 entry 方式新增）[2026-03-11] #MCP
 - ★★  飞书候选人对比分析文档采用 latest-first 规则：最新分析必须插入文档顶部 [Win 2026-03-09] #文档
+
+## 自改进三件套（2026-07-17）
+- `BEHAVIORAL_RULES.md` / `SELF_REVIEW_CHECKLIST.md` / skill `agent-self-improve`
+- `scripts/session_defrag.py` · handoff 模板 `plans/SESSION_HANDOFF_TEMPLATE.md`
+- 搬表进度：`plans/feishu-migration-conventions.md`
