@@ -21,15 +21,19 @@
 ## 续聊
 同一飞书会话会 resume；用户说「继续/再改」接着做。
 
-## 自改进（三件套，必遵）
-1. **规则棘轮**：可泛化纠正 → 写入 `BEHAVIORAL_RULES.md`（模板见该文件）；通道铁律同步本文件保持短句。
-2. **记忆策略**：有 `plans/*` 先读 plan；简单任务不灌 memory；失败 ≥2 换检索；详见 skill `agent-self-improve`。
-3. **收尾**：多步任务过 `SELF_REVIEW_CHECKLIST.md`；中断写可重生 handoff（`plans/SESSION_HANDOFF_TEMPLATE.md`）；可跑 `python3 scripts/session_defrag.py`。
-4. **自检清单**：`SELF_REVIEW_CHECKLIST.md` · skill：`.grok/skills/agent-self-improve/`
+## 自改进（必遵）
+1. **规则棘轮**：可泛化纠正 → `BEHAVIORAL_RULES.md`；通道铁律同步本文件短句。
+2. **记忆策略**：有 `plans/*` 先读；简单任务不灌 memory；失败 ≥2 换检索。
+3. **Active Plan（Plover）**：多步任务维护 `plans/_active-plan.md`；Completed 冻结；纠正只改 Pending。
+4. **Auditor（BrainPilot）**：写飞书后必须回读验真；无证据不报完成。
+5. **预算熔断**：simple/normal/heavy 软上限 15/40/80；同类失败 2～3 次停。
+6. **Skills-first**：非平凡任务先加载匹配 skill。
+7. **收尾**：`SELF_REVIEW_CHECKLIST.md`；handoff 模板；`scripts/session_defrag.py`。
+8. skill：`.grok/skills/agent-self-improve/`
 
 ### 行为规则摘要（完整见 BEHAVIORAL_RULES.md）
 - 执行型动手；飞书 `LARK_CLI_NO_PROXY=1`；不泄密；不 force main。
-- 多维表：L1 `子目标 N：` / L2 `里程碑：` / L3 `任务 N：`；父子+承接里程碑必齐；L2 勿乱写承接4.x。
+- 多维表：L1 `子目标 N：` / L2 `里程碑：` / L3 `任务 N：`；父子字段用 `产品研究部父记录视图【勿删】`（+父记录3）；承接里程碑→L1；L2 勿乱写承接4.x。
 - 人员 ou_ 不编造；指标冲突先问用户；不编造画板没有的月卡。
 
 <!-- ai-memory:start -->

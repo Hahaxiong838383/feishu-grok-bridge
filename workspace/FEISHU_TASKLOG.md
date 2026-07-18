@@ -1,2 +1,3 @@
 - 2026-07-17 记忆/skill落盘；feishu-grok-bridge 初始化 git commit 0ca12cc（push 待 remote）
 - 2026-07-17 23:13 自改进三件套落地：BEHAVIORAL_RULES + SELF_REVIEW + agent-self-improve skill + session_defrag
+- 2026-07-18 20:06 Plover plan + BrainPilot Auditor + 成本预算熔断落地（R16–R19）

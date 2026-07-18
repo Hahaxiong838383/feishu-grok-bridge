@@ -113,3 +113,8 @@
 - `BEHAVIORAL_RULES.md` / `SELF_REVIEW_CHECKLIST.md` / skill `agent-self-improve`
 - `scripts/session_defrag.py` · handoff 模板 `plans/SESSION_HANDOFF_TEMPLATE.md`
 - 搬表进度：`plans/feishu-migration-conventions.md`
+
+## 自改进加固（Plover/BrainPilot/成本）
+- Active Plan：`plans/ACTIVE_PLAN_TEMPLATE.md` / `_active-plan.md`；Completed 冻结
+- Auditor：写飞书后回读；搬表 Step 5
+- 预算：`scripts/tool_budget_hint.py` simple/normal/heavy 15/40/80；R16–R19

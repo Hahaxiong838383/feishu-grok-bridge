@@ -146,8 +146,44 @@
 
 ---
 
+
+### R16 — 多步任务外置 Active Plan（Plover）
+- **Added:** 2026-07-17
+- **Source:** Plover plan-centric interaction
+- **Scope:** ≥3 工具步 / 写多维表 / 批量 API
+- **Constraint:** 维护 `plans/_active-plan.md`；Completed 冻结；纠正只改 Pending + Replan log
+- **Anti-pattern:** 静默改已完成步；失败整段重来抹掉证据
+- **Correct:** 见 `plans/ACTIVE_PLAN_TEMPLATE.md`
+- **Checklist:** SR-16
+
+### R17 — 写后 Auditor 回读（BrainPilot）
+- **Added:** 2026-07-17
+- **Source:** BrainPilot Auditor agent
+- **Scope:** 任何声称「已写入飞书/已完成」的交付
+- **Constraint:** 写后必须 get/list 回读关键记录；核对前缀与父子；无证据不得报完成
+- **Anti-pattern:** 只看 API ok:true 不抽查字段
+- **Correct:** 搬表走 skill Step 5；至少抽查 L1+L2+L3 各 1
+- **Checklist:** SR-17
+
+### R18 — 工具预算与同类失败熔断
+- **Added:** 2026-07-17
+- **Source:** Cost-aware security agent eval
+- **Scope:** 全通道工具调用
+- **Constraint:** simple/normal/heavy 软上限 15/40/80；同类失败 2～3 次停并汇报；禁止原样死循环
+- **Anti-pattern:** 权限错误连打 10 次同一命令
+- **Correct:** Re-Retrieve 或熔断；`scripts/tool_budget_hint.py`
+- **Checklist:** SR-18
+
+### R19 — Skills-first
+- **Added:** 2026-07-17
+- **Source:** BrainPilot skills-first preflight
+- **Scope:** 非平凡任务
+- **Constraint:** 动手前加载匹配 skill；禁止凭印象写表字段
+- **Checklist:** SR-19
+
 ## 变更日志
 
 | 日期 | 动作 |
 |---|---|
 | 2026-07-17 | 初始化 R01–R15（通道约定 + 画板搬运实操 + 自改进三件套） |
+| 2026-07-17 | R16–R19：Active Plan / Auditor / 预算熔断 / skills-first |

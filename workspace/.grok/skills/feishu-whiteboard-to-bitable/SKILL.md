@@ -112,11 +112,13 @@ L0  4.1-x 部门年度业务目标（通常已存在；层级=4.1部门年度业
 
 ## 工作流（严格执行）
 
-### Step 0 — 身份与表确认
+### Step 0 — Skills-first + Active Plan + 身份与表确认
 
-1. `lark-cli base +url-resolve --url "<多维表url>" --as bot`（user 可用时优先 user 写）
-2. `+field-list` 核对字段名与 select 选项真实值（`4.x里程碑` / `4.x任务` / `进行中` / `未开始` / 部门名）
-3. 定位 L0：`+record-search --keyword "4.1-x…" --search-field 目标描述*`，拿到 `record_id`
+1. **Skills-first**：本 skill 已加载；多步任务初始化 `plans/_active-plan.md`（见 `ACTIVE_PLAN_TEMPLATE.md`）
+2. `lark-cli base +url-resolve --url "<多维表url>" --as bot`（user 可用时优先 user 写）
+3. `+field-list` 核对字段名与 select 选项真实值（`4.x里程碑` / `4.x任务` / `进行中` / `未开始` / 部门名）
+4. 定位 L0：`+record-search --keyword "4.1-x…" --search-field 目标描述*`，拿到 `record_id`
+5. 预算档：默认 `normal`；批量全树可用 `heavy`；同类 API 失败 ≥3 熔断
 
 ### Step 1 — 读画板（只摘目标）
 
@@ -144,25 +146,29 @@ L0  4.1-x 部门年度业务目标（通常已存在；层级=4.1部门年度业
 2. 每条：`承接里程碑=L1`，**`父记录 8=对应月度 L2`**（禁止挂到 L1），`承接4.x=L0`  
 3. 仅当月卡无动作 bullet 时，才允许空占位 `任务 1：`；**不要编造**画板没有的任务
 
-### Step 5 — 校验（必须全部通过再汇报完成）
+### Step 5 — Auditor 校验（必须全部通过再汇报完成 · BrainPilot）
+
+> **禁止**仅凭 `ok:true` 报完成。必须 list/get **回读**字段。父子字段名以表为准：优先 `产品研究部父记录视图【勿删】`，同步 `父记录 3`；旧文档中的「父记录 8」等同此语义。
 
 ```bash
-# 子记录数量（含 L1 自身时注意过滤）
+# 子树回读
 lark-cli base +record-list --base-token <BT> --table-id <TBL> --as bot \
   --filter-json '{"logic":"and","conditions":[["承接里程碑","==","<L1>"]]}' \
   --limit 100 --format json
+
+# 抽查
+lark-cli base +record-get --base-token <BT> --table-id <TBL> --record-id <L1|L2|L3> --as bot --format json
 ```
 
-校验清单：
+校验清单（Auditor）：
 
-- [ ] L1 唯一；`3.1 公司目标` 以 **`子目标 N：`** 开头（N 对齐画板序号）；`目标描述*` 为无前缀全文；`关键指标*` 与完成标准一致
-- [ ] L2 条数 = 画板该子目标月卡数；月份区间不交叉错位；每条 L2 的 `3.1 公司目标` 以 **`里程碑：`** 开头
-- [ ] 每条 L2/L3 的 `承接里程碑` 指向 L1
-- [ ] 每条 L3 的 `父记录 8` 指向正确 L2
-- [ ] 无把其它子目标月卡粘进本 L1/L2 的交付物字段
-- [ ] 未写 formula/lookup/系统字段
-- [ ] 未编造用户 ou_ / record id
-- [ ] 将 L1 id、L2/L3 列表写入 memory：`plans/<slug>-bitable.md`（pinned）
+- [ ] L1 唯一；`3.1 公司目标` 以 **`子目标 N：`** 开头；`目标描述*` 无前缀全文；`关键指标*`=完成标准
+- [ ] L2 条数 = 画板月卡数；`3.1` 以 **`里程碑：`** 开头；父记录 → L1
+- [ ] L2/L3 `承接里程碑` → L1；L3 父记录 → **对应 L2**（禁止挂 L1）
+- [ ] 抽查 ≥1 L1 + ≥1 L2 + ≥1 L3 字段与前缀
+- [ ] 无叠写前缀；无编造 ou_/月卡；未写 formula 字段
+- [ ] 更新 `plans/_active-plan.md` Completed 证据 + `plans/<slug>-bitable.md`
+
 
 ### Step 6 — 通知用户
 

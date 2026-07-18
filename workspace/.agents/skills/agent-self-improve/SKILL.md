@@ -1,12 +1,13 @@
 ---
 name: agent-self-improve
 description: |
-  执行型 Agent 自改进三件套：Review→Rule 闭环、MemCon 式记忆访问策略、会话末记忆去碎片化。
-  在多步任务、飞书搬表、用户纠正、续聊、收尾/handoff 时加载。Triggers: 自检, 晋升规则,
-  纠正写入, memory policy, defrag, 会话末整理, self-improve.
+  执行型 Agent 自改进：Review→Rule、MemCon 记忆策略、会话 Defrag、
+  Plover 式外置 plan、BrainPilot 式 Auditor 回读、成本感知工具预算/熔断。
+  Triggers: 自检, 晋升规则, 纠正写入, memory policy, defrag, active-plan,
+  auditor, 预算, 熔断, self-improve.
 ---
 
-# Agent Self-Improve（P0 落地）
+# Agent Self-Improve
 
 工作区锚点（cwd = `feishu-grok-bridge/workspace`）：
 
@@ -14,8 +15,18 @@ description: |
 |---|---|
 | `BEHAVIORAL_RULES.md` | 累积行为规则（棘轮） |
 | `SELF_REVIEW_CHECKLIST.md` | 提交前自检 |
-| `plans/SESSION_HANDOFF_TEMPLATE.md` | 可重生快照模板 |
+| `plans/ACTIVE_PLAN_TEMPLATE.md` | 多步任务外置 plan（Plover） |
+| `plans/SESSION_HANDOFF_TEMPLATE.md` | 可重生快照 |
 | `scripts/session_defrag.py` | plans 去碎片扫描 |
+| `scripts/tool_budget_hint.py` | 工具预算提示（advisory） |
+
+## 0. Skills-first（BrainPilot）
+
+非平凡任务（写飞书、多文件改、跨系统）开始前：
+
+1. 匹配并 **load 对应 skill**（如 `feishu-whiteboard-to-bitable`、`lark-base`）。
+2. 禁止跳过 skill 直接「凭印象」写表/写字段。
+3. 有匹配 `plans/*` → **PlanInject**（先读再动手）。
 
 ## 1. Review → Rule 闭环
 
@@ -24,44 +35,69 @@ description: |
 **动作：**
 1. 打开 `BEHAVIORAL_RULES.md`，取下一 `Rxx` 号。
 2. 按模板追加（Source / Trace / Scope / Constraint / Anti-pattern / Correct / Checklist）。
-3. 若为通道级铁律，**同步一句**进 `AGENTS.md`「行为规则」节（保持短）。
-4. 需要进 skill 流程的，改对应 `SKILL.md`（如 `feishu-whiteboard-to-bitable`）。
-5. 收尾时 SR-11 打勾。
+3. 通道级铁律同步一句进 `AGENTS.md`。
+4. 需进流程的改对应 `SKILL.md`。
+5. 收尾 SR-11 打勾。
 
 **不晋升：** 一次性笔误、仅本次 record_id、用户未确认的猜测。
 
-## 2. 记忆访问策略（MemCon 启发式）
+## 2. 记忆访问策略（MemCon）
 
-每个任务开始时，先判定状态再取记忆：
+| 状态 | 动作 |
+|---|---|
+| 简单单步 / 问候 | **NoOp** memory |
+| 有 `plans/*` 匹配 | **PlanInject** |
+| 续聊 | PlanInject + 可选浅检索 |
+| 陌生大任务 | skill + 最多 1 次 memory_search |
+| 失败 ≥2 / stuck | **Re-Retrieve**（换 query/skill/身份） |
+| 记忆脏 | **Consolidate**（defrag） |
+| 过时 handoff | **Forget** |
 
-| 状态 | 动作 | 参数建议 |
-|---|---|---|
-| 简单单步 / 问候 / 与历史无关 | **NoOp** | 不调 memory_search |
-| `plans/*` 有主题匹配 | **PlanInject** | 先 `read_file` 该 plan，再动手 |
-| 续聊「继续/还有问题」 | **PlanInject + 浅检索** | plan + 可选 memory 1 条 |
-| 陌生大任务 | **Retrieve 浅** | skill + 1 次 memory_search，top 相关即可 |
-| 连续失败 ≥2 / stuck | **Re-Retrieve** | 换 query、换 skill、换 bot/user |
-| 记忆明显脏/重复 | **Consolidate** | 跑 defrag 或合并 plan 段落 |
-| 过时 handoff / 失效 rec | **Forget** | 标注过期，不写入新上下文 |
+## 3. 外置 Active Plan（Plover）
 
-**禁止：** 无差别把 MEMORY 全文塞进上下文；忽略已有 `plans/*-bitable.md` 重头摸索。
-
-## 3. 会话末 Defrag + 可重生快照
-
-**触发：** 用户说先到这/下次继续；长任务告一段落；compaction 风险高。
+**触发：** 预计 ≥3 工具步、或写多维表/批量 API、或用户说「开干/继续大任务」。
 
 **动作：**
-1. 跑 `python3 scripts/session_defrag.py`（只报告，默认不删文件）。
-2. 合并重复结论进**一个**权威 plan；旧段落标 `> 已迁移至 …`。
-3. 写 handoff（ai-memory handoff **或** `plans/_active-handoff.md`）仅含：
-   - 目标一句话
-   - 关键 base/table/record_id
-   - 未完成步骤（有序）
-   - 阻塞 / 待用户确认
-4. 若有新规则，已写入 `BEHAVIORAL_RULES.md`。
+1. 从 `plans/ACTIVE_PLAN_TEMPLATE.md` 复制/更新 `plans/_active-plan.md`。
+2. 步骤分 **Completed / Pending**；完成一步只追加到 Completed + 证据（rec_id/路径）。
+3. **禁止**改写 Completed 文案或假装未做；用户纠正 → **Replan log** + 只改 Pending。
+4. Phase：`perceive → retrieve → act → verify`；卡在 verify 不得盲目再 act。
+5. 中断时：Pending 收成 handoff（R15）。
 
-## 4. 与其它 skill 关系
+## 4. Auditor 回读（BrainPilot）
 
-- 飞书搬表：先 `feishu-whiteboard-to-bitable`，再用本清单 SR-5/6/7。
-- 永久 wiki：仅用户明确「记住」时用 `ai-memory-durable-pages`。
-- 单次交接：`ai-memory-handoff`；内容遵循 R15 精简。
+写操作交付前 **必须** 独立验真（可与执行同会话，但不得跳过）：
+
+| 写了什么 | Auditor 动作 |
+|---|---|
+| 多维表记录 | `+record-get` 或 list 子树；核对前缀/父子/承接里程碑/人数 |
+| 批量创建 | 抽查 ≥1 条 L1 + ≥1 条 L2 + ≥1 条 L3 |
+| 文档/消息 | 确认 API ok + 关键字段非空 |
+| 声称「已完成」 | 证据索引里有可复查 id/路径 |
+
+**失败：** 不得报完成；修 Pending 或熔断汇报。  
+飞书搬表完整清单见 `feishu-whiteboard-to-bitable` Step 5。
+
+## 5. 工具预算与熔断（成本感知）
+
+| 档位 | 软上限（工具调用） | 同失败熔断 |
+|---|---|---|
+| simple | 15 | 同类失败 2 次停 |
+| normal | 40 | 3 次停 |
+| heavy | 80 | 3 次停 |
+
+- 可选：`python3 scripts/tool_budget_hint.py normal --used N`
+- 超限：停止扩大探索，做 verify/handoff 或问用户。
+- 长尾（权限/DNS/rate limit）：指数退避 1～2 次后熔断说明，禁止死循环。
+
+## 6. 会话末 Defrag
+
+1. `python3 scripts/session_defrag.py`
+2. 合并重复 plan；handoff 精简
+3. 新规则写入 `BEHAVIORAL_RULES.md`
+
+## 7. 与其它 skill
+
+- 搬表：`feishu-whiteboard-to-bitable`（含 Auditor Step 5）
+- 永久 wiki：仅用户明确「记住」→ `ai-memory-durable-pages`
+- 交接：`ai-memory-handoff` / `SESSION_HANDOFF_TEMPLATE.md`
