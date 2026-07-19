@@ -118,3 +118,25 @@
 - Active Plan：`plans/ACTIVE_PLAN_TEMPLATE.md` / `_active-plan.md`；Completed 冻结
 - Auditor：写飞书后回读；搬表 Step 5
 - 预算：`scripts/tool_budget_hint.py` simple/normal/heavy 15/40/80；R16–R19
+
+## Archived Sessions (auto)
+- ★★  会话归档 `6479ee4a`「GitHub Memory Systems for Grok Build Integration Search」reason=backfill size=42.3MB path=`/home/chuan/.grok/sessions-archive/6479ee4a-c7ed-44fb-9225-2cb36261f8e2.20260719-094504` topics=将我飞书画板中 1. Q3 优化迭代 50x（i504、i505）系列 demo 车产品定义与开发基线，渐进式提升功能范围与体验标准。2. Q3-Q4 完成 50x 系列 demo / 先把以上内容 主责人 设置为 张双麒，协作人为杨海琳 / 将画板中 1. Q4 在 50x 系列 demo 车上完成【保密 demo】AI 助手贾维斯及多模态交互原型的部署与演示验证。相关内容和里程碑，搬运至飞书多维表格 子目标：Q4 在 [2026-07-19] #session-archive #飞书 #记忆 #路径
+- ★★  会话归档 `6479ee4a`「OpenClaw Hermes Agent Feishu Channel Architecture Session Analysis」reason=soft_max size=5.7MB path=`/home/chuan/.grok/sessions-archive/6479ee4a-c7ed-44fb-9225-2cb36261f8e2.1784445033644` topics=你搜索读取一下 GitHub 上 open claw 和 Hermes agent 的源码，分析一下他们的飞书通道 的源代码和整体架构，是如何确保消息畅通，通讯流畅，并且可以分会话分 session 记忆以及执行任务的。 / 可以，你继续做吧，列出改造清单以及对应收益。 / P0 和 P1 都开始做吧，做完之后你做好验收，确保没问题。 [2026-07-19] #session-archive #飞书 #记忆 #路径
+
+## [project/feishu-bridge 改造总览] (2026-07-19 收尾)
+> **触发**：bridge 升级 / P0 P1 P2 P3 / health / 媒体 / OpenClaw Hermes
+- ★★★ **P0～P2 已上线**：进程锁、持久 dedupe、per-session 队列、sessionKey 群按人、@bot 校验、history、限速、debounce、`/stop` `/new`、进度卡片
+- ★★★ **P3-1/2/5 已上线并实飞验收**：模块拆分（`lib/*`）；`GET 127.0.0.1:18765/health`；图/文件入站 `.inbound-media/`（飞书真图可读）
+- ★★ **P3-3 Webhook / P3-4 多账号延后**：见同文件 P3 节；ai-memory `notes/feishu-bridge-p3-deferred.md`
+- 测试：`npm test`（P0/P1+P2+P3）· `npm run test:accept` · `npm run test:accept:p3`
+- 清单：`workspace/plans/feishu-bridge-upgrade-checklist.md`
+- 仓：`~/feishu-grok-bridge` 推 `origin/feishu-grok-bridge`（勿 force main）
+
+## [project/feishu-bridge P3] (2026-07-19)
+> **触发**：P3 模块再拆 / health / Webhook / 多账号 / 媒体入站
+- ✅ **P3-1 模块再拆**：`bridge.mjs` 组装；`lib/feishu-send|card|grok-runner|session|message-parse|…`
+- ✅ **P3-2 Health**：`GET 127.0.0.1:18765/health`（`HEALTH_PORT`/`HEALTH_HOST`；0=关）
+- ✅ **P3-5 媒体入站**：`lib/media-inbound.mjs` 落盘 `workspace/.inbound-media/`，prompt 注入，full 模式；**实飞读图通过**
+- ★★ **P3-3 Webhook（延后）**：默认 WS；仅企业强制 HTTP 或需穿透时做；challenge+签名；复用 dedupe/queue
+- ★★ **P3-4 多账号（延后）**：一进程一 appId 推荐；lock 已是 `bridge-<appId>.lock`；open_id 应用级勿串；FEISHU1～5 统一运维时再开
+- 验收：`npm test` · `npm run test:accept:p3` · `curl -sS 127.0.0.1:18765/health` · 清单 `plans/feishu-bridge-upgrade-checklist.md`

@@ -17,23 +17,84 @@ systemctl --user status feishu-grok-bridge
 journalctl --user -u feishu-grok-bridge -f
 ```
 
+## 关键环境变量
+
+| 变量 | 默认 | 含义 |
+|------|------|------|
+| `GROK_TIMEOUT_MS` | `600000` | **单次** grok 进程墙钟上限（10min）。不是空闲切 session |
+| `GROK_MAX_TURNS` | `40` | 执行型 max_turns |
+| `GROK_SHORT_MAX_TURNS` | `8` | 简单问答 max_turns |
+| `GROK_SESSION_MAX_BYTES` | `20971520` | ≥20MB 归档并换新 session |
+| `GROK_SESSION_RESUME_MAX_BYTES` | `5242880` | ≥5MB 跳过 `-r` 换新 id |
+| `GROK_EXTRA_ARGS` | — | 仅 **full** 模式附加（如 `--experimental-memory`） |
+| `GROK_MAX_PARALLEL` | `3` | 不同 session 并行上限 |
+| `GROUP_SESSIONS_PER_USER` | `true` | 群内按发送者隔离会话 |
+| `CHAT_HISTORY_LIMIT` | `12` | 注入 prompt 的近期对话条数 |
+| `HEALTH_PORT` | `18765` | 本机 health 探针端口（`0` 关闭） |
+| `MEDIA_MAX_BYTES` | `26214400` | 入站单附件大小上限 |
+
+见 `.env.example`。配套 `session-gc.sh` / `grok-session-gc.timer` 做日扫。
+
+## P0/P1 能力
+
+- **进程锁**：同 App 禁止双开（`logs/bridge-<appId>.lock`）
+- **持久 dedupe**：`workspace/.msg-dedupe.json`
+- **per-session 队列**：同会话串行、跨会话并行
+- **session key**：`feishu:dm:{ou}:…` / `feishu:group:{chat}:{ou}:…`（兼容旧 map 迁移）
+- **群 @**：校验 bot open_id；前缀 `grok:` / `/grok` 仍可强制
+- **history window**：`workspace/.chat-history/`
+
+```bash
+npm test                # P0/P1 + P2 + P3 unit
+npm run test:accept     # P0/P1 acceptance
+npm run test:accept:p3  # P3 modules + live /health
+npm run test:all
+node bridge.mjs --check
+curl -sS http://127.0.0.1:18765/health | jq .
+```
+
+### P2 能力
+
+- **发送限速**：`SEND_MIN_INTERVAL_MS` + 429 感知退避
+- **入站 debounce**：连发合并为一条任务（`INBOUND_DEBOUNCE_MS`）
+- **`/stop`**：中止当前会话 grok；**`/new`**：换新 session
+- **入队提示**：会话忙时回「已入队 #n」
+- **进度卡片**：每分钟 wathet 卡片心跳（可 `/stop`）
+
+### P3 能力（1/2/5 已上线；3/4 延后）
+
+- **P3-1 模块再拆**：`bridge.mjs` 组装；业务在 `lib/`（send / card / grok-runner / media / health …）
+- **P3-2 Health**：`GET http://127.0.0.1:18765/health` → `ok/connected/uptime/queues/…`（200 / 503）
+- **P3-5 媒体入站**：图片/文件下载到 `workspace/.inbound-media/…`，注入 prompt，附件任务走 full 模式
+- **延后**：P3-3 Webhook 备选、P3-4 多账号（见记忆归档）
+
+## 归档 → 记忆召回
+
+`archive-to-memory.mjs` 在 hard/soft 轮转与 GC 时自动跑，写入：
+
+| 位置 | 用途 |
+|------|------|
+| `~/.grok/sessions-archive/INDEX.md` + `index.jsonl` | 总索引 / 结构化 |
+| `~/.grok/sessions-archive/<id>/MEMORY-CARD.md` | 单会话卡片（title/topics/path） |
+| `~/.grok/memory/MEMORY.md` → `## Archived Sessions` | experimental-memory 全局召回 |
+| `~/.grok/memory/workspace-*/sessions/*-archive-*.md` | 项目 session 日志 |
+| `workspace/MEMORY.md` + `FEISHU_TASKLOG.md` | 工作区可见 |
+
+手动回填：
+
+```bash
+node archive-to-memory.mjs --dir ~/.grok/sessions-archive/<archived-dir> --reason backfill
+```
+
 ## 飞书侧
 
 1. 打开扫码创建的 Bot，发私聊文本
 2. 群聊需 @Bot 或前缀 `grok:` / `/grok`
 3. 仅白名单 openId（默认扫码授权者）
+4. 可发 **图片 / 文件**（私聊直接发；群需 @Bot），附带说明文字更佳
 
 ## 安全
 
 - App Secret 只在进程内存
 - 日志不含 token
 - 默认 `bypassPermissions` 自动批工具——仅内网信任用户使用
-
-## Skills（工作区）
-
-- `workspace/.grok/skills/feishu-whiteboard-to-bitable`：画板 → 多维表 4.x 目标树搬运 skill
-- `workspace/plans/`：4.0 目标与多维表 record 快照
-
-## 飞书回复
-
-`bridge.mjs` 长回复默认用交互卡片（markdown），短状态用纯文本。

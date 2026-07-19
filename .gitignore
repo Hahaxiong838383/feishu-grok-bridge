@@ -23,3 +23,10 @@ workspace/exports/validation-checklist.md
 # local auth QR / secrets artifacts
 workspace/exports/lark-user-auth-qr.png
 workspace/plans/_last-defrag-report.txt
+
+# downloaded feishu attachments (runtime)
+workspace/.inbound-media/
+# bridge runtime state (local only)
+workspace/.chat-history/
+workspace/.msg-dedupe.json
+workspace/.session-map.json

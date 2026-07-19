@@ -6,7 +6,11 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node bridge.mjs",
-    "check": "node bridge.mjs --check"
+    "check": "node bridge.mjs --check",
+    "test": "node test/p0-p1.test.mjs && node test/p2.test.mjs && node test/p3.test.mjs",
+    "test:accept": "node test/accept-p0-p1.mjs",
+    "test:accept:p3": "node test/accept-p3.mjs",
+    "test:all": "node test/p0-p1.test.mjs && node test/p2.test.mjs && node test/p3.test.mjs && node test/accept-p0-p1.mjs && node test/accept-p3.mjs"
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.50.0"

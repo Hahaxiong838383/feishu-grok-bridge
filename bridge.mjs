@@ -1,20 +1,65 @@
 #!/usr/bin/env node
 /**
  * feishu-grok-bridge
- * 飞书 PersonalAgent Bot (WS 长连接) ↔ Grok Build headless（可执行工具 / 改文件 / 多轮改善）
+ * 飞书 PersonalAgent Bot (WS 长连接) ↔ Grok Build headless
  *
- * 流程：收 im.message.receive_v1 → 白名单 → grok -p（bypassPermissions）→ 回飞书
+ * 流程：收 im.message.receive_v1 → 白名单 → grok -p → 回飞书
  * 凭据：复用 feishu-qr-login-module 的 AES 加密 accounts.json
+ *
+ * P0/P1: 进程锁 · 持久 dedupe · per-session 队列 · session 冲突 · key · history · @ 校验
+ * P2: 发送限速 · debounce · /stop /new · 进度卡片
+ * P3: 模块拆分 · health 探针 · 媒体入站（Webhook/多账号延后）
  */
-import { spawn } from 'node:child_process'
 import { createHash, createDecipheriv, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as Lark from '@larksuiteoapi/node-sdk'
 
+import { acquireAppLock, defaultLockPath, releaseAppLock } from './lib/app-lock.mjs'
+import {
+  appendHistory,
+  formatHistoryForPrompt,
+  loadHistory,
+} from './lib/chat-history.mjs'
+import { MessageDedupe } from './lib/dedupe.mjs'
+import { createGrokRunner } from './lib/grok-runner.mjs'
+import {
+  classifyMode,
+  createArchiveHelpers,
+  createLiveSessionTracker,
+  parseCwdDirective,
+} from './lib/grok-session.mjs'
+import {
+  buildHealthSnapshot,
+  createHealthState,
+  startHealthServer,
+} from './lib/health-server.mjs'
+import {
+  createInboundDebounce,
+  mergeDebouncedTexts,
+} from './lib/inbound-debounce.mjs'
+import {
+  downloadInboundMedia,
+  formatMediaPrompt,
+} from './lib/media-inbound.mjs'
+import {
+  extractText,
+  hasTaskPayload,
+  mentionsBot,
+  parseInboundContent,
+} from './lib/message-parse.mjs'
+import { createFeishuSender } from './lib/feishu-send.mjs'
+import { createSendRateLimiter } from './lib/send-rate.mjs'
+import { stickyMapKey } from './lib/session-key.mjs'
+import { SessionMapStore } from './lib/session-map.mjs'
+import { createSessionQueue } from './lib/session-queue.mjs'
+import { createSessionRuntime } from './lib/session-runtime.mjs'
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = __dirname
+
+// ─── env / log ───────────────────────────────────────────────
 
 async function loadEnvFile(filePath) {
   try {
@@ -45,6 +90,8 @@ function log(...args) {
   const file = process.env.LOG_FILE
   if (file) fs.appendFile(file, `${line}\n`).catch(() => {})
 }
+
+// ─── credentials ─────────────────────────────────────────────
 
 function decryptSecret(secretKey, value) {
   const key = createHash('sha256').update(secretKey, 'utf8').digest()
@@ -91,445 +138,40 @@ function parseAllowList(credentialOpenId) {
   return set
 }
 
-function extractText(message) {
-  const msgType = message?.message_type || message?.msg_type
-  const raw = message?.content
-  if (!raw) return ''
-  let content
-  try {
-    content = typeof raw === 'string' ? JSON.parse(raw) : raw
-  } catch {
-    return typeof raw === 'string' ? raw : ''
-  }
-  if (msgType === 'text' || content.text) return String(content.text || '').trim()
-  if (msgType === 'post' && content) {
-    const parts = []
-    const walk = (nodes) => {
-      if (!Array.isArray(nodes)) return
-      for (const row of nodes) {
-        if (Array.isArray(row)) walk(row)
-        else if (row?.tag === 'text' && row.text) parts.push(row.text)
-        else if (row?.tag === 'a' && row.text) parts.push(row.text)
-      }
-    }
-    if (content.content) walk(content.content)
-    else if (content.zh_cn?.content) walk(content.zh_cn.content)
-    return parts.join('').trim()
-  }
-  return ''
-}
-
-function splitText(text, limit = 3000) {
-  const chunks = []
-  let rest = String(text || '')
-  while (rest.length > limit) {
-    const slice = rest.slice(0, limit)
-    const breakAt = Math.max(
-      slice.lastIndexOf('\n\n'),
-      slice.lastIndexOf('\n'),
-      slice.lastIndexOf(' '),
-    )
-    const cut = breakAt > 800 ? breakAt : limit
-    chunks.push(rest.slice(0, cut).trim())
-    rest = rest.slice(cut).trim()
-  }
-  if (rest) chunks.push(rest)
-  return chunks.length ? chunks : ['(空回复)']
-}
-
-/** 表格行粗判：| a | b | */
-function looksLikeTableRow(line) {
-  const t = String(line || '').trim()
-  if (!t.includes('|')) return false
-  // 至少两段单元格
-  const cells = t.replace(/^\|/, '').replace(/\|$/, '').split('|')
-  return cells.length >= 2
-}
-
-/** | --- | :---: | */
-function looksLikeTableSep(line) {
-  const t = String(line || '').trim()
-  if (!t.includes('|') || !t.includes('-')) return false
-  return /^[\s|:\-]+$/.test(t)
-}
-
-/**
- * 把 GFM 表格收成等宽代码块，避免飞书卡片 markdown 表格错乱。
- */
-function convertMarkdownTables(text) {
-  const lines = String(text || '').split('\n')
-  const out = []
-  let i = 0
-  while (i < lines.length) {
-    const row = lines[i]
-    const next = lines[i + 1]
-    if (looksLikeTableRow(row) && looksLikeTableSep(next)) {
-      const table = []
-      while (i < lines.length && looksLikeTableRow(lines[i])) {
-        table.push(lines[i])
-        i += 1
-      }
-      const pretty = table
-        .filter((l) => !looksLikeTableSep(l))
-        .map((l) =>
-          l
-            .trim()
-            .replace(/^\|/, '')
-            .replace(/\|$/, '')
-            .split('|')
-            .map((c) => c.trim())
-            .join('  ·  '),
-        )
-      out.push('```')
-      out.push(...pretty)
-      out.push('```')
-      continue
-    }
-    out.push(row)
-    i += 1
-  }
-  return out.join('\n')
-}
-
-/**
- * 清洗成飞书卡片 markdown 友好格式。
- * 参考：飞书卡片不支持 #/##/### 一二三级标题。
- */
-function normalizeForFeishuCard(text) {
-  let s = String(text || '')
-  // 若上游把换行写成字面量 \n，还原
-  if (s.includes('\\n') && !s.includes('\n')) {
-    s = s.replace(/\\n/g, '\n')
-  }
-  s = s.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-  // 去掉首尾多余空白、压缩 3+ 空行
-  s = s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
-  // # ## ### → 加粗（####/##### 保留）
-  s = s.replace(/^#{1,3}\s+(.+)$/gm, (_, title) => `**${title.trim()}**`)
-  // 去掉单独一行的 HTML 注释 / 渲染组件残片
-  s = s.replace(/^<!--[\s\S]*?-->$/gm, '')
-  s = s.replace(/^\s*display\s+render_inline_citation[\s\S]*$/gim, '')
-  s = convertMarkdownTables(s)
-  // 再次压缩空行
-  s = s.replace(/\n{3,}/g, '\n\n').trim()
-  return s || '(空回复)'
-}
-
-/**
- * 短状态消息：纯文本更轻；长回复走交互卡片 markdown。
- */
-function preferCard(text) {
-  const s = String(text || '')
-  if (s.length < 80 && !/[`|*#\n]/.test(s)) return false
-  // 含 markdown / 多行 / 较长 → 卡片
-  return s.length >= 60 || /\n/.test(s) || /```|^\s*#{1,6}\s|\*\*|^\s*[-*]\s|^\s*\d+\.\s/m.test(s)
-}
-
-function buildStatusCard({ title, body, template = 'blue' }) {
-  const content = normalizeForFeishuCard(body)
-  return {
-    config: {
-      wide_screen_mode: true,
-      enable_forward: true,
-    },
-    header: {
-      template,
-      title: {
-        tag: 'plain_text',
-        content: String(title || 'Grok').slice(0, 50),
-      },
-    },
-    elements: [
-      {
-        tag: 'markdown',
-        content: content.slice(0, 10000),
-      },
-    ],
-  }
-}
-
-function sessionIdForChat(chatId) {
-  const sessionSeed = createHash('sha256').update(`feishu:${chatId}`).digest('hex')
-  return [
-    sessionSeed.slice(0, 8),
-    sessionSeed.slice(8, 12),
-    `4${sessionSeed.slice(13, 16)}`,
-    `${((parseInt(sessionSeed.slice(16, 18), 16) & 0x3f) | 0x80)
-      .toString(16)
-      .padStart(2, '0')}${sessionSeed.slice(18, 20)}`,
-    sessionSeed.slice(20, 32),
-  ].join('-')
-}
-
-/** 解析消息中的工作区指令：/cwd /path 或 首行 cwd:/path */
-function parseCwdDirective(text, defaultCwd) {
-  const lines = text.split(/\r?\n/)
-  let cwd = defaultCwd
-  let body = text
-
-  const first = (lines[0] || '').trim()
-  const m1 = first.match(/^(?:\/cwd|cwd:)\s*(.+)$/i)
-  if (m1) {
-    cwd = m1[1].trim().replace(/^~(?=$|\/)/, process.env.HOME || '')
-    body = lines.slice(1).join('\n').trim()
-  }
-
-  // 安全：禁止跳到敏感路径外的绝对任意？允许 $HOME 下；也允许 absolute under home
-  const home = process.env.HOME || '/home/chuan'
-  const resolved = path.resolve(cwd)
-  const allowedRoots = (process.env.GROK_ALLOWED_ROOTS || home)
-    .split(':')
-    .map((p) => path.resolve(p.replace(/^~(?=$|\/)/, home)))
-  const ok = allowedRoots.some(
-    (root) => resolved === root || resolved.startsWith(root + path.sep),
-  )
-  if (!ok) {
-    throw new Error(
-      `工作区不在允许范围：${resolved}（允许：${allowedRoots.join(', ')}）`,
-    )
-  }
-  return { cwd: resolved, body: body || text }
-}
-
-function buildAgentRules({ cwd }) {
-  return [
-    '你是通过飞书接入的 Grok Build **执行型**助手（不是只会给建议的聊天 bot）。',
-    '【铁律】',
-    '1. 用户要你做/改/修/跑/改善时：必须自己调用工具动手（读文件、改文件、跑命令、验证），禁止只输出操作步骤让用户自己做。',
-    '2. 先做后说：能执行就执行；做完用中文简短汇报「做了什么 / 结果 / 改了哪些路径」。',
-    '3. 多步任务拆解后连续推进，不要每一步都停下来问确认（飞书无人值守）。',
-    '4. 改完尽量自检（跑测试/命令/读回文件）；失败则分析日志并再改，直到成功或明确阻塞。',
-    '5. 不要输出 App Secret / token / 私钥 / .env 明文。',
-    '6. 危险操作（rm -rf /、mkfs、dd 写盘、关机）拒绝并说明。',
-    '7. 回复面向飞书卡片 Markdown：结论在前、细节精炼；禁止用 #/##/### 标题（用 **加粗** 或 ####）；少空行；表格尽量改成短列表；代码块可保留。',
-    `8. 当前工作目录 cwd=${cwd}；优先在此目录及子目录工作。需要其它目录先说明。`,
-    '9. 会话可跨多轮：用户说「继续/再改善/还有问题」时接着改，不要重头空谈。',
-    '10. 不要输出 render 组件、citation 标签、HTML 注释；不要复述整段 system 规则。',
-  ].join('\n')
-}
-
-function runGrok(prompt, { chatId, cwd }) {
-  const bin = process.env.GROK_BIN || `${process.env.HOME}/.grok/bin/grok`
-  const maxTurns = String(process.env.GROK_MAX_TURNS || '40')
-  const timeoutMs = Number(process.env.GROK_TIMEOUT_MS || 1_800_000)
-  const sessionId = sessionIdForChat(`${chatId}:${cwd}`)
-  const rules = buildAgentRules({ cwd })
-
-  const baseArgs = [
-    '-p',
-    prompt,
-    '--permission-mode',
-    'bypassPermissions',
-    '--always-approve',
-    '--max-turns',
-    maxTurns,
-    '--output-format',
-    'plain',
-    '--cwd',
-    cwd,
-    '--rules',
-    rules,
-    '--no-auto-update',
-    // 明确放开写/跑；仍可用 deny 挡高危
-    '--allow',
-    'Bash',
-    '--allow',
-    'Edit',
-    '--allow',
-    'Write',
-    '--allow',
-    'Read',
-    '--deny',
-    'Bash(rm -rf /*)',
-    '--deny',
-    'Bash(mkfs*)',
-    '--deny',
-    'Bash(dd if=*)',
-  ]
-
-  // 可选额外参数（空格分隔）
-  const extra = (process.env.GROK_EXTRA_ARGS || '').trim()
-  if (extra) {
-    // 简单 split，不支持复杂引号
-    baseArgs.push(...extra.split(/\s+/).filter(Boolean))
-  }
-
-  const env = {
-    ...process.env,
-    PATH: `${path.dirname(bin)}:${process.env.HOME}/.local/node/bin:${process.env.HOME}/.local/bin:${process.env.PATH || ''}`,
-    http_proxy: process.env.HTTP_PROXY || process.env.http_proxy || '',
-    https_proxy: process.env.HTTPS_PROXY || process.env.https_proxy || '',
-    HTTP_PROXY: process.env.HTTP_PROXY || process.env.http_proxy || '',
-    HTTPS_PROXY: process.env.HTTPS_PROXY || process.env.https_proxy || '',
-    ALL_PROXY: process.env.ALL_PROXY || process.env.all_proxy || '',
-    NO_PROXY: process.env.NO_PROXY || 'localhost,127.0.0.1,.feishu.cn',
-    no_proxy: process.env.NO_PROXY || 'localhost,127.0.0.1,.feishu.cn',
-    // headless 无人值守
-    CI: '1',
-    GROK_HEADLESS: '1',
-  }
-
-  function once(useArgs, onProgress) {
-    return new Promise((resolve, reject) => {
-      const child = spawn(bin, useArgs, {
-        env,
-        cwd,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-      let stdout = ''
-      let stderr = ''
-      let lastProgressAt = Date.now()
-      const timer = setTimeout(() => {
-        child.kill('SIGTERM')
-        reject(new Error(`grok timeout after ${timeoutMs}ms`))
-      }, timeoutMs)
-
-      const bump = (chunk, stream) => {
-        if (stream === 'out') stdout += chunk
-        else stderr += chunk
-        // 粗粒度进度：stderr/stdout 有工具日志时回调
-        const now = Date.now()
-        if (onProgress && now - lastProgressAt > 25_000) {
-          lastProgressAt = now
-          const hint = (stderr + stdout).slice(-200).replace(/\s+/g, ' ').slice(0, 120)
-          onProgress(hint)
-        }
-      }
-
-      child.stdout.on('data', (d) => bump(d.toString('utf8'), 'out'))
-      child.stderr.on('data', (d) => bump(d.toString('utf8'), 'err'))
-      child.on('error', (err) => {
-        clearTimeout(timer)
-        reject(err)
-      })
-      child.on('close', (code) => {
-        clearTimeout(timer)
-        if (code === 0) resolve(stdout.trim() || '(grok 无文本输出，可能已完成工具操作)')
-        else {
-          const errTail = stderr.slice(-1000).replace(/Bearer\s+\S+/g, 'Bearer ***')
-          reject(new Error(`grok exit ${code}: ${errTail || stdout.slice(-400)}`))
-        }
-      })
-    })
-  }
-
-  const onProgress = null // 由外层 heartbeat 负责
-
-  return once([...baseArgs, '-r', sessionId], onProgress).catch(async () => {
-    log('grok resume miss, try create', sessionId.slice(0, 8))
-    try {
-      return await once([...baseArgs, '-s', sessionId], onProgress)
-    } catch (err2) {
-      log('grok -s failed, plain single', String(err2.message || err2).slice(0, 200))
-      return once(baseArgs, onProgress)
-    }
-  })
-}
-
-async function sendText(client, receiveId, text, receiveIdType = 'chat_id') {
-  // 纯文本也做基础清洗，避免字面量 \n 和过多空行
-  const cleaned = String(text || '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-  for (const chunk of splitText(cleaned, 3500)) {
-    const res = await client.im.message.create({
-      params: { receive_id_type: receiveIdType },
-      data: {
-        receive_id: receiveId,
-        msg_type: 'text',
-        content: JSON.stringify({ text: chunk }),
-        uuid: randomUUID().slice(0, 50),
-      },
-    })
-    if (res?.code !== 0) {
-      throw new Error(`feishu send failed: ${res?.code} ${res?.msg}`)
-    }
-  }
-}
-
-/**
- * 发送飞书交互卡片（markdown 元素）。失败时回落纯文本。
- * @param {'blue'|'wathet'|'green'|'orange'|'red'|'purple'|'turquoise'|'carmine'|'violet'|'yellow'|'indigo'|'grey'} template
- */
-async function sendCard(
-  client,
-  receiveId,
-  { title, body, template = 'blue' },
-  receiveIdType = 'chat_id',
-) {
-  const md = normalizeForFeishuCard(body)
-  const chunks = splitText(md, 3800)
-  for (let i = 0; i < chunks.length; i++) {
-    const partTitle =
-      chunks.length > 1 ? `${title}（${i + 1}/${chunks.length}）` : title
-    const card = buildStatusCard({
-      title: partTitle,
-      body: chunks[i],
-      template,
-    })
-    try {
-      const res = await client.im.message.create({
-        params: { receive_id_type: receiveIdType },
-        data: {
-          receive_id: receiveId,
-          msg_type: 'interactive',
-          content: JSON.stringify(card),
-          uuid: randomUUID().slice(0, 50),
-        },
-      })
-      if (res?.code !== 0) {
-        throw new Error(`card ${res?.code} ${res?.msg}`)
-      }
-    } catch (err) {
-      log('sendCard fallback text', String(err.message || err).slice(0, 160))
-      await sendText(
-        client,
-        receiveId,
-        `${partTitle}\n\n${chunks[i]}`,
-        receiveIdType,
-      )
-    }
-  }
-}
-
-/** 智能发送：长文/markdown → 卡片；短句 → 文本 */
-async function sendReply(
-  client,
-  receiveId,
-  text,
-  { title = 'Grok', template = 'blue', forceCard = false, forceText = false } = {},
-  receiveIdType = 'chat_id',
-) {
-  if (forceText || (!forceCard && !preferCard(text))) {
-    await sendText(client, receiveId, text, receiveIdType)
-    return
-  }
-  await sendCard(
-    client,
-    receiveId,
-    { title, body: text, template },
-    receiveIdType,
+function sessionMapPath() {
+  return (
+    process.env.GROK_SESSION_MAP ||
+    path.join(ROOT, 'workspace', '.session-map.json')
   )
 }
 
-let chain = Promise.resolve()
-function enqueue(task) {
-  chain = chain.then(task, task)
-  return chain
+function dedupePath() {
+  return (
+    process.env.GROK_MSG_DEDUPE ||
+    path.join(ROOT, 'workspace', '.msg-dedupe.json')
+  )
 }
 
-const seenMessageIds = new Set()
-function remember(id) {
-  if (!id) return false
-  if (seenMessageIds.has(id)) return true
-  seenMessageIds.add(id)
-  if (seenMessageIds.size > 2000) {
-    const first = seenMessageIds.values().next().value
-    seenMessageIds.delete(first)
+function historyRoot(cwd) {
+  return path.join(cwd, '.chat-history')
+}
+
+function groupSessionsPerUser() {
+  const v = (process.env.GROUP_SESSIONS_PER_USER || 'true').toLowerCase()
+  return v !== '0' && v !== 'false' && v !== 'no'
+}
+
+function groupSessionScope() {
+  const s = (process.env.GROUP_SESSION_SCOPE || '').trim()
+  if (
+    s === 'group' ||
+    s === 'group_sender' ||
+    s === 'group_topic' ||
+    s === 'group_topic_sender'
+  ) {
+    return s
   }
-  return false
+  return groupSessionsPerUser() ? 'group_sender' : 'group'
 }
 
 async function ensureWorkspaceScaffold(cwd) {
@@ -553,6 +195,26 @@ async function ensureWorkspaceScaffold(cwd) {
   }
 }
 
+async function fetchBotOpenId(client) {
+  try {
+    const res = await client.request({
+      method: 'GET',
+      url: '/open-apis/bot/v3/info',
+      data: {},
+    })
+    const data = res?.data || res
+    const bot = data?.bot || data?.data?.bot || data?.data || data
+    const openId =
+      bot?.open_id || bot?.bot?.open_id || data?.open_id || ''
+    if (openId) return String(openId)
+  } catch (err) {
+    log('bot info fail', String(err.message || err).slice(0, 120))
+  }
+  return ''
+}
+
+// ─── main ────────────────────────────────────────────────────
+
 async function main() {
   await loadEnvFile(path.join(ROOT, '.env'))
   const checkOnly = process.argv.includes('--check')
@@ -573,6 +235,21 @@ async function main() {
     `allow=${allow.size}`,
     `defaultCwd=${defaultCwd}`,
   )
+
+  let lockRelease = null
+  const lockPath = defaultLockPath(ROOT, cred.appId)
+  if (!checkOnly) {
+    const lock = acquireAppLock(lockPath, {
+      appId: cred.appId,
+      brand: cred.brand,
+    })
+    if (!lock.ok) {
+      console.error(`[fatal] ${lock.message}`)
+      process.exit(2)
+    }
+    lockRelease = lock.release
+    log('app lock acquired', lockPath)
+  }
 
   const domain = cred.brand === 'lark' ? Lark.Domain.Lark : Lark.Domain.Feishu
   const client = new Lark.Client({
@@ -602,6 +279,123 @@ async function main() {
 
   await ensureWorkspaceScaffold(defaultCwd)
 
+  const health = createHealthState({
+    appId: cred.appId,
+    mode: 'ws',
+  })
+
+  const botOpenId = await fetchBotOpenId(client)
+  health.botOpenId = botOpenId
+  log('bot open_id', botOpenId || '(unknown — group @ falls back to any mention)')
+
+  const mapStore = new SessionMapStore(sessionMapPath(), { log })
+  const dedupe = new MessageDedupe(dedupePath(), { log })
+  const maxParallel = Number(process.env.GROK_MAX_PARALLEL || 3)
+  const queueTimeoutMs = Number(process.env.GROK_QUEUE_TIMEOUT_MS || 0)
+  const debounceMs = Number(process.env.INBOUND_DEBOUNCE_MS ?? 600)
+  const sendMinInterval = Number(process.env.SEND_MIN_INTERVAL_MS ?? 120)
+
+  const sendLimiter = createSendRateLimiter({
+    minIntervalMs: sendMinInterval,
+    maxTries: Number(process.env.SEND_MAX_TRIES || 4),
+    log,
+  })
+  const sender = createFeishuSender({ limiter: sendLimiter, log })
+  const { sendText, sendCard, sendReply } = sender
+
+  const sessionRuntime = createSessionRuntime()
+  const inboundDebounce = createInboundDebounce({
+    delayMs: debounceMs,
+    maxBatch: Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH || 8),
+    log,
+  })
+  const sessionQueue = createSessionQueue({
+    maxParallel,
+    taskTimeoutMs: queueTimeoutMs,
+    log,
+    onTaskTimeout: (key, ms) => {
+      log('queue eviction', key.slice(0, 48), ms)
+    },
+  })
+
+  const liveTracker = createLiveSessionTracker()
+  const { archiveSessionDir } = createArchiveHelpers({ root: ROOT, log })
+  const { runGrok } = createGrokRunner({
+    log,
+    liveTracker,
+    archiveSessionDir,
+  })
+
+  let wsClient = null
+  let healthHandle = null
+
+  const healthPort = Number(process.env.HEALTH_PORT ?? 18765)
+  try {
+    healthHandle = await startHealthServer({
+      port: healthPort,
+      host: process.env.HEALTH_HOST || '127.0.0.1',
+      log,
+      getSnapshot: () =>
+        buildHealthSnapshot({
+          health,
+          sessionQueue,
+          sessionRuntime,
+          liveGrokSessions: liveTracker.liveGrokSessions,
+          maxParallel,
+          extra: {
+            debounceMs,
+            groupScope: groupSessionScope(),
+            queueStats: sessionQueue.stats(),
+            runtime: sessionRuntime.snapshot(),
+          },
+        }),
+      isOk: (s) => Boolean(s.connected),
+    })
+  } catch (err) {
+    log('health server start fail', String(err.message || err).slice(0, 160))
+  }
+
+  const shutdown = async (signal) => {
+    log('shutdown', signal || 'exit')
+    health.connected = false
+    try {
+      if (wsClient && typeof wsClient.close === 'function') {
+        wsClient.close({ force: true })
+      }
+    } catch (err) {
+      log('ws close err', String(err.message || err).slice(0, 100))
+    }
+    try {
+      if (healthHandle?.close) await healthHandle.close()
+    } catch {
+      /* ignore */
+    }
+    if (lockRelease) {
+      try {
+        lockRelease()
+      } catch {
+        /* ignore */
+      }
+    } else {
+      releaseAppLock(lockPath, process.pid)
+    }
+    await dedupe.flush().catch(() => {})
+  }
+
+  process.on('SIGINT', () => {
+    shutdown('SIGINT').finally(() => process.exit(0))
+  })
+  process.on('SIGTERM', () => {
+    shutdown('SIGTERM').finally(() => process.exit(0))
+  })
+  process.on('exit', () => {
+    try {
+      releaseAppLock(lockPath, process.pid)
+    } catch {
+      /* ignore */
+    }
+  })
+
   const dispatcher = new Lark.EventDispatcher({
     encryptKey: process.env.FEISHU_ENCRYPT_KEY || '',
     verificationToken: process.env.FEISHU_VERIFICATION_TOKEN || '',
@@ -610,22 +404,34 @@ async function main() {
     'im.message.receive_v1': async (data) => {
       try {
         const message = data?.message || data
-        const sender = data?.sender || {}
+        const senderInfo = data?.sender || {}
         const messageId = message?.message_id
         const chatId = message?.chat_id
         const chatType = message?.chat_type
         const senderOpenId =
-          sender?.sender_id?.open_id ||
-          sender?.id?.open_id ||
-          sender?.open_id ||
+          senderInfo?.sender_id?.open_id ||
+          senderInfo?.id?.open_id ||
+          senderInfo?.open_id ||
           ''
-        const senderType = sender?.sender_type
+        const senderType = senderInfo?.sender_type
+        const threadId =
+          message?.thread_id ||
+          message?.root_id ||
+          message?.parent_id ||
+          ''
 
-        if (remember(messageId)) {
-          log('dedupe', messageId)
+        health.lastInboundAt = Date.now()
+
+        const claim = await dedupe.claim(messageId)
+        if (claim === 'duplicate' || claim === 'inflight') {
+          log('dedupe', claim, messageId)
           return 'ok'
         }
-        if (senderType === 'app') return 'ok'
+
+        if (senderType === 'app') {
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
 
         if (allow.size && senderOpenId && !allow.has(senderOpenId)) {
           log('deny openId', senderOpenId)
@@ -636,41 +442,90 @@ async function main() {
               '未授权：此 Bot 仅对扫码授权用户开放。',
             ).catch(() => {})
           }
+          await dedupe.commit(messageId)
           return 'ok'
         }
 
-        const text = extractText(message)
-        if (!text) {
-          if (chatId) await sendText(client, chatId, '暂只支持文本消息。').catch(() => {})
+        const parsed = parseInboundContent(message)
+        let text = parsed.text
+        const resources = parsed.resources
+
+        if (!hasTaskPayload(message)) {
+          if (chatId) {
+            await sendText(
+              client,
+              chatId,
+              '暂只支持文本 / 图片 / 文件消息。',
+            ).catch(() => {})
+          }
+          await dedupe.commit(messageId)
           return 'ok'
         }
 
-        if (chatType === 'group') {
-          const mentions = message?.mentions
-          const hasMention = Array.isArray(mentions) && mentions.length > 0
-          const forced = /^(?:\/grok|@grok|grok[:：]\s*|\/cwd\b)/i.test(text)
-          if (!hasMention && !forced) {
-            log('group skip (no mention)', chatId)
+        // download media early so path can be part of body
+        let mediaResult = { files: [], errors: [] }
+        if (resources.length > 0 && messageId) {
+          mediaResult = await downloadInboundMedia({
+            client,
+            messageId,
+            resources,
+            cwd: defaultCwd,
+            log,
+          })
+          if (!mediaResult.files.length && !text) {
+            await sendText(
+              client,
+              chatId,
+              `附件下载失败：${(mediaResult.errors || []).join('; ') || 'unknown'}`,
+            ).catch(() => {})
+            await dedupe.commit(messageId)
             return 'ok'
           }
         }
 
-        const cleaned = text
+        // if media-only, synthesize a short task text
+        if (!text && mediaResult.files.length) {
+          text = '请查看我发送的附件并处理。'
+        }
+
+        const bodyWithMedia = formatMediaPrompt(mediaResult, text)
+
+        if (chatType === 'group') {
+          const forced = /^(?:\/grok|@grok|grok[:：]\s*|\/cwd\b)/i.test(text)
+          const mentioned = mentionsBot(message, botOpenId)
+          // media in group still needs mention unless forced
+          if (!mentioned && !forced && resources.length === 0) {
+            log('group skip (no bot mention)', chatId)
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
+          if (!mentioned && !forced && resources.length > 0) {
+            log('group skip media without mention', chatId)
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
+        }
+
+        const cleaned = bodyWithMedia
           .replace(/@_user_\d+/g, '')
           .replace(/^(?:\/grok|@grok|grok[:：]\s*)/i, '')
           .trim()
 
-        // 帮助
         if (/^(help|帮助|\/help)$/i.test(cleaned)) {
           await sendCard(client, chatId, {
             title: '🛠 执行型 Grok',
             template: 'blue',
             body: [
-              '可改文件 / 跑命令，直接下任务即可。',
+              '可改文件 / 跑命令，直接下任务即可。支持图片/文件附件。',
+              '',
+              '**命令**',
+              '- `/stop` — 中止当前会话执行中的任务',
+              '- `/new` — 开启新 session（清空续聊上下文）',
+              '- `/help` — 本帮助',
               '',
               '**示例**',
               '- 在 workspace 写一个 hello.py 并运行',
-              '- 把 XX 脚本改成支持参数并自测',
+              '- 发截图 +「帮我看报错」',
               '',
               '**指定工作目录**',
               '```',
@@ -679,94 +534,331 @@ async function main() {
               '```',
               '',
               `默认 cwd：\`${defaultCwd}\``,
-              `max_turns=${process.env.GROK_MAX_TURNS || 40} · timeout=${process.env.GROK_TIMEOUT_MS || 1800000}ms`,
+              `max_turns=${process.env.GROK_MAX_TURNS || 40}（短问 ${process.env.GROK_SHORT_MAX_TURNS || 8}）`,
+              `timeout=${process.env.GROK_TIMEOUT_MS || 600000}ms · debounce=${debounceMs}ms`,
+              `parallel=${maxParallel} · health=:${healthPort || 'off'}`,
+              `group_per_user=${groupSessionsPerUser()}`,
             ].join('\n'),
           })
+          await dedupe.commit(messageId)
           return 'ok'
         }
 
         let cwd = defaultCwd
         let body = cleaned
         try {
-          const parsed = parseCwdDirective(cleaned, defaultCwd)
-          cwd = parsed.cwd
-          body = parsed.body
+          // cwd directive only on first line of user text (not media block)
+          const textOnly = extractText(message)
+            .replace(/@_user_\d+/g, '')
+            .replace(/^(?:\/grok|@grok|grok[:：]\s*)/i, '')
+            .trim()
+          const forCwd = textOnly || cleaned
+          const parsedCwd = parseCwdDirective(forCwd, defaultCwd)
+          cwd = parsedCwd.cwd
+          // if user used /cwd, re-merge media onto body after directive strip
+          if (textOnly && textOnly !== parsedCwd.body) {
+            body = formatMediaPrompt(mediaResult, parsedCwd.body || '请查看附件。')
+          } else if (mediaResult.files.length) {
+            // re-download into task cwd if different? keep defaultCwd paths (still readable)
+            body = cleaned
+          } else {
+            body = parsedCwd.body
+          }
         } catch (e) {
           await sendCard(client, chatId, {
             title: '⚠️ 参数错误',
             template: 'orange',
             body: String(e.message || e),
-          }).catch(() =>
-            sendText(client, chatId, `⚠️ ${e.message}`),
-          )
+          }).catch(() => sendText(client, chatId, `⚠️ ${e.message}`))
+          await dedupe.commit(messageId)
           return 'ok'
         }
 
-        log('inbound', chatType || '?', chatId?.slice(0, 12), 'cwd=', cwd, 'len=', body.length)
+        // if media was stored under defaultCwd but task cwd differs, that's fine —
+        // absolute paths in prompt still work.
 
-        enqueue(async () => {
-          const started = Date.now()
-          let beat = 0
-          const heartbeat = setInterval(() => {
-            beat += 1
-            const min = Math.round((Date.now() - started) / 60000)
-            // 心跳保持轻量纯文本，避免刷屏卡片
+        const sessionKey = stickyMapKey({
+          chatType: chatType || 'p2p',
+          chatId,
+          openId: senderOpenId,
+          cwd,
+          threadId,
+          groupSessionsPerUser: groupSessionsPerUser(),
+          groupSessionScope: groupSessionScope(),
+        })
+
+        if (/^\/(?:stop|取消|中止)\b/i.test(body) || /^(stop|取消|中止)$/i.test(body)) {
+          const killed = sessionRuntime.stop(sessionKey)
+          await sendCard(client, chatId, {
+            title: killed ? '⏹ 已请求停止' : '⏹ 无运行中任务',
+            template: killed ? 'orange' : 'grey',
+            body: killed
+              ? `已向当前会话发送 SIGTERM。\n\`${sessionKey.slice(0, 48)}…\``
+              : '当前会话没有可停止的 grok 进程。',
+          }).catch(() =>
             sendText(
               client,
               chatId,
-              `⏳ 仍在执行… ${min} 分钟（心跳 #${beat}）`,
-            ).catch(() => {})
-          }, 60_000)
+              killed ? '⏹ 已请求停止' : '⏹ 无运行中任务',
+            ),
+          )
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
 
-          try {
-            await ensureWorkspaceScaffold(cwd)
-            const taskPreview =
-              body.slice(0, 280) + (body.length > 280 ? '…' : '')
-            await sendCard(client, chatId, {
-              title: '🚀 开始执行',
-              template: 'wathet',
-              body: [
-                `**cwd** \`${cwd}\``,
-                '',
-                '**任务**',
-                taskPreview,
-              ].join('\n'),
-            }).catch(() =>
-              sendText(
-                client,
+        if (/^\/(?:new|reset|新会话)\b/i.test(body) || /^(new|reset|新会话)$/i.test(body)) {
+          sessionRuntime.stop(sessionKey)
+          sessionRuntime.bumpGeneration(sessionKey)
+          const nextId = randomUUID()
+          await mapStore.setEntry(sessionKey, {
+            sessionId: nextId,
+            rotatedAt: new Date().toISOString(),
+            reason: 'user_new',
+          })
+          await appendHistory(
+            historyRoot(cwd),
+            sessionKey,
+            {
+              role: 'assistant',
+              text: '(session reset by /new)',
+            },
+            { limit: 40 },
+          )
+          await sendCard(client, chatId, {
+            title: '🆕 新会话',
+            template: 'purple',
+            body: [
+              '已切换新 Grok session，后续消息不再 resume 旧上下文。',
+              `session: \`${nextId.slice(0, 8)}…\``,
+              `key: \`${sessionKey.slice(0, 42)}…\``,
+            ].join('\n'),
+          }).catch(() => sendText(client, chatId, '🆕 已开启新会话'))
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
+
+        const modeHint = classifyMode(body)
+        log(
+          'inbound',
+          chatType || '?',
+          chatId?.slice(0, 12),
+          'from=',
+          senderOpenId?.slice(0, 12),
+          'cwd=',
+          cwd,
+          'len=',
+          body.length,
+          `mode=${modeHint.mode}`,
+          `turns=${modeHint.maxTurns}`,
+          `skey=${sessionKey.slice(0, 40)}`,
+          resources.length ? `media=${resources.length}` : '',
+        )
+
+        void inboundDebounce
+          .push(
+            sessionKey,
+            {
+              text: body,
+              messageId,
+              meta: {
                 chatId,
-                `🚀 开始执行\ncwd: ${cwd}\n任务: ${taskPreview}`,
-              ),
-            )
+                cwd,
+                senderOpenId,
+                chatType,
+                modeHint,
+                mediaFiles: mediaResult.files || [],
+              },
+            },
+            async (batch) => {
+              const mergedBody = mergeDebouncedTexts(batch.texts)
+              const ids = batch.messageIds
+              const meta = batch.meta || {}
+              const taskCwd = meta.cwd || cwd
+              const taskChatId = meta.chatId || chatId
+              const taskOpenId = meta.senderOpenId || senderOpenId
+              const taskMode = classifyMode(mergedBody)
 
-            const reply = await runGrok(body, { chatId, cwd })
-            const sec = Math.round((Date.now() - started) / 1000)
-            await sendReply(client, chatId, reply, {
-              title: `✅ 完成 · ${sec}s`,
-              template: 'green',
-              forceCard: true,
-            })
-            log('outbound ok', 'chars=', reply.length, 'sec=', sec)
-          } catch (err) {
-            const msg = String(err.message || err).slice(0, 800)
-            log('handle error', msg)
-            await sendCard(client, chatId, {
-              title: '⚠️ 执行失败',
-              template: 'red',
-              body: msg,
-            }).catch(() => sendText(client, chatId, `⚠️ 执行失败：${msg}`))
-          } finally {
-            clearInterval(heartbeat)
-          }
-        })
+              const busy = sessionRuntime.isBusy(sessionKey)
+              const qDepth = sessionQueue.depth(sessionKey)
+              if (busy || qDepth > 0) {
+                const pos = qDepth + 1
+                await sendCard(client, taskChatId, {
+                  title: '📥 已入队',
+                  template: 'turquoise',
+                  body: [
+                    `当前会话忙碌，任务已排队 **#${pos}**。`,
+                    batch.texts.length > 1
+                      ? `（已合并 ${batch.texts.length} 条连发消息）`
+                      : '',
+                    '',
+                    `预览：${mergedBody.slice(0, 200)}${mergedBody.length > 200 ? '…' : ''}`,
+                  ]
+                    .filter(Boolean)
+                    .join('\n'),
+                }).catch(() =>
+                  sendText(
+                    client,
+                    taskChatId,
+                    `📥 已入队 #${pos}${batch.texts.length > 1 ? `（合并${batch.texts.length}条）` : ''}`,
+                  ),
+                )
+              }
+
+              sessionRuntime.markQueued(sessionKey)
+              const job = sessionQueue.enqueue(sessionKey, async () => {
+                sessionRuntime.unmarkQueued(sessionKey)
+                sessionRuntime.clearStop(sessionKey)
+                const started = Date.now()
+                let beat = 0
+                const heartbeat = setInterval(() => {
+                  beat += 1
+                  const min = Math.round((Date.now() - started) / 60000)
+                  const d = sessionRuntime.depth(sessionKey)
+                  sendCard(client, taskChatId, {
+                    title: `⏳ 执行中 · ${min} 分钟`,
+                    template: 'wathet',
+                    body: [
+                      `心跳 **#${beat}** · 仍在跑 grok`,
+                      `session: \`${sessionKey.slice(0, 36)}…\``,
+                      d.children ? `子进程: ${d.children}` : '',
+                      '',
+                      '可用 `/stop` 中止。',
+                    ]
+                      .filter(Boolean)
+                      .join('\n'),
+                  }).catch(() =>
+                    sendText(
+                      client,
+                      taskChatId,
+                      `⏳ 仍在执行… ${min} 分钟（#${beat}）`,
+                    ),
+                  )
+                }, 60_000)
+
+                try {
+                  await ensureWorkspaceScaffold(taskCwd)
+
+                  const histLimit = Number(process.env.CHAT_HISTORY_LIMIT || 12)
+                  await appendHistory(
+                    historyRoot(taskCwd),
+                    sessionKey,
+                    {
+                      role: 'user',
+                      text: mergedBody,
+                      openId: taskOpenId,
+                    },
+                    { limit: Math.max(histLimit * 2, 40) },
+                  )
+                  const hist = await loadHistory(
+                    historyRoot(taskCwd),
+                    sessionKey,
+                    histLimit,
+                  )
+                  const prior = hist.slice(0, -1)
+                  const historyText = formatHistoryForPrompt(prior)
+
+                  const taskPreview =
+                    mergedBody.slice(0, 280) +
+                    (mergedBody.length > 280 ? '…' : '')
+                  await sendCard(client, taskChatId, {
+                    title: '🚀 开始执行',
+                    template: 'wathet',
+                    body: [
+                      `**cwd** \`${taskCwd}\``,
+                      `**模式** ${taskMode.mode} · max_turns=${taskMode.maxTurns}`,
+                      `**session** \`${sessionKey.slice(0, 42)}…\``,
+                      batch.texts.length > 1
+                        ? `**合并** ${batch.texts.length} 条消息`
+                        : '',
+                      meta.mediaFiles?.length
+                        ? `**附件** ${meta.mediaFiles.length} 个`
+                        : '',
+                      '',
+                      '**任务**',
+                      taskPreview,
+                    ]
+                      .filter(Boolean)
+                      .join('\n'),
+                  }).catch(() =>
+                    sendText(
+                      client,
+                      taskChatId,
+                      `🚀 开始执行\ncwd: ${taskCwd}\nmode: ${taskMode.mode}/${taskMode.maxTurns}\n任务: ${taskPreview}`,
+                    ),
+                  )
+
+                  const reply = await runGrok(mergedBody, {
+                    sessionKey,
+                    chatId: taskChatId,
+                    cwd: taskCwd,
+                    mapStore,
+                    historyText,
+                    sessionRuntime,
+                  })
+                  const sec = Math.round((Date.now() - started) / 1000)
+                  await sendReply(client, taskChatId, reply, {
+                    title: `✅ 完成 · ${sec}s`,
+                    template: 'green',
+                    forceCard: true,
+                  })
+                  health.lastOutboundOkAt = Date.now()
+                  await appendHistory(
+                    historyRoot(taskCwd),
+                    sessionKey,
+                    {
+                      role: 'assistant',
+                      text: String(reply).slice(0, 2000),
+                    },
+                    { limit: Math.max(histLimit * 2, 40) },
+                  )
+                  for (const id of ids) await dedupe.commit(id)
+                  log(
+                    'outbound ok',
+                    'chars=',
+                    reply.length,
+                    'sec=',
+                    sec,
+                    batch.texts.length > 1
+                      ? `merged=${batch.texts.length}`
+                      : '',
+                  )
+                } catch (err) {
+                  const msg = String(err.message || err).slice(0, 800)
+                  health.lastError = msg
+                  log('handle error', msg)
+                  const stopped = /stopped by user/i.test(msg)
+                  await sendCard(client, taskChatId, {
+                    title: stopped ? '⏹ 已停止' : '⚠️ 执行失败',
+                    template: stopped ? 'orange' : 'red',
+                    body: stopped ? '任务已被 `/stop` 中止。' : msg,
+                  }).catch(() =>
+                    sendText(
+                      client,
+                      taskChatId,
+                      stopped ? '⏹ 已停止' : `⚠️ 执行失败：${msg}`,
+                    ),
+                  )
+                  for (const id of ids) await dedupe.forget(id)
+                } finally {
+                  clearInterval(heartbeat)
+                  sessionRuntime.clearStop(sessionKey)
+                }
+              })
+              return job
+            },
+          )
+          .catch((err) => {
+            log('debounce/queue error', String(err.message || err).slice(0, 200))
+          })
       } catch (err) {
         log('handler crash', String(err.message || err).slice(0, 300))
+        health.lastError = String(err.message || err).slice(0, 300)
       }
       return 'ok'
     },
   })
 
-  const ws = new Lark.WSClient({
+  wsClient = new Lark.WSClient({
     appId: cred.appId,
     appSecret: cred.appSecret,
     domain,
@@ -774,8 +866,16 @@ async function main() {
   })
 
   log('starting WS long connection…')
-  await ws.start({ eventDispatcher: dispatcher })
-  log('WS started — agent mode ready')
+  health.startedAt = Date.now()
+  await wsClient.start({ eventDispatcher: dispatcher })
+  health.connected = true
+  log(
+    'WS started — agent mode ready',
+    `parallel=${maxParallel}`,
+    `group_scope=${groupSessionScope()}`,
+    `debounce=${debounceMs}ms`,
+    healthHandle?.port ? `health=:${healthHandle.port}` : 'health=off',
+  )
 }
 
 main().catch((err) => {
