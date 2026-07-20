@@ -1,0 +1,242 @@
+[
+  {
+    "node_token": "I0r5wmn1Aih2HmkzuQCcDSqbnCe",
+    "title": "P003 读写台软件及AI产品定义_V2.0",
+    "obj_type": "docx",
+    "obj_token": "P7YAdRWNYoU5KKxMEDRcYIDJnOc",
+    "has_child": true,
+    "depth": 0,
+    "parent": null,
+    "url": "https://futurus.feishu.cn/wiki/I0r5wmn1Aih2HmkzuQCcDSqbnCe"
+  },
+  {
+    "node_token": "ZsI5w9N8WiUbsHkzfeicSKXRnJf",
+    "title": "小可 AI 产品定义 V2.0",
+    "obj_type": "docx",
+    "obj_token": "Ng9fdpB2KokSuUx3mtScdGcznkf",
+    "has_child": true,
+    "depth": 1,
+    "parent": "I0r5wmn1Aih2HmkzuQCcDSqbnCe",
+    "url": "https://futurus.feishu.cn/wiki/ZsI5w9N8WiUbsHkzfeicSKXRnJf"
+  },
+  {
+    "node_token": "CD83wkC2MipbFMkz3JBcSnlVnEf",
+    "title": "P003 小程序产品定义 V2.0",
+    "obj_type": "docx",
+    "obj_token": "BDetd9r7HoOec2xoQ8jcmSMSnUf",
+    "has_child": false,
+    "depth": 1,
+    "parent": "I0r5wmn1Aih2HmkzuQCcDSqbnCe",
+    "url": "https://futurus.feishu.cn/wiki/CD83wkC2MipbFMkz3JBcSnlVnEf"
+  },
+  {
+    "node_token": "DDmhwJu3siVMB3kZ1DWcAsFZnOd",
+    "title": "WEB 后台产品定义文档 V2.0",
+    "obj_type": "docx",
+    "obj_token": "FYo0devuDojgyxxi2GTcMNNYnkd",
+    "has_child": true,
+    "depth": 1,
+    "parent": "I0r5wmn1Aih2HmkzuQCcDSqbnCe",
+    "url": "https://futurus.feishu.cn/wiki/DDmhwJu3siVMB3kZ1DWcAsFZnOd"
+  },
+  {
+    "node_token": "JrDNwVJPwijvhZkazdncqVIhnry",
+    "title": "会议纪要",
+    "obj_type": "docx",
+    "obj_token": "Ky3WdIFIZof4wmxoDHlcuFuGnxe",
+    "has_child": true,
+    "depth": 1,
+    "parent": "I0r5wmn1Aih2HmkzuQCcDSqbnCe",
+    "url": "https://futurus.feishu.cn/wiki/JrDNwVJPwijvhZkazdncqVIhnry"
+  },
+  {
+    "node_token": "Hb8Wwe9JviD0NKkUbOvcF786nMc",
+    "title": "小可世界观知识手册 v0.3",
+    "obj_type": "docx",
+    "obj_token": "KQmud6xuAoXOPixaVbXcZBYZn2c",
+    "has_child": true,
+    "depth": 1,
+    "parent": "I0r5wmn1Aih2HmkzuQCcDSqbnCe",
+    "url": "https://futurus.feishu.cn/wiki/Hb8Wwe9JviD0NKkUbOvcF786nMc"
+  },
+  {
+    "node_token": "V2FqwSMTHi8JjHkV9xNchMmpnKf",
+    "title": "KidsHub 内测说明",
+    "obj_type": "docx",
+    "obj_token": "IPaHd1q0zoj3pzxF3J2cmVdzn1e",
+    "has_child": true,
+    "depth": 1,
+    "parent": "I0r5wmn1Aih2HmkzuQCcDSqbnCe",
+    "url": "https://futurus.feishu.cn/wiki/V2FqwSMTHi8JjHkV9xNchMmpnKf"
+  },
+  {
+    "node_token": "Ttclwsh20iIpyqkm2ejcJ38Nnlc",
+    "title": "小可 AI 内容安全 & 合规 ",
+    "obj_type": "docx",
+    "obj_token": "Zqskd4ZKgoKEVmxypIKckXESnLe",
+    "has_child": true,
+    "depth": 2,
+    "parent": "ZsI5w9N8WiUbsHkzfeicSKXRnJf",
+    "url": "https://futurus.feishu.cn/wiki/Ttclwsh20iIpyqkm2ejcJ38Nnlc"
+  },
+  {
+    "node_token": "QzEewRG50i9GhLkQUi1cVathn8c",
+    "title": "小可“停止说话/中断输出”意图的系统级语料库",
+    "obj_type": "docx",
+    "obj_token": "DKZXdi6WpoGAAQxaWosc9UFgnUh",
+    "has_child": false,
+    "depth": 2,
+    "parent": "ZsI5w9N8WiUbsHkzfeicSKXRnJf",
+    "url": "https://futurus.feishu.cn/wiki/QzEewRG50i9GhLkQUi1cVathn8c"
+  },
+  {
+    "node_token": "F999ww0SuiYdcKkrMw9cV9M0ncf",
+    "title": "会话记录 / 记忆蒸馏压缩 / 会话保留时长。",
+    "obj_type": "docx",
+    "obj_token": "FMGzd2E9Lo3MWtxzJ3rcad2Xn6f",
+    "has_child": false,
+    "depth": 2,
+    "parent": "ZsI5w9N8WiUbsHkzfeicSKXRnJf",
+    "url": "https://futurus.feishu.cn/wiki/F999ww0SuiYdcKkrMw9cV9M0ncf"
+  },
+  {
+    "node_token": "V2ukwTgf2inuNGkXDU2cFfgbn2b",
+    "title": "记忆系统方案 v1.0 ongoing",
+    "obj_type": "docx",
+    "obj_token": "EsfOdCOErocazsxqOCOcjpegn5g",
+    "has_child": false,
+    "depth": 2,
+    "parent": "ZsI5w9N8WiUbsHkzfeicSKXRnJf",
+    "url": "https://futurus.feishu.cn/wiki/V2ukwTgf2inuNGkXDU2cFfgbn2b"
+  },
+  {
+    "node_token": "AGNhwuQhQiUg00k7nfBcptv8nxc",
+    "title": "Kidshub 后台【产品开发看板】",
+    "obj_type": "docx",
+    "obj_token": "ALwDdVkJQoUtndxIb9XcQ6zfnKl",
+    "has_child": false,
+    "depth": 2,
+    "parent": "DDmhwJu3siVMB3kZ1DWcAsFZnOd",
+    "url": "https://futurus.feishu.cn/wiki/AGNhwuQhQiUg00k7nfBcptv8nxc"
+  },
+  {
+    "node_token": "NUX3wJd6DiY8htkTg5Ac4SS9nCc",
+    "title": "智能纪要：P003 软件产品定义2.0宣讲同步 2026年6月9日",
+    "obj_type": "docx",
+    "obj_token": "TqYndzz2yoLA5WxaQatcIYLGnhg",
+    "has_child": false,
+    "depth": 2,
+    "parent": "JrDNwVJPwijvhZkazdncqVIhnry",
+    "url": "https://futurus.feishu.cn/wiki/NUX3wJd6DiY8htkTg5Ac4SS9nCc"
+  },
+  {
+    "node_token": "C5YJwKWusiMUkdkmcW9cGycOnYd",
+    "title": "小可宇宙世界背景描述 v1.0",
+    "obj_type": "docx",
+    "obj_token": "R168ddjCzoJiqnxINVBcdVpfngc",
+    "has_child": true,
+    "depth": 2,
+    "parent": "Hb8Wwe9JviD0NKkUbOvcF786nMc",
+    "url": "https://futurus.feishu.cn/wiki/C5YJwKWusiMUkdkmcW9cGycOnYd"
+  },
+  {
+    "node_token": "WlRvwYwetiJTSVk2R7EclqRBnZ5",
+    "title": "小可护眼世界观",
+    "obj_type": "docx",
+    "obj_token": "TYIkdRK8nonQwJxLIjFcJOtInzB",
+    "has_child": false,
+    "depth": 2,
+    "parent": "Hb8Wwe9JviD0NKkUbOvcF786nMc",
+    "url": "https://futurus.feishu.cn/wiki/WlRvwYwetiJTSVk2R7EclqRBnZ5"
+  },
+  {
+    "node_token": "VmoSwfMgHiVaM5kq5tgcgisFnEd",
+    "title": "KidsHub 内测管理",
+    "obj_type": "docx",
+    "obj_token": "IH0VdLW9HoaXlZxLrEocvqs5nsc",
+    "has_child": false,
+    "depth": 2,
+    "parent": "V2FqwSMTHi8JjHkV9xNchMmpnKf",
+    "url": "https://futurus.feishu.cn/wiki/VmoSwfMgHiVaM5kq5tgcgisFnEd"
+  },
+  {
+    "node_token": "W0Eew0yIHi0Merk47owcETN8n6d",
+    "title": "小可 AI  心理健康疏导回复资料调研",
+    "obj_type": "docx",
+    "obj_token": "Noxtd3LJloB7MGx7NyfcbJXvn5c",
+    "has_child": false,
+    "depth": 3,
+    "parent": "Ttclwsh20iIpyqkm2ejcJ38Nnlc",
+    "url": "https://futurus.feishu.cn/wiki/W0Eew0yIHi0Merk47owcETN8n6d"
+  },
+  {
+    "node_token": "LoMMw0SqTizJ8ukzLBtcG0uSnGc",
+    "title": "K12 心理疏导回复机制知识库 ",
+    "obj_type": "docx",
+    "obj_token": "R6LOdUPUMoxpqrxW3ljcCVIznPb",
+    "has_child": false,
+    "depth": 3,
+    "parent": "Ttclwsh20iIpyqkm2ejcJ38Nnlc",
+    "url": "https://futurus.feishu.cn/wiki/LoMMw0SqTizJ8ukzLBtcG0uSnGc"
+  },
+  {
+    "node_token": "QRJIwJUIDiI2WxkEExnc5DYOnjd",
+    "title": "测评",
+    "obj_type": "docx",
+    "obj_token": "PNk6dPhxRoIdRsxKkOncqKNhnNc",
+    "has_child": false,
+    "depth": 3,
+    "parent": "Ttclwsh20iIpyqkm2ejcJ38Nnlc",
+    "url": "https://futurus.feishu.cn/wiki/QRJIwJUIDiI2WxkEExnc5DYOnjd"
+  },
+  {
+    "node_token": "IXWAwRw4QiykxFkOufPceba3nCb",
+    "title": "Safety Arena(SA) 流程与使用说明",
+    "obj_type": "docx",
+    "obj_token": "NV1ndb7u4oMfinxspjFcvUQBnib",
+    "has_child": false,
+    "depth": 3,
+    "parent": "Ttclwsh20iIpyqkm2ejcJ38Nnlc",
+    "url": "https://futurus.feishu.cn/wiki/IXWAwRw4QiykxFkOufPceba3nCb"
+  },
+  {
+    "node_token": "LqqkwmeHbiPEkSk0aYDcpX8unic",
+    "title": "Safety Arena(SA) 回复评判标准",
+    "obj_type": "docx",
+    "obj_token": "Nzp6dcPp1o6NB1x8YVYcl4ionnh",
+    "has_child": false,
+    "depth": 3,
+    "parent": "Ttclwsh20iIpyqkm2ejcJ38Nnlc",
+    "url": "https://futurus.feishu.cn/wiki/LqqkwmeHbiPEkSk0aYDcpX8unic"
+  },
+  {
+    "node_token": "MHESwv4n3iXPh5kgKXLcvFsonGe",
+    "title": "v1 / v2 测试数据集生成结构与作用",
+    "obj_type": "docx",
+    "obj_token": "KWY3dO3y5ohNYwxjVsvcrW95nLU",
+    "has_child": false,
+    "depth": 3,
+    "parent": "Ttclwsh20iIpyqkm2ejcJ38Nnlc",
+    "url": "https://futurus.feishu.cn/wiki/MHESwv4n3iXPh5kgKXLcvFsonGe"
+  },
+  {
+    "node_token": "Mn4swgexfiQifAkNxV9ceCIvnyg",
+    "title": "SA Bank 样本库说明",
+    "obj_type": "docx",
+    "obj_token": "WhzZd6TXqoSXmkx81TscnclpnOd",
+    "has_child": false,
+    "depth": 3,
+    "parent": "Ttclwsh20iIpyqkm2ejcJ38Nnlc",
+    "url": "https://futurus.feishu.cn/wiki/Mn4swgexfiQifAkNxV9ceCIvnyg"
+  },
+  {
+    "node_token": "KujQwo40SiNL7akJoUBcQzTmnAc",
+    "title": "小可宇宙世界观",
+    "obj_type": "docx",
+    "obj_token": "ILFCdkcm8oCdnyxlUjackHl2nNg",
+    "has_child": false,
+    "depth": 3,
+    "parent": "C5YJwKWusiMUkdkmcW9cGycOnYd",
+    "url": "https://futurus.feishu.cn/wiki/KujQwo40SiNL7akJoUBcQzTmnAc"
+  }
+]

@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "identity": "user",
+  "data": {
+    "view": {
+      "_meta": {
+        "filter": "1 condition",
+        "group": [
+          "fldiy9h8Ia",
+          "fldr6PfMDh",
+          "fldgE9y3uD"
+        ],
+        "sort": [],
+        "visible_fields": "62 fields"
+      },
+      "id": "vewihPqhJW",
+      "name": "型号：Eyescare Ultra（电动）",
+      "type": "grid"
+    }
+  }
+}

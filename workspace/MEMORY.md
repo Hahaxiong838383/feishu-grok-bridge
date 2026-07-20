@@ -140,3 +140,22 @@
 - ★★ **P3-3 Webhook（延后）**：默认 WS；仅企业强制 HTTP 或需穿透时做；challenge+签名；复用 dedupe/queue
 - ★★ **P3-4 多账号（延后）**：一进程一 appId 推荐；lock 已是 `bridge-<appId>.lock`；open_id 应用级勿串；FEISHU1～5 统一运维时再开
 - 验收：`npm test` · `npm run test:accept:p3` · `curl -sS 127.0.0.1:18765/health` · 清单 `plans/feishu-bridge-upgrade-checklist.md`
+
+## [method/arxiv-to-practice] (2026-07-20)
+> **触发**：细读论文 / arxiv / 论文收益 / MAS / SkillCorpus / 信息瓶颈
+- ★★★ skill：`~/.grok/skills/arxiv-to-practice`（镜像 `workspace/.grok/skills/arxiv-to-practice`）
+- ★★ 流程：全文取证→claim 条件化→映射本仓→收益矩阵→backlog/验收→沉淀
+- ★★ IB(2607.16133)：MAS 增益=压缩收益−β·丢信息；默认单 Agent；queue≠MAS
+- ★★ SkillCorpus(2607.15557)：utility/robustness/safety；coverage+harness 边界；先修桥再堆 skill
+- 笔记：`plans/arxiv-2026-07-analysis-full.md` · `plans/arxiv-2026-07-mas-ib-skillcorpus.md`
+
+## Product — P003 读写台（EyesCare）(2026-07-20)
+> **触发**：P003 / 读写台 / EyesCare / 小可 / KidsHub / Feature List / 护眼屏
+- ★★★ 主 PRD **V1.7.5-20260610** wiki `SfVwwSRNkiDgtEkOOhScs3YNnFe`；本地 `archive/product-docs/to-rw-desk/`，优先读 **KNOWLEDGE.md**
+- 品牌 EyesCare 爱视可；型号 **Pro/Max/Ultra**；摄像头定点 **合芯影立 5006**；合并协议见 README
+- ★★ Feature List 三视图：Max 157 / Ultra 201 / 降本护眼屏 33 → `specs/SPECS.md`（base `AuAFbpfEtaVyLKsAD1mcJa3Rnjc` / `tblFvv2FN5NZIGPz`）
+- ★★★ 软件/AI V2.0 树 24 篇 → `software-ai/SOFTWARE-AI.md`；北极星=留存；D30≥40%；P0=D1–7+KidsHub；模型暂定 qwen
+- 合并规则：参数数值 Feature List 优先；命名/摄像头/按键 主 PRD 优先；软件体验 V2.0 树优先
+- 快捷：`plans/p003-rw-desk-knowledge.md` · `plans/p003-feature-list-specs.md` · `plans/p003-software-ai.md`
+- 未读续接：Pro 视图、摄像头专题、Max 交付标准、小程序/配网、降本竞品等（继续丢链接）
+- tags：#产品 #P003 #读写台 #PRD #软件 #AI #规格

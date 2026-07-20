@@ -1,0 +1,24 @@
+{
+  "ok": true,
+  "identity": "user",
+  "data": {
+    "node": {
+      "creator": "ou_6bde3a204c8499a3b6c26677c7c9a070",
+      "has_child": true,
+      "node_create_time": "1780727307",
+      "node_creator": "ou_6bde3a204c8499a3b6c26677c7c9a070",
+      "node_token": "I0r5wmn1Aih2HmkzuQCcDSqbnCe",
+      "node_type": "origin",
+      "obj_create_time": "1780727307",
+      "obj_edit_time": "1782724348",
+      "obj_token": "P7YAdRWNYoU5KKxMEDRcYIDJnOc",
+      "obj_type": "docx",
+      "origin_node_token": "I0r5wmn1Aih2HmkzuQCcDSqbnCe",
+      "origin_space_id": "7537506066851037187",
+      "owner": "ou_6bde3a204c8499a3b6c26677c7c9a070",
+      "parent_node_token": "HqtqwQMtgi5PwtkM9F5cCVLoned",
+      "space_id": "7537506066851037187",
+      "title": "P003 读写台软件及AI产品定义_V2.0"
+    }
+  }
+}

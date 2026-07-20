@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "identity": "user",
+  "data": {
+    "view": {
+      "_meta": {
+        "filter": "1 condition",
+        "group": [
+          "fldiy9h8Ia",
+          "fldr6PfMDh"
+        ],
+        "sort": [],
+        "visible_fields": "24 fields"
+      },
+      "id": "vewkrSo9fs",
+      "name": "「降本」空间光学护眼屏-产品定义优化V2.0",
+      "type": "grid"
+    }
+  }
+}

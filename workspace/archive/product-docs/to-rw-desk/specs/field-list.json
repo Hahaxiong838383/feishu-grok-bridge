@@ -1,0 +1,1420 @@
+{
+  "ok": true,
+  "identity": "user",
+  "data": {
+    "fields": [
+      {
+        "default_value": null,
+        "id": "fldXUPdiiG",
+        "multiple": false,
+        "name": "输入",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "3.1寸LCD触控"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "MIC（语音）"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "按键"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": "人在传感器"
+          },
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "距离传感器"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "霍尔开关"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "摄像头"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "13.3寸扩展屏"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldq1hhcJK",
+        "name": "技术方案",
+        "style": {
+          "type": "url"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldnat95Gs",
+        "multiple": false,
+        "name": "相关资料",
+        "options": [
+          {
+            "hue": "Red",
+            "lightness": "Standard",
+            "name": "P0"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Standard",
+            "name": "P1"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Standard",
+            "name": "P2"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldKLTGYn3",
+        "multiple": false,
+        "name": "V1.0-变更周期\u0026对应版本",
+        "options": [
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "26-M3\u0026V1.6"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "26-M2\u0026V1.5"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "26-M1\u0026V1.4"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "25-M11\u0026V1.3"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": "25-M10\u0026V1.2"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "25-M8\u0026V1.1"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldh3gn5uS",
+        "multiple": false,
+        "name": "硬件版本",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "V2.0"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "V2.1"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "V2.2"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": ""
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldgS4glvH",
+        "name": "LED灯",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldzR8URmU",
+        "name": "结构实现",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "bidirectional": false,
+        "id": "fldnIulzND",
+        "link_table": "tblFvv2FN5NZIGPz",
+        "name": "父记录 5",
+        "type": "link"
+      },
+      {
+        "default_value": null,
+        "id": "fldGB5k3pB",
+        "name": "生产工艺",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldsxGmMNp",
+        "name": "IQC实现文件",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldoRZ1zay",
+        "multiple": false,
+        "name": "状态",
+        "options": [
+          {
+            "hue": "Green",
+            "lightness": "Standard",
+            "name": "Y"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Standard",
+            "name": "N"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "Going"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldxE7yxAj",
+        "name": "相关文档链接",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "flddbas2Sl",
+        "multiple": true,
+        "name": "所属项目/产品",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "U009"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "光场书写台"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fld6HjCJLe",
+        "multiple": false,
+        "name": "「降本」V2.0更新类型",
+        "options": [
+          {
+            "hue": "Orange",
+            "lightness": "Standard",
+            "name": "变更"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Dark",
+            "name": "新增"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "删除"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "基于变更细化"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Standard",
+            "name": "不变"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldJB1bc1U",
+        "multiple": true,
+        "name": "产品经理",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "Air/备注：低配-手动（线下）"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "Pro/备注：手动（线下）"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "Max/备注：高配-手动（线上/线下）"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "Ultra/备注：电动（线上/线下）"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "Pro/Max/Ultra+屏幕（线上/线下）"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "LF Display/备注：光场护眼屏幕/（线上/线下）"
+          },
+          {
+            "hue": "Carmine",
+            "lightness": "Lighter",
+            "name": "小程序"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": "app"
+          },
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "AI（软件）系统"
+          },
+          {
+            "hue": "Lime",
+            "lightness": "Lighter",
+            "name": "WEB 后台"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldtoVDdHk",
+        "multiple": false,
+        "name": "是否有问题",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "是"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "否"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "description": "1、需求冲突时，低优先级的向高优先级的妥协；\n2、0级最高",
+        "id": "fldoItD2fY",
+        "multiple": false,
+        "name": "需求优先级",
+        "options": [
+          {
+            "hue": "Red",
+            "lightness": "Standard",
+            "name": "P0"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Standard",
+            "name": "P1"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Standard",
+            "name": "P2"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "NA"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldRS6AzTU",
+        "name": "预期上线时间",
+        "style": {
+          "format": "yyyy/MM/dd"
+        },
+        "type": "datetime"
+      },
+      {
+        "default_value": null,
+        "id": "fldasgXki1",
+        "name": "检测说明",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldEBD1qGB",
+        "name": "交付日期",
+        "style": {
+          "format": "yyyy/MM/dd"
+        },
+        "type": "datetime"
+      },
+      {
+        "default_value": null,
+        "id": "fld8BSnlhu",
+        "multiple": false,
+        "name": "是否影响成本",
+        "options": [
+          {
+            "hue": "Orange",
+            "lightness": "Standard",
+            "name": "是"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Standard",
+            "name": "否"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldsd1fSuK",
+        "name": "光学实现",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldukX3nsw",
+        "name": "Speaker",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldbr5fOVZ",
+        "name": "马达",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldrp57Maa",
+        "name": "V1.0变更",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldwS63ATo",
+        "multiple": false,
+        "name": "硬件相关",
+        "options": [
+          {
+            "hue": "Green",
+            "lightness": "Standard",
+            "name": "是"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Standard",
+            "name": "P0"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "NA"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "max没有，ultra有"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "bidirectional": false,
+        "id": "fld3vbRYr1",
+        "link_table": "tblFvv2FN5NZIGPz",
+        "name": "父记录 2",
+        "type": "link"
+      },
+      {
+        "default_value": null,
+        "id": "fldtkj41GP",
+        "name": "参考案例",
+        "style": {
+          "type": "url"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldWfl8sVg",
+        "name": "「降本」V2.0 定义更新描述",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fld1CSAf6S",
+        "name": "需求项",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fld8s9gx6V",
+        "multiple": false,
+        "name": "是否已经参数化",
+        "options": [
+          {
+            "hue": "Green",
+            "lightness": "Light",
+            "name": "Y"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Light",
+            "name": "N"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "/"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldicwpKO7",
+        "multiple": false,
+        "name": "设计负责人",
+        "type": "user"
+      },
+      {
+        "bidirectional": false,
+        "id": "fldQU0KKj7",
+        "link_table": "tblFvv2FN5NZIGPz",
+        "name": "父记录",
+        "type": "link"
+      },
+      {
+        "default_value": null,
+        "id": "fldr6PfMDh",
+        "multiple": true,
+        "name": "需求类型",
+        "options": [
+          {
+            "hue": "Purple",
+            "lightness": "Light",
+            "name": "光学需求"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Dark",
+            "name": "产品功能需求"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Light",
+            "name": "操作使用需求"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": "工业设计需求"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "非功能需求"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "其他"
+          },
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "小程序需求"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "APP需求"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "AI系统需求"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "后台WEB需求"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "配件"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "显示对应三档亮度"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "显示对应色温变化"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "显示像距变化"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "设备端需求"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldSKTtLlw",
+        "multiple": false,
+        "name": "V1.0更新类型",
+        "options": [
+          {
+            "hue": "Orange",
+            "lightness": "Standard",
+            "name": "变更"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Dark",
+            "name": "新增"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "删除"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "基于变更细化"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Standard",
+            "name": "不变"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldHtZZXwn",
+        "name": "供应商实现",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldBHe0GsY",
+        "name": "技术方案评估中定义变更",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fld1bBnAYC",
+        "multiple": false,
+        "name": "开发负责人",
+        "type": "user"
+      },
+      {
+        "default_value": null,
+        "id": "fldIpgOsbZ",
+        "multiple": false,
+        "name": "进展情况",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "进行中"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "已完成"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "待开始"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "设备端需求"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldtfsEMxm",
+        "name": "状态备注",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "id": "fldveP0DlK",
+        "name": "辅助资料",
+        "type": "attachment"
+      },
+      {
+        "bidirectional": false,
+        "id": "fld7AvjP0H",
+        "link_table": "tblFvv2FN5NZIGPz",
+        "name": "父记录 3",
+        "type": "link"
+      },
+      {
+        "default_value": null,
+        "id": "fld9GvE2tU",
+        "name": "需求备注\u0026原则说明",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldhtf0fS9",
+        "multiple": false,
+        "name": "软件版本",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "V2.0"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "V2.1"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "V1.0"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": "V1.01"
+          },
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "V1.02"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "V1.03"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "V1.2"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "MVP"
+          },
+          {
+            "hue": "Carmine",
+            "lightness": "Lighter",
+            "name": "v1.3"
+          },
+          {
+            "hue": "Lime",
+            "lightness": "Lighter",
+            "name": "V1.1"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "3.1寸LCD触控"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "语音"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "V1.4"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldANcYEMq",
+        "name": "当前问题",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldp89kOkh",
+        "name": "软硬件实现",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "bidirectional": false,
+        "id": "fldqKYGXgX",
+        "link_table": "tblFvv2FN5NZIGPz",
+        "name": "父记录 4",
+        "type": "link"
+      },
+      {
+        "default_value": null,
+        "id": "fldV1uHuke",
+        "multiple": false,
+        "name": "整机出厂前检测项",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "是"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "否"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldtHDA9Dm",
+        "multiple": true,
+        "name": "承接部门",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "光学"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "结构"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "硬件"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldgE9y3uD",
+        "multiple": false,
+        "name": "功能模块",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "光学成像"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "LED照明-光效"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "LED散热"
+          },
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "产品主体供电"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": "LED灯照明-控制"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "遮光板识别"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "人在识别"
+          },
+          {
+            "hue": "Carmine",
+            "lightness": "Lighter",
+            "name": "手动高度升降调节"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "电动高度升降调节（含距离传感器）"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "2.79寸屏幕显示"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Dark",
+            "name": "3.1寸屏幕显示"
+          },
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "转轴传动"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "底座+支架"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "产品其他组件"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "产品重量指标"
+          },
+          {
+            "hue": "Lime",
+            "lightness": "Lighter",
+            "name": "产品主体外观"
+          },
+          {
+            "hue": "Gray",
+            "lightness": "Lighter",
+            "name": "底座+支架外观"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "小程序-连接\u0026绑定"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "小程序-显示"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "小程序-设置\u0026管理"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "小智AI-摄像头图文识别"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "小智AI-语音系统"
+          },
+          {
+            "hue": "Gray",
+            "lightness": "Lighter",
+            "name": "硬件平台\u0026OTA升级"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": "生产\u0026售后"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "13.3寸护眼屏幕"
+          },
+          {
+            "hue": "Carmine",
+            "lightness": "Lighter",
+            "name": "13.3寸护眼屏幕供电"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "13.3寸护眼屏幕控制"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": "13.3寸护眼屏幕适配\u0026驱动"
+          },
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "13.3寸护眼屏幕校畸变"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "13.3寸护眼屏幕外观"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "小程序-显示反馈"
+          },
+          {
+            "hue": "Lime",
+            "lightness": "Lighter",
+            "name": "小程序-控制"
+          },
+          {
+            "hue": "Carmine",
+            "lightness": "Lighter",
+            "name": "小程序-积分兑换功能"
+          },
+          {
+            "hue": "Lime",
+            "lightness": "Lighter",
+            "name": "小程序-记录\u0026分享"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fld6OtPCya",
+        "multiple": false,
+        "name": "一代产品-变更状态",
+        "options": [
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "done"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "going"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldRkd60JF",
+        "multiple": true,
+        "name": "roadmap",
+        "options": [
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "Eyescare Pro（手动）"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "Eyescare Max（手动）"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "Eyescare Ultra（电动）"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "13.3寸扩展屏幕"
+          },
+          {
+            "hue": "Carmine",
+            "lightness": "Lighter",
+            "name": "小程序"
+          },
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "AI（软件）系统"
+          },
+          {
+            "hue": "Lime",
+            "lightness": "Lighter",
+            "name": "WEB 后台"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "Max/备注：高配-手动（线上/线下）"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "Ultra/备注：电动（线上/线下）"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "Pro/备注：手动（线下）"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldDPOdKC4",
+        "name": "V1.0需求/定义",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldJH6DPlb",
+        "name": "3.1LCD",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldki5eSXL",
+        "name": "描述",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldiy9h8Ia",
+        "multiple": false,
+        "name": "项目周期",
+        "options": [
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "demo"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "正式"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "一期"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "二期"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": "MIT开源许可协议"
+          },
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "认证"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": ""
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": ""
+          },
+          {
+            "hue": "Carmine",
+            "lightness": "Lighter",
+            "name": ""
+          },
+          {
+            "hue": "Lime",
+            "lightness": "Lighter",
+            "name": ""
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "V2.0"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "V2.1"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "V2.2"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "其它"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldYj9BYlq",
+        "name": "特殊特性",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldoklAem4",
+        "multiple": false,
+        "name": "是否为特殊特性",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "否"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "是"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldjT1UUOJ",
+        "name": "UXUI设计方案交付",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldZSKRowc",
+        "multiple": true,
+        "name": "核心零部件（器件）",
+        "options": [
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "铰链"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "曲面镜"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "平面反射镜"
+          },
+          {
+            "hue": "Yellow",
+            "lightness": "Lighter",
+            "name": "LED灯"
+          },
+          {
+            "hue": "Turquoise",
+            "lightness": "Lighter",
+            "name": "电动推杆"
+          },
+          {
+            "hue": "Red",
+            "lightness": "Lighter",
+            "name": "麦克风"
+          },
+          {
+            "hue": "Purple",
+            "lightness": "Lighter",
+            "name": "喇叭"
+          },
+          {
+            "hue": "Green",
+            "lightness": "Lighter",
+            "name": "摄像头"
+          },
+          {
+            "hue": "Carmine",
+            "lightness": "Lighter",
+            "name": "主芯片及MCU"
+          },
+          {
+            "hue": "Lime",
+            "lightness": "Lighter",
+            "name": "高度传感器"
+          },
+          {
+            "hue": "Gray",
+            "lightness": "Lighter",
+            "name": "人在传感器"
+          },
+          {
+            "hue": "Blue",
+            "lightness": "Lighter",
+            "name": "pogopin"
+          },
+          {
+            "hue": "Orange",
+            "lightness": "Lighter",
+            "name": "2.79 寸屏幕"
+          },
+          {
+            "hue": "Wathet",
+            "lightness": "Lighter",
+            "name": "13.3 寸护眼屏"
+          }
+        ],
+        "type": "select"
+      },
+      {
+        "default_value": null,
+        "id": "fldcmh96wr",
+        "name": "V1.0锁定后-定义新增\u0026变更记录",
+        "style": {
+          "type": "plain"
+        },
+        "type": "text"
+      },
+      {
+        "default_value": null,
+        "id": "fldJ4Zjlvx",
+        "name": "出厂检测实现文件",
+        "style": {
+          "type": "url"
+        },
+        "type": "text"
+      }
+    ],
+    "total": 62
+  }
+}
