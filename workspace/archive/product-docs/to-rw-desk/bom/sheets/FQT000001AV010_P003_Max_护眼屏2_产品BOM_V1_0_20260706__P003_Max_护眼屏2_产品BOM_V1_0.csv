@@ -1,0 +1,23 @@
+[row=1] FQT000001AV010_P003_Max_护眼屏2_产品BOM_V1.0_20260706,,,,,,,,,,,,,,,,,,
+[row=2] ,,,,,,,,,,,,,,,,,,
+[row=3] Project Name：,,带屏读写台,,,,,Date Last Revised：,,20260706,,,,,,,,,
+[row=4] Project Number：,,P003,,,,,,,,,,,,,,,,
+[row=5] ,,,,,,,,,,,,,,,,,,
+[row=6] ,"No.
+序号","Category
+类别","P/N
+料号",,,"Part Name
+物料名称/英文",,,"Part Name
+物料名称/中文",,,"物料属性
+外购/委外/虚拟","Lead/Reuse
+复用属性","3D/2D Drawing version
+2D 图纸版本","Quantity
+单机用量","Description/Tpye/Parameter
+描述/型号/参数","Remark
+备注",
+[row=7] ,1 ,FQT,FQT000001AV010,,,P003_Max_LCDAssy2_Product_Assy,,,P003_Max_护眼屏2_产品组件,,,,Lead,V1.0,1,"整机组件：SME000215AV010
+护眼屏幕组件：SME000202AV011
+包材组件：STH000008AV012", betabase线下存档地址 ,
+[row=8] ,1.1,SME,,SME000215AV010,,,P003_Max_Total_Assy,,,P003_Max版_整机组件,,,Lead,V1.0,1,SME000215AV010_P003_Max版_整机BOM_V1.0_20260706, betabase线下存档地址 ,
+[row=9] ,1.2,SME,,SME000202AV011,,,13.36_LCD_Assy,,,13.36寸护眼屏幕组件,,,Lead,V1.1,1,SME000202AV011_P003_13.36寸护眼屏幕_组件BOM_V1.1_20260706, betabase线下存档地址 ,
+[row=10] ,1.3,STH,,STH000008AV012,,,Max_Package_Assy,,,Max版_包材组件,,,Lead,V1.2,1,STH000008AV012_P003_Max版_包材BOM_V1.2_20260706, betabase线下存档地址 ,

@@ -150,12 +150,14 @@
 - 笔记：`plans/arxiv-2026-07-analysis-full.md` · `plans/arxiv-2026-07-mas-ib-skillcorpus.md`
 
 ## Product — P003 读写台（EyesCare）(2026-07-20)
-> **触发**：P003 / 读写台 / EyesCare / 小可 / KidsHub / Feature List / 护眼屏
+> **触发**：P003 / 读写台 / EyesCare / 小可 / KidsHub / Feature List / 护眼屏 / BOM / 物料
 - ★★★ 主 PRD **V1.7.5-20260610** wiki `SfVwwSRNkiDgtEkOOhScs3YNnFe`；本地 `archive/product-docs/to-rw-desk/`，优先读 **KNOWLEDGE.md**
 - 品牌 EyesCare 爱视可；型号 **Pro/Max/Ultra**；摄像头定点 **合芯影立 5006**；合并协议见 README
 - ★★ Feature List 三视图：Max 157 / Ultra 201 / 降本护眼屏 33 → `specs/SPECS.md`（base `AuAFbpfEtaVyLKsAD1mcJa3Rnjc` / `tblFvv2FN5NZIGPz`）
-- ★★★ 软件/AI V2.0 树 24 篇 → `software-ai/SOFTWARE-AI.md`；北极星=留存；D30≥40%；P0=D1–7+KidsHub；模型暂定 qwen
-- 合并规则：参数数值 Feature List 优先；命名/摄像头/按键 主 PRD 优先；软件体验 V2.0 树优先
-- 快捷：`plans/p003-rw-desk-knowledge.md` · `plans/p003-feature-list-specs.md` · `plans/p003-software-ai.md`
-- 未读续接：Pro 视图、摄像头专题、Max 交付标准、小程序/配网、降本竞品等（继续丢链接）
-- tags：#产品 #P003 #读写台 #PRD #软件 #AI #规格
+- ★★★ 软件/AI V2.0 树 24 篇 → `software-ai/SOFTWARE-AI.md`；wiki `I0r5wmn1Aih2HmkzuQCcDSqbnCe`
+- ★★★ **产品 BOM** wiki `Dg09wcBQliPksUkMLSHc2Xfzntd`（2.2.6）→ `bom/BOM.md`；现行 FQT 五档 + Max/Ultra 整机 SME000215/216 + 屏 SME000202 + 包材 STH V1.3；无 Pro FQT
+- 合并：参数数值→Feature List；命名/摄像头/按键→主 PRD；**物料/SKU/适配器→BOM 拆分现行版**
+- 快捷：`plans/p003-rw-desk-knowledge.md` · `p003-feature-list-specs.md` · `p003-software-ai.md` · `p003-bom.md`
+- 未读续接：Pro Feature 视图、小程序合集、软件基线、降本 Max/Ultra V2.0 等
+- tags：#产品 #P003 #读写台 #PRD #软件 #AI #规格 #BOM
+

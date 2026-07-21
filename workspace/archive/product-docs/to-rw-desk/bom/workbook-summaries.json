@@ -1,0 +1,690 @@
+[
+  {
+    "title": "P003光场书写台_ME_BOM_V0.1_20250625.xlsx",
+    "obj_token": "SOQxbyZDJobr5Ex1gYfc1M0rnqg",
+    "obj_type": "file",
+    "node_token": "XORlwdbxoiAWqokUyfYc6r70nCf"
+  },
+  {
+    "title": "P003光场书写台_ME_BOM——————3C审厂物料准备",
+    "node_token": "IUiUwBbWDiUTURkwrHacPtKSnld",
+    "obj_token": "NOhBsnALNhXzJQttNHPcdcqEnF1",
+    "url": "https://futurus.feishu.cn/wiki/IUiUwBbWDiUTURkwrHacPtKSnld",
+    "parent": "Dg09wcBQliPksUkMLSHc2Xfzntd",
+    "depth": 1,
+    "tabs": [
+      {
+        "sheet_id": "2g5YcT",
+        "sheet_name": "3C审厂BOM物料信息核对——BOM基准V1.4对象反射膜BOM",
+        "row_count": 235,
+        "column_count": 29,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": 2
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/P003光场书写台_ME_BOM_3C审厂物料准备__info.json"
+  },
+  {
+    "title": "P003光场书写台_ME_BOM_V1.2_20251022",
+    "node_token": "Mi5BwtZzEi4rzAk9jllc0Ybsndc",
+    "obj_token": "BZWbsGh1ehPeVjtRYHRcLnS1nQd",
+    "url": "https://futurus.feishu.cn/wiki/Mi5BwtZzEi4rzAk9jllc0Ybsndc",
+    "parent": "BDfdws8AuiHae6k0R1mcLn0pn5g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 20,
+        "column_count": 20,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "1qtZwX",
+        "sheet_name": "P003_ME_BOM_手动升降版",
+        "row_count": 275,
+        "column_count": 74,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "dDDTDW",
+        "sheet_name": "P003_ME_BOM_电动升降版",
+        "row_count": 275,
+        "column_count": 74,
+        "is_hidden": false,
+        "index": 2,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "f7r0hF",
+        "sheet_name": "P003_ME_BOM_手动升降立柱&底座组件",
+        "row_count": 22,
+        "column_count": 80,
+        "is_hidden": false,
+        "index": 3,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "FjPRTZ",
+        "sheet_name": "P003_ME_BOM_电动升降立柱&底座组件",
+        "row_count": 23,
+        "column_count": 77,
+        "is_hidden": false,
+        "index": 4,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "UkUVX0",
+        "sheet_name": "P003_ME_BOM_13.3寸护眼屏幕",
+        "row_count": 30,
+        "column_count": 80,
+        "is_hidden": false,
+        "index": 5,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "f6M3zn",
+        "sheet_name": "P003_产品_总BOM V0.1_202508",
+        "row_count": 24,
+        "column_count": 25,
+        "is_hidden": false,
+        "index": 6,
+        "frozen_rows": null
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/P003光场书写台_ME_BOM_V1_2_20251022__info.json"
+  },
+  {
+    "title": "P003光场书写台_ME_BOM_V1.3_20251029",
+    "node_token": "IQGIw4IfXi9yjxkAUCEchKion2e",
+    "obj_token": "AAvMsnpxmhLukvthbmCcpJLgneg",
+    "url": "https://futurus.feishu.cn/wiki/IQGIw4IfXi9yjxkAUCEchKion2e",
+    "parent": "BDfdws8AuiHae6k0R1mcLn0pn5g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 20,
+        "column_count": 20,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "1qtZwX",
+        "sheet_name": "P003_Max版_BOM_手动升降&有摄像头",
+        "row_count": 284,
+        "column_count": 80,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "MJJsg5",
+        "sheet_name": "P003_Ultra版_BOM_电动升降版&有摄像头",
+        "row_count": 285,
+        "column_count": 80,
+        "is_hidden": false,
+        "index": 2,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "UkUVX0",
+        "sheet_name": "P003_ME_BOM_13.3寸护眼屏幕",
+        "row_count": 33,
+        "column_count": 80,
+        "is_hidden": false,
+        "index": 3,
+        "frozen_rows": 8
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/P003光场书写台_ME_BOM_V1_3_20251029__info.json"
+  },
+  {
+    "title": "P003光场书写台_ME_BOM_V1.4_20260302",
+    "node_token": "KC9kwwL8DiFiHgkei3ecQzyRnbd",
+    "obj_token": "JJQes9k01hLKGStaMSHc1Woen6f",
+    "url": "https://futurus.feishu.cn/wiki/KC9kwwL8DiFiHgkei3ecQzyRnbd",
+    "parent": "BDfdws8AuiHae6k0R1mcLn0pn5g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 20,
+        "column_count": 20,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "2g5YcT",
+        "sheet_name": "P003_Pro版（对向反射膜方案）_BOM_手动升降&无摄像头无喇叭无Mic",
+        "row_count": 266,
+        "column_count": 79,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "RLFpsF",
+        "sheet_name": "P003_Pro版（磁栅方案）_BOM_手动升降&无摄像头无喇叭无Mic",
+        "row_count": 277,
+        "column_count": 79,
+        "is_hidden": false,
+        "index": 2,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_Max版_BOM_手动升降&有摄像头有喇叭双Mic3.1寸屏",
+        "row_count": 287,
+        "column_count": 79,
+        "is_hidden": false,
+        "index": 3,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "UmK5pb",
+        "sheet_name": "P003_Ultra版_BOM_电动升降&有摄像头有喇叭双Mic3.1寸屏",
+        "row_count": 277,
+        "column_count": 80,
+        "is_hidden": false,
+        "index": 4,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "14bGLD",
+        "sheet_name": "共用料",
+        "row_count": 200,
+        "column_count": 20,
+        "is_hidden": false,
+        "index": 5,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "UkUVX0",
+        "sheet_name": "P003_ME_BOM_13.3寸护眼屏幕",
+        "row_count": 28,
+        "column_count": 80,
+        "is_hidden": false,
+        "index": 6,
+        "frozen_rows": null
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/P003光场书写台_ME_BOM_V1_4_20260302__info.json"
+  },
+  {
+    "title": "P003光场书写台_ME_BOM_V1.53_20260520",
+    "node_token": "ZBvXwrnZ2iirBzkC11mclACSnRe",
+    "obj_token": "IzvOsqei0h4B1ft6HBgc0v0Gn4c",
+    "url": "https://futurus.feishu.cn/wiki/ZBvXwrnZ2iirBzkC11mclACSnRe",
+    "parent": "BDfdws8AuiHae6k0R1mcLn0pn5g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 30,
+        "column_count": 23,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_Max版_BOM_手动升降&有摄像头有喇叭双Mic3.1寸屏",
+        "row_count": 157,
+        "column_count": 81,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 8
+      },
+      {
+        "sheet_id": "UmK5pb",
+        "sheet_name": "P003_Ultra版_BOM_电动升降&有摄像头有喇叭双Mic3.1寸屏",
+        "row_count": 296,
+        "column_count": 80,
+        "is_hidden": false,
+        "index": 2,
+        "frozen_rows": 8
+      },
+      {
+        "sheet_id": "14bGLD",
+        "sheet_name": "共用料",
+        "row_count": 200,
+        "column_count": 20,
+        "is_hidden": false,
+        "index": 3,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "1Zc4n8",
+        "sheet_name": "P003_13.36寸护眼屏幕_BOM",
+        "row_count": 52,
+        "column_count": 81,
+        "is_hidden": false,
+        "index": 4,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "UkUVX0",
+        "sheet_name": "P003_13.3寸护眼屏幕_BOM",
+        "row_count": 41,
+        "column_count": 81,
+        "is_hidden": false,
+        "index": 5,
+        "frozen_rows": null
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/P003光场书写台_ME_BOM_V1_53_20260520__info.json"
+  },
+  {
+    "title": "P003光场书写台_ME_BOM_V1.6_20260605_更新中",
+    "node_token": "MxKewIPR7ip2YLkxNG9cpxSnndh",
+    "obj_token": "OiRksHBwOh28xttP9CkcUQvCn9g",
+    "url": "https://futurus.feishu.cn/wiki/MxKewIPR7ip2YLkxNG9cpxSnndh",
+    "parent": "BDfdws8AuiHae6k0R1mcLn0pn5g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 31,
+        "column_count": 23,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_Max版_BOM_手动升降&有摄像头有喇叭双Mic3.1寸屏",
+        "row_count": 139,
+        "column_count": 81,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 8
+      },
+      {
+        "sheet_id": "UmK5pb",
+        "sheet_name": "P003_Ultra版_BOM_电动升降&有摄像头有喇叭双Mic3.1寸屏",
+        "row_count": 284,
+        "column_count": 81,
+        "is_hidden": false,
+        "index": 2,
+        "frozen_rows": 8
+      },
+      {
+        "sheet_id": "1Zc4n8",
+        "sheet_name": "P003_13.36寸护眼屏幕_BOM",
+        "row_count": 44,
+        "column_count": 81,
+        "is_hidden": false,
+        "index": 3,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "14bGLD",
+        "sheet_name": "共用料",
+        "row_count": 200,
+        "column_count": 20,
+        "is_hidden": false,
+        "index": 4,
+        "frozen_rows": null
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/P003光场书写台_ME_BOM_V1_6_20260605_更新中__info.json"
+  },
+  {
+    "title": "SME000215AV010_P003_Max版_整机BOM_V1.0_20260706",
+    "node_token": "CC6Gw7JEbiqPwXkW4QvclJoInWg",
+    "obj_token": "IpaWsBajohEJLBtwzHzc95h6nZb",
+    "url": "https://futurus.feishu.cn/wiki/CC6Gw7JEbiqPwXkW4QvclJoInWg",
+    "parent": "RfQJw2WRliGzUekajfHcX9a7n7g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 16,
+        "column_count": 15,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_Max版_整机BOM_V1.0",
+        "row_count": 104,
+        "column_count": 79,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 8
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/SME000215AV010_P003_Max版_整机BOM_V1_0_20260706__info.json"
+  },
+  {
+    "title": "SME000216AV010_P003_Ultra版_整机BOM_V1.0_20260706",
+    "node_token": "DHG5wjJoZifVSBkgcw3cdKVPndf",
+    "obj_token": "LXdcsOos0hKuTptLSegccJS6nOe",
+    "url": "https://futurus.feishu.cn/wiki/DHG5wjJoZifVSBkgcw3cdKVPndf",
+    "parent": "RfQJw2WRliGzUekajfHcX9a7n7g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 16,
+        "column_count": 15,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "UmK5pb",
+        "sheet_name": "P003_Ultra版_整机BOM_V1.0",
+        "row_count": 249,
+        "column_count": 80,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 8
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/SME000216AV010_P003_Ultra版_整机BOM_V1_0_20260706__info.json"
+  },
+  {
+    "title": "STH000008AV012_P003_Max版_包材BOM_V1.3_20260714",
+    "node_token": "G4W2wqGKai6GPEkY7WzcopJ9nHb",
+    "obj_token": "Ze7XsUsIEhdxUdt7znjcQsJUnOg",
+    "url": "https://futurus.feishu.cn/wiki/G4W2wqGKai6GPEkY7WzcopJ9nHb",
+    "parent": "RfQJw2WRliGzUekajfHcX9a7n7g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 11,
+        "column_count": 14,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_Max版_包材BOM_V1.3",
+        "row_count": 49,
+        "column_count": 79,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 8
+      },
+      {
+        "sheet_id": "5G7iAp",
+        "sheet_name": "P003_Max版_包材BOM_V1.2",
+        "row_count": 50,
+        "column_count": 79,
+        "is_hidden": false,
+        "index": 2,
+        "frozen_rows": 8
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/STH000008AV012_P003_Max版_包材BOM_V1_3_20260714__info.json"
+  },
+  {
+    "title": "STH000009AV012_P003_Ultra版_包材BOM_V1.3_20260714",
+    "node_token": "LffGwxi21i6vkgkKbJKcSjmznsg",
+    "obj_token": "US8SsMQnbhwsKWtAzW6cBEdJn4i",
+    "url": "https://futurus.feishu.cn/wiki/LffGwxi21i6vkgkKbJKcSjmznsg",
+    "parent": "RfQJw2WRliGzUekajfHcX9a7n7g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 11,
+        "column_count": 14,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "UmK5pb",
+        "sheet_name": "P003_Ultra版_包材BOM_V1.3",
+        "row_count": 195,
+        "column_count": 79,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 8
+      },
+      {
+        "sheet_id": "pMDOUO",
+        "sheet_name": "P003_Ultra版_包材BOM_V1.2",
+        "row_count": 196,
+        "column_count": 79,
+        "is_hidden": false,
+        "index": 2,
+        "frozen_rows": 8
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/STH000009AV012_P003_Ultra版_包材BOM_V1_3_20260714__info.json"
+  },
+  {
+    "title": "SME000202AV011_P003_13.36寸护眼屏幕_组件BOM_V1.1_20260706",
+    "node_token": "AsSZwfjWXi0O94kjzHkcbgg5nid",
+    "obj_token": "WeRJsoyBIhNn9St6aQmcwyOLn6f",
+    "url": "https://futurus.feishu.cn/wiki/AsSZwfjWXi0O94kjzHkcbgg5nid",
+    "parent": "RfQJw2WRliGzUekajfHcX9a7n7g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 11,
+        "column_count": 15,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "1Zc4n8",
+        "sheet_name": "P003_13.36寸护眼屏幕_组件BOM_V1.1",
+        "row_count": 28,
+        "column_count": 24,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": null
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/SME000202AV011_P003_13_36寸护眼屏幕_组件BOM_V1_1_20260706__info.json"
+  },
+  {
+    "title": "STH000013AV010_P003_护眼屏幕_包材BOM_V1.1_20260714",
+    "node_token": "VvgTwTITninjgtkHuh3cEKPhnDd",
+    "obj_token": "TiDksvtHHhnHzJt60RfciTP9nud",
+    "url": "https://futurus.feishu.cn/wiki/VvgTwTITninjgtkHuh3cEKPhnDd",
+    "parent": "RfQJw2WRliGzUekajfHcX9a7n7g",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 11,
+        "column_count": 14,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "1Zc4n8",
+        "sheet_name": "P003_护眼屏幕_包材BOM_V1.1",
+        "row_count": 24,
+        "column_count": 24,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "4tGPhi",
+        "sheet_name": "P003_护眼屏幕_包材BOM_V1.0",
+        "row_count": 25,
+        "column_count": 24,
+        "is_hidden": false,
+        "index": 2,
+        "frozen_rows": null
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/STH000013AV010_P003_护眼屏幕_包材BOM_V1_1_20260714__info.json"
+  },
+  {
+    "title": "FQT000001AV010_P003_Max_护眼屏2_产品BOM_V1.0_20260706",
+    "node_token": "EIucwxL0xiji7TknbjicPmGqncd",
+    "obj_token": "WBgGsB8bZhO7xNt0q8qcWfcVnTd",
+    "url": "https://futurus.feishu.cn/wiki/EIucwxL0xiji7TknbjicPmGqncd",
+    "parent": "IKAowriH4iaCTSkpuuvcD8KSnVc",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 16,
+        "column_count": 15,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_Max_护眼屏2_产品BOM_V1.0",
+        "row_count": 10,
+        "column_count": 19,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 6
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/FQT000001AV010_P003_Max_护眼屏2_产品BOM_V1_0_20260706__info.json"
+  },
+  {
+    "title": "FQT000002AV010_P003_Max_无屏_产品BOM_V1.0_20260706",
+    "node_token": "Kspmwe7MEiu25WkBd7VcZefZnof",
+    "obj_token": "Volfsb2RPhKbJptms3TcGPCXnDb",
+    "url": "https://futurus.feishu.cn/wiki/Kspmwe7MEiu25WkBd7VcZefZnof",
+    "parent": "IKAowriH4iaCTSkpuuvcD8KSnVc",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 16,
+        "column_count": 15,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_Max_无屏_产品BOM_V1.0",
+        "row_count": 9,
+        "column_count": 19,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 6
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/FQT000002AV010_P003_Max_无屏_产品BOM_V1_0_20260706__info.json"
+  },
+  {
+    "title": "FQT000003AV010_P003_Ultra_护眼屏2_产品BOM_V1.0_20260706",
+    "node_token": "GIDnwmKY9i20lMk8oTwcBuYvnMe",
+    "obj_token": "U70FsRI9uhrYLCtUjEScaJzin7b",
+    "url": "https://futurus.feishu.cn/wiki/GIDnwmKY9i20lMk8oTwcBuYvnMe",
+    "parent": "IKAowriH4iaCTSkpuuvcD8KSnVc",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 16,
+        "column_count": 15,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_Ultra_护眼屏2_产品BOM_V1.0",
+        "row_count": 10,
+        "column_count": 19,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 6
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/FQT000003AV010_P003_Ultra_护眼屏2_产品BOM_V1_0_20260706__info.json"
+  },
+  {
+    "title": "FQT000004AV010_P003_Ultra_无屏_产品BOM_V1.0_20260706",
+    "node_token": "FBMMwNyWtiqecKk5s2LcC64AnQd",
+    "obj_token": "IE8ZspSUNhFG4ftuXW1cNzOJn8d",
+    "url": "https://futurus.feishu.cn/wiki/FBMMwNyWtiqecKk5s2LcC64AnQd",
+    "parent": "IKAowriH4iaCTSkpuuvcD8KSnVc",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 16,
+        "column_count": 15,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_Ultra_无屏_产品BOM_V1.0",
+        "row_count": 9,
+        "column_count": 19,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 6
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/FQT000004AV010_P003_Ultra_无屏_产品BOM_V1_0_20260706__info.json"
+  },
+  {
+    "title": "FQT000005AV010_P003_护眼屏2_产品BOM_V1.0_20260706",
+    "node_token": "HG8cwcqbdiL8H1kAuTuc8HbmnUc",
+    "obj_token": "K61OsG3nPhv6Lbt1RhKcnp9snFb",
+    "url": "https://futurus.feishu.cn/wiki/HG8cwcqbdiL8H1kAuTuc8HbmnUc",
+    "parent": "IKAowriH4iaCTSkpuuvcD8KSnVc",
+    "depth": 2,
+    "tabs": [
+      {
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List",
+        "row_count": 16,
+        "column_count": 15,
+        "is_hidden": false,
+        "index": 0,
+        "frozen_rows": null
+      },
+      {
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_护眼屏2_产品BOM_V1.0",
+        "row_count": 9,
+        "column_count": 19,
+        "is_hidden": false,
+        "index": 1,
+        "frozen_rows": 6
+      }
+    ],
+    "info_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/FQT000005AV010_P003_护眼屏2_产品BOM_V1_0_20260706__info.json"
+  }
+]

@@ -8,3 +8,7 @@
 - 2026-07-20 session-archive 9fbefbf4 「Specify 3.1 Company Goals in Feishu with SMART Details」5.9MB → 9fbefbf4-ccd9-47ef-b100-22002eb97941.1784530271060
 - 2026-07-20 session-archive 8ea7eb47 「Read and Archive Feishu Product Definition Document」6.0MB → 8ea7eb47-3c23-4340-922e-51f6a8503c84.1784541382285
 - 2026-07-20 P003 产品定义本地归档：主 PRD V1.7.5 + Feature List 三视图 + 软件/AI V2.0（24篇）→ `archive/product-docs/to-rw-desk/`；记忆已更新
+
+## 2026-07-21 P003 BOM 归档
+- wiki Dg09wcBQliPksUkMLSHc2Xfzntd 22 节点已读
+- 汇总 archive/product-docs/to-rw-desk/bom/BOM.md；KNOWLEDGE §11；plans/p003-bom.md

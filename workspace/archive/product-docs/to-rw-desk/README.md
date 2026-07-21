@@ -67,3 +67,11 @@
 - 根：https://futurus.feishu.cn/wiki/I0r5wmn1Aih2HmkzuQCcDSqbnCe
 - **汇总**：`software-ai/SOFTWARE-AI.md`
 - 全文 24 篇：`software-ai/*.md` + `tree.json`
+
+## 产品 BOM 树（已整合 2026-07-21）
+
+- 根：https://futurus.feishu.cn/wiki/Dg09wcBQliPksUkMLSHc2Xfzntd （`2.2.6、P003 产品BOM`）
+- **汇总**：`bom/BOM.md`
+- 22 节点：`bom/tree.json`；明细 CSV：`bom/sheets/*.csv`
+- 现行：FQT 五档销售 SKU + Max/Ultra 整机 SME + 13.36 屏组件 + 包材 V1.3
+- 历史：老版 ME_BOM V1.2–V1.6；3C 审厂快照
