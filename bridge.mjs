@@ -56,6 +56,7 @@ import { stickyMapKey } from './lib/session-key.mjs'
 import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
+import { appendFriction } from './lib/evolve-log.mjs'
 import {
   createRoleStickyStore,
   cwdForRole,
@@ -323,6 +324,7 @@ async function main() {
       '- 进产品：`产品：任务…` 或「换产品」；进 AI：`AI：任务…` 或「换 AI」',
       `- 产品/AI 粘滞 **${mins} 分钟**；「换管理 / 回到管理」立刻回默认`,
       '- 卡片标题带【管理】/【产品】/【AI】徽章',
+      '- 自迭代：AI：跑一次自迭代（prompt-skill-evolve）',
       '',
       '**口语控制**',
       '- `停` — 中止当前任务',
@@ -917,6 +919,17 @@ async function main() {
                     forceCard: true,
                   })
                   health.lastOutboundOkAt = Date.now()
+                  void appendFriction(ROOT, {
+                    role: taskRole,
+                    kind: 'task_ok',
+                    summary: String(mergedBody).slice(0, 200),
+                    detail: String(reply).slice(0, 400),
+                    sessionKey,
+                    cwd: taskCwd,
+                    ok: true,
+                    sec,
+                    tags: ['bridge'],
+                  }).catch(() => {})
                   await appendHistory(
                     historyRoot(taskCwd),
                     sessionKey,
@@ -941,6 +954,22 @@ async function main() {
                   const msg = String(err.message || err).slice(0, 800)
                   health.lastError = msg
                   log('handle error', msg)
+                  void appendFriction(ROOT, {
+                    role: taskRole,
+                    kind: /max\s*turns/i.test(msg)
+                      ? 'max_turns'
+                      : /timeout/i.test(msg)
+                        ? 'timeout'
+                        : /stopped by user/i.test(msg)
+                          ? 'stopped'
+                          : 'task_error',
+                    summary: msg.slice(0, 240),
+                    detail: String(mergedBody).slice(0, 400),
+                    sessionKey,
+                    cwd: taskCwd,
+                    ok: false,
+                    tags: ['bridge'],
+                  }).catch(() => {})
                   const stopped = /stopped by user/i.test(msg)
                   await sendCard(client, taskChatId, {
                     title: stopped

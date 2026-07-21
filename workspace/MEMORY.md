@@ -178,3 +178,12 @@
 - tags：#产品 #P003 #读写台 #PRD #软件 #AI #规格 #BOM
 - ★★  会话归档 `e080f9b3`「Read SKU sheet update pack process doc」reason=soft_max size=5.5MB path=`/home/chuan/.grok/sessions-archive/e080f9b3-8d91-4b6d-9b24-8fcb3e5ebbc4.1784603077968` topics=【近期对话上下文（自动注入，可参考）】 - 适配器：Max **联想** GaN；Ultra **华硕 100W** 4. **合并规则补充** 物料/SKU/包材/适配器 → **BOM 现行**；光学数值 → SPECS；命名/按键/摄像头定点 → 主 PRD。立柱行程 ≠ VID 光学行程。 继续丢下一批链接即可 / 【近期对话上下文（自动注入，可参考）】 PRD。立柱行程 ≠ VID 光学行程。 继续丢下一批链接即可接着合并。需要 push 再说一声。 [user:ou_6bde3a204] 基于 https://futurus.feishu.cn/wiki/Nr5BwrmMLirbblkudU5cXLExnfd 这个空文档，创建 / 【近期对话上下文（自动注入，可参考）】 ocess/PACK-PROCESS-V1.md` `KNOWLEDGE.md` §12 已挂接 打开 wiki 即可看画板；要改工序或升 V1.1 直接说。 [user:ou_6bde3a204] 整机组装 可以去掉，这个文档主要是整机生产完成后，进行打包装箱的工艺说明。 [a [2026-07-21] #session-archive #飞书 #记忆 #路径
 - ★★  会话归档 `915871c6`「P2 视图本周主责任务清单」reason=hard_max size=146.4MB path=`/home/chuan/.grok/sessions-archive/915871c6-2f4c-4af2-b3a3-7f9f34bae557.1784617686769` topics=【近期对话上下文（自动注入，可参考）】 SN：主机、屏各 1，一一对应 | 类型 | 箱体 | 保修卡 | |------|------|--------| | 无屏 | 主机箱 1 | ×1 | | **含屏套组** | **主机箱 1（屏在内）** | ×2 | | 屏单卖 | 独立屏箱 | ×1 | **已同步* [2026-07-21] #session-archive #飞书 #记忆 #路径
+
+## Prompt/Skill 自迭代（2026-07-21）
+> **触发**：自迭代 / evolve / 进化 prompt / 沉淀 skill / Hermes
+- ★★★ 轻量闭环对齐 Hermes：friction → mine → propose → apply（门控）→ lineage
+- skill：`prompt-skill-evolve`；脚本 `scripts/evolve/*`；角色 PROMPT 注入 rules
+- 路径：leader `workspace/leader/PROMPT.md` · pm `workspace/PROMPT.md` · ai `prompts/ai/PROMPT.md`
+- 飞书：`AI：跑一次自迭代`；apply 必须 `--yes`
+- 参考：NousResearch/hermes-agent · hermes-agent-self-evolution（DSPy 可选，未强制）
+- tags：#Grok #Hermes #skill #prompt #自迭代

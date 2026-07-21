@@ -101,3 +101,16 @@ description: |
 - 搬表：`feishu-whiteboard-to-bitable`（含 Auditor Step 5）
 - 永久 wiki：仅用户明确「记住」→ `ai-memory-durable-pages`
 - 交接：`ai-memory-handoff` / `SESSION_HANDOFF_TEMPLATE.md`
+
+## 6. 跨会话 Prompt/Skill 进化（Hermes 对齐）
+
+单次任务内规则晋升用上文 §1；**跨会话**文本进化用 skill **`prompt-skill-evolve`**：
+
+```bash
+node scripts/evolve/run-evolve.mjs --role leader|pm|ai|all
+node scripts/evolve/apply.mjs --file workspace/evolve/proposals/….md --yes
+```
+
+- 摩擦自动写 `workspace/evolve/friction.jsonl`（bridge 任务成功/失败）
+- 角色 PROMPT 路径见 `workspace/evolve/README.md`
+- 禁止无审核自动覆盖生产 skill

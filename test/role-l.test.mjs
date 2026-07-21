@@ -185,11 +185,11 @@ function testCwd() {
   ok('cwd mapping')
 }
 
-function testRules() {
+async function testRules() {
   console.log('buildAgentRules')
-  const r = buildAgentRules({ cwd: '/tmp/x', role: 'leader' })
+  const r = await buildAgentRules({ cwd: '/tmp/x', role: 'leader' })
   assert.match(r, /当前身份：管理/)
-  const p = buildAgentRules({ cwd: '/tmp/x', role: 'pm' })
+  const p = await buildAgentRules({ cwd: '/tmp/x', role: 'pm' })
   assert.match(p, /当前身份：产品/)
   ok('rules extras')
 }
@@ -221,7 +221,7 @@ async function main() {
   testBadge()
   testSessionKey()
   testCwd()
-  testRules()
+  await testRules()
   await testStickyStore()
   console.log(`\nrole-L: ${passed} passed`)
 }

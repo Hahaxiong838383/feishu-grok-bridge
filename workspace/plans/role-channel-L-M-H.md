@@ -193,3 +193,19 @@ AI：分析 bridge 延迟               → AI + 粘滞
 | 日期 | 事件 |
 |------|------|
 | 2026-07-21 | L 上线（commit `fc15af3`）；M/H 本文件落盘 |
+
+---
+
+## Prompt/Skill 自迭代（与 L 配套 · 2026-07-21）
+
+对齐 Hermes Agent 闭环学习 + hermes-agent-self-evolution 的 trace 反思（**不强制 DSPy**）。
+
+| 组件 | 路径 |
+|------|------|
+| 角色 PROMPT | `workspace/leader/PROMPT.md` · `workspace/PROMPT.md` · `prompts/ai/PROMPT.md` |
+| 摩擦日志 | `workspace/evolve/friction.jsonl`（bridge 自动写） |
+| 脚本 | `scripts/evolve/{mine,propose,apply,skill-extract,run-evolve}.mjs` |
+| Skill | `prompt-skill-evolve` |
+| 口令 | `AI：跑一次自迭代` |
+
+门控：apply 必须 `--yes`；draft skill 先 proposals。

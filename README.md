@@ -107,3 +107,19 @@ node archive-to-memory.mjs --dir ~/.grok/sessions-archive/<archived-dir> --reaso
 - **口语**：`停` · `新话题` · `帮助`
 - cwd：管理 `workspace/leader` · 产品 `workspace` · AI 桥接仓根目录
 - 配置：`ROLE_DEFAULT` / `ROLE_STICKY_MS` / `GROK_CWD_*`
+
+
+## Prompt / Skill 自迭代（Hermes 对齐 · 2026-07-21）
+
+三身份（管理 / 产品 / AI）各有 `PROMPT.md`，bridge 自动注入 `--rules`。
+
+```bash
+npm run evolve -- --role all          # mine + propose
+node scripts/evolve/apply.mjs --file workspace/evolve/proposals/….md --yes
+node scripts/evolve/skill-extract.mjs --role pm
+```
+
+- 文档：`workspace/evolve/README.md`
+- Skill：`prompt-skill-evolve`
+- 飞书：`AI：跑一次自迭代`
+- 参考：[hermes-agent](https://github.com/NousResearch/hermes-agent) · [hermes-agent-self-evolution](https://github.com/NousResearch/hermes-agent-self-evolution)
