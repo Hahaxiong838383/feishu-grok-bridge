@@ -249,3 +249,11 @@ Later
 - 归档记忆：`archive-to-memory.mjs`、`session-gc.sh`
 - 服务：`~/.config/systemd/user/feishu-grok-bridge.service`
 - 对照源码（本地缓存）：`/tmp/agent-research/openclaw/extensions/feishu`、`/tmp/agent-research/hermes-agent/plugins/platforms/feishu`
+
+---
+
+## 身份通道 L/M/H（2026-07-21 续）
+
+- ✅ **L** 单 Bot 默认管理 + 产品/AI 粘滞 — 见 `plans/role-channel-L-M-H.md` · commit `fc15af3`
+- ⏳ **M** 2～3 Bot（Leader/PM/AI）— 同上文档 TODO
+- ⏳ **H** Webhook + 多账号/调度/权限 — 含原 P3-3/P3-4 延后项

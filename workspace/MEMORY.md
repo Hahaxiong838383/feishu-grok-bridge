@@ -17,9 +17,23 @@
 - 授权用户 openId：`ou_6bde3a204c8499a3b6c26677c7c9a070`（陈川Rayman）。
 - QR 注册服务：`~/feishu-qr-login-module`，systemd `feishu-qr-login`，凭据 AES 存 `.data/feishu-accounts.json`。
 - 桥接：`~/feishu-grok-bridge`，systemd `feishu-grok-bridge`，WS 长连接收消息 → `grok -p` 执行 → 回飞书。
-- 默认工作区：`~/feishu-grok-bridge/workspace`；可用 `/cwd <path>` 切换（限 `$HOME` 下）。
-- 执行参数：`bypassPermissions` + max_turns=40 + timeout=30min；会话按 chat+cwd resume。
+- 默认工作区：方案 L 下**管理**用 `workspace/leader`，**产品**用 `workspace`，**AI**用仓根；可用 `/cwd`（限 `$HOME`）。
+- 执行参数：`bypassPermissions` + max_turns 见 .env；会话按 chat+cwd+role resume。
 - Grok 登录保活：`grok-xai-refresh.timer` 每 2h。
+
+
+## 身份通道方案 L / 路线 M·H（2026-07-21）
+
+> **触发**：身份 / 管理 / 产品 / AI 通道 / 方案 L / 多 Bot / 粘滞
+- ★★★ **方案 L 已上线**（commit `fc15af3`）：单 Bot + 默认**管理**；`产品：`/`AI：` 或「换产品/换 AI」进入；粘滞 30min；「换管理」回默认
+- cwd：管理 `workspace/leader` · 产品 `workspace` · AI `~/feishu-grok-bridge`（仓根）
+- 实现：`lib/role-identity.mjs` · session key role 段 · `ROLE_DEFAULT`/`ROLE_STICKY_MS` · 卡片徽章【管理|产品|AI】
+- 口语：`停` / `新话题` / `帮助`；测试 `npm test` 含 `test/role-l.test.mjs`
+- ★★ **方案 M（TODO）**：2～3 Bot（Leader/PM/AI）入口分身；L 用稳仍串台再开；清单见 `plans/role-channel-L-M-H.md`
+- ★★ **方案 H（TODO）**：Webhook 备选 + 多账号运维 + 可选调度/权限/告警；多人共用或企业 HTTP 时再开
+- 原则：拆上下文边界优先；不为招聘/绩效/每产品线无限开 Bot
+- tags：#飞书 #通道 #身份 #Grok #方案L #todo
+
 
 ## Skills
 
@@ -155,9 +169,12 @@
 - 品牌 EyesCare 爱视可；型号 **Pro/Max/Ultra**；摄像头定点 **合芯影立 5006**；合并协议见 README
 - ★★ Feature List 三视图：Max 157 / Ultra 201 / 降本护眼屏 33 → `specs/SPECS.md`（base `AuAFbpfEtaVyLKsAD1mcJa3Rnjc` / `tblFvv2FN5NZIGPz`）
 - ★★★ 软件/AI V2.0 树 24 篇 → `software-ai/SOFTWARE-AI.md`；wiki `I0r5wmn1Aih2HmkzuQCcDSqbnCe`
+- ★★ SKU 规格名表 sheets `I6pJs9aarh5TwatCQ4WcNOTWnkh` sheet `0ISHOF` → `bom/SKU-SPECS.md`；工艺手册 **V1.3** 默认护眼屏2.0线
+- ★★ 包材现行页签：Max/Ultra **V1.3** (`jaQILh`/`UmK5pb`)；屏 **V1.1** (`1Zc4n8`)；详见 `bom/PACK-BOM-LATEST.md`；工艺手册 V1.2 `Nr5BwrmMLirbblkudU5cXLExnfd`
 - ★★★ **产品 BOM** wiki `Dg09wcBQliPksUkMLSHc2Xfzntd`（2.2.6）→ `bom/BOM.md`；现行 FQT 五档 + Max/Ultra 整机 SME000215/216 + 屏 SME000202 + 包材 STH V1.3；无 Pro FQT
 - 合并：参数数值→Feature List；命名/摄像头/按键→主 PRD；**物料/SKU/适配器→BOM 拆分现行版**
 - 快捷：`plans/p003-rw-desk-knowledge.md` · `p003-feature-list-specs.md` · `p003-software-ai.md` · `p003-bom.md`
 - 未读续接：Pro Feature 视图、小程序合集、软件基线、降本 Max/Ultra V2.0 等
 - tags：#产品 #P003 #读写台 #PRD #软件 #AI #规格 #BOM
-
+- ★★  会话归档 `e080f9b3`「Read SKU sheet update pack process doc」reason=soft_max size=5.5MB path=`/home/chuan/.grok/sessions-archive/e080f9b3-8d91-4b6d-9b24-8fcb3e5ebbc4.1784603077968` topics=【近期对话上下文（自动注入，可参考）】 - 适配器：Max **联想** GaN；Ultra **华硕 100W** 4. **合并规则补充** 物料/SKU/包材/适配器 → **BOM 现行**；光学数值 → SPECS；命名/按键/摄像头定点 → 主 PRD。立柱行程 ≠ VID 光学行程。 继续丢下一批链接即可 / 【近期对话上下文（自动注入，可参考）】 PRD。立柱行程 ≠ VID 光学行程。 继续丢下一批链接即可接着合并。需要 push 再说一声。 [user:ou_6bde3a204] 基于 https://futurus.feishu.cn/wiki/Nr5BwrmMLirbblkudU5cXLExnfd 这个空文档，创建 / 【近期对话上下文（自动注入，可参考）】 ocess/PACK-PROCESS-V1.md` `KNOWLEDGE.md` §12 已挂接 打开 wiki 即可看画板；要改工序或升 V1.1 直接说。 [user:ou_6bde3a204] 整机组装 可以去掉，这个文档主要是整机生产完成后，进行打包装箱的工艺说明。 [a [2026-07-21] #session-archive #飞书 #记忆 #路径
+- ★★  会话归档 `915871c6`「P2 视图本周主责任务清单」reason=hard_max size=146.4MB path=`/home/chuan/.grok/sessions-archive/915871c6-2f4c-4af2-b3a3-7f9f34bae557.1784617686769` topics=【近期对话上下文（自动注入，可参考）】 SN：主机、屏各 1，一一对应 | 类型 | 箱体 | 保修卡 | |------|------|--------| | 无屏 | 主机箱 1 | ×1 | | **含屏套组** | **主机箱 1（屏在内）** | ×2 | | 屏单卖 | 独立屏箱 | ×1 | **已同步* [2026-07-21] #session-archive #飞书 #记忆 #路径

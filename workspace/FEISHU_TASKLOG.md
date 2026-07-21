@@ -12,3 +12,6 @@
 ## 2026-07-21 P003 BOM 归档
 - wiki Dg09wcBQliPksUkMLSHc2Xfzntd 22 节点已读
 - 汇总 archive/product-docs/to-rw-desk/bom/BOM.md；KNOWLEDGE §11；plans/p003-bom.md
+- 2026-07-21 session-archive e080f9b3 「Read SKU sheet update pack process doc」5.5MB → e080f9b3-8d91-4b6d-9b24-8fcb3e5ebbc4.1784603077968
+- 2026-07-21 session-archive 915871c6 「P2 视图本周主责任务清单」146.4MB → 915871c6-2f4c-4af2-b3a3-7f9f34bae557.1784617686769
+| 2026-07-21 | 方案 L 上线 + M/H 路线图落盘 role-channel-L-M-H.md |
