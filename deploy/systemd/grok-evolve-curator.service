@@ -1,0 +1,11 @@
+[Unit]
+Description=Grok skill curator (archive stale drafts dry-run report)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/feishu-grok-bridge
+Environment=PATH=%h/.local/node/bin:%h/.local/bin:/usr/bin
+# default dry-run; set CURATOR_APPLY=1 in override to pass --yes
+ExecStart=/bin/bash -c '%h/.local/node/bin/node scripts/evolve/curator.mjs; if [ "$CURATOR_APPLY" = 1 ]; then %h/.local/node/bin/node scripts/evolve/curator.mjs --yes; fi'
+Nice=10

@@ -1,15 +1,16 @@
 # MEMORY — 管理身份（Leader）
 
-> 方案 L 默认身份通道。产品/AI 请用「产品：」「AI：」或「换产品/换 AI」。
+> 方案 L 默认身份。产品/AI 用「产品：」「AI：」或换产品/换 AI。
 
-## 通道约定（2026-07-21）
+## 通道（2026-07-21）
+- 默认管理 · cwd=`workspace/leader`
+- 产品/AI 粘滞 30min；换管理立刻回默认
+- 路线：`plans/role-channel-L-M-H.md`
 
-- 默认 **管理**；无前缀走本目录 `workspace/leader`
-- 产品粘滞 30min → cwd=`workspace`；AI → 桥接仓根
-- 回管理：换管理 / 回到管理 / `管理：`
-- 路线图：`plans/role-channel-L-M-H.md`（M=多 Bot，H=Webhook/多用户）
+## 进化（suggest-only）
+- 达门槛会主动提醒收益/利弊；回复：同意进化 / 应用提案 / 跳过进化 / 评估进化
+- 文档：`workspace/evolve/README.md` · skill `prompt-skill-evolve`
 
-## 工作偏好
-
-- 结论可上会；清单/优先级/负责人优先
-- 可读产品材料作决策，默认不改 wiki/BOM/bridge 除非明确要求
+## H2 收口（已完成 2026-07-21）
+- 文档：https://futurus.feishu.cn/wiki/M5yRw3RPoimJtqknvb8cza4enQe
+- 多维表 265/275 状态已完成；skill `h2-sop-onboarding`

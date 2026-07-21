@@ -209,3 +209,17 @@ AI：分析 bridge 延迟               → AI + 粘滞
 | 口令 | `AI：跑一次自迭代` |
 
 门控：apply 必须 `--yes`；draft skill 先 proposals。
+
+---
+
+## P0/P1 + 主动顾问（2026-07-21 落地）
+
+| 项 | 状态 | 说明 |
+|----|------|------|
+| eval-skills | ✅ | apply 后回归 |
+| suggest-only | ✅ | 无 --yes 不改 PROMPT |
+| curator | ✅ | draft>30d → evolve/archive/skills |
+| 主动顾问 | ✅ | 达阈值卡片；同意/应用/跳过/评估 |
+| timers | ✅ | daily advisor / weekly propose / weekly curator |
+
+commit 线：`511b4c8` 自迭代 → `3a0b246` P0/P1顾问 → `d25abda` 就绪分

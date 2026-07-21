@@ -1,0 +1,13 @@
+[Unit]
+Description=Grok evolve advisor (mine+score+notify if ready)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/feishu-grok-bridge
+Environment=PATH=%h/.local/node/bin:%h/.local/bin:/usr/bin
+Environment=LARK_CLI_NO_PROXY=1
+Environment=NO_PROXY=localhost,127.0.0.1,.feishu.cn,.larksuite.com
+Environment=EVOLVE_ADVISOR_ENABLE=1
+ExecStart=%h/.local/node/bin/node scripts/evolve/advisor.mjs --days 7 --notify
+Nice=10

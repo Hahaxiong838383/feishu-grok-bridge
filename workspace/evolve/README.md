@@ -1,42 +1,63 @@
-# Prompt / Skill 自迭代（Hermes 对齐 · 轻量实现）
+# Prompt / Skill 自迭代 + 主动顾问
 
-参考：
-- [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) — skill 创建、使用中改进、background review、curator
-- [NousResearch/hermes-agent-self-evolution](https://github.com/NousResearch/hermes-agent-self-evolution) — DSPy+GEPA 离线进化（可选增强；本仓 v1 不强制依赖）
+参考：Hermes Agent 闭环学习 · hermes-agent-self-evolution · Ingot（A/B+晋升）
 
-## 闭环
+## 闭环（suggest-only）
 
 ```
-会话/桥接执行
-  → friction.jsonl（失败、纠正、max_turns、用户口令）
-  → mine → 候选主题
-  → propose → proposals/*.md（待审）
-  → 川哥确认 / AI 角色 apply
-  → 写入 PROMPT.md | BEHAVIORAL_RULES | skills/
-  → lineage/ 版本备份
+任务 friction.jsonl
+  → mine → propose → proposals/*.md（pending）
+  → 【主动顾问】达阈值飞书卡片：收益/优劣势
+  → 用户：同意进化 | 应用提案 | 跳过进化 | 评估进化
+  → apply --yes + eval-skills → lineage 备份
 ```
 
-## 命令
+**铁律：无人确认不 apply。**
+
+## 飞书口语
+
+| 你说 | 效果 |
+|------|------|
+| （自动/每日 timer） | 达门槛主动提醒 |
+| 评估进化 | 强制出评估卡 |
+| 同意进化 [管理/产品/AI] | mine+propose，不 apply |
+| 应用提案 | apply 最新 pending + eval |
+| 跳过进化 / 暂不 | 冷却 |
+
+## 脚本
 
 ```bash
-# 在 dev198
-cd ~/feishu-grok-bridge
-node scripts/evolve/mine-friction.mjs --days 7
-node scripts/evolve/propose.mjs --role leader   # leader|pm|ai|all
+npm run evolve              # mine+propose+advisor 摘要
+npm run evolve:eval         # P0 回归（8 项）
+npm run evolve:curator      # dry-run；--yes 归档 draft>30d
+npm run evolve:advisor      # 打分；--notify 推飞书；--force
 node scripts/evolve/apply.mjs --file workspace/evolve/proposals/xxx.md --yes
-node scripts/evolve/skill-extract.mjs --role pm --from-archive latest
-node scripts/evolve/run-evolve.mjs --role all --dry-run
 ```
 
-飞书口语（AI 身份）：
-- `AI：跑一次自迭代`
-- `AI：把最近纠正沉淀成规则`
-- `产品：把这次打包工艺抽成 skill`
+## 三角色 PROMPT
 
-## 三角色路径
+| 角色 | 路径 |
+|------|------|
+| 管理 | `workspace/leader/PROMPT.md` |
+| 产品 | `workspace/PROMPT.md` |
+| AI | `prompts/ai/PROMPT.md` |
 
-| 角色 | PROMPT | 规则/技能 |
-|------|--------|-----------|
-| leader | `workspace/leader/PROMPT.md` | `workspace/leader/BEHAVIORAL_RULES.md` · `workspace/leader/skills/` |
-| pm | `workspace/PROMPT.md` | 全局 BEHAVIORAL_RULES + `.grok/skills/` |
-| ai | `prompts/ai/PROMPT.md` | 仓内 skills + bridge 脚本 |
+## 定时（systemd --user）
+
+| Timer | 作用 |
+|-------|------|
+| grok-evolve-advisor.timer | 每日 ~09:30 评估+可选 notify |
+| grok-evolve-curator.timer | 周日 03:30 curator |
+| grok-evolve-weekly.timer | 周一 ~10:00 propose + notify |
+
+单元文件：`~/.config/systemd/user/grok-evolve-*.{service,timer}`（仓内镜像 `deploy/systemd/`）
+
+## 环境变量
+
+| 变量 | 含义 |
+|------|------|
+| EVOLVE_ADVISOR_MIN_SCORE | 就绪分阈值，默认 4 |
+| EVOLVE_ADVISOR_COOLDOWN_MS | 主动提醒冷却，默认 24h |
+| EVOLVE_ADVISOR_ENABLE | 设 0 关闭任务后静默评估 |
+| EVOLVE_WEEKLY_LLM | 周任务加 --llm |
+| EVOLVE_NOTIFY_OPEN_ID | 提醒接收人 open_id |

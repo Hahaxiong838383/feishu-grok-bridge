@@ -1,0 +1,13 @@
+[Unit]
+Description=Weekly propose (suggest-only) + advisor notify
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/feishu-grok-bridge
+Environment=PATH=%h/.local/node/bin:%h/.local/bin:/usr/bin
+Environment=LARK_CLI_NO_PROXY=1
+Environment=NO_PROXY=localhost,127.0.0.1,.feishu.cn,.larksuite.com
+# optional: Environment=EVOLVE_WEEKLY_LLM=1
+ExecStart=/bin/bash -c 'ARGS="--role all --days 14"; [ "$EVOLVE_WEEKLY_LLM" = 1 ] && ARGS="$ARGS --llm"; %h/.local/node/bin/node scripts/evolve/run-evolve.mjs $ARGS; %h/.local/node/bin/node scripts/evolve/advisor.mjs --days 14 --notify --force'
+Nice=10
