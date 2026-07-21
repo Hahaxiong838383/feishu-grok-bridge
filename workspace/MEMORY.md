@@ -187,3 +187,9 @@
 - 飞书：`AI：跑一次自迭代`；apply 必须 `--yes`
 - 参考：NousResearch/hermes-agent · hermes-agent-self-evolution（DSPy 可选，未强制）
 - tags：#Grok #Hermes #skill #prompt #自迭代
+
+## 主动进化顾问（2026-07-21）
+- 达门槛主动卡片：收益/优劣势；口语：评估进化 / 同意进化 / 应用提案 / 跳过进化
+- P0：eval-skills 回归；apply 强制 --yes
+- P1：curator 归档 draft；日/周 timer：advisor / curator / weekly propose
+- tags：#Grok #evolve #顾问

@@ -50,12 +50,16 @@ if (has('apply-latest') && has('yes')) {
   console.log('apply-latest: use apply.mjs --file <path> --yes explicitly for safety')
 }
 
+// never auto-apply; optional advisor package
+run('advisor.mjs', ['--days', days, ...(has('notify') ? ['--notify'] : [])])
+
 console.log(
   JSON.stringify(
     {
       ok: true,
-      next: '审阅 workspace/evolve/proposals/ 后 apply.mjs --yes',
-      dryRun: !has('yes'),
+      next: 'suggest-only：审阅 proposals 后 apply.mjs --yes；或飞书回复「应用提案」',
+      dryRun: true,
+      autoApply: false,
     },
     null,
     2,

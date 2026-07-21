@@ -8,6 +8,7 @@
  *   --bump-prompt --role pm --section file.md  append section to PROMPT
  */
 import fs from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { evolveRoot } from '../../lib/evolve-log.mjs'
@@ -113,9 +114,38 @@ async function applyProposalFile(file, yes) {
     text.replace(/status:\s*pending/, 'status: applied'),
     'utf8',
   )
+  // P0: regression eval after apply (fail soft unless --strict-eval)
+  const ev = spawnSync(
+    process.execPath,
+    [path.join(ROOT, 'scripts/evolve/eval-skills.mjs')],
+    { cwd: ROOT, encoding: 'utf8' },
+  )
+  let evalReport = null
+  try {
+    evalReport = JSON.parse(ev.stdout || '{}')
+  } catch {
+    evalReport = { raw: (ev.stdout || '').slice(0, 500), status: ev.status }
+  }
+  if (ev.status !== 0) {
+    console.error('eval-skills FAILED after apply — consider lineage rollback', r1.bak)
+    if (process.argv.includes('--strict-eval')) process.exit(1)
+  }
+
   console.log(
     JSON.stringify(
-      { ok: true, role, prompt: r1.filePath, bak: r1.bak, applied: stamp },
+      {
+        ok: true,
+        role,
+        prompt: r1.filePath,
+        bak: r1.bak,
+        applied: stamp,
+        eval: {
+          status: ev.status,
+          passed: evalReport.passed,
+          total: evalReport.total,
+          failedRequired: evalReport.failedRequired,
+        },
+      },
       null,
       2,
     ),

@@ -58,6 +58,16 @@ import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
 import {
+  parseEvolveDecision,
+  scoreEvolveReadiness,
+  buildDecisionPackage,
+  formatDecisionCard,
+  shouldNotify,
+  loadAdvisorState,
+  saveAdvisorState,
+} from './lib/evolve-advisor.mjs'
+import { spawn } from 'node:child_process'
+import {
   createRoleStickyStore,
   cwdForRole,
   parseRoleDirectives,
@@ -342,6 +352,192 @@ async function main() {
     ].join('\n')
   }
 
+
+  function runEvolveScript(script, args = []) {
+    return new Promise((resolve) => {
+      const child = spawn(
+        process.execPath,
+        [path.join(ROOT, 'scripts/evolve', script), ...args],
+        {
+          cwd: ROOT,
+          env: process.env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      )
+      let out = ''
+      let err = ''
+      const timer = setTimeout(() => {
+        try {
+          child.kill('SIGTERM')
+        } catch {
+          /* */
+        }
+        resolve({ ok: false, out, err: err || 'timeout' })
+      }, Number(process.env.EVOLVE_SCRIPT_TIMEOUT_MS || 300000))
+      child.stdout.on('data', (d) => {
+        out += d.toString()
+      })
+      child.stderr.on('data', (d) => {
+        err += d.toString()
+      })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        resolve({ ok: code === 0, code, out, err })
+      })
+    })
+  }
+
+  async function maybeProactiveEvolveAdvise(client, chatId, { role, force = false } = {}) {
+    try {
+      if (process.env.EVOLVE_ADVISOR_ENABLE === '0') return
+      const score = await scoreEvolveReadiness(ROOT, { days: 7 })
+      const state = await loadAdvisorState(ROOT)
+      const gate = await shouldNotify(ROOT, score, state, { force })
+      if (!gate.yes) {
+        log('evolve advisor skip', gate.why, `score=${score.score}`)
+        return
+      }
+      const pkg = buildDecisionPackage(score)
+      const body = formatDecisionCard(pkg)
+      await sendCard(client, chatId, {
+        title: pkg.title,
+        template: 'purple',
+        body,
+      }).catch(() => sendText(client, chatId, body.slice(0, 3500)))
+      state.lastNotifyAt = new Date().toISOString()
+      state.lastScore = score.score
+      state.pending = { at: state.lastNotifyAt, score: score.score, role: role || 'all' }
+      state.cooldownUntil = new Date(
+        Date.now() + Number(process.env.EVOLVE_ADVISOR_COOLDOWN_MS || 86400000),
+      ).toISOString()
+      await saveAdvisorState(ROOT, state)
+      log('evolve advisor notified', `score=${score.score}`)
+    } catch (e) {
+      log('evolve advisor err', String(e.message || e).slice(0, 160))
+    }
+  }
+
+  async function handleEvolveDecision(client, chatId, dec) {
+    const state = await loadAdvisorState(ROOT)
+    if (dec.kind === 'skip') {
+      state.lastUserDecision = 'skip'
+      state.cooldownUntil = new Date(
+        Date.now() + Number(process.env.EVOLVE_ADVISOR_COOLDOWN_MS || 86400000) * 2,
+      ).toISOString()
+      state.pending = null
+      await saveAdvisorState(ROOT, state)
+      await sendCard(client, chatId, {
+        title: '暂不进化',
+        template: 'grey',
+        body: '已记录。冷却期内不再主动打扰；需要时说「同意进化」或 `AI：跑一次自迭代`。',
+      })
+      return
+    }
+    if (dec.kind === 'agree') {
+      const role = dec.role || 'all'
+      await sendCard(client, chatId, {
+        title: '🧬 开始生成进化提案（仍不自动应用）',
+        template: 'wathet',
+        body: `身份范围：**${role}**\n正在 mine + propose…`,
+      }).catch(() => {})
+      const r = await runEvolveScript('run-evolve.mjs', [
+        '--role',
+        role,
+        '--days',
+        '7',
+      ])
+      state.lastUserDecision = 'agree'
+      state.pending = {
+        at: new Date().toISOString(),
+        role,
+        proposeOk: r.ok,
+      }
+      await saveAdvisorState(ROOT, state)
+      await sendCard(client, chatId, {
+        title: r.ok ? '提案已生成 · 等待你拍板' : '提案生成异常',
+        template: r.ok ? 'green' : 'orange',
+        body: [
+          r.ok
+            ? '已写入 `workspace/evolve/proposals/`。'
+            : `失败：${(r.err || r.out || '').slice(0, 400)}`,
+          '',
+          '下一步：',
+          '- 回复 **应用提案** → apply + eval（改 PROMPT，有备份）',
+          '- 或自己审阅 proposals 后再说应用',
+          '- **跳过进化** → 取消',
+          '',
+          '```',
+          (r.out || '').slice(0, 1200),
+          '```',
+        ].join('\n'),
+      })
+      return
+    }
+    if (dec.kind === 'apply') {
+      const propDir = path.join(ROOT, 'workspace/evolve/proposals')
+      let files = []
+      try {
+        files = (await fs.readdir(propDir))
+          .filter((f) => f.endsWith('.md'))
+          .map((f) => path.join(propDir, f))
+      } catch {
+        files = []
+      }
+      // newest first
+      const stats = await Promise.all(
+        files.map(async (f) => ({ f, m: (await fs.stat(f)).mtimeMs })),
+      )
+      stats.sort((a, b) => b.m - a.m)
+      const pending = []
+      for (const { f } of stats) {
+        const text = await fs.readFile(f, 'utf8')
+        if (/status:\s*applied/i.test(text)) continue
+        pending.push(f)
+        if (pending.length >= 3) break
+      }
+      if (!pending.length) {
+        await sendCard(client, chatId, {
+          title: '无待应用提案',
+          template: 'grey',
+          body: '请先 **同意进化** 生成 proposals，或检查 `workspace/evolve/proposals/`。',
+        })
+        return
+      }
+      await sendCard(client, chatId, {
+        title: `应用 ${pending.length} 份提案…`,
+        template: 'wathet',
+        body: pending.map((f) => path.basename(f)).join('\n'),
+      }).catch(() => {})
+      const results = []
+      for (const f of pending) {
+        const r = await runEvolveScript('apply.mjs', [
+          '--file',
+          f,
+          '--yes',
+        ])
+        results.push({ file: path.basename(f), ok: r.ok, out: (r.out || '').slice(0, 400) })
+      }
+      // eval always
+      const ev = await runEvolveScript('eval-skills.mjs', [])
+      state.lastUserDecision = 'apply'
+      state.pending = null
+      await saveAdvisorState(ROOT, state)
+      await sendCard(client, chatId, {
+        title: '进化应用结果',
+        template: results.every((x) => x.ok) && ev.ok ? 'green' : 'orange',
+        body: [
+          ...results.map((x) => `- ${x.file}: ${x.ok ? 'OK' : 'FAIL'}`),
+          '',
+          `eval-skills: ${ev.ok ? 'PASS' : 'FAIL'}`,
+          '```',
+          (ev.out || '').slice(0, 800),
+          '```',
+        ].join('\n'),
+      })
+    }
+  }
+
+
   const maxParallel = Number(process.env.GROK_MAX_PARALLEL || 3)
   const queueTimeoutMs = Number(process.env.GROK_QUEUE_TIMEOUT_MS || 0)
   const debounceMs = Number(process.env.INBOUND_DEBOUNCE_MS ?? 600)
@@ -607,6 +803,26 @@ async function main() {
           ? Math.max(0, stickyAfter.expiresAt - Date.now())
           : resolved.stickyRemainingMs || 0
         const badge = roleBadge(role, { fromSticky, stickyRemainingMs })
+
+        // ─── 进化决策口语（同意/应用/跳过/评估）───
+        {
+          const rawDec = (resolved.body || roleSource || cleaned || '').trim()
+          if (/^(评估进化|检查进化|要不要进化|进化评估)([\s!！.。]*)$/i.test(rawDec)) {
+            await maybeProactiveEvolveAdvise(client, chatId, {
+              role,
+              force: true,
+            })
+            // force path inside maybe still respects ready unless we pass force to shouldNotify - already force:true
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
+          const dec = parseEvolveDecision(rawDec)
+          if (dec.kind !== 'none') {
+            await handleEvolveDecision(client, chatId, dec)
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
+        }
 
         // 仅切换身份、无任务正文
         if (resolved.switchOnly && !mediaResult.files?.length) {
@@ -930,6 +1146,11 @@ async function main() {
                     sec,
                     tags: ['bridge'],
                   }).catch(() => {})
+
+                  // 任务完成后主动评估是否提醒进化（冷却内静默）
+                  void maybeProactiveEvolveAdvise(client, taskChatId, {
+                    role: taskRole,
+                  })
                   await appendHistory(
                     historyRoot(taskCwd),
                     sessionKey,
