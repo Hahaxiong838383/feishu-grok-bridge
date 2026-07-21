@@ -9,6 +9,7 @@
  * P0/P1: 进程锁 · 持久 dedupe · per-session 队列 · session 冲突 · key · history · @ 校验
  * P2: 发送限速 · debounce · /stop /new · 进度卡片
  * P3: 模块拆分 · health 探针 · 媒体入站（Webhook/多账号延后）
+ * L: 身份通道 leader 默认 · 产品/AI 短粘滞 · 自然前缀
  */
 import { createHash, createDecipheriv, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -55,6 +56,16 @@ import { stickyMapKey } from './lib/session-key.mjs'
 import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
+import {
+  createRoleStickyStore,
+  cwdForRole,
+  parseRoleDirectives,
+  resolveRole,
+  roleBadge,
+  roleStickyKey,
+  stickyMs,
+  ROLE_META,
+} from './lib/role-identity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = __dirname
@@ -290,6 +301,45 @@ async function main() {
 
   const mapStore = new SessionMapStore(sessionMapPath(), { log })
   const dedupe = new MessageDedupe(dedupePath(), { log })
+  const roleStickyPath =
+    process.env.ROLE_STICKY_FILE ||
+    path.join(ROOT, 'workspace', '.role-sticky.json')
+  const roleSticky = createRoleStickyStore(roleStickyPath, { log })
+  log(
+    'role L',
+    `default=leader stickyMs=${stickyMs()}`,
+    `leader=${cwdForRole('leader', { root: ROOT, defaultCwd })}`,
+    `pm=${cwdForRole('pm', { root: ROOT, defaultCwd })}`,
+    `ai=${cwdForRole('ai', { root: ROOT, defaultCwd })}`,
+  )
+
+  function helpBody() {
+    const mins = Math.round(stickyMs() / 60000)
+    return [
+      '可改文件 / 跑命令，直接下任务即可。支持图片/文件附件。',
+      '',
+      '**身份（方案 L）**',
+      '- 默认 **管理**（直接说事即可）',
+      '- 进产品：`产品：任务…` 或「换产品」；进 AI：`AI：任务…` 或「换 AI」',
+      `- 产品/AI 粘滞 **${mins} 分钟**；「换管理 / 回到管理」立刻回默认`,
+      '- 卡片标题带【管理】/【产品】/【AI】徽章',
+      '',
+      '**口语控制**',
+      '- `停` — 中止当前任务',
+      '- `新话题` — 同身份新 session',
+      '- `帮助` — 本说明',
+      '',
+      '**兼容命令** `/stop` `/new` `/help` `/cwd`',
+      '',
+      `默认管理 cwd：\`${cwdForRole('leader', { root: ROOT, defaultCwd })}\``,
+      `产品 cwd：\`${cwdForRole('pm', { root: ROOT, defaultCwd })}\``,
+      `AI cwd：\`${cwdForRole('ai', { root: ROOT, defaultCwd })}\``,
+      `max_turns=${process.env.GROK_MAX_TURNS || 40}（短问 ${process.env.GROK_SHORT_MAX_TURNS || 8}）`,
+      `timeout=${process.env.GROK_TIMEOUT_MS || 600000}ms · debounce=${debounceMs}ms`,
+      `parallel=${maxParallel} · health=:${healthPort || 'off'}`,
+    ].join('\n')
+  }
+
   const maxParallel = Number(process.env.GROK_MAX_PARALLEL || 3)
   const queueTimeoutMs = Number(process.env.GROK_QUEUE_TIMEOUT_MS || 0)
   const debounceMs = Number(process.env.INBOUND_DEBOUNCE_MS ?? 600)
@@ -511,62 +561,101 @@ async function main() {
           .replace(/^(?:\/grok|@grok|grok[:：]\s*)/i, '')
           .trim()
 
-        if (/^(help|帮助|\/help)$/i.test(cleaned)) {
+        // ─── 身份 L：解析前缀/口语 → 默认管理 + 产品/AI 粘滞 ───
+        const rKey = roleStickyKey({
+          chatType: chatType || 'p2p',
+          chatId,
+          openId: senderOpenId,
+        })
+        const stickyEntry = await roleSticky.get(rKey)
+        // 角色解析用纯文本（去掉媒体块），避免附件说明干扰
+        const textOnlyRaw = extractText(message)
+          .replace(/@_user_\d+/g, '')
+          .replace(/^(?:\/grok|@grok|grok[:：]\s*)/i, '')
+          .trim()
+        const roleSource = textOnlyRaw || cleaned
+        const resolved = resolveRole({ text: roleSource, stickyEntry })
+
+        if (resolved.isHelp) {
           await sendCard(client, chatId, {
-            title: '🛠 执行型 Grok',
+            title: '🛠 执行型 Grok · 方案 L',
             template: 'blue',
+            body: helpBody(),
+          })
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
+
+        // 更新粘滞
+        if (resolved.explicitRole === 'leader' || resolved.clearSticky) {
+          await roleSticky.clear(rKey)
+        } else if (resolved.explicitRole === 'pm' || resolved.explicitRole === 'ai') {
+          await roleSticky.set(rKey, resolved.explicitRole)
+        }
+
+        // 重新读粘滞（set 后）用于徽章剩余时间
+        const stickyAfter = await roleSticky.get(rKey)
+        const role = resolved.role
+        const fromSticky = Boolean(
+          !resolved.explicitRole &&
+            stickyAfter &&
+            (stickyAfter.role === 'pm' || stickyAfter.role === 'ai'),
+        )
+        const stickyRemainingMs = stickyAfter?.expiresAt
+          ? Math.max(0, stickyAfter.expiresAt - Date.now())
+          : resolved.stickyRemainingMs || 0
+        const badge = roleBadge(role, { fromSticky, stickyRemainingMs })
+
+        // 仅切换身份、无任务正文
+        if (resolved.switchOnly && !mediaResult.files?.length) {
+          const label = ROLE_META[role]?.label || role
+          await sendCard(client, chatId, {
+            title: `${badge} 已切换`,
+            template: role === 'leader' ? 'grey' : 'purple',
             body: [
-              '可改文件 / 跑命令，直接下任务即可。支持图片/文件附件。',
+              role === 'leader'
+                ? '已回到默认 **管理**。直接说事即可。'
+                : `已进入 **${label}**（粘滞约 ${Math.round(stickyMs() / 60000)} 分钟）。直接说任务，或再说「换管理」回默认。`,
               '',
-              '**命令**',
-              '- `/stop` — 中止当前会话执行中的任务',
-              '- `/new` — 开启新 session（清空续聊上下文）',
-              '- `/help` — 本帮助',
-              '',
-              '**示例**',
-              '- 在 workspace 写一个 hello.py 并运行',
-              '- 发截图 +「帮我看报错」',
-              '',
-              '**指定工作目录**',
-              '```',
-              '/cwd ~/某项目',
-              '（下一行写任务）',
-              '```',
-              '',
-              `默认 cwd：\`${defaultCwd}\``,
-              `max_turns=${process.env.GROK_MAX_TURNS || 40}（短问 ${process.env.GROK_SHORT_MAX_TURNS || 8}）`,
-              `timeout=${process.env.GROK_TIMEOUT_MS || 600000}ms · debounce=${debounceMs}ms`,
-              `parallel=${maxParallel} · health=:${healthPort || 'off'}`,
-              `group_per_user=${groupSessionsPerUser()}`,
+              `cwd: \`${cwdForRole(role, { root: ROOT, defaultCwd })}\``,
             ].join('\n'),
           })
           await dedupe.commit(messageId)
           return 'ok'
         }
 
-        let cwd = defaultCwd
-        let body = cleaned
+        // 任务正文：去掉身份前缀后的 body；媒体消息保留 cleaned 结构
+        let taskText = resolved.body
+        if (mediaResult.files?.length && textOnlyRaw) {
+          // 从纯文本去前缀，再拼媒体
+          const stripped = resolveRole({ text: textOnlyRaw, stickyEntry: null })
+          // 若有显式前缀已剥；粘滞场景 text 无前缀
+          const pure = stripped.explicitRole ? stripped.body : (
+            parseRoleDirectives(textOnlyRaw).explicitRole
+              ? parseRoleDirectives(textOnlyRaw).body
+              : resolved.body || textOnlyRaw
+          )
+          taskText = formatMediaPrompt(mediaResult, pure || '请查看附件。')
+        } else if (mediaResult.files?.length && !textOnlyRaw) {
+          taskText = cleaned
+        }
+
+        let cwd = cwdForRole(role, { root: ROOT, defaultCwd })
+        let body = taskText
         try {
-          // cwd directive only on first line of user text (not media block)
-          const textOnly = extractText(message)
-            .replace(/@_user_\d+/g, '')
-            .replace(/^(?:\/grok|@grok|grok[:：]\s*)/i, '')
-            .trim()
-          const forCwd = textOnly || cleaned
-          const parsedCwd = parseCwdDirective(forCwd, defaultCwd)
+          const forCwd = (resolved.body || textOnlyRaw || taskText).trim()
+          const parsedCwd = parseCwdDirective(forCwd, cwd)
           cwd = parsedCwd.cwd
-          // if user used /cwd, re-merge media onto body after directive strip
-          if (textOnly && textOnly !== parsedCwd.body) {
+          if (forCwd && forCwd !== parsedCwd.body && !mediaResult.files?.length) {
+            body = parsedCwd.body
+          } else if (mediaResult.files?.length && forCwd && forCwd !== parsedCwd.body) {
             body = formatMediaPrompt(mediaResult, parsedCwd.body || '请查看附件。')
-          } else if (mediaResult.files.length) {
-            // re-download into task cwd if different? keep defaultCwd paths (still readable)
-            body = cleaned
-          } else {
+          } else if (!mediaResult.files?.length) {
             body = parsedCwd.body
           }
         } catch (e) {
           await sendCard(client, chatId, {
-            title: '⚠️ 参数错误',
+            title: `${badge} ⚠️ 参数错误`,
             template: 'orange',
             body: String(e.message || e),
           }).catch(() => sendText(client, chatId, `⚠️ ${e.message}`))
@@ -574,8 +663,15 @@ async function main() {
           return 'ok'
         }
 
-        // if media was stored under defaultCwd but task cwd differs, that's fine —
-        // absolute paths in prompt still work.
+        if (!String(body || '').trim() && !mediaResult.files?.length) {
+          await sendCard(client, chatId, {
+            title: `${badge} 空消息`,
+            template: 'grey',
+            body: '没有任务正文。直接说事，或发「帮助」。',
+          })
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
 
         const sessionKey = stickyMapKey({
           chatType: chatType || 'p2p',
@@ -583,14 +679,15 @@ async function main() {
           openId: senderOpenId,
           cwd,
           threadId,
+          role,
           groupSessionsPerUser: groupSessionsPerUser(),
           groupSessionScope: groupSessionScope(),
         })
 
-        if (/^\/(?:stop|取消|中止)\b/i.test(body) || /^(stop|取消|中止)$/i.test(body)) {
+        if (resolved.isStop) {
           const killed = sessionRuntime.stop(sessionKey)
           await sendCard(client, chatId, {
-            title: killed ? '⏹ 已请求停止' : '⏹ 无运行中任务',
+            title: killed ? `${badge} ⏹ 已请求停止` : `${badge} ⏹ 无运行中任务`,
             template: killed ? 'orange' : 'grey',
             body: killed
               ? `已向当前会话发送 SIGTERM。\n\`${sessionKey.slice(0, 48)}…\``
@@ -606,7 +703,7 @@ async function main() {
           return 'ok'
         }
 
-        if (/^\/(?:new|reset|新会话)\b/i.test(body) || /^(new|reset|新会话)$/i.test(body)) {
+        if (resolved.isNewTopic) {
           sessionRuntime.stop(sessionKey)
           sessionRuntime.bumpGeneration(sessionKey)
           const nextId = randomUUID()
@@ -624,17 +721,20 @@ async function main() {
             },
             { limit: 40 },
           )
-          await sendCard(client, chatId, {
-            title: '🆕 新会话',
-            template: 'purple',
-            body: [
-              '已切换新 Grok session，后续消息不再 resume 旧上下文。',
-              `session: \`${nextId.slice(0, 8)}…\``,
-              `key: \`${sessionKey.slice(0, 42)}…\``,
-            ].join('\n'),
-          }).catch(() => sendText(client, chatId, '🆕 已开启新会话'))
-          await dedupe.commit(messageId)
-          return 'ok'
+          // 若新话题后还带了任务正文，继续往下执行；否则只确认
+          if (!String(body || '').trim()) {
+            await sendCard(client, chatId, {
+              title: `${badge} 🆕 新话题`,
+              template: 'purple',
+              body: [
+                '已切换新 Grok session，后续消息不再 resume 旧上下文。',
+                `session: \`${nextId.slice(0, 8)}…\``,
+                `key: \`${sessionKey.slice(0, 42)}…\``,
+              ].join('\n'),
+            }).catch(() => sendText(client, chatId, '🆕 已开启新会话'))
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
         }
 
         const modeHint = classifyMode(body)
@@ -644,13 +744,15 @@ async function main() {
           chatId?.slice(0, 12),
           'from=',
           senderOpenId?.slice(0, 12),
+          `role=${role}`,
+          fromSticky ? 'sticky' : resolved.explicitRole ? 'explicit' : 'default',
           'cwd=',
           cwd,
           'len=',
           body.length,
           `mode=${modeHint.mode}`,
           `turns=${modeHint.maxTurns}`,
-          `skey=${sessionKey.slice(0, 40)}`,
+          `skey=${sessionKey.slice(0, 48)}`,
           resources.length ? `media=${resources.length}` : '',
         )
 
@@ -667,6 +769,10 @@ async function main() {
                 chatType,
                 modeHint,
                 mediaFiles: mediaResult.files || [],
+                role,
+                badge,
+                fromSticky,
+                stickyRemainingMs,
               },
             },
             async (batch) => {
@@ -676,6 +782,13 @@ async function main() {
               const taskCwd = meta.cwd || cwd
               const taskChatId = meta.chatId || chatId
               const taskOpenId = meta.senderOpenId || senderOpenId
+              const taskRole = meta.role || role || 'leader'
+              const taskBadge =
+                meta.badge ||
+                roleBadge(taskRole, {
+                  fromSticky: meta.fromSticky,
+                  stickyRemainingMs: meta.stickyRemainingMs || 0,
+                })
               const taskMode = classifyMode(mergedBody)
 
               const busy = sessionRuntime.isBusy(sessionKey)
@@ -683,7 +796,7 @@ async function main() {
               if (busy || qDepth > 0) {
                 const pos = qDepth + 1
                 await sendCard(client, taskChatId, {
-                  title: '📥 已入队',
+                  title: `${taskBadge} 📥 已入队`,
                   template: 'turquoise',
                   body: [
                     `当前会话忙碌，任务已排队 **#${pos}**。`,
@@ -715,14 +828,14 @@ async function main() {
                   const min = Math.round((Date.now() - started) / 60000)
                   const d = sessionRuntime.depth(sessionKey)
                   sendCard(client, taskChatId, {
-                    title: `⏳ 执行中 · ${min} 分钟`,
+                    title: `${taskBadge} ⏳ 执行中 · ${min} 分钟`,
                     template: 'wathet',
                     body: [
                       `心跳 **#${beat}** · 仍在跑 grok`,
-                      `session: \`${sessionKey.slice(0, 36)}…\``,
+                      `身份 ${taskBadge} · session: \`${sessionKey.slice(0, 36)}…\``,
                       d.children ? `子进程: ${d.children}` : '',
                       '',
-                      '可用 `/stop` 中止。',
+                      '说「停」或 `/stop` 可中止。',
                     ]
                       .filter(Boolean)
                       .join('\n'),
@@ -761,9 +874,10 @@ async function main() {
                     mergedBody.slice(0, 280) +
                     (mergedBody.length > 280 ? '…' : '')
                   await sendCard(client, taskChatId, {
-                    title: '🚀 开始执行',
+                    title: `${taskBadge} 🚀 开始执行`,
                     template: 'wathet',
                     body: [
+                      `**身份** ${taskBadge}`,
                       `**cwd** \`${taskCwd}\``,
                       `**模式** ${taskMode.mode} · max_turns=${taskMode.maxTurns}`,
                       `**session** \`${sessionKey.slice(0, 42)}…\``,
@@ -794,10 +908,11 @@ async function main() {
                     mapStore,
                     historyText,
                     sessionRuntime,
+                    role: taskRole,
                   })
                   const sec = Math.round((Date.now() - started) / 1000)
                   await sendReply(client, taskChatId, reply, {
-                    title: `✅ 完成 · ${sec}s`,
+                    title: `${taskBadge} ✅ 完成 · ${sec}s`,
                     template: 'green',
                     forceCard: true,
                   })
@@ -828,9 +943,11 @@ async function main() {
                   log('handle error', msg)
                   const stopped = /stopped by user/i.test(msg)
                   await sendCard(client, taskChatId, {
-                    title: stopped ? '⏹ 已停止' : '⚠️ 执行失败',
+                    title: stopped
+                      ? `${taskBadge} ⏹ 已停止`
+                      : `${taskBadge} ⚠️ 执行失败`,
                     template: stopped ? 'orange' : 'red',
-                    body: stopped ? '任务已被 `/stop` 中止。' : msg,
+                    body: stopped ? '任务已被「停」/ `/stop` 中止。' : msg,
                   }).catch(() =>
                     sendText(
                       client,
