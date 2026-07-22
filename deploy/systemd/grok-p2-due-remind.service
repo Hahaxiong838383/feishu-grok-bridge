@@ -1,0 +1,12 @@
+[Unit]
+Description=P2 bitable due scan → Feishu DM + agent inbox
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/feishu-grok-bridge
+Environment=PATH=%h/.local/node/bin:%h/.local/bin:/usr/bin
+Environment=LARK_CLI_NO_PROXY=1
+Environment=NO_PROXY=localhost,127.0.0.1,.feishu.cn,.larksuite.com
+ExecStart=/usr/bin/python3 %h/feishu-grok-bridge/workspace/.grok/skills/bitable-status-sync-remind/scripts/p2_due_scan_and_remind.py --quiet-if-empty
+Nice=10

@@ -331,8 +331,9 @@ async function main() {
       '',
       '**身份（方案 L）**',
       '- 默认 **管理**（直接说事即可）',
-      '- 进产品：`产品：任务…` 或「换产品」；进 AI：`AI：任务…` 或「换 AI」',
-      `- 产品/AI 粘滞 **${mins} 分钟**；「换管理 / 回到管理」立刻回默认`,
+      '- 进产品：`产品：…` /「换产品」/「换产品身份」/「产品身份」',
+      '- 进 AI：`AI：…` /「换 AI」/「换AI身份」/「换技术身份」/「工程身份：…」',
+      `- 产品/AI 粘滞 **${mins} 分钟**；「换管理 / 换管理身份 / 回到管理」立刻回默认`,
       '- 卡片标题带【管理】/【产品】/【AI】徽章',
       '- 自迭代：AI：跑一次自迭代（prompt-skill-evolve）',
       '',
@@ -540,7 +541,8 @@ async function main() {
 
   const maxParallel = Number(process.env.GROK_MAX_PARALLEL || 3)
   const queueTimeoutMs = Number(process.env.GROK_QUEUE_TIMEOUT_MS || 0)
-  const debounceMs = Number(process.env.INBOUND_DEBOUNCE_MS ?? 600)
+  // Quicksilver: 默认 300ms（原 600），连发仍合并；INBOUND_DEBOUNCE_MS=0 关闭
+  const debounceMs = Number(process.env.INBOUND_DEBOUNCE_MS ?? 300)
   const sendMinInterval = Number(process.env.SEND_MIN_INTERVAL_MS ?? 120)
 
   const sendLimiter = createSendRateLimiter({
@@ -1067,31 +1069,13 @@ async function main() {
                 }, 60_000)
 
                 try {
-                  await ensureWorkspaceScaffold(taskCwd)
-
                   const histLimit = Number(process.env.CHAT_HISTORY_LIMIT || 12)
-                  await appendHistory(
-                    historyRoot(taskCwd),
-                    sessionKey,
-                    {
-                      role: 'user',
-                      text: mergedBody,
-                      openId: taskOpenId,
-                    },
-                    { limit: Math.max(histLimit * 2, 40) },
-                  )
-                  const hist = await loadHistory(
-                    historyRoot(taskCwd),
-                    sessionKey,
-                    histLimit,
-                  )
-                  const prior = hist.slice(0, -1)
-                  const historyText = formatHistoryForPrompt(prior)
-
                   const taskPreview =
                     mergedBody.slice(0, 280) +
                     (mergedBody.length > 280 ? '…' : '')
-                  await sendCard(client, taskChatId, {
+
+                  // Quicksilver 感知延迟：先发「开始」卡，scaffold/history 并行准备
+                  const startCardP = sendCard(client, taskChatId, {
                     title: `${taskBadge} 🚀 开始执行`,
                     template: 'wathet',
                     body: [
@@ -1118,6 +1102,50 @@ async function main() {
                       `🚀 开始执行\ncwd: ${taskCwd}\nmode: ${taskMode.mode}/${taskMode.maxTurns}\n任务: ${taskPreview}`,
                     ),
                   )
+
+                  const prepP = (async () => {
+                    await ensureWorkspaceScaffold(taskCwd)
+                    // short 模式默认不注 history，减 prompt 体积与磁盘 IO
+                    const injectHist =
+                      taskMode.mode !== 'short' ||
+                      process.env.CHAT_HISTORY_ON_SHORT === '1'
+                    if (!injectHist) {
+                      await appendHistory(
+                        historyRoot(taskCwd),
+                        sessionKey,
+                        {
+                          role: 'user',
+                          text: mergedBody,
+                          openId: taskOpenId,
+                        },
+                        { limit: Math.max(histLimit * 2, 40) },
+                      )
+                      return ''
+                    }
+                    await appendHistory(
+                      historyRoot(taskCwd),
+                      sessionKey,
+                      {
+                        role: 'user',
+                        text: mergedBody,
+                        openId: taskOpenId,
+                      },
+                      { limit: Math.max(histLimit * 2, 40) },
+                    )
+                    const hist = await loadHistory(
+                      historyRoot(taskCwd),
+                      sessionKey,
+                      histLimit,
+                    )
+                    const prior = hist.slice(0, -1)
+                    return formatHistoryForPrompt(prior, {
+                      maxChars: Number(
+                        process.env.CHAT_HISTORY_MAX_CHARS || 3000,
+                      ),
+                    })
+                  })()
+
+                  const [, historyText] = await Promise.all([startCardP, prepP])
 
                   const reply = await runGrok(mergedBody, {
                     sessionKey,

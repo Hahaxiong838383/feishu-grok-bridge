@@ -75,3 +75,8 @@
 - 22 节点：`bom/tree.json`；明细 CSV：`bom/sheets/*.csv`
 - 现行：FQT 五档销售 SKU + Max/Ultra 整机 SME + 13.36 屏组件 + 包材 V1.3
 - 历史：老版 ME_BOM V1.2–V1.6；3C 审厂快照
+
+## 打包装箱工艺（2026-07-21）
+
+- Wiki：https://futurus.feishu.cn/wiki/Nr5BwrmMLirbblkudU5cXLExnfd
+- 本地：`process/PACK-PROCESS-V1.md` + 3 张打包流程图 mermaid（无组装）

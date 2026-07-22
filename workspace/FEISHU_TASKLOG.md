@@ -15,3 +15,7 @@
 - 2026-07-21 session-archive e080f9b3 「Read SKU sheet update pack process doc」5.5MB → e080f9b3-8d91-4b6d-9b24-8fcb3e5ebbc4.1784603077968
 - 2026-07-21 session-archive 915871c6 「P2 视图本周主责任务清单」146.4MB → 915871c6-2f4c-4af2-b3a3-7f9f34bae557.1784617686769
 | 2026-07-21 | 方案 L 上线 + M/H 路线图落盘 role-channel-L-M-H.md |
+2026-07-22T11:54:09+08:00 | 产品 | P003平面镜白玻璃镀膜标注 FeatureList | 平面反射镜 recuQHQ1FCwp2j + 入眼亮度 recuQHQ73mm2yX + 附件对比表
+2026-07-22T13:15:21+08:00 | 产品 | FeatureList新增列v1.7.5需求/定义并对齐标注19条 | 未改V1.0 | base AuAF… tblFvv2 view vewXmWBTll
+2026-07-22T13:33:15+08:00 | 产品 | 光学膜系亮度截图差异写入v1.7.5字段7行 | 平面镜/入眼/LED等
+2026-07-22T14:18:04+08:00 | 产品 | vewVdTgPAA 21条拆分：v1.7.5定义=正式参数 / 差异说明=相对V1.0 | 未改V1.0

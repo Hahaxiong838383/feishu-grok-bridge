@@ -89,6 +89,7 @@ description: |
 - 可选：`python3 scripts/tool_budget_hint.py normal --used N`
 - 超限：停止扩大探索，做 verify/handoff 或问用户。
 - 长尾（权限/DNS/rate limit）：指数退避 1～2 次后熔断说明，禁止死循环。
+- **延迟 vs 预算**：桥接 TTFT（Quicksilver：rules 缓存/并行发卡/debounce）≠ 工具环耗时；体感优化别当成「少做工具就能加速任务」。清单见 `plans/quicksilver-speed-map.md`。
 
 ## 6. 会话末 Defrag
 

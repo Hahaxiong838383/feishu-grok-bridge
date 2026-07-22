@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily P2 task due scan (09:05)
+
+[Timer]
+OnCalendar=*-*-* 09:05:00
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

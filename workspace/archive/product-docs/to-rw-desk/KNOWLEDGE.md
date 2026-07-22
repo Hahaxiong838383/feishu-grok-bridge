@@ -292,3 +292,25 @@ P0 交付意图：首周习惯飞轮 + KidsHub（文档写 6/30 量级，以当�
 - 摄像头：以 V1.7+ 合芯影立 5006 + 可见光为准；V1.6 熔断段落仅作历史
 - 价格：多处 TBD / 策略讨论价并存，**不写死为唯一售价**
 - 按键：以 V1.7.5 / V2.2-20260610 为准
+
+---
+
+
+### 11.4 SKU 规格名称（电商，2026-07-21）
+
+- 表：https://futurus.feishu.cn/sheets/I6pJs9aarh5TwatCQ4WcNOTWnkh?sheet=0ISHOF
+- 本地：`bom/SKU-SPECS.md`
+- 无屏：爱视可空间光学读写台【Max/Ultra】**1.0**
+- 套组：读写台【Max/Ultra+护眼屏】套组 **1.0 / 2.0**
+- 单屏：护眼屏 **1.0 / 2.0**（LF Display）
+- 现行装箱默认 **2.0 线**（FQT000001/003/005）+ 无屏 FQT000002/004
+
+## 12. 打包装箱工艺说明（简易版）**V1.8.1-20260721**
+
+- Wiki 标题：`P003 产品打包装箱工艺说明（简易版）V1.8.1-20260721`
+- Wiki：https://futurus.feishu.cn/wiki/Nr5BwrmMLirbblkudU5cXLExnfd
+- 本地：`process/PACK-PROCESS-V1.md`；包材：`bom/PACK-BOM-LATEST.md`；SKU：`bom/SKU-SPECS.md`
+- **V1.6**：说明书套件拆开；无屏/含屏；说明书+信封共用；主机/屏保修卡与 SN 各一一对应；不写料号
+- **V1.7**：含屏套组屏直入主箱、一箱出货
+- **V1.8**：套组引用屏包材裁剪（PE 袋等；剔除外盒/屏说明书信封）
+- **V1.8.1**：**套组只要 PE 袋，不要吸塑内衬**

@@ -3,7 +3,10 @@
 **日期**：2026-07-21  
 **仓**：`~/feishu-grok-bridge`（dev198）  
 **决策人**：川哥  
-**状态**：L 已上线 · M/H 待启动  
+**状态**：L 已上线 · **M 规划已归档（2026-07-22，暂不开工）** · H 待启动  
+
+> **M 启动口令（用户说即可）**：`启动方案 M` / `开 M-a` / `多 Bot 开工`  
+> **冻结决策**：规划定稿已写入本文 M 章；川哥明确「先记录归档，后续再启动」——**禁止擅自注册 Bot / 改生产 bridge unit**。
 
 ---
 
@@ -40,8 +43,9 @@
 ### 行为
 
 - **默认身份 = 管理（leader）**；无前缀、无粘滞 → 管理  
-- **产品 / AI**：`产品：…` / `AI：…` 或「换产品」「换 AI」；**短粘滞 30min**  
-- **回管理**：「换管理 / 回到管理」或 `管理：…` 立刻清粘滞  
+- **产品 / AI**：`产品：…` / `AI：…` 或「换产品」「换产品身份」「换 AI」「换AI身份」；**短粘滞 30min**  
+- **回管理**：「换管理 / 换管理身份 / 回到管理」或 `管理：…` 立刻清粘滞  
+- **口语兼容（2026-07-22）**：「…身份」后缀须被解析；否则整句落默认管理（见 `lib/role-identity.mjs`）  
 - **口语**：`停` · `新话题` · `帮助`（兼容 `/stop` `/new` `/help`）  
 - **徽章**：卡片标题 `【管理】` / `【产品 · 粘滞 Nmin】` / `【AI】`
 
@@ -68,47 +72,227 @@ AI：分析 bridge 延迟               → AI + 粘滞
 
 ---
 
-## M · 中量（2～3 飞书机器人）— TODO 落盘
+## M · 中量（2～3 飞书机器人）— 规划定稿（结合 Grok 子 Agent）
 
-**触发条件（满足 ≥2 条再开工）**
+> **更新**：2026-07-22 · 与 Grok Build `spawn_subagent` / workflow 能力对齐  
+> **决策口径**：多 Bot 解决**入口与上下文边界**；子 Agent 解决**单身份内并行与隔离**。两者互补，不互相替代。
+
+### 开工门禁（满足 ≥2 条再动手）
 
 1. L 已连续使用 ≥2 周，身份切换已成习惯  
 2. 仍频繁「发错身份 / 产品事落到管理 cwd / 记忆串台」  
 3. 需要**入口心理分区**（点不同 Bot 比打前缀更自然）  
 4. 或：产品/AI 要不同权限模型（例如 AI 可改 bridge、管理不可）
 
-### M 目标形态
+**当前（2026-07-22）建议**：L 上线仅约 1 天级，**先评测串台率，不急开工**；可并行做 M-0 设计冻结（本文档）。
 
-| Bot | 职责 | cwd | skills 侧重 | 默认模型策略 |
-|-----|------|-----|-------------|--------------|
-| Leader-bot | 管理/绩效/招聘/目标 | `workspace/leader` | 多维表、任务、日历、招聘笔记 | 偏 fast / short |
-| PM-bot | 产品定义/工艺/BOM/画板 | `workspace`（P003/HUD 子域） | wiki、画板、文档 | 4.5 可配 effort |
-| AI-bot | 研究/桥接/工程落地 | 仓根或 `workspace/ai` | 代码、自改进、arxiv skill | 4.5 + 工程权限 |
+---
 
-共享：同一 grok 登录、代理、lark 能力库。  
-隔离：App 身份、session map、memory 根、cwd、rules、systemd unit。
+### 分层模型：Bot 入口 × 子 Agent 编排
 
-### M 任务拆解（开工时按序）
+```
+飞书入口（方案 M）                    Grok Build 会话内（L 已有 + M 加强）
+┌─────────────┐                      ┌──────────────────────────────────┐
+│ Leader-bot  │──session/cwd/rules──▶│ 主 Agent【管理】                 │
+│ 管理入口    │                      │  └─ sub: explore / plan（只读）  │
+├─────────────┤                      ├──────────────────────────────────┤
+│ PM-bot      │──session/cwd/rules──▶│ 主 Agent【产品】                 │
+│ 产品入口    │                      │  └─ sub: 并行读 wiki/BOM/画板    │
+├─────────────┤                      ├──────────────────────────────────┤
+│ AI-bot      │──session/cwd/rules──▶│ 主 Agent【AI/工程】              │
+│ 工程入口    │                      │  └─ sub: worktree 改码 + 验证    │
+└─────────────┘                      │  └─ workflow: phase/parallel     │
+                                     └──────────────────────────────────┘
+```
 
-- [ ] **M-1 注册**：飞书开放平台再扫/建 2 个 PersonalAgent（或复用 QR 模块多 account）  
-- [ ] **M-2 进程模型**：一 appId 一 `bridge.mjs` 实例（已有 `bridge-<appId>.lock`）；`feishu-grok-bridge@.service` 模板或三 unit  
-- [ ] **M-3 配置**：每实例独立 `.env`（或 `configs/leader.env` …）固定 `ROLE_DEFAULT` + `GROK_CWD_*`；可关闭跨身份前缀（入口即身份）  
-- [ ] **M-4 记忆**：`~/.grok/memory` 按 bot/角色分目录或分 MEMORY 文件，避免检索串台  
-- [ ] **M-5 白名单**：三 bot 均仅川哥 openId（初期）  
-- [ ] **M-6 运维**：health 端口错开（18765/18766/18767）；日志分文件；统一 `session-gc`  
-- [ ] **M-7 文档**：README 三入口使用说明 + 飞书侧置顶「何时找谁」  
-- [ ] **M-8 验收**：三 bot 并行任务不互踩；同 openId 在不同 bot 的 session 完全隔离；kill 单实例不影响其它  
+| 问题 | 用谁解 | 不该用谁 |
+|------|--------|----------|
+| 点错入口、心理混身份 | **多 Bot** | 子 Agent（用户看不见） |
+| 管理会话误改 bridge | **多 Bot + 权限根** | 仅靠提示词 |
+| 同一次任务内并行搜资料 | **子 Agent explore/plan** | 再开一个 Bot |
+| 改代码不污染主工作区 | **subagent isolation=worktree** | 多 Bot 也做不到自动 merge |
+| 多阶段流水线（设计→实现→验收） | **workflow Rhai**（AI-bot 内） | 三 Bot 互发消息（H 才考虑） |
+| 记忆/session 串台 | **session key 含 appId + 分 memory 根** | 单靠 subagent |
+
+**原则**
+
+1. **入口即身份**：M 上线后默认关跨身份前缀（`ROLE_SWITCH_ENABLED=0`）；可选保留「换产品」作逃生舱。  
+2. **主 Agent 守边界，子 Agent 干活**：各 Bot 的主会话只做该身份职责；重活委派 explore / general-purpose / workflow。  
+3. **跨身份协作不走飞书互 @**（M 阶段）：需要跨域时，用户换 Bot 或在进展里人工交接；自动转发归 **H-3**。  
+4. **共享能力、隔离状态**：同一 `grok login`、同一 lark-cli skills 库；分 appId / lock / session map / memory / health / logs。
+
+---
+
+### M 目标形态（3 Bot）
+
+| Bot | 飞书名建议 | 职责 | cwd | rules | 子 Agent 默认策略 | 模型 |
+|-----|------------|------|-----|-------|-------------------|------|
+| **Leader-bot** | 川哥·管理 | 目标/绩效/招聘/P2 跟进 | `workspace/leader` | `leader/AGENTS.md` + PROMPT | 偏 **explore/plan** 只读扫表；少 worktree | 短问可降 turn；执行 4.5 |
+| **PM-bot** | 川哥·产品 | PRD/工艺/BOM/画板/规格 | `workspace` | 根 `AGENTS.md` + 产品 PROMPT | 并行读文档/画板；写 wiki 用主会话或 read-write sub | 4.5 |
+| **AI-bot** | 川哥·AI | 研究、bridge、自迭代、工程 | 仓根 `~/feishu-grok-bridge` 或 `workspace/ai` | `prompts/ai/` + 工程规则 | **worktree 改码** + workflow 多阶段；可 execute | 4.5 + 工程权限 |
+
+**权限矩阵（M 必做，防串改）**
+
+| 路径/能力 | Leader | PM | AI |
+|-----------|--------|----|----|
+| `workspace/leader/**` | RW | RO 或 deny | RO 或 deny |
+| `workspace/plans|P003|…` 产品材料 | RO | RW | RO |
+| bridge 源码 `lib/` `bridge.mjs` | **deny** | **deny** | RW |
+| lark 多维表写进展 | RW | RW（产品树） | 限 AI 相关编码 |
+| `scripts/evolve` apply | deny | deny | RW（仍要 `--yes`） |
+
+实现手段：`GROK_ALLOWED_ROOTS` 分实例 + 角色 PROMPT 铁律双保险（rules 是软约束，roots 是硬边界）。
+
+---
+
+### 与 L 的迁移关系
+
+| L 资产 | M 处置 |
+|--------|--------|
+| `role-identity.mjs` 前缀/粘滞 | 保留代码；三实例 `ROLE_DEFAULT` 钉死；默认 `ROLE_SWITCH_ENABLED=0` |
+| session key `:pm:`/`:ai:` | 升级为 **key 含 appId**（或 map 分文件），避免 L 历史串读 |
+| 单 unit `feishu-grok-bridge` | 拆为 `feishu-grok-bridge@leader|pm|ai` 或三独立 unit |
+| 单 health `:18765` | 18765 / 18766 / 18767 |
+| 单 lock `bridge-<appId>.lock` | **已具备**一 app 一锁，M 直接复用 |
+| 同一 Bot 内粘滞 30min | M 弱化；入口换 Bot 即换身份 |
+
+**渐进上线（推荐，降低风险）**
+
+```
+M-a  仅拆 AI-bot（工程最怕误伤）+ 现 Bot 固定管理/产品前缀仍可用
+  │
+M-b  再拆 PM-bot；主 Bot 纯管理
+  │
+M-c  关跨身份前缀；三入口稳态；验收 M-8
+```
+
+也可一次上三 Bot（工程 2～4 人日），但联调窗口更长。
+
+---
+
+### 子 Agent / Workflow 在 M 中的标准用法
+
+| 场景 | 身份 | 编排 | 说明 |
+|------|------|------|------|
+| P2 到期扫描 + 归纳口径 | Leader | 主会话 或 explore 只读 | 不 spawn 写表 sub，写回由主会话 auditor 回读 |
+| 360/绩效材料搜集 | Leader | explore 并行搜通讯录/多维表/文档 | 终稿仍主会话 |
+| P003 工艺 + Feature List 对照 | PM | parallel：explore×2 → 主会话合并 | 不跨到 AI-bot |
+| bridge 改 role / 修 bug | AI | general-purpose + `isolation=worktree` → 主会话 merge 决策 | 管理/产品 Bot **禁止** |
+| 论文→收益矩阵→改 skill | AI | workflow：phase(读)→phase(映射)→phase(草案) | 对齐 arxiv-to-practice |
+| 「管理要产品现状」 | 用户 | **换 PM-bot 问**，或管理侧只读引用并标明来源 | M 不做 Bot 间自动派单 |
+
+**子 Agent 约束（写进各角色 PROMPT）**
+
+- Leader：**禁止** worktree 改 bridge；capability 默认 read-only / 表写仅主会话。  
+- PM：可 read-write 产品目录；spawn 时 prompt 自包含（冷启动无父上下文）。  
+- AI：允许 worktree + execute；危险操作仍走确认铁律。  
+- 所有身份：子 Agent 失败 2 次换策略；交付前主会话回读验真（Auditor）。
+
+---
+
+### M 任务拆解（开工按序）
+
+#### 阶段 0 · 设计冻结（可现在做，0 改生产）
+
+- [ ] **M-0.1** 定 2 Bot 还是 3 Bot（建议 3；若省事则「管理+产品同 Bot / 仅拆 AI」= M-a）  
+- [ ] **M-0.2** 权限矩阵签字（上表）  
+- [ ] **M-0.3** 命名与飞书头像文案（「川哥·管理 / 产品 / AI」）  
+- [ ] **M-0.4** 记忆隔离方案选型：A 分 `MEMORY` 根目录 / B session key 前缀 appId + 现 memory（推荐 **A+B**）
+
+#### 阶段 1 · 平台与进程
+
+- [ ] **M-1 注册**：飞书再扫/建 2 个 PersonalAgent；`accounts.json` 多 account（复用 QR 模块）  
+- [ ] **M-2 进程模型**：一 appId 一 `bridge.mjs`（已有 `bridge-<appId>.lock`）；`feishu-grok-bridge@.service` 模板  
+  - 示例：`systemctl --user enable --now feishu-grok-bridge@leader`  
+- [ ] **M-3 配置包**：`configs/{leader,pm,ai}.env`  
+  - 公共：代理、GROK_BIN、ALLOW_OPEN_IDS  
+  - 分身：`FEISHU_APP_ID` / 凭据键、`ROLE_DEFAULT`、`GROK_CWD`、`GROK_ALLOWED_ROOTS`、`HEALTH_PORT`、`GROK_SESSION_MAP`、`LOG_FILE`  
+  - `ROLE_SWITCH_ENABLED=0`（M-c 阶段）
+
+#### 阶段 2 · 状态隔离
+
+- [ ] **M-4 session**：map 路径按 bot 拆 `workspace/.session-map-{leader,pm,ai}.json`；key 带 `appId` 防误读  
+- [ ] **M-5 记忆**：`GROK_MEMORY_ROOT` 或项目分目录；归档 INDEX 带 role 标签；禁止三 bot 写同一 MEMORY 热区  
+- [ ] **M-6 白名单**：三 bot 初期仅川哥 `ou_`；群场景另议（H）  
+- [ ] **M-7 角色资产**：确认 `workspace/leader`、根 workspace、`prompts/ai` 三套 PROMPT/BEHAVIORAL 齐备；子 Agent 约束写入  
+
+#### 阶段 3 · 运维与验收
+
+- [ ] **M-8 运维**：health 18765/6/7；日志分文件；`session-gc` 扫三 map；单实例挂了告警文案带 bot 名  
+- [ ] **M-9 文档**：README「何时找谁」+ 飞书三 Bot 简介置顶；L 前缀用法标为「兼容/可选」  
+- [ ] **M-10 验收清单**  
+  - [ ] 三 bot 并行任务不互踩 lock / 不串 session  
+  - [ ] 同 openId 在不同 bot 的 resume 互不可见  
+  - [ ] Leader 无法改 `bridge.mjs`（roots 拒绝）  
+  - [ ] AI-bot 内 worktree subagent 可跑通一次最小改动  
+  - [ ] kill AI 实例不影响 Leader 收消息  
+  - [ ] 飞书侧三入口各完成 1 个真任务（管理 P2 / 产品读文档 / AI --check 级）
+
+#### 阶段 4 · 可选增强（M 尾声，非阻塞）
+
+- [ ] **M-11** AI-bot 预置 1～2 个 workflow（如 `bridge-fix`、`evolve-suggest`）  
+- [ ] **M-12** 卡片徽章固定为 Bot 名（不再显示「粘滞 Nmin」）  
+- [ ] **M-13** 跨 bot 只读共享索引（例如 `exports/` 软链）——仍不自动派单  
+
+---
+
+### 配置骨架（示例，勿含 secret）
+
+```bash
+# configs/leader.env
+ROLE_DEFAULT=leader
+ROLE_SWITCH_ENABLED=0
+GROK_CWD=~/feishu-grok-bridge/workspace/leader
+GROK_ALLOWED_ROOTS=~/feishu-grok-bridge/workspace/leader,~/feishu-grok-bridge/workspace/plans
+HEALTH_PORT=18765
+GROK_SESSION_MAP=~/feishu-grok-bridge/workspace/.session-map-leader.json
+GROK_MAX_PARALLEL=3
+
+# configs/pm.env
+ROLE_DEFAULT=pm
+ROLE_SWITCH_ENABLED=0
+GROK_CWD=~/feishu-grok-bridge/workspace
+GROK_ALLOWED_ROOTS=~/feishu-grok-bridge/workspace
+HEALTH_PORT=18766
+GROK_SESSION_MAP=~/feishu-grok-bridge/workspace/.session-map-pm.json
+
+# configs/ai.env
+ROLE_DEFAULT=ai
+ROLE_SWITCH_ENABLED=0
+GROK_CWD=~/feishu-grok-bridge
+GROK_ALLOWED_ROOTS=~/feishu-grok-bridge
+HEALTH_PORT=18767
+GROK_SESSION_MAP=~/feishu-grok-bridge/workspace/.session-map-ai.json
+GROK_MAX_PARALLEL=4   # 工程并行可略高
+```
+
+---
 
 ### M 明确不做
 
-- 不为招聘/绩效/周会单独再开 Bot  
-- 不先做自动智能路由（用户点 Bot 即路由）  
-- 不把 P003/HUD 拆成两个 Bot（先 PM 内 workspace 子域）
+- 不为招聘/绩效/周会/单产品线再开 Bot  
+- 不先做自动智能路由 / Bot 间互发（→ H-3）  
+- 不把 P003 与 HUD 拆成两个 Bot  
+- **不**用多 Bot 替代子 Agent 并行（浪费入口、加运维）  
+- **不**在 Leader/PM 开 worktree 改 bridge  
 
-### M 预估
+### 预估与风险
 
-- 工程：2～4 人日（含飞书侧注册与联调）  
-- 风险：多 secret 刷新、多 WS 连接稳定性、用户记三个入口  
+| 项 | 估计 |
+|----|------|
+| 工程 | 2～4 人日（一次三 Bot）或 分 M-a/b/c 各 0.5～1.5 日 |
+| 飞书侧 | 注册 + 权限 + 可见性 0.5 日 |
+| 风险 | 多 secret 刷新；三路 WS 稳定性；用户记三个入口；memory 若未分根则假隔离 |
+| 回滚 | 停掉 pm/ai unit，主 Bot 开回 `ROLE_SWITCH_ENABLED=1` 即退回 L |
+
+### 决策待办（川哥拍板）
+
+| # | 问题 | 建议 |
+|---|------|------|
+| D1 | 2 Bot 还是 3 Bot？ | **3**；或先 **M-a 只拆 AI** |
+| D2 | M 是否保留「产品：」前缀？ | 稳态 **关**；过渡期开 |
+| D3 | 记忆硬隔离强度 | **分 map + 分 memory 根** |
+| D4 | 何时开工 | L 满 2 周 review 串台率后再定；设计 M-0 可先做 |
 
 ---
 
@@ -193,6 +377,8 @@ AI：分析 bridge 延迟               → AI + 粘滞
 | 日期 | 事件 |
 |------|------|
 | 2026-07-21 | L 上线（commit `fc15af3`）；M/H 本文件落盘 |
+| 2026-07-22 | M 规划定稿：对齐 Grok 子 Agent/workflow；分层模型、权限矩阵、M-0～M-13、渐进 M-a/b/c |
+| 2026-07-22 | **M 归档暂停**：用户确认先记录、后续再启动；决策页 + MEMORY + handoff 已挂；不改生产 |
 
 ---
 

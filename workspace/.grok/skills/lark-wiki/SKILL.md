@@ -12,6 +12,13 @@ metadata:
 
 **CRITICAL — 开始前 MUST 先用 Read 工具读取 [`../lark-shared/SKILL.md`](../lark-shared/SKILL.md)，其中包含认证、权限处理**
 
+## 新建节点身份（R21）
+
+- `wiki +node-create` **必须 `--as user`**，所有者才是川哥；禁止 bot 创建交付节点
+- 挂到指定目录：`--space-id` + `--parent-node-token`（先 `get_node` / `+node-get` 解析父 wiki URL）
+- 正文用 `docs +update --as user --command overwrite`
+- Drive 文档 `wiki +move` docs-to-wiki 若 131006：改走「user 在父节点下 +node-create + 写正文」
+
 ## API Resources
 
 ```bash

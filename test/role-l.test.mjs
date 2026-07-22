@@ -70,10 +70,83 @@ function testParse() {
   assert.equal(r.switchOnly, true)
   ok('换产品 switchOnly')
 
+  r = parseRoleDirectives('换产品身份')
+  assert.equal(r.explicitRole, 'pm')
+  assert.equal(r.switchOnly, true)
+  assert.equal(r.body, '')
+  ok('换产品身份 switchOnly')
+
+  r = parseRoleDirectives(
+    '换产品身份：\n多维表格视图 https://example.com 改定义',
+  )
+  assert.equal(r.explicitRole, 'pm')
+  assert.equal(r.switchOnly, false)
+  assert.match(r.body, /^多维表格视图/)
+  ok('换产品身份：+任务')
+
+  r = parseRoleDirectives('切到产品身份')
+  assert.equal(r.explicitRole, 'pm')
+  assert.equal(r.switchOnly, true)
+  ok('切到产品身份')
+
+  r = parseRoleDirectives('产品身份：更新打包工艺')
+  assert.equal(r.explicitRole, 'pm')
+  assert.equal(r.body, '更新打包工艺')
+  ok('产品身份： prefix')
+
   r = parseRoleDirectives('换 AI')
   assert.equal(r.explicitRole, 'ai')
   assert.equal(r.switchOnly, true)
   ok('换 AI switchOnly')
+
+  r = parseRoleDirectives('换AI身份')
+  assert.equal(r.explicitRole, 'ai')
+  assert.equal(r.switchOnly, true)
+  assert.equal(r.body, '')
+  ok('换AI身份 switchOnly')
+
+  r = parseRoleDirectives('换 AI 身份')
+  assert.equal(r.explicitRole, 'ai')
+  assert.equal(r.switchOnly, true)
+  assert.equal(r.body, '')
+  ok('换 AI 身份 not body=身份')
+
+  r = parseRoleDirectives('换技术身份')
+  assert.equal(r.explicitRole, 'ai')
+  assert.equal(r.switchOnly, true)
+  ok('换技术身份 → ai')
+
+  r = parseRoleDirectives('换工程身份：改 bridge')
+  assert.equal(r.explicitRole, 'ai')
+  assert.equal(r.switchOnly, false)
+  assert.equal(r.body, '改 bridge')
+  ok('换工程身份：+任务')
+
+  r = parseRoleDirectives('研发身份：跑测试')
+  assert.equal(r.explicitRole, 'ai')
+  assert.equal(r.body, '跑测试')
+  ok('研发身份： prefix')
+
+  r = parseRoleDirectives('AI身份')
+  assert.equal(r.explicitRole, 'ai')
+  assert.equal(r.switchOnly, true)
+  ok('AI身份 bare switch')
+
+  r = parseRoleDirectives('产品身份')
+  assert.equal(r.explicitRole, 'pm')
+  assert.equal(r.switchOnly, true)
+  ok('产品身份 bare switch')
+
+  r = parseRoleDirectives('用AI通道')
+  assert.equal(r.explicitRole, 'ai')
+  assert.equal(r.switchOnly, true)
+  ok('用AI通道 not truncated')
+
+  r = parseRoleDirectives('换管理身份')
+  assert.equal(r.explicitRole, 'leader')
+  assert.equal(r.clearSticky, true)
+  assert.equal(r.switchOnly, true)
+  ok('换管理身份')
 
   r = parseRoleDirectives('停')
   assert.equal(r.isStop, true)
@@ -137,6 +210,16 @@ function testResolve() {
   assert.equal(r.role, 'ai')
   assert.equal(r.body, '跑测试')
   ok('AI： explicit')
+
+  r = resolveRole({
+    text: '换产品身份：\n继续改 Feature List',
+    stickyEntry: null,
+    now,
+  })
+  assert.equal(r.role, 'pm')
+  assert.equal(r.fromSticky, false)
+  assert.match(r.body, /^继续改/)
+  ok('换产品身份 resolves pm + body')
 }
 
 function testBadge() {

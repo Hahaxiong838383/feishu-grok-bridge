@@ -102,7 +102,7 @@ node archive-to-memory.mjs --dir ~/.grok/sessions-archive/<archived-dir> --reaso
 ## 方案 L 身份通道（2026-07-21）
 
 - **默认管理**：无前缀直接说事
-- **产品 / AI**：`产品：…` / `AI：…` 或「换产品」「换 AI」；粘滞 30 分钟
+- **产品 / AI**：`产品：…` / `AI：…` 或「换产品身份」「换AI身份」「换技术/工程/研发身份」；粘滞 30 分钟
 - **回管理**：「换管理」/「回到管理」/ `管理：…`
 - **口语**：`停` · `新话题` · `帮助`
 - cwd：管理 `workspace/leader` · 产品 `workspace` · AI 桥接仓根目录

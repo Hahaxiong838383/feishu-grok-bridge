@@ -181,9 +181,38 @@
 - **Constraint:** 动手前加载匹配 skill；禁止凭印象写表字段
 - **Checklist:** SR-19
 
+### R20 — 多维表「进展」必须人话
+- **Added:** 2026-07-21
+- **Source:** 用户纠正（游戏+AI 进展写成编码堆砌不可读）
+- **Scope:** 任何写入 `进展` 字段（含子目标/里程碑/任务回填、引用对齐、状态提醒代填）
+- **Constraint:**
+  - 用同事能看懂的中文写清：做了什么、跟谁对齐、现在卡在哪、下一步是什么、交付在哪
+  - 可带编码/链接作索引，但**不能**只堆「对齐编码XXXX『长标题』表侧进行中」
+  - 对方进展为空时直说「对方还没写进展/还没开始」，禁止用术语伪装完成度
+  - 标题字段（`3.1 公司目标`）可保留原文便于搜索；**进展**与标题职责分开
+- **Anti-pattern:** `对齐刘子贤编码2482「里程碑：07 月（…）」进展/交付：…下属任务对齐编码2488「任务 1：…」（表侧进行中）`
+- **Correct:** `7 月跟刘子贤同月对齐：他那边 2482 已挂 P003 小程序 UI 文档；2488/2489 还在做。我们据此定原型范围并启动。`
+- **Checklist:** SR-20
+
+### R21 — 新建飞书文档必须用用户身份（所有者=川哥）
+- **Added:** 2026-07-22
+- **Source:** 用户纠正（bot 创建文档导致所有者非本人、无法移入知识库）
+- **Scope:** 任何新建云文档 / Wiki 节点 / 作为交付物挂表的 docx
+- **Constraint:**
+  - **创建** `docs +create`、`wiki +node-create`（及等价新建文档）**必须** `--as user`，确保**文档所有者是川哥**（`ou_6bde3a204c8499a3b6c26677c7c9a070`），禁止默认 `--as bot` 建交付文档
+  - 需要落在知识库目录下时：优先 `wiki +node-create --as user --parent-node-token <目录/父节点> --space-id <space>`，再 `docs +update --as user` 写正文；勿先 bot 建云空间文档再硬搬
+  - 若目标是 Drive 文件夹：`docs +create --as user --parent-token <folder>`（仍用 user）
+  - **读取 / 改多维表 / 发 Bot 消息** 仍可用 `--as bot`；与「新建文档所有权」分开
+  - 历史 bot 文档：先 `drive +member-add` 授权用户，必要时 `transfer_owner` 给用户后再移动；无法 docs-to-wiki 时改为 user 在目标下新建并拷正文，再改表侧「交付物」链接
+- **Anti-pattern:** `lark-cli docs +create --as bot ...` 写交付物
+- **Correct:** `lark-cli wiki +node-create --as user --parent-node-token …` → `docs +update --as user --command overwrite …`
+- **Checklist:** SR-21
+
 ## 变更日志
 
 | 日期 | 动作 |
 |---|---|
 | 2026-07-17 | 初始化 R01–R15（通道约定 + 画板搬运实操 + 自改进三件套） |
 | 2026-07-17 | R16–R19：Active Plan / Auditor / 预算熔断 / skills-first |
+| 2026-07-21 | R20：多维表「进展」人话（用户纠正） |
+| 2026-07-22 | R21：新建飞书文档必须 `--as user`（所有者=川哥） |

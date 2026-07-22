@@ -12,6 +12,27 @@ metadata:
 
 **CRITICAL — 开始前 MUST 先用 Read 工具读取 [`../lark-shared/SKILL.md`](../lark-shared/SKILL.md)，其中包含认证、权限处理**
 
+## 🔴 新建文档身份红线（2026-07-22 · R21）
+
+**创建文档 / Wiki 节点时，默认必须 `--as user`，确保所有者是川哥，不是机器人。**
+
+| 动作 | 身份 | 说明 |
+|------|------|------|
+| `docs +create` | **user** | 交付物、方案、纪要等新建文档 |
+| `wiki +node-create` | **user** | 落在知识库目录下；带 `--parent-node-token` + `--space-id` |
+| `docs +update` / `+fetch` | user 优先；已有权限时可用 bot | 写正文；新建后的首次写入优先 user |
+| 多维表读写 / Bot 私信 | bot 可 | 与文档所有权无关 |
+
+**推荐落库流程（交付物挂表）**
+
+1. `wiki spaces get_node` 解析目标目录 wiki URL → `space_id` + `node_token`（父节点）
+2. `wiki +node-create --as user --space-id … --parent-node-token … --title … --obj-type docx`
+3. `docs +update --as user --doc <obj_token> --command overwrite --doc-format markdown --content @file`
+4. 表侧「交付物」写 **wiki 链接** `https://futurus.feishu.cn/wiki/<node_token>`
+5. Auditor：`+node-list` 确认父节点下可见；`+record-get` 确认交付物字段
+
+**禁止：** `docs +create --as bot` 再指望用户当所有者或顺利移入知识库（bot 文档 docs-to-wiki 常 131006）。
+
 ## 🔴 写入前红线（2026-04-28 EvoDesk 事故衍生）
 
 **任何对飞书文档的 `+update` / `+media-insert` / `+whiteboard-update` 操作前，必须按以下 4 步走：**

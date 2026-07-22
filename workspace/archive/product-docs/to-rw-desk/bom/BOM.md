@@ -51,7 +51,13 @@ V1.6 子表命名：
 
 拆分说明（Change List）：**基于原 V1.6 拆分**，用于第 1 批市场件；设计负责人常见署名 **高进**；项目经理栏 **高塬**；包材 V1.3 变更人 **陈川**（删组装指南、说明书图纸更新）。
 
-### 1.3 销售 SKU（FQT 产品 BOM）
+### 1.2.1 SKU 规格名称表（电商名）
+
+> 真源：https://futurus.feishu.cn/sheets/I6pJs9aarh5TwatCQ4WcNOTWnkh?sheet=0ISHOF  
+> 本地：`SKU-SPECS.md`  
+> 要点：区分 **护眼屏1.0 / 2.0**；无屏为读写台 Max/Ultra **1.0**；套组为 Max/Ultra+护眼屏 **套组1.0/2.0**；现行产品 BOM FQT 对齐 **2.0 线 + 无屏**。
+
+## 1.3 销售 SKU（FQT 产品 BOM）
 
 | SKU 料号 | 产品名 | 组成 |
 |----------|--------|------|
@@ -152,6 +158,12 @@ V1.1 Change：**基于 V1.6 拆分正式发布**；勋瑞 LCD；Pogopin 母头�
 ---
 
 ## 5. 包材要点
+
+> **现行再读（2026-07-21）**：用户指定页签为真源，完整树见 **`PACK-BOM-LATEST.md`** + `sheets/latest/`  
+> - Max：https://futurus.feishu.cn/wiki/G4W2wqGKai6GPEkY7WzcopJ9nHb?sheet=jaQILh → **V1.3**  
+> - Ultra：https://futurus.feishu.cn/wiki/LffGwxi21i6vkgkKbJKcSjmznsg?sheet=UmK5pb → **V1.3**  
+> - 屏：https://futurus.feishu.cn/wiki/VvgTwTITninjgtkHuh3cEKPhnDd?sheet=1Zc4n8 → **V1.1**（表内根料号 STH000013**AV011**）
+
 
 ### 5.1 Max 包材 STH000008 V1.3
 
