@@ -20,6 +20,17 @@
 - 源：方法论主页 `KAcdwk1jLiBW24kHVWhc169ZnOe` · BRO `Z37ower…` · BSO=BRO 进阶（R→S）
 - tags：#管理 #AI协作 #BRO #BSO #harness #LR04
 
+## FUTU-03-06-017 BOM 管理规则（2026-07-23 · 已读待用）
+> 触发：BOM规则 / BOM管理 / PRD BOM / M BOM / MRO / 料号升版 / 金蝶BOM / FUTU-03-06-017
+- ★★★ 源：https://futurus.feishu.cn/wiki/IdjSw0WEkiSdzKk1N77cFZJHnOf · 编号 **FUTU-03-06-017** · 现行 **B/1（2026-05-06）**
+- 范围：北京/重庆/**合肥皖光**；搭建·命名·存储·升版·ERP·评审
+- 层级：成品(ToC) → M(工艺) → **PRD(系统)** → ME(结构)/EE(硬件)；**MRO(产品经理)**；**HUD 无 MRO/成品层**
+- 试产前 RD+MRO 上 ERP+Beta_Base；线下命名 `编码_中文名_版本_日期.xlsx`=金蝶版
+- 组件阶段：V0.x样机 → V1.x DV → V2.x PV → V3.x SOP；无变更跨阶段不空升；零件 DCN 才升并新料号
+- 评审：部门内→PRD(系统)→制造(工艺)；研发/项目不参与生产BOM评审；小批量后/批量前/核心料采购前最关键
+- 摘要：`exports/FUTU_03_06_017_BOM_RULES_SUMMARY.md`
+- tags：#管理 #BOM #PRD #MRO #金蝶 #工艺
+
 ## 进化（suggest-only）
 - 达门槛会主动提醒收益/利弊；回复：同意进化 / 应用提案 / 跳过进化 / 评估进化
 - 文档：`workspace/evolve/README.md` · skill `prompt-skill-evolve`

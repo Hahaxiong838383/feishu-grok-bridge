@@ -76,3 +76,4 @@
 | 2026-07-23 | AI协作方法论-Agent harness | skill+HARNESS 可执行版 | skill `ai-collab-method` | `.grok/skills/ai-collab-method/` · exports/AI_COLLAB_METHOD_AGENT_*.md |
 | 2026-07-23 | Agent harness 挂 wiki 同级 | 与人类 AI协作方法论平级 | https://futurus.feishu.cn/wiki/BCrEwVWwji8gPLkWWktce9uknkd | parent=IyEYwq… space=产研 |
 | 2026-07-23 | harness 自身落地 | leader AGENTS+LR04+skill§10 开工/收工卡 | wiki Agent BCrEw… | skill v1.1 |
+| 2026-07-23 | BOM规则记忆 | FUTU-03-06-017 读后摘要入库 | wiki IdjSw0WEkiSdzKk1N77cFZJHnOf | exports/FUTU_03_06_017_BOM_RULES_SUMMARY.md |
