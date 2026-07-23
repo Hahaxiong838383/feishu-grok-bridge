@@ -27,9 +27,16 @@ metadata:
 
 1. `wiki spaces get_node` 解析目标目录 wiki URL → `space_id` + `node_token`（父节点）
 2. `wiki +node-create --as user --space-id … --parent-node-token … --title … --obj-type docx`
-3. `docs +update --as user --doc <obj_token> --command overwrite --doc-format markdown --content @file`
-4. 表侧「交付物」写 **wiki 链接** `https://futurus.feishu.cn/wiki/<node_token>`
-5. Auditor：`+node-list` 确认父节点下可见；`+record-get` 确认交付物字段
+3. `docs +update --as user --doc <obj_token> --command overwrite --doc-format markdown --content @相对路径.md`
+4. 表侧「交付物」写 **wiki 链接** `https://futurus.feishu.cn/wiki/<node_token>`（不要写 docx 直链当主交付）
+5. Auditor：`+node-list` 确认父节点下可见；`+record-get` 确认交付物字段；`docs +fetch` 抽查 needles
+
+**`--content @file` 路径红线（2026-07-23 · 1967 踩坑）**
+
+- CLI 校验：**只接受当前工作目录下的相对路径**（如 `exports/foo.md` / `./foo.md`）
+- **绝对路径会 validation fail**（`must be a relative path within the current directory`）
+- 对策：先 `cd` 到仓内可写目录再 `@exports/...`；或 `--content -` + stdin 喂全文
+- 勿与 references 旧示例里的 `--mode` / `--markdown` 混用；现行 flags：`--command` + `--doc-format` + `--content`
 
 **禁止：** `docs +create --as bot` 再指望用户当所有者或顺利移入知识库（bot 文档 docs-to-wiki 常 131006）。
 

@@ -36,3 +36,8 @@
 2026-07-22 | 管理 | 排查「换产品身份」仍落管理：根因 role 正则不认「…身份」后缀；已修 lib/role-identity.mjs + 测试29 + restart bridge
 2026-07-22 | 管理 | AI身份口语对齐：换AI/技术/工程/研发身份+bare AI身份；测试35通过；bridge 14:51 已重载
 2026-07-22 | 管理 | 今日收口：身份…身份后缀+Quicksilver P0 记忆/skills 落盘；commit+push
+2026-07-22 | 管理 | 4.2 组织目标子文档：4.2-1~4 下子目标+里程碑共约70篇 wiki（user建）；目录 SpmRwLiKAiE1HMkYdoQc2VWenLb
+- 2026-07-23 session-archive e20d6b53 「排查产品身份仍显示管理的问题」6.3MB → e20d6b53-86c2-48ad-8db9-30ecf792842f.1784771176683
+
+2026-07-23 | 管理 | 1967 KidsBench 接口文档交付 | wiki AGM7wibV0ivDy2k7eqlcJIdNnbU · 表 recvneMhAfo7YK 已完成
+2026-07-23 | 管理 | 记忆/skills 落盘 commit | 4.2 wiki 树 + 1967 + lark-doc 相对路径红线

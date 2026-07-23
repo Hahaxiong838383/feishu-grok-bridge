@@ -74,9 +74,17 @@ description: |
 | 批量创建 | 抽查 ≥1 条 L1 + ≥1 条 L2 + ≥1 条 L3 |
 | 文档/消息 | 确认 API ok + 关键字段非空 |
 | 声称「已完成」 | 证据索引里有可复查 id/路径 |
+| 接口/技术交付 wiki | 回读正文 needles（类名/路径/API）+ 表「交付物」wiki 链 + 状态/进展/完成日 |
 
 **失败：** 不得报完成；修 Pending 或熔断汇报。  
 飞书搬表完整清单见 `feishu-whiteboard-to-bitable` Step 5。
+
+**源码→接口文档交付（管理 1967 样板）**
+
+1. 先读 P2 任务编码/record_id/父里程碑，再读源码契约（优先 `contract/` + CLI + HTTP 契约 docs）
+2. 本地底稿落 `leader/exports/<编码>_*.md`；wiki 挂业务父目录（KidsBench→W2 `GTKcwjoxWijCdCkbdMkcYbsznxj`）
+3. `--as user` 建节点 + 相对路径 `@content` 写正文；表 `+record-upsert` 写交付物/进展/状态
+4. 本机非 git 检出时注明 GitHub 主仓路径，勿谎称已 diff 远程
 
 ## 5. 工具预算与熔断（成本感知）
 

@@ -35,6 +35,12 @@
 - tags：#飞书 #通道 #身份 #Grok #方案L #todo
 
 
+## 4.2 Wiki + 1967 KidsBench（2026-07-22～23）
+- 4.2 组织目标 wiki 树：父 `SpmRwLiKAiE1HMkYdoQc2VWenLb`（子目标+里程碑，无任务层）；索引 `leader/exports/42-wiki-created-2026-07-22.json`
+- 1967 接口文档已完成：wiki `AGM7wibV0ivDy2k7eqlcJIdNnbU` · 表 `recvneMhAfo7YK` · 底稿 `leader/exports/1967_kidsbench_interface_doc.md` · 源码 `/home/chuan/kidsbench-eval`
+- `docs +update --content @file` 必须相对路径；交付物写 wiki 链
+- tags：#P2 #4.2 #KidsBench #1967
+
 ## Skills
 
 - 飞书 skills 在 `~/.grok/skills/`（lark-* / feishu-*），优先用 `lark-cli --as bot` 或 MCP。

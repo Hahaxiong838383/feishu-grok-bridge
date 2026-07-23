@@ -16,8 +16,16 @@ metadata:
 
 - `wiki +node-create` **必须 `--as user`**，所有者才是川哥；禁止 bot 创建交付节点
 - 挂到指定目录：`--space-id` + `--parent-node-token`（先 `get_node` / `+node-get` 解析父 wiki URL）
-- 正文用 `docs +update --as user --command overwrite`
+- 正文用 `docs +update --as user --command overwrite --doc-format markdown --content @相对路径`
 - Drive 文档 `wiki +move` docs-to-wiki 若 131006：改走「user 在父节点下 +node-create + 写正文」
+
+## 管理侧常用父节点（锚点，勿猜）
+
+| 用途 | parent node_token | 说明 |
+|------|-------------------|------|
+| 4.2 部门组织目标 | `SpmRwLiKAiE1HMkYdoQc2VWenLb` | 子目标/里程碑树；不含 L3 任务 |
+| W2 记忆架构 / KidsBench | `GTKcwjoxWijCdCkbdMkcYbsznxj` | 1967 接口文档等同级挂此下 |
+| P2 总表（bitable） | `OP4wwwuv8iIxHJkRswCccBHbnGe` | obj=`UVtzbzTSta1eiMs0Fytcd4BIn7e` · table `tblWV1bopvDT6DTr` |
 
 ## API Resources
 
