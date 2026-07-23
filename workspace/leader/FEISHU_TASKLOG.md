@@ -52,3 +52,27 @@
 2026-07-23T12:09:01+0800 | 管理 | 2774升V1完成+2770下增7任务 | wiki OZqxwQexCimbiEkZDN1czdwXn5J · 2774已完成 · 新编码3176-3182 · exports/2774_v1_delivery_and_tasks_2026-07-23.json
 2026-07-23T12:14:04+0800 | 管理 | 访谈沟通稿人话版挂交付物 | wiki GXETwR5I4ict1rkVPDacbKycn7b · 挂 3176/3178/2774 · exports/2774_interview_guide_plain.md
 2026-07-23T12:17:06+0800 | 管理 | 2774记忆+skill落盘待commit | skill org-capability-gap-diagnosis · MEMORY 4.2-2 节 · 本地/user skills 三处
+2026-07-23 | 管理 | P003 13.3寸护眼屏规格书V1.0 挂 PRD 父目录 wiki/GW28wZ7wfiOkmckQSijcEosDn3f · 本地 exports/P003_13.3_eyecare_display_spec_v1.md · 出处 FeatureList/PRD/BOM/定义V2.0
+2026-07-23T14:37:17+08:00 | 管理 | 护眼屏2.0对外Final规格书 | wiki KeApwfuSoiRUTukq19QckAwSnof · 内部过程稿标非对外 GW28… · exports/P003_13.3_eyecare_display_spec_FINAL.md
+2026-07-23T15:05:00+08:00 | 管理 | 50x/I504+I505产品定义入库 | wiki AGvw… + TDEP… · exports/50x-arx/KNOWLEDGE.md · MEMORY 双写 + ai-memory
+2026-07-23T15:20:00+08:00 | 管理 | 台架POC预算盘点PHUD+双AR+Jarvis | wiki LNKKwtcHuinLHwkrHQPcKWLHnMd · exports/50x-arx/POC_BENCH_PHUD_2AR_JAVIS_BUDGET.md
+- 2026-07-23 session-archive f6f168d8 「P003 13.3寸护眼屏对外规格书」5.7MB → f6f168d8-23b1-4bb2-8ba5-26fe8a271263.1784791318104
+
+| 2026-07-23 | 台架POC预算V1.1：3.2/3.3按1全职+1实习；删风险金；3月demo+优化；B档70-130万(软/AI28-48) | wiki LNKKwtcHuinLHwkrHQPcKWLHnMd | local exports/50x-arx/POC_BENCH_PHUD_2AR_JAVIS_BUDGET.md |
+| 2026-07-23 | 预算文档V1.2人话版：少缩写写完整；数字同V1.1；飞书已覆盖 | wiki LNKKwtcHuinLHwkrHQPcKWLHnMd |
+| 2026-07-23 | 预算V1.3：架构画板+甘特画板；主机3588约5千/Mac Studio约3万；回写硬6 | wiki LNKKwtc… | boards JOSr… / Mec4… |
+| 2026-07-23 | 台架POC对外交付V2.0：系统框图连线+预算压缩B档55-100万；过程V1.3存档；飞书覆盖 | wiki LNKKwtc… |
+- 2026-07-23 session-archive f1e5ef12 「POC台架预算优化 人力与3-6月排期」5.6MB → f1e5ef12-051c-4bc2-b62e-d9e3a761622c.1784792819682
+2026-07-23T15:48:11+08:00 | 过程版挂父文档子节点 | parent=LNKKwtcHuinLHwkrHQPcKWLHnMd child=CDO4wCukPiysYnkh6wqcst5enKc obj=VsYodU1F9o4n79xdAuJcd2e7nDg
+2026-07-23T15:53:18+08:00 | 系统框图改左→右分层信号流 | board=Vh6VwAo3phIepwbCsg8cOnaVnYc dsl=poc-architecture-flow.json
+2026-07-23T16:05:53+08:00 | 架构拆硬件+软件两图 V2.1 | hw=DoSu… sw=CfNR… gantt=XHM0… | wiki LNKKwtc…
+- 2026-07-23 session-archive 1f333d8c 「Feishu Wiki Process Version Subdirectory Insert」7.2MB → 1f333d8c-fd5a-4797-85a8-ed047d1ed9b1.1784794237238
+| 2026-07-23 16:14 | V2.2 交付版：改名 Ocean Blue 5.0台架和人力 预算；补过程链接/证据/计算过程；重刷 hw/sw/gantt 画板 | LNKKwtcHuinLHwkrHQPcKWLHnMd | CDO4wCukPiysYnkh6wqcst5enKc |
+| 2026-07-23 16:19 | V2.2.1 对外分享：去掉本地路径/token，仅保留飞书链 | LNKKwtcHuinLHwkrHQPcKWLHnMd |
+| 2026-07-23 17:21 | 修复2774交付物404：双链Markdown拼进href → 改主链机制wiki | recvpSD7sW9oBP |
+| 2026-07-23 17:27 | 提炼FUTURUS日常协作方法论草稿V0.1（待评审） | exports/FUTURUS_DAILY_COLLAB_METHOD_DRAFT.md | 源 wiki KAcdwk1jLiBW24kHVWhc169ZnOe |
+- 2026-07-23 session-archive 2e2b881d 「补链证证据算入交付并重命名文档」5.3MB → 2e2b881d-283c-4700-ae8c-d0f780cdd177.1784799089028
+| 2026-07-23 | AI协作方法论V1.0 | 按评审整合BSO+完整P2，挂个人库 | https://futurus.feishu.cn/docx/JikXdDU10oUSFNxMVs6cSWabnWc | exports/AI_COLLAB_METHOD_V1.md |
+| 2026-07-23 | AI协作方法论-Agent harness | skill+HARNESS 可执行版 | skill `ai-collab-method` | `.grok/skills/ai-collab-method/` · exports/AI_COLLAB_METHOD_AGENT_*.md |
+| 2026-07-23 | Agent harness 挂 wiki 同级 | 与人类 AI协作方法论平级 | https://futurus.feishu.cn/wiki/BCrEwVWwji8gPLkWWktce9uknkd | parent=IyEYwq… space=产研 |
+| 2026-07-23 | harness 自身落地 | leader AGENTS+LR04+skill§10 开工/收工卡 | wiki Agent BCrEw… | skill v1.1 |

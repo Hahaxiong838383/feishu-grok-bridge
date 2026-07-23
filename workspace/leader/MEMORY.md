@@ -9,6 +9,17 @@
 - 路线：`plans/role-channel-L-M-H.md`
 - Quicksilver 桥接加速 P0 已上：`plans/quicksilver-speed-map.md`；P1 默认暂缓
 
+## AI 协作方法论 · Agent 默认（2026-07-23 ★★★）
+> 触发：AI协作方法论 / BRO / BSO / harness / 按方法论执行 / `/ai-collab`
+- **人类版**：https://futurus.feishu.cn/wiki/GbGKwFms6iRNYNkuHAhc1oASnKf  
+  本地 `exports/AI_COLLAB_METHOD_V1.md`（BRO+BSO 整合 · 完整 P2 · 密级内部）
+- **Agent 版**：https://futurus.feishu.cn/wiki/BCrEwVWwji8gPLkWWktce9uknkd  
+  skill `ai-collab-method` v1.1 · `workspace/.grok/skills/ai-collab-method/{SKILL,HARNESS}.md`
+- **同级父节点** `IyEYwqQc7i2j2SkFjticx17Jn8e` · 产研知识库
+- **管理通道默认开启（LR04）**：`leader/AGENTS.md` · 开工 MODE+O+P2 五行 · Done 四检（O对齐/单链/回读/无本地不可见路径）
+- 源：方法论主页 `KAcdwk1jLiBW24kHVWhc169ZnOe` · BRO `Z37ower…` · BSO=BRO 进阶（R→S）
+- tags：#管理 #AI协作 #BRO #BSO #harness #LR04
+
 ## 进化（suggest-only）
 - 达门槛会主动提醒收益/利弊；回复：同意进化 / 应用提案 / 跳过进化 / 评估进化
 - 文档：`workspace/evolve/README.md` · skill `prompt-skill-evolve`
@@ -68,6 +79,27 @@
 2. 出 **2775** Q3 报告（机制第 10 节目录；5 个工作日内）  
 3. 8 月对接 **2771/2781** 立 2～3 专项；9 月 2776 对齐复盘；10 月 Q4 复用机制
 
+## 50x / 5.0 demo / 未来 AR×AI 系列（2026-07-23 · 产品定义入库）
+> 触发：I504 / I505 / 50x / 5.0 demo / AR X / AR×AI / 光场 ARHUD / 后排 MR / 透明 PHUD  
+> 索引：`exports/50x-arx/KNOWLEDGE.md` · 父目录 [产品研究 PR 课题 PRD](https://futurus.feishu.cn/wiki/wikcnQmR7hLtpVFyuAg3LXvr89c)
+
+### 定位
+- **50x**：项目码 I504/I505 改装 demo 车族  
+- **5.0 demo**：全场景 ARHUD + 透明 PHUD + PLM + 姿态补偿 + AI 融合；战略上验证**第三曲线**  
+- **未来 AR×AI**：多席 AR/MR + AI 多模态 + 跨屏协同（AIAR 愿景 + I505 后排 MR 落地）
+
+### 主文档（飞书权威）
+- **I504 V1.3_20260615**：https://futurus.feishu.cn/wiki/AGvww2KrjiCLickrajacLaxrnjg  
+  - 主驾 AR + **PHUD 11.98″×4**（1805）；AR FOV≈17×6 / VID≈18m；V1.3 主驾屏 **6.7→7″（机密）**  
+  - 本地：`exports/50x-arx/I504_PRD_v1.3.md` 等  
+- **I505 V1.4_20260701**：https://futurus.feishu.cn/wiki/TDEPwYShMi5Wdukd0GUc8dXInyf  
+  - 主驾**复刻 I504**+眼点抬高+下视角可调；副驾 10.3″ FOV~30° **VID 30–40m**；后排双 MR FOV30–40° VID~10m  
+  - 本地：`exports/50x-arx/I505_PRD_v1.4.md` + MR 软件/台架/AIAR 等
+
+### 引用规则
+- 参数冲突：**飞书现行主文档 > 本地快照**；多列表取最新「实际设计」列并交叉变更记录  
+- 副驾 VID **勿回退** 15–20m（V1.4 已改 30–40m）
+
 ## Archived Sessions (auto)
 - ★★  会话归档 `c2e9511d`「H2 里程碑 SOP 新手实操教程」reason=soft_max size=5.8MB path=`/home/chuan/.grok/sessions-archive/c2e9511d-f57d-48ff-b946-367348221308.1784624263625` topics=【近期对话上下文（自动注入，可参考）】 [user:ou_6bde3a204] 将 1）里程碑 H2（编码 265） · recvcDmyt1KLLD 写入 https://futurus.feishu.cn/wiki/M5yRw3RPoimJtqknvb8cza4enQe?fromScene=spaceOvervie / 【近期对话上下文（自动注入，可参考）】 入上述飞书文档。最终整个文档描述要避免 AI 味，使用专业标准人话进行描述，确保看的人能看懂。 [assistant] 先拉取里程碑 H2 / 任务 H2 的多维表记录，并确认该飞书文档的写入与命名方式。多维表正文较简，继续查进展、子任务和相关交付材料，补全可写进文档的执行情况与 / 【近期对话上下文（自动注入，可参考）】 型 - 案例二：设计早期方案与原画出图 4. **交付物对照、收口清单、脱敏说明** **脱敏与文风** - 未出现具体模型/厂商/助手名称 - 用「大模型助手 / 代码辅助 / 设计生成工作流」等通用表述 - 文风按内部收口纪要写，少空话 **回读校验** - 标题、265/2 [2026-07-21] #session-archive #飞书 #记忆 #路径
 - ★★  会话归档 `054bf5c6`「游戏+AI 7-8月里程碑对齐刘子贤原型」reason=soft_max size=5.6MB path=`/home/chuan/.grok/sessions-archive/054bf5c6-37aa-40db-912d-f2dda61e81dc.1784646757619` topics=【近期对话上下文（自动注入，可参考）】 **112 / 2494 / 2507 / 2806**；你给一句进展口径我直接写回表。 [user:ou_6bde3a204] 112 我手动完成了。2494 语音 AI / 小可交互品质 ，进展已完成 全双工双流式 demo 验证，实时会话，体验连接为 https://kid / 【近期对话上下文（自动注入，可参考）】 月固化】完成 AI 工具链在产品和设计核心业务（产品设计、原型 demo、生图、文案等）的落地应用。 缺：进展 / 交付物 · `recvpSwm4EMevN` 编码 **2715** 原文：子目标 2：【Q3–Q4】推进人效提升专项，完成内部 AI 工具链使用 SOP 培训普及 / 【近期对话上下文（自动注入，可参考）】 能力建设与导师制落地 | `recvcv6ojkKUYJ` | | **51** | 里程碑目标 C1：【Q3】战略关键岗位能力建设与人才梯队（历史线，与子目标并行参考） | `recvcv6nXVcXnx` | | **2770** | 子目标 1：【Q3–Q4 / 7–12  [2026-07-21] #session-archive #飞书 #记忆 #路径
@@ -76,3 +108,7 @@
 - ★★  会话归档 `e20d6b53`「排查产品身份仍显示管理的问题」reason=soft_max size=6.3MB path=`/home/chuan/.grok/sessions-archive/e20d6b53-86c2-48ad-8db9-30ecf792842f.1784771176683` topics=【近期对话上下文（自动注入，可参考）】 VID / 手动&电动高度 | 表 3～10m → PRD 手动 **2～10** / 电动 **2.5～10** | | 按键【Max】 | 1 键 vs 残留 5 键历史句；以 PRD 1 键为准 | | 按键【Ultra】 | 表表述不清 → PRD **下降/上升/待机* / 【近期对话上下文（自动注入，可参考）】 规」+ 增益 | | 灯光亮度、色温反馈-显示屏 | `recuQHQ73mdcfj` | 三模式增益 | | 灯光亮度反馈 | `recuT4N4ExGvra` | 增益摘要 | | 屏幕亮度调节 | `recuQHQ73mrkgu` | LCD 路径增益 | 回读已确认主行含 / 【近期对话上下文（自动注入，可参考）】 机；差异 → 清历史 5 键、补全三键 - **平面反射镜**：定义 → 仍按 **V1.7.5 文档期**灰玻璃 30%+视窗参数；**白玻璃实测与 Alex 拍板**写在差异说明「V1.7.5 之后备查」（不写进 V1.7.5 正文） --- **说明** 本视图原有带 v1 [2026-07-23] #session-archive #飞书 #记忆 #路径
 - ★★  会话归档 `a1cd318a`「Kidsbench-eval 1967 接口文档撰写」reason=soft_max size=5.0MB path=`/home/chuan/.grok/sessions-archive/a1cd318a-3b80-4120-b6c7-0f9fa3757185.1784777975738` topics=【近期对话上下文（自动注入，可参考）】 sheet 大目录等 要继续把未跟踪的 `to-rw-desk/process` 或 BOM sheet 也入库，再说一声。 [user:ou_6bde3a204] 基于 https://futurus.feishu.cn/wiki/OP4wwwuv8iIxHJkRswCccBH / 【近期对话上下文（自动注入，可参考）】 nvf) | | **4.2-3** 会议SOP·AI会议助理·专项会与无会日 | **4** + 总览正文 | [打开](https://futurus.feishu.cn/wiki/X8iRwcT27iK7hUk7XulcctLLnGe) | | **4.2-4** 可视化经 / 【近期对话上下文（自动注入，可参考）】 `/api/banks` / `attribution_f1` 等 #### 说明 - 本机目录不是 git 仓库；若 GitHub 主仓有未同步改动，可再授权 `gh`/clone 后做一次 diff 修订 - Web 部分以仓内 SPEC/契约为准；部署实现进度需与后端再对账 [2026-07-23] #session-archive #飞书 #记忆 #路径
 - ★★  会话归档 `be55ca38`「产设AI业务目标对齐组织能力诊断优化」reason=soft_max size=5.1MB path=`/home/chuan/.grok/sessions-archive/be55ca38-c264-42f7-9800-6e8a0126e679.1784779365842` topics=【近期对话上下文（自动注入，可参考）】 补哪 2–3 块**——输出能接 2771 专项，不做全员胜任力、不进个人绩效。 --- #### 1. 范围（产品研究部） | 层级 | 做什么 | 首诊建议 | |------|--------|----------| | L0 部门 | 战略对齐、节奏、工具链 | ✅ |  / 【近期对话上下文（自动注入，可参考）】 -- #### 5. 角色 | 角色 | 建议 | |------|------| | Sponsor / 拍板 | 你 | | 诊断 Owner | 首诊你兼；Q4 可交接口人 | | 职能接口 | 产 / 设 / AI 各 1 人（待点名） | | 项目证人 | 按切片邀请  [2026-07-23] #session-archive #飞书 #记忆 #路径
+- ★★  会话归档 `f6f168d8`「P003 13.3寸护眼屏对外规格书」reason=soft_max size=5.7MB path=`/home/chuan/.grok/sessions-archive/f6f168d8-23b1-4bb2-8ba5-26fe8a271263.1784791318104` topics=【近期对话上下文（自动注入，可参考）】 **3176 → 3177 → 3178 → 3179 → 2775（7/31）** 文档速链： [机制 V1](https://futurus.feishu.cn/wiki/OZqxwQexCimbiEkZDN1czdwXn5J) · [访谈人话版](https://futur / 【近期对话上下文（自动注入，可参考）】 档目录底下，基于p003 的产品定义，给我撰写一份 13.3 寸护眼屏的规格书，所有规格要有出处链接。 [assistant] 【管理】撰写 13.3 寸护眼屏规格书并挂到指定知识库目录。先读飞书文档/知识库 skill，并定位 P003 产品定义与目标目录。正在拉取 P003  / 【近期对话上下文（自动注入，可参考）】 证 / 印刷用。** #### 对外唯一口径（Final） [EyesCare 护眼屏 2.0 · 产品规格书（对外最终版）](https://futurus.feishu.cn/wiki/KeApwfuSoiRUTukq19QckAwSnof) - 父目录：仍在 [P003-P [2026-07-23] #session-archive #飞书 #记忆 #路径
+- ★★  会话归档 `f1e5ef12`「POC台架预算优化 人力与3-6月排期」reason=soft_max size=5.6MB path=`/home/chuan/.grok/sessions-archive/f1e5ef12-051c-4bc2-b62e-d9e3a761622c.1784792819682` topics=【近期对话上下文（自动注入，可参考）】 说要做什么即可，例如：改主 PRD 锚点、同步产品仓、排访谈日历、P2 到期跟进、其它管理事项。 [user:ou_6bde3a204] 仔细读取 https://futurus.feishu.cn/wiki/AGvww2KrjiCLickrajacLaxrnjg ，https: / 【近期对话上下文（自动注入，可参考）】 demo + 后续优化重排。先读现行预算文档再改一版。按反馈重算：3.2/3.3 共用「1 AI 全职 + 1 实习」、去掉 3.4 风险金、4.1 改为 3 个月 demo + 后续优化，并同步本地与飞书文档。本地 V1.1 已写好，正在解析飞书节点并回写文档。【管理】**预算 [2026-07-23] #session-archive #飞书 #记忆 #路径
+- ★★  会话归档 `1f333d8c`「Feishu Wiki Process Version Subdirectory Insert」reason=soft_max size=7.2MB path=`/home/chuan/.grok/sessions-archive/1f333d8c-fd5a-4797-85a8-ed047d1ed9b1.1784794237238` topics=【近期对话上下文（自动注入，可参考）】 项是什么钱，并同步飞书。【管理】**已改成 V1.2 人话版，并覆盖飞书同一链接。数字与 V1.1 相同，只把表述写完整。** **文档** https://futurus.feishu.cn/wiki/LNKKwtcHuinLHwkrHQPcKWLHnMd 本地：`leader / 【近期对话上下文（自动注入，可参考）】 **28～48 万**，中间值大约 **38 万**（已含系统集成 + 贾维斯） - 硬件在尽量复用 I504 现有模组后，大约 **45～80 万** - **不再单列风险金**（每项已是区间） **可直接贴纪要的决议句** 同意按推荐档 B 启动：整包约 70～130 万（中 [2026-07-23] #session-archive #飞书 #记忆 #路径
+- ★★  会话归档 `2e2b881d`「补链证证据算入交付并重命名文档」reason=soft_max size=5.3MB path=`/home/chuan/.grok/sessions-archive/2e2b881d-283c-4700-ae8c-d0f780cdd177.1784799089028` topics=【近期对话上下文（自动注入，可参考）】 软/AI | 28～48（中位 ~38） | **25～40（中位 ~32）** | | 硬件管理口径 | 45～80 | **30～55** | 压缩来源：I504 强制复用、PHUD 降配演示、副驾新开不塞进默认中位、主机锚定 0.5～3.5 万、台架/供电/治具共用、3.2 / 【近期对话上下文（自动注入，可参考）】 与白板规范，再重画并回写飞书。改成左→右分层流程图（思维导图式结构 + 信号连线），先本地渲染验收再覆盖交付版画板。按分层条带做清晰左→右流程结构，避免节点堆叠。分层 DSL 版结构清晰，采用该版；去掉易交叉的回环连线后上传飞书。用户已要求改框图，覆盖写入交付版架构画板。【管理】 / 【近期对话上下文（自动注入，可参考）】 exports/50x-arx/boards/poc-architecture-flow.json`（已同步为 `poc-architecture-sys.json`） 打开文档第 2 节即可看新图。若还要改成「中心辐射思维导图」或再减连线，说一声即可。 [user:ou_6bd [2026-07-23] #session-archive #飞书 #记忆 #路径

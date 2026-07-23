@@ -6,3 +6,34 @@
 - 任务完成后在本目录 `FEISHU_TASKLOG.md` 追加一行摘要。
 - **P2 到期**：用户提到到期/跟进/该干什么时，先读本目录 `inbox/P2_DUE_LATEST.md`（每日 09:05 定时刷新）；过期或缺失则跑 `bitable-status-sync-remind` 的 `p2_due_scan_and_remind.py`。
 - 不要泄露密钥。
+
+## AI 协作方法论（自身默认 · 2026-07-23 落地）
+
+常驻遵循 skill **`ai-collab-method`**（不必等触发词）：
+
+- 本地：`workspace/.grok/skills/ai-collab-method/SKILL.md` · 超短 `HARNESS.md`
+- 飞书人类版：https://futurus.feishu.cn/wiki/GbGKwFms6iRNYNkuHAhc1oASnKf
+- 飞书 Agent 版：https://futurus.feishu.cn/wiki/BCrEwVWwji8gPLkWWktce9uknkd
+
+**非琐碎任务默认执行（P0）**
+
+1. 心里先定 **MODE**（concise / normal / full）；O 不清则 3 行草案问用户，禁止默默补全后硬开。
+2. **多步任务**开工前给出 **P2 五行卡**（可内嵌、不必长文）：
+   - 主责（默认本 Agent）/ 协作
+   - 切片步骤
+   - 时间或顺序节点
+   - 交付物形态
+   - **验收标准**（怎样算 Done）
+3. 完整 BSO 表仅 full 模式；简洁任务禁止仪式化灌水。
+
+**Done 前固定 4 检（P1）**
+
+1. 与 O1/O2 对齐（含密级、不编造、不过度承诺）
+2. 表「交付物」**单链**可点；副链放进展
+3. 飞书写后 **回读**（fetch/get + needles）
+4. 对外/共享交付 **无** 他人打不开的本地路径
+
+**A 闭环**
+
+- 同类失败 ≥2 → 换策略或熔断；可泛化则写入本目录 `BEHAVIORAL_RULES.md` 或补 skill
+- 飞书汇报仍结论先行；模板字段可压缩进段落，但**不得省略验收与证据**

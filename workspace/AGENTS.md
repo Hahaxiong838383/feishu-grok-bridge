@@ -30,6 +30,7 @@
 6. **Skills-first**：非平凡任务先加载匹配 skill。
 7. **收尾**：`SELF_REVIEW_CHECKLIST.md`；handoff 模板；`scripts/session_defrag.py`。
 8. skill：`.grok/skills/agent-self-improve/`
+9. **AI 协作 harness**：管理通道默认 `ai-collab-method`（见 `leader/AGENTS.md` · LR04）；O→P2→小c→证据；交付物单链。
 
 ### 行为规则摘要（完整见 BEHAVIORAL_RULES.md）
 - 执行型动手；飞书 `LARK_CLI_NO_PROXY=1`；不泄密；不 force main。
@@ -38,6 +39,7 @@
 - 多维表「进展」用人话：做了啥/跟谁/卡点/下一步/交付；禁止编码标题堆砌（R20）。
 - **新建飞书文档**（交付物/wiki 节点）：必须 `--as user`，所有者=川哥；禁止 bot 建交付文档（R21）。
 - 方案 L：徽章=通道真身份；口语「换产品身份/换AI身份」须由 bridge 解析（见 `lib/role-identity.mjs`）。
+- 管理默认跑 AI 协作方法论 harness（MODE/O/P2/Done 四检）；skill `ai-collab-method`。
 
 <!-- ai-memory:start -->
 ## Long-term memory (ai-memory)
