@@ -41,3 +41,14 @@
 
 2026-07-23 | 管理 | 1967 KidsBench 接口文档交付 | wiki AGM7wibV0ivDy2k7eqlcJIdNnbU · 表 recvneMhAfo7YK 已完成
 2026-07-23 | 管理 | 记忆/skills 落盘 commit | 4.2 wiki 树 + 1967 + lark-doc 相对路径红线
+
+2026-07-23 | 管理 | 2774 诊断机制讨论稿写入飞书 | wiki OZqxwQexCimbiEkZDN1czdwXn5J · 待评论
+
+2026-07-23 | 管理 | 2774 机制可执行版更新（产设AI×4.2-1） | wiki OZqxwQexCimbiEkZDN1czdwXn5J
+- 2026-07-23 session-archive a1cd318a 「Kidsbench-eval 1967 接口文档撰写」5.0MB → a1cd318a-3b80-4120-b6c7-0f9fa3757185.1784777975738
+2026-07-23T11:43:54+08:00 | 管理 | 2774机制贴业务目标重写 | wiki OZqxwQexCimbiEkZDN1czdwXn5J · 产112/2494 设2609/2714 AI2494/贾维斯 · 本地 exports/2774_org_capability_gap_mechanism_plain.md · 表交付物未改
+2026-07-23T11:54:36+08:00 | 管理 | 2774机制按拍板更新 | 产切片全做112/123/2494/2507/119/261 设全做 接口刘子贤/王宣凯/陈川 编码=表字段 wiki OZqx…
+- 2026-07-23 session-archive be55ca38 「产设AI业务目标对齐组织能力诊断优化」5.1MB → be55ca38-c264-42f7-9800-6e8a0126e679.1784779365842
+2026-07-23T12:09:01+0800 | 管理 | 2774升V1完成+2770下增7任务 | wiki OZqxwQexCimbiEkZDN1czdwXn5J · 2774已完成 · 新编码3176-3182 · exports/2774_v1_delivery_and_tasks_2026-07-23.json
+2026-07-23T12:14:04+0800 | 管理 | 访谈沟通稿人话版挂交付物 | wiki GXETwR5I4ict1rkVPDacbKycn7b · 挂 3176/3178/2774 · exports/2774_interview_guide_plain.md
+2026-07-23T12:17:06+0800 | 管理 | 2774记忆+skill落盘待commit | skill org-capability-gap-diagnosis · MEMORY 4.2-2 节 · 本地/user skills 三处

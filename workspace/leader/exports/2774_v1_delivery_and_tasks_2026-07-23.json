@@ -1,0 +1,87 @@
+{
+  "date": "2026-07-23",
+  "mechanism_doc": "https://futurus.feishu.cn/wiki/OZqxwQexCimbiEkZDN1czdwXn5J",
+  "mechanism_local": "exports/2774_org_capability_gap_mechanism_v1.md",
+  "completed_2774": {
+    "record_id": "recvpSD7sW9oBP",
+    "code": "2774",
+    "status": "已完成"
+  },
+  "subgoal_2770": "recvpSD4pO5OBZ",
+  "new_tasks": [
+    {
+      "code": 3176,
+      "id": "recvqalExupqXS",
+      "ms": 2773,
+      "title": "任务 3：完成首诊启动会与三线接口访谈日历锁定"
+    },
+    {
+      "code": 3177,
+      "id": "recvqalEYK4shv",
+      "ms": 2773,
+      "title": "任务 4：完成产设AI首诊必交材料收集与全切片扫表"
+    },
+    {
+      "code": 3178,
+      "id": "recvqalFqQ1Dqt",
+      "ms": 2773,
+      "title": "任务 5：完成三线访谈打分与协作三题记录"
+    },
+    {
+      "code": 3179,
+      "id": "recvqalFVMBmVG",
+      "ms": 2773,
+      "title": "任务 6：输出缺口池排序与 2～3 个专项候选草案（对接 2771）"
+    },
+    {
+      "code": 3180,
+      "id": "recvqalGpX5xqf",
+      "ms": 2776,
+      "title": "任务 3：按 Q3 复盘修订诊断机制（必要时升 V1.1）"
+    },
+    {
+      "code": 3181,
+      "id": "recvqalGSQTuMM",
+      "ms": 2779,
+      "title": "任务 2：完成 Q4 首诊启动与三线材料/访谈（复用 V1 机制）"
+    },
+    {
+      "code": 3182,
+      "id": "recvqalHmQoPXq",
+      "ms": 2779,
+      "title": "任务 3：输出 Q4 专项调整建议并对齐 2771 树"
+    }
+  ],
+  "interview_doc": "https://futurus.feishu.cn/wiki/GXETwR5I4ict1rkVPDacbKycn7b",
+  "interview_local": "exports/2774_interview_guide_plain.md",
+  "skill": "org-capability-gap-diagnosis",
+  "existing_tasks": {
+    "2775": {
+      "id": "recvpSD7XGXUwN",
+      "title": "Q3 报告"
+    },
+    "2777": {
+      "id": "recvpSD8U7iaRB"
+    },
+    "2778": {
+      "id": "recvpSD9ojQbjq"
+    },
+    "2780": {
+      "id": "recvpSDankwhwz"
+    }
+  },
+  "milestones": {
+    "2773": {
+      "id": "recvpSD6XtlEVC",
+      "month": 7
+    },
+    "2776": {
+      "id": "recvpSD8me64RY",
+      "month": 9
+    },
+    "2779": {
+      "id": "recvpSD9Sf5lWY",
+      "month": 10
+    }
+  }
+}
