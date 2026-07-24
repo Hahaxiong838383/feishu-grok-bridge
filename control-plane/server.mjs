@@ -103,6 +103,80 @@ function readBody(req, limit = 64 * 1024) {
   })
 }
 
+/** skills.sh 搜索的服务端代理（浏览器有 CORS 且不引前端依赖）。管理台+用户共用。 */
+async function marketSearch(qRaw, log) {
+  const q = String(qRaw || '').slice(0, 80)
+  if (!q.trim()) return { ok: false, code: 400, error: '搜索词为空' }
+  try {
+    const r = await fetch(`https://skills.sh/api/search?q=${encodeURIComponent(q)}`, {
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!r.ok) return { ok: false, code: 502, error: `市场返回 HTTP ${r.status}` }
+    const d = await r.json()
+    const results = (Array.isArray(d?.skills) ? d.skills : []).slice(0, 12).map((s) => ({
+      skillId: String(s.skillId || '').slice(0, 64),
+      name: String(s.name || s.skillId || '').slice(0, 64),
+      source: String(s.source || '').slice(0, 128),
+      installs: Number(s.installs) || 0,
+    }))
+    return { ok: true, results }
+  } catch (err) {
+    log('skill-search error', String(err.message || err).slice(0, 120))
+    return { ok: false, code: 502, error: '市场搜索超时或不可达' }
+  }
+}
+
+/**
+ * skills 装/删/批的统一处理（管理台 + 用户 dashboard 共用）。
+ * actor='admin' 可操作任意层与批准；actor='user' 由调用方强制 layer=user:<uid>，
+ * remove 只允许删自己命名空间的 key，approve 拒绝。
+ */
+async function handleSkillMutation(skillsStore, body, { layer, actor, uid = null, log }) {
+  const action = body.action
+  if (action === 'add-url') {
+    // multica 式：贴任意来源家族 URL → 解析 raw + 建议名 → 安全门入库
+    const rs = await skillsStore.resolveImportUrl(String(body.url || ''))
+    if (!rs.ok) return { ok: false, error: rs.error }
+    const name = String(body.name || '').trim() || rs.suggestedName || ''
+    if (!name) return { ok: false, error: '无法从链接推断名称，请填写 name' }
+    const r = await skillsStore.add({ name, url: rs.url, layer, origin: rs.origin })
+    if (!r.ok) return { ok: false, error: r.error }
+    log(`${actor} skill add-url`, r.key, rs.origin.type)
+    return { ok: true, status: r.skill.status, name: r.skill.name, key: r.key }
+  }
+  if (action === 'add-from-market') {
+    const skillId = String(body.skillId || '').trim()
+    const source = String(body.source || '').trim()
+    const rs = await skillsStore.resolveMarketUrl(source, skillId)
+    if (!rs.ok) return { ok: false, error: rs.error }
+    const r = await skillsStore.add({
+      name: skillId,
+      url: rs.url,
+      layer,
+      origin: { type: 'skills_sh', sourceUrl: `https://skills.sh/${source}/${skillId}` },
+    })
+    if (!r.ok) return { ok: false, error: r.error }
+    log(`${actor} skill add-from-market`, r.key)
+    return { ok: true, status: r.skill.status, name: r.skill.name, key: r.key }
+  }
+  if (action === 'remove') {
+    const key = String(body.key || body.name || '')
+    if (actor === 'user' && !key.startsWith(`user:${uid}/`)) {
+      return { ok: false, code: 403, error: '只能移除自己的 skill' }
+    }
+    const r = await skillsStore.remove(key)
+    if (!r.ok) return { ok: false, code: 404, error: r.error }
+    return { ok: true }
+  }
+  if (action === 'approve') {
+    if (actor !== 'admin') return { ok: false, code: 403, error: '需要管理员' }
+    const r = await skillsStore.approve(String(body.key || body.name || ''))
+    if (!r.ok) return { ok: false, code: 404, error: r.error }
+    return { ok: true }
+  }
+  return { ok: false, error: 'unknown action' }
+}
+
 function bearerOk(req, token) {
   const h = String(req.headers.authorization || '')
   if (!h.startsWith('Bearer ')) return false
@@ -292,11 +366,12 @@ async function main() {
         }
         if (req.method === 'GET' && p === '/internal/skills') {
           // 执行面同步器：只给元数据（sha 变了才拉正文，省流量）。
-          // org 层 pending（双审批未批）不下发。
+          // org 层 pending（双审批未批）不下发。key 是跨层唯一句柄。
           const skills = skillsStore
             .list()
             .filter((s) => s.status === 'active')
             .map((s) => ({
+              key: s.key,
               name: s.name,
               layer: s.layer,
               sha256: s.sha256,
@@ -304,10 +379,9 @@ async function main() {
             }))
           return json(res, 200, { ok: true, skills })
         }
-        if (req.method === 'GET' && p.startsWith('/internal/skill/')) {
-          // 单数前缀 /internal/skill/<name>，避免与列表端点前缀冲突（register 路由教训）
-          const name = p.slice('/internal/skill/'.length)
-          const s = skillsStore.get(name)
+        if (req.method === 'GET' && p === '/internal/skill') {
+          // 正文按 key 取（query 传参——user 层 key 含 '/'，路径段解析不动它）
+          const s = skillsStore.get(url.searchParams.get('key') || '')
           if (!s) return json(res, 404, { ok: false, error: 'unknown skill' })
           return json(res, 200, {
             ok: true,
@@ -316,7 +390,7 @@ async function main() {
         }
         if (req.method === 'POST' && p === '/internal/skills-installed') {
           const body = await readBody(req)
-          await skillsStore.markInstalled(String(body.name || ''), body.sha256)
+          await skillsStore.markInstalled(String(body.key || body.name || ''), body.sha256)
           return json(res, 200, { ok: true })
         }
         if (req.method === 'POST' && p === '/internal/register-link') {
@@ -459,65 +533,17 @@ async function main() {
           return json(res, 200, { ok: true, url: link.url })
         }
         if (req.method === 'GET' && p === '/admin/api/skill-search') {
-          // 服务端代理 skills.sh 搜索（浏览器有 CORS 且不想引前端依赖）。
-          const q = String(url.searchParams.get('q') || '').slice(0, 80)
-          if (!q.trim()) return json(res, 400, { ok: false, error: '搜索词为空' })
-          try {
-            const r = await fetch(
-              `https://skills.sh/api/search?q=${encodeURIComponent(q)}`,
-              { signal: AbortSignal.timeout(10_000) },
-            )
-            if (!r.ok) return json(res, 502, { ok: false, error: `市场返回 HTTP ${r.status}` })
-            const d = await r.json()
-            const results = (Array.isArray(d?.skills) ? d.skills : []).slice(0, 12).map((s) => ({
-              skillId: String(s.skillId || '').slice(0, 64),
-              name: String(s.name || s.skillId || '').slice(0, 64),
-              source: String(s.source || '').slice(0, 128),
-              installs: Number(s.installs) || 0,
-            }))
-            return json(res, 200, { ok: true, results })
-          } catch (err) {
-            log('skill-search error', String(err.message || err).slice(0, 120))
-            return json(res, 502, { ok: false, error: '市场搜索超时或不可达' })
-          }
+          const r = await marketSearch(url.searchParams.get('q'), log)
+          return json(res, r.ok ? 200 : r.code, r)
         }
         if (req.method === 'POST' && p === '/admin/api/skill') {
           const body = await readBody(req)
-          if (body.action === 'add') {
-            const r = await skillsStore.add({
-              name: String(body.name || '').trim(),
-              url: String(body.url || '').trim(),
-              layer: String(body.layer || 'platform'),
-            })
-            if (!r.ok) return json(res, 400, { ok: false, error: r.error })
-            log('admin skill add', r.skill.name, r.skill.layer)
-            return json(res, 200, { ok: true, status: r.skill.status })
-          }
-          if (body.action === 'add-from-market') {
-            // 市场结果 → 候选路径解析出 raw URL → 走与手填完全相同的安全门。
-            const skillId = String(body.skillId || '').trim()
-            const rs = await skillsStore.resolveMarketUrl(String(body.source || '').trim(), skillId)
-            if (!rs.ok) return json(res, 400, { ok: false, error: rs.error })
-            const r = await skillsStore.add({
-              name: skillId,
-              url: rs.url,
-              layer: String(body.layer || 'platform'),
-            })
-            if (!r.ok) return json(res, 400, { ok: false, error: r.error })
-            log('admin skill add-from-market', r.skill.name, r.skill.layer, rs.url)
-            return json(res, 200, { ok: true, status: r.skill.status })
-          }
-          if (body.action === 'approve') {
-            const r = await skillsStore.approve(String(body.name || ''))
-            if (!r.ok) return json(res, 404, { ok: false, error: r.error })
-            return json(res, 200, { ok: true })
-          }
-          if (body.action === 'remove') {
-            const r = await skillsStore.remove(String(body.name || ''))
-            if (!r.ok) return json(res, 404, { ok: false, error: r.error })
-            return json(res, 200, { ok: true })
-          }
-          return json(res, 400, { ok: false, error: 'unknown action' })
+          const r = await handleSkillMutation(skillsStore, body, {
+            layer: String(body.layer || 'platform'),
+            actor: 'admin',
+            log,
+          })
+          return json(res, r.ok ? 200 : r.code || 400, r)
         }
         return json(res, 404, { ok: false, error: 'not found' })
       }
@@ -528,18 +554,34 @@ async function main() {
         if (!uid) return html(res, 302, '', { Location: '/' })
         const user = store.get(uid)
         if (!user) return html(res, 400, errorPage('账号不存在，请回飞书重新获取链接'))
-        // 用户可见 skills：L0 平台层 + 本人 org 的 L1 层（仅已批准的）
-        const visibleSkills = skillsStore
-          .list()
-          .filter((s) => s.status === 'active')
-          .filter((s) => s.layer === 'platform' || (user.org && s.layer === `org:${user.org}`))
-        return html(res, 200, dashboardPage(user, { skills: visibleSkills }))
+        const all = skillsStore.list().filter((s) => s.status === 'active')
+        // 我的（L2 个人层，可管理）+ 共享（L0 平台 + 本人 org 的 L1，只读）
+        const mySkills = all.filter((s) => s.layer === `user:${uid}`)
+        const sharedSkills = all.filter(
+          (s) => s.layer === 'platform' || (user.org && s.layer === `org:${user.org}`),
+        )
+        return html(res, 200, dashboardPage(user, { mySkills, sharedSkills }))
       }
       if (p.startsWith('/api/')) {
         if (!uid) return json(res, 401, { ok: false, error: 'unauthorized' })
         const user = store.get(uid)
         if (!user) return json(res, 401, { ok: false, error: 'unknown user' })
 
+        if (req.method === 'GET' && p === '/api/skill-search') {
+          const r = await marketSearch(url.searchParams.get('q'), log)
+          return json(res, r.ok ? 200 : r.code, r)
+        }
+        if (req.method === 'POST' && p === '/api/skill') {
+          // 用户装卸自己的 L2：layer 强制 user:<uid>，approve 拒绝，remove 限本人
+          const body = await readBody(req)
+          const r = await handleSkillMutation(skillsStore, body, {
+            layer: `user:${uid}`,
+            actor: 'user',
+            uid,
+            log,
+          })
+          return json(res, r.ok ? 200 : r.code || 400, r)
+        }
         if (req.method === 'POST' && p === '/api/engine') {
           const body = await readBody(req)
           const engine = body.engine === 'kimi' ? 'kimi' : body.engine === 'grok' ? 'grok' : null

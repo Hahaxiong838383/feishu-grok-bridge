@@ -1848,6 +1848,7 @@ async function main() {
       client: controlClient,
       sharedRoot: process.env.H_SHARED_ROOT || '/srv/h-platform/shared',
       orgsRoot: process.env.H_ORGS_ROOT || '/srv/h-platform/orgs',
+      usersRoot: usersRootPath(process.env),
       manifestFile: process.env.H_SKILLS_MANIFEST || '/srv/h-platform/.skills-manifest.json',
       log,
     })
