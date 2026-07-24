@@ -27,7 +27,7 @@ workspace/plans/_last-defrag-report.txt
 # downloaded feishu attachments (runtime)
 workspace/.inbound-media/
 # bridge runtime state (local only)
-workspace/.chat-history/
+.chat-history/
 workspace/.msg-dedupe.json
 workspace/.session-map.json
 workspace/.tmp*/
