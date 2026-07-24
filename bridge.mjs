@@ -1671,6 +1671,108 @@ async function main() {
     }
   }, Number(process.env.HOT_RELOAD_INTERVAL_MS || 5000))
   hotReloadTimer.unref?.()
+
+  // ── A1 用户同步器：控制面是 users 的 source of truth（管理台在那操作）。
+  // 拉 /internal/users → 合并进本地 users.json（控制面为准，保留本地独有 user，
+  // 不误删）→ 写盘触发 B1 热加载。缺失的 Bot 凭据顺带从控制面拉进 accounts。
+  async function syncUsersFromControl() {
+    if (!controlClient?.enabled) return
+    let data
+    try {
+      data = await controlClient.fetchUsers()
+    } catch (e) {
+      log('user-sync fetch fail', String(e.message || e).slice(0, 100))
+      return
+    }
+    if (!Array.isArray(data?.users)) return
+    const usersFile = usersFilePath(process.env)
+    let local
+    try {
+      local = JSON.parse(await fs.readFile(usersFile, 'utf8'))
+    } catch {
+      local = { ownerAppId: '', users: [] }
+    }
+    // 补 Bot 凭据到本地 accounts
+    const accountsFile = process.env.FEISHU_ACCOUNTS_FILE
+    if (accountsFile) {
+      let accounts
+      try {
+        accounts = JSON.parse(await fs.readFile(accountsFile, 'utf8'))
+      } catch {
+        accounts = { accounts: {} }
+      }
+      accounts.accounts = accounts.accounts || {}
+      let changed = false
+      for (const u of data.users) {
+        if (u.active && u.appId && !accounts.accounts[u.appId]) {
+          try {
+            const bc = await controlClient.fetchBotCred(u.appId)
+            if (bc?.account) {
+              accounts.accounts[u.appId] = bc.account
+              changed = true
+            }
+          } catch {
+            /* 拉不到就跳过，reloadUsers 会因 accounts 缺失跳过该 App */
+          }
+        }
+      }
+      if (changed) {
+        const tmp = `${accountsFile}.tmp.${process.pid}`
+        await fs.writeFile(tmp, `${JSON.stringify(accounts, null, 2)}\n`)
+        await fs.rename(tmp, accountsFile)
+        log('user-sync accounts updated')
+      }
+    }
+    // 合并：控制面有的 uid 以控制面为准；控制面没有的本地 uid 保留
+    const remoteByUid = new Map(data.users.map((u) => [u.uid, u]))
+    const merged = []
+    const seen = new Set()
+    for (const lu of local.users || []) {
+      const ru = remoteByUid.get(lu.uid)
+      if (ru) {
+        merged.push({
+          uid: lu.uid,
+          name: lu.name || lu.uid,
+          feishuOpenId: ru.openId || lu.feishuOpenId || '',
+          appId: ru.active ? ru.appId : '',
+          engine: ru.engine,
+        })
+      } else {
+        merged.push(lu)
+      }
+      seen.add(lu.uid)
+    }
+    for (const ru of data.users) {
+      if (seen.has(ru.uid)) continue
+      merged.push({
+        uid: ru.uid,
+        name: ru.uid,
+        feishuOpenId: ru.openId || '',
+        appId: ru.active ? ru.appId : '',
+        engine: ru.engine,
+      })
+    }
+    const desired = { ownerAppId: local.ownerAppId, users: merged }
+    const before = JSON.stringify({ ownerAppId: local.ownerAppId, users: local.users || [] })
+    if (before !== JSON.stringify(desired)) {
+      const tmp = `${usersFile}.tmp.${process.pid}`
+      await fs.writeFile(tmp, `${JSON.stringify(desired, null, 2)}\n`)
+      await fs.rename(tmp, usersFile)
+      usersMtime = (await fs.stat(usersFile)).mtimeMs
+      log('user-sync users.json updated', `users=${merged.length}`)
+      await reloadUsers()
+    }
+  }
+
+  if (controlClient?.enabled && process.env.H_USER_SYNC !== '0') {
+    const syncTimer = setInterval(() => {
+      syncUsersFromControl().catch((e) =>
+        log('user-sync error', String(e.message || e).slice(0, 120)),
+      )
+    }, Number(process.env.USER_SYNC_INTERVAL_MS || 15000))
+    syncTimer.unref?.()
+    void syncUsersFromControl()
+  }
 }
 
 main().catch((err) => {

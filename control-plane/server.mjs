@@ -19,7 +19,14 @@ import { fileURLToPath } from 'node:url'
 import QRCode from 'qrcode'
 import { createBotStore } from './lib/bot-store.mjs'
 import { createFlows } from './lib/flows.mjs'
-import { dashboardPage, errorPage, landingPage, registerPage } from './lib/html.mjs'
+import {
+  adminLoginPage,
+  adminPage,
+  dashboardPage,
+  errorPage,
+  landingPage,
+  registerPage,
+} from './lib/html.mjs'
 import { createRegisterFlows } from './lib/register-flows.mjs'
 import { createSessions } from './lib/session.mjs'
 import { createStore } from './lib/store.mjs'
@@ -113,6 +120,7 @@ async function main() {
   const DATA_DIR = process.env.DATA_DIR || '/srv/h-control/data'
   const SERVICE_TOKEN = process.env.SERVICE_TOKEN || ''
   const SESSION_SECRET = process.env.SESSION_SECRET || ''
+  const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || ''
   if (!SERVICE_TOKEN || SERVICE_TOKEN.length < 32) {
     console.error('[fatal] SERVICE_TOKEN missing/short (need >=32 chars) — set it in .env')
     process.exit(2)
@@ -232,6 +240,18 @@ async function main() {
           log('magic link issued', `uid=${uid}`)
           return json(res, 200, { ok: true, url: link.url, expiresInSec: link.expiresInSec })
         }
+        if (req.method === 'GET' && p === '/internal/users') {
+          // dev198 同步器拉取：返回全部 user + active 标志（同步器据此合并，
+          // 保留控制面没有的本地独有 user，避免误删）。
+          const users = store.list().map((u) => ({
+            uid: u.uid,
+            appId: u.appId || '',
+            openId: u.openId || '',
+            engine: u.engine === 'kimi' ? 'kimi' : 'grok',
+            active: Boolean(u.active && u.appId),
+          }))
+          return json(res, 200, { ok: true, users })
+        }
         if (req.method === 'POST' && p === '/internal/register-link') {
           const link = sessions.issueRegisterLink()
           log('register link issued')
@@ -280,6 +300,62 @@ async function main() {
             xaiNeedRebind: Boolean(user.xai?.needRebind),
             kimiNeedRebind: Boolean(user.kimi?.needRebind),
           })
+        }
+        return json(res, 404, { ok: false, error: 'not found' })
+      }
+
+      // ── admin 管理台（ADMIN_PASSWORD + admin cookie）──────────
+      if (p === '/admin' || p.startsWith('/admin/')) {
+        if (req.method === 'POST' && p === '/admin/login') {
+          const body = await readBody(req)
+          if (!ADMIN_PASSWORD || body.password !== ADMIN_PASSWORD) {
+            return json(res, 401, { ok: false, error: '密码错误' })
+          }
+          res.writeHead(200, {
+            'Set-Cookie': sessions.issueAdminCookie(),
+            'Content-Type': 'application/json; charset=utf-8',
+          })
+          return res.end(JSON.stringify({ ok: true }))
+        }
+        const isAdmin = sessions.verifyAdminCookie(req.headers.cookie)
+        if (req.method === 'GET' && p === '/admin') {
+          if (!ADMIN_PASSWORD) return html(res, 503, errorPage('管理台未启用（ADMIN_PASSWORD 未配置）'))
+          if (!isAdmin) return html(res, 200, adminLoginPage())
+          const users = store.list()
+          const linked = new Set(users.map((u) => u.appId).filter(Boolean))
+          const unlinkedBots = botStore
+            ? (await botStore.list()).filter((b) => !linked.has(b.appId))
+            : []
+          return html(res, 200, adminPage({ users, unlinkedBots }))
+        }
+        if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })
+        if (req.method === 'POST' && p === '/admin/api/user') {
+          const body = await readBody(req)
+          const uid = String(body.uid || '')
+          if (!store.get(uid)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          if (body.action === 'activate') await store.upsert(uid, { active: true })
+          else if (body.action === 'deactivate') await store.upsert(uid, { active: false })
+          else if (body.action === 'engine') {
+            await store.upsert(uid, { engine: body.engine === 'kimi' ? 'kimi' : 'grok' })
+          } else return json(res, 400, { ok: false, error: 'unknown action' })
+          log('admin op', body.action, `uid=${uid}`, body.engine || '')
+          return json(res, 200, { ok: true })
+        }
+        if (req.method === 'POST' && p === '/admin/api/link') {
+          const body = await readBody(req)
+          const uid = String(body.uid || '').trim()
+          const appId = String(body.appId || '')
+          if (!/^[A-Za-z0-9_.-]{1,64}$/.test(uid)) return json(res, 400, { ok: false, error: 'bad uid' })
+          if (!botStore) return json(res, 503, { ok: false, error: 'no bot-store' })
+          const bot = await botStore.getEncrypted(appId)
+          if (!bot) return json(res, 404, { ok: false, error: 'unknown appId' })
+          await store.upsert(uid, { appId, openId: bot.openId || '', active: true })
+          log('admin link', `uid=${uid}`, appId)
+          return json(res, 200, { ok: true })
+        }
+        if (req.method === 'POST' && p === '/admin/api/register-link') {
+          const link = sessions.issueRegisterLink()
+          return json(res, 200, { ok: true, url: link.url })
         }
         return json(res, 404, { ok: false, error: 'not found' })
       }

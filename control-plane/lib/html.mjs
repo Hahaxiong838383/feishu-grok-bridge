@@ -93,6 +93,120 @@ function providerRow(key, label, info, extra = '') {
   }</div></div><div>${state} &nbsp;${btn}</div></div>`
 }
 
+export function adminLoginPage(err) {
+  return page(
+    '管理员登录 · H 平台',
+    `<div class="card" style="margin-top:80px;max-width:360px">
+<h1>🔐 管理员登录</h1>
+${err ? `<p class="warn">${escapeHtml(err)}</p>` : ''}
+<p><input id="pw" type="password" placeholder="管理员密码" style="width:100%;padding:10px;border:1px solid #d0d3d6;border-radius:8px;font-size:14px" onkeydown="if(event.key==='Enter')login()"></p>
+<p><button class="btn" style="width:100%" onclick="login()">登录</button></p>
+</div>
+<script>
+async function login(){
+  const pw=document.getElementById('pw').value
+  const r=await fetch('/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})})
+  if(r.ok){location.href='/admin'}else{const d=await r.json().catch(()=>({}));alert(d.error||'密码错误')}
+}
+</script>`,
+  )
+}
+
+function bindDot(info) {
+  if (info?.needRebind) return '<span class="warn">需重绑</span>'
+  return info?.bound ? '<span class="ok">✓</span>' : '<span class="muted">—</span>'
+}
+
+export function adminPage(data) {
+  const rows = data.users
+    .map((u) => {
+      const active = u.active && u.appId
+      return `<tr>
+<td><b>${escapeHtml(u.uid)}</b><div class="muted">${escapeHtml(u.name || '')}</div></td>
+<td class="mono">${u.appId ? escapeHtml(u.appId) : '<span class="muted">未关联</span>'}</td>
+<td>
+  <select onchange="op('${escapeHtml(u.uid)}','engine',this.value)">
+    <option value="grok"${u.engine !== 'kimi' ? ' selected' : ''}>grok</option>
+    <option value="kimi"${u.engine === 'kimi' ? ' selected' : ''}>kimi</option>
+  </select>
+</td>
+<td>${bindDot(u.xai)}</td>
+<td>${bindDot(u.kimi)}</td>
+<td>${active ? '<span class="ok">● 在线</span>' : '<span class="muted">○ 停用</span>'}</td>
+<td>
+  ${u.appId ? (active
+    ? `<button class="btn danger" onclick="op('${escapeHtml(u.uid)}','deactivate')">停用</button>`
+    : `<button class="btn" onclick="op('${escapeHtml(u.uid)}','activate')">激活</button>`) : ''}
+</td>
+</tr>`
+    })
+    .join('')
+  const unlinked = data.unlinkedBots
+    .map(
+      (b) => `<tr>
+<td class="mono">${escapeHtml(b.appId)}</td>
+<td class="muted">${escapeHtml((b.openId || '').slice(0, 20))}…</td>
+<td><input id="uid_${escapeHtml(b.appId)}" placeholder="分配 uid（如 ryan）" style="padding:6px;border:1px solid #d0d3d6;border-radius:6px"></td>
+<td><button class="btn" onclick="linkBot('${escapeHtml(b.appId)}')">关联并激活</button></td>
+</tr>`,
+    )
+    .join('')
+  const body = `
+<h1>⚙️ H 平台管理台</h1>
+<div style="margin:10px 0"><button class="btn" onclick="genLink()">＋ 生成注册链接</button>
+<button class="btn ghost" onclick="location.reload()">刷新</button>
+<span id="linkOut" class="muted"></span></div>
+
+<div class="card">
+<b>用户（${data.users.length}）</b>
+<div style="overflow-x:auto"><table>
+<thead><tr><th>用户</th><th>Bot appId</th><th>引擎</th><th>xAI</th><th>Kimi</th><th>状态</th><th>操作</th></tr></thead>
+<tbody>${rows || '<tr><td colspan="7" class="muted">暂无用户</td></tr>'}</tbody>
+</table></div>
+</div>
+
+${data.unlinkedBots.length ? `<div class="card">
+<b>待关联 Bot（${data.unlinkedBots.length}）—— 已注册但未分配用户</b>
+<div style="overflow-x:auto"><table>
+<thead><tr><th>appId</th><th>openId</th><th>分配</th><th></th></tr></thead>
+<tbody>${unlinked}</tbody>
+</table></div>
+</div>` : ''}
+
+<footer>H 平台管理台 · 会话 12h · 操作即时同步到执行面（≤5s 热加载）</footer>
+
+<style>
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid rgba(128,128,128,.15)}
+th{color:#8f959e;font-weight:600;font-size:12px}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:11px}
+select{padding:5px;border:1px solid #d0d3d6;border-radius:6px;background:transparent}
+</style>
+<script>
+async function api(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})})
+  if(r.status===401){location.href='/admin';throw new Error('未登录')}
+  return r.json()
+}
+async function op(uid,action,engine){
+  const r=await api('/admin/api/user',{uid,action,engine})
+  if(r.ok){if(action!=='engine')location.reload()}else alert(r.error||'失败')
+}
+async function linkBot(appId){
+  const uid=document.getElementById('uid_'+appId).value.trim()
+  if(!uid)return alert('填一个 uid')
+  const r=await api('/admin/api/link',{uid,appId})
+  if(r.ok)location.reload();else alert(r.error||'失败')
+}
+async function genLink(){
+  const r=await api('/admin/api/register-link',{})
+  if(r.ok){const el=document.getElementById('linkOut');el.innerHTML=' 复制发用户（30min）：<span class="code" style="font-size:12px;letter-spacing:0">'+r.url+'</span>'}
+  else alert(r.error||'失败')
+}
+</script>`
+  return page('管理台 · H 平台', body)
+}
+
 export function registerPage(token) {
   const body = `
 <h1>🤖 创建你的专属 Agent Bot</h1>

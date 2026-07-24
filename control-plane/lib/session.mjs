@@ -101,6 +101,34 @@ export function createSessions({ secret, baseUrl }) {
     return Number.isFinite(exp) && exp > Date.now()
   }
 
+  // 管理员会话（独立 cookie `hadm`，HMAC 签名，12h）。
+  const ADMIN_COOKIE = 'hadm'
+  const ADMIN_TTL_MS = 12 * 60 * 60 * 1000
+  function issueAdminCookie() {
+    const exp = Date.now() + ADMIN_TTL_MS
+    const payload = Buffer.from(`admin.${exp}`).toString('base64url')
+    const value = `${payload}.${sign(payload)}`
+    return (
+      `${ADMIN_COOKIE}=${value}; Path=/; Max-Age=${ADMIN_TTL_MS / 1000}; ` +
+      'HttpOnly; Secure; SameSite=Lax'
+    )
+  }
+  function verifyAdminCookie(cookieHeader) {
+    const m = String(cookieHeader || '').match(
+      new RegExp(`(?:^|;\\s*)${ADMIN_COOKIE}=([^;]+)`),
+    )
+    if (!m) return false
+    const [payload, mac] = m[1].split('.')
+    if (!payload || !mac) return false
+    const a = Buffer.from(mac)
+    const b = Buffer.from(sign(payload))
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false
+    const raw = Buffer.from(payload, 'base64url').toString('utf8')
+    if (!raw.startsWith('admin.')) return false
+    const exp = Number(raw.slice('admin.'.length))
+    return Number.isFinite(exp) && exp > Date.now()
+  }
+
   return {
     issueMagicLink,
     consumeMagicLink,
@@ -109,5 +137,7 @@ export function createSessions({ secret, baseUrl }) {
     pendingCount,
     issueRegisterLink,
     verifyRegisterToken,
+    issueAdminCookie,
+    verifyAdminCookie,
   }
 }
