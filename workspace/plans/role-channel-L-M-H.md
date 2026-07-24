@@ -358,10 +358,21 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 - [x] aliyun-hk：nginx server block `h-ai` + Let's Encrypt 证书 + 占位页；公网 E2E ✅（HTTPS 200 / TLS 0 / HTTP 301→HTTPS）
 - [x] dev198：`feature/h-p1` 开发分支（生产 main/unit 零改动）+ `/srv/h-platform/{shared/{skills,kb,prompts},orgs,users}` 目录骨架
 
+**P1.1/P1.2 验收（2026-07-24 真机窗口）**：
+- 实施：`feature/h-p1` 3 commit（多 App 连接池 + `lib/app-registry.mjs` 用户模型 + owner 显式锚定）；owner 行为零变化；25 项单测过
+- 窗口实测（停生产起分支版双 App，川哥扫码建测试 Bot `cli_a970…`=u-test）：
+  - ✅ 动作① owner Bot 回归如常
+  - ✅ 动作② 两 Bot 同进程共存，测试 Bot cwd 正确隔离 `/srv/h-platform/users/u-test/workspace`，互不串
+  - ❌ **动作③ 越界防护失败**：测试 Bot 成功 `cat` owner 绝对路径 PROMPT.md → **判定不通过**
+- 根因：`GROK_ALLOWED_ROOTS`+cwd 是软约束，带 shell 的 grok 能读任意绝对路径（目录隔离≠文件系统隔离）
+- 处置：关窗恢复生产（active/health ok）；测试账号 park 出 accounts.json；u-test 复位未激活；**P1.3 升级 bwrap 沙箱**（原语已实测挡住越界，见上）
+- 结论：**P1.1/P1.2 架构通过**（多 App+用户模型对），缺口在 P1.3 隔离强度，不推翻已完成
+
 
 - [ ] **H-P1.1** bridge 多 App 连接池（复用 dedupe / queue / session-key，key 已含 appId 位）
 - [ ] **H-P1.2** 用户模型：users 表（openId ↔ appId ↔ 目录根 ↔ 订阅状态）+ qr-login 开通流串通
-- [ ] **H-P1.3** per-user 目录隔离：`/srv/h-platform/users/<uid>/`（完整布局见「分层体系设计」节）；`GROK_ALLOWED_ROOTS` 钉死
+- [x] **H-P1.3a** per-user 目录布局 `/srv/h-platform/users/<uid>/`（已建）
+- [ ] **H-P1.3b** ⚠️ **bwrap 沙箱隔离**（验收暴露：目录约束拦不住绝对路径）：见 `plans/h-p1-3-sandbox.md`，**开通真实用户前置门**；bwrap 隔离原语已实测挡住越界
 - [ ] **H-P1.4** BYOS 双 provider：SuperGrok + **Kimi Code**（HD3 提前）接入（授权 URL + 粘贴 code 流实测；fallback 凭据文件上传）；体验档不做（HD2）
 - [ ] **H-P1.5** token-manager per-user 化（集中 keep-warm，迁移 rotation war 解法）
 - [ ] **H-P1.6** dashboard v0：magic link 登录 + 订阅绑定 + bot 状态 + 基础 prompt 编辑
@@ -646,6 +657,7 @@ H 已定稿（2026-07-24 BYOS 多用户平台）──► 川哥说「启动方�
 | 2026-07-24 | **BYOS 加入 Kimi Code**：订阅 ~$19/月 7天配额制、CLI MIT 开源、omp 内置 provider；国内门槛最低建议 P2 首位 |
 | 2026-07-24 | **H 启动（川哥口令）· Sprint 0 完成**：ai.kidshub.cn DNS+TLS+占位页公网可达；dev198 分支+目录骨架；R1 案头通过（自建自用不触共享限制） |
 | 2026-07-24 | **HD1-3 拍板**：内测首批 Ryan（futurus 企业租户，覆盖 R1 实测点）；内测纯 BYOS 无体验档；P1 双引擎 grok build + Kimi Code |
+| 2026-07-24 | **P1.1/P1.2 真机验收**：多App连接池+用户模型✅；动作③暴露目录隔离≠文件隔离❌ → P1.3 升级 bwrap 沙箱（原语实测挡住越界），设为开通真实用户前置门 |
 
 ---
 

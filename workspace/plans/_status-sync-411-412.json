@@ -1,0 +1,258 @@
+{
+  "today": "2026-07-20",
+  "changes": [
+    {
+      "tree": "4.1-1",
+      "rid": "recvcCBNxFjLmq",
+      "from": "未开始",
+      "to": "进行中",
+      "start": "2026-04-18",
+      "end": "2026-08-14",
+      "title": "任务 2：基于 kidshub 数据，落地孩子用户画像分层规则"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBirUGJZfy",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-08-17",
+      "end": "2026-08-31",
+      "title": "任务 2：整体开发规划与kidshub联动方案"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBirUG7xVn",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-08-01",
+      "end": "2026-08-21",
+      "title": "任务 1：包含部分未来游戏内容的超测版demo原型V1.0版本开发，用于收集各类玩法的用户反馈。"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBirUGRwOW",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-10-01",
+      "end": "2026-10-31",
+      "title": "任务 1：高优先级玩法原型开发"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBirUGmsdD",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-09-01",
+      "end": "2026-09-11",
+      "title": "任务 1：原型内测与反馈、问卷结果收集+kidshub融合收集"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBqMpAUcaF",
+      "from": "",
+      "to": "进行中",
+      "start": "2026-07-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBqMJL66i0",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-08-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBqN1oM1XC",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-09-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBqNiI5jwJ",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-10-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBqNBchTpE",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-11-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBqNTHSDrX",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-12-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBuwMe60BO",
+      "from": "",
+      "to": "进行中",
+      "start": "2026-07-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBux7y1KcA",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-08-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBuxqig7Jp",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-09-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBuxG13DxO",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-10-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBuxWEqGOM",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-11-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpBuyfmPBr8",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-12-01",
+      "end": "None",
+      "title": "任务 1："
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpC4iwghO3m",
+      "from": "进行中",
+      "to": "未开始",
+      "start": "2026-08-01",
+      "end": "2026-08-31",
+      "title": "里程碑：08 月（核心功能开发与开始上线）"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpC4mMPvFDL",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-09-11",
+      "end": "2026-09-30",
+      "title": "任务 4：根据内测+kidshub反馈制定迭代更新计划"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpC4npwFLqd",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-10-01",
+      "end": "2026-10-31",
+      "title": "任务 1：基于 kidshub看板，对产品进行持续迭代"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpC4o0EA7Bk",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-11-01",
+      "end": "2026-11-30",
+      "title": "任务 1：基于 kidshub看板，对产品进行持续迭代"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpC4oGv2xH8",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-12-01",
+      "end": "2026-12-31",
+      "title": "任务 1：基于 kidshub看板，对产品进行持续迭代"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpSwWnr818Z",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-09-11",
+      "end": "2026-09-25",
+      "title": "任务 2：联合kidshub反馈加内测结果，输出优化方案"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpSxwh6evVc",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-12-01",
+      "end": "2026-12-31",
+      "title": "任务 1：版本梳理，并固化迭代方案"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpSxQnCRdyf",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-12-01",
+      "end": "2026-12-31",
+      "title": "任务 2：项目全年复盘"
+    },
+    {
+      "tree": "4.1-1",
+      "rid": "recvpTw1mAeWYz",
+      "from": "",
+      "to": "未开始",
+      "start": "2026-09-28",
+      "end": "2026-09-30",
+      "title": "任务 3：功能对齐与路线图方案定版"
+    },
+    {
+      "tree": "4.1-2",
+      "rid": "recvcv65GMtWYb",
+      "from": "未开始",
+      "to": "进行中",
+      "start": "2026-07-20",
+      "end": "2026-07-31",
+      "title": "任务 5：产品与市场日常活动及任务数据看板V1 初版搭建"
+    },
+    {
+      "tree": "4.1-2",
+      "rid": "recvpByb88djpE",
+      "from": "未开始",
+      "to": "进行中",
+      "start": "2026-07-20",
+      "end": "2026-07-31",
+      "title": "任务 2：建立跨模块协同机制（产品、设计、市场与销售）。"
+    }
+  ],
+  "n": 28
+}

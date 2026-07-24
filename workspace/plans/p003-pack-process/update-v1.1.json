@@ -1,0 +1,29 @@
+{
+  "ok": true,
+  "identity": "user",
+  "data": {
+    "document": {
+      "new_blocks": [
+        {
+          "block_id": "doxcnVxFtIfbhEqDf1eY3UMwA38",
+          "block_token": "H1BPwu0GrhUFllbbCWxc4IjynXg",
+          "block_type": "whiteboard"
+        },
+        {
+          "block_id": "doxcnX8A9YCLQToIccqDZOuhRSe",
+          "block_token": "WNXVwn9wShSYK8bo3fPcuevNnbd",
+          "block_type": "whiteboard"
+        },
+        {
+          "block_id": "doxcnWJ2L11NW4JaK02bijvQPmc",
+          "block_token": "TgmjwbgzIhyvfnbUhhYcDTuwnzh",
+          "block_type": "whiteboard"
+        }
+      ],
+      "revision_id": 21,
+      "url": "https://futurus.feishu.cn/docx/XsfMdIqDdohOSOxSVIocQ6E3n6d"
+    },
+    "result": "success",
+    "warnings": []
+  }
+}
