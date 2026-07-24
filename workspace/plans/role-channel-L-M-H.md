@@ -371,6 +371,10 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 - [ ] 记忆管理 UI（查看 / 编辑 / 遗忘）
 - [ ] 审计与告警（原 H-5/H-6：按用户落盘、敏感操作确认、health→飞书告警）
 
+### 系统架构图
+
+![H 平台架构](feishu-grok-h-architecture.png)（源文件 `feishu-grok-h-architecture.svg`）
+
 ### P1 交互规格 · 开通与绑订阅（2026-07-24 补）
 
 **先后关系原则：Bot 先行，订阅后置，体验档垫底。** 飞书 Bot 是账号体系的根（openId = 用户主键），订阅是可插拔的能力层；两者解耦——换/掉订阅不影响 Bot 与数据，删 Bot 才是销户。
