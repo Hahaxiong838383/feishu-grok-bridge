@@ -609,8 +609,15 @@ async function startApp(cred, ctx, shared) {
       : {}
   // H-P1.3：user app 的引擎进程跑进 bwrap OS 沙箱（挂载矩阵只含用户树 +
   // 只读平台层，owner 路径物理不可达）。owner sandbox=null = spawn 零变化。
+  // D1：user 属于某 org → 挂 L1 组织层 skills（/srv/h-platform/orgs/<org>）。
   const sandbox =
-    ctx.kind === 'user' ? await resolveSandboxSpec(ctx) : null
+    ctx.kind === 'user'
+      ? await resolveSandboxSpec(ctx, {
+          orgHost: ctx.org
+            ? path.join(process.env.H_ORGS_ROOT || '/srv/h-platform/orgs', ctx.org)
+            : null,
+        })
+      : null
   // H-P1.4：user app 的 BYOS 凭据同步闭包（每次跑前从控制面拉 access 写入沙箱）。
   let syncCredentials = null
   if (sandbox) {
@@ -1316,6 +1323,7 @@ async function startApp(cred, ctx, shared) {
     health,
     lockPath,
     lockRelease,
+    client,
     wsClient: null,
     connect: async () => {
       handle.wsClient = new Lark.WSClient({
@@ -1736,6 +1744,7 @@ async function main() {
           feishuOpenId: ru.openId || lu.feishuOpenId || '',
           appId: ru.active ? ru.appId : '',
           engine: ru.engine,
+          org: ru.org || lu.org || null,
         })
       } else {
         merged.push(lu)
@@ -1750,6 +1759,7 @@ async function main() {
         feishuOpenId: ru.openId || '',
         appId: ru.active ? ru.appId : '',
         engine: ru.engine,
+        org: ru.org || null,
       })
     }
     const desired = { ownerAppId: local.ownerAppId, users: merged }
@@ -1772,6 +1782,53 @@ async function main() {
     }, Number(process.env.USER_SYNC_INTERVAL_MS || 15000))
     syncTimer.unref?.()
     void syncUsersFromControl()
+  }
+
+  // ── B2 主动重绑推送：定时拉控制面 needRebind 用户 → 通过其 Bot 发飞书 p2p
+  // 卡片提醒重绑 → 回报已推送（控制面按冷却期去重）。
+  async function pushRebindReminders() {
+    if (!controlClient?.enabled) return
+    let data
+    try {
+      data = await controlClient.fetchRebindPending()
+    } catch (e) {
+      log('rebind-push fetch fail', String(e.message || e).slice(0, 100))
+      return
+    }
+    for (const item of data?.pending || []) {
+      const h = handles.find((x) => x.appId === item.appId)
+      if (!h?.client) continue
+      const provName = item.provider === 'kimi' ? 'Kimi' : 'xAI SuperGrok'
+      try {
+        await sender.sendCard(
+          h.client,
+          item.openId,
+          {
+            title: '⚠️ 订阅授权失效，请重新绑定',
+            template: 'red',
+            body: [
+              `你的 **${provName}** 订阅授权已失效（过期或被撤销），Agent 暂时无法用你的额度。`,
+              '',
+              '发「**配置**」打开控制台重新绑定，即可恢复。',
+            ].join('\n'),
+          },
+          'open_id',
+        )
+        await controlClient.markRebindNotified(item.uid, item.provider)
+        log('rebind reminder sent', `uid=${item.uid}`, item.provider)
+      } catch (e) {
+        log('rebind reminder fail', item.uid, String(e.message || e).slice(0, 100))
+      }
+    }
+  }
+
+  if (controlClient?.enabled && process.env.H_REBIND_PUSH !== '0') {
+    const rebindTimer = setInterval(() => {
+      pushRebindReminders().catch((e) =>
+        log('rebind-push error', String(e.message || e).slice(0, 100)),
+      )
+    }, Number(process.env.REBIND_PUSH_INTERVAL_MS || 30 * 60 * 1000))
+    rebindTimer.unref?.()
   }
 }
 

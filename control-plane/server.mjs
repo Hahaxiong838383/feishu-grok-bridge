@@ -253,6 +253,33 @@ async function main() {
           }))
           return json(res, 200, { ok: true, users })
         }
+        if (req.method === 'GET' && p === '/internal/rebind-pending') {
+          // B2：needRebind 且冷却期外的 → bridge 拉去主动推飞书卡片
+          const now = Date.now()
+          const cooldown = Number(process.env.REBIND_COOLDOWN_MS || 6 * 3600 * 1000)
+          const pending = []
+          for (const u of store.list()) {
+            if (!u.active || !u.appId || !u.openId) continue
+            for (const prov of ['xai', 'kimi']) {
+              if (u[prov]?.needRebind) {
+                const last = u[prov]?.rebindNotifiedAt ? Date.parse(u[prov].rebindNotifiedAt) : 0
+                if (now - last > cooldown) {
+                  pending.push({ uid: u.uid, appId: u.appId, openId: u.openId, provider: prov })
+                }
+              }
+            }
+          }
+          return json(res, 200, { ok: true, pending })
+        }
+        if (req.method === 'POST' && p === '/internal/rebind-notified') {
+          const body = await readBody(req)
+          const uid = String(body.uid || '')
+          const prov = body.provider === 'kimi' ? 'kimi' : 'xai'
+          if (store.get(uid)) {
+            await store.upsert(uid, { [prov]: { rebindNotifiedAt: new Date().toISOString() } })
+          }
+          return json(res, 200, { ok: true })
+        }
         if (req.method === 'POST' && p === '/internal/register-link') {
           const link = sessions.issueRegisterLink()
           log('register link issued')
