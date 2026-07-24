@@ -26,7 +26,7 @@ import {
   validateSkillUrl,
 } from './skills-scan.mjs'
 
-const MAX_USER_SKILLS = 20
+const MAX_USER_SKILLS = 50
 
 export function createSkillsStore(file, { log = () => {} } = {}) {
   let data = { skills: {} }
@@ -148,8 +148,64 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     return { ok: true, skill, key }
   }
 
+  /**
+   * fork：把一个共享 skill（系统全局层/公司部门层）复制成用户自己的 L2 副本，
+   * 内容头部附来源注释。同名副本天然覆盖共享版（沙箱 L2 路径优先），用户复制
+   * 后可在自己沙箱里随意调整。注释插在 frontmatter 之后——SKILL.md 的 `---`
+   * 必须是文件第一行，HTML 注释放最前会破坏 frontmatter 解析。
+   */
+  function buildForkContent(src, layerLabel) {
+    const note = `<!--
+复制自 H 平台共享 skill「${src.name}」（${layerLabel}）
+原版 sha256: ${src.sha256.slice(0, 12)} · 复制时间: ${new Date().toISOString().slice(0, 16).replace('T', ' ')}
+这是你的个人副本（可自行修改）；与共享版同名时，你的副本优先生效。
+-->
+`
+    // frontmatter 块：首行 ---，到闭合 --- 行（含 CRLF、空 frontmatter `---\n---`）。
+    // 命中则注释插在其后；否则整体前置（无 frontmatter 的裸 SKILL.md）。
+    const m = src.content.match(/^---\r?\n[\s\S]*?\r?\n?---[ \t]*\r?\n?/)
+    if (m) {
+      const cut = m[0].length
+      return src.content.slice(0, cut) + note + src.content.slice(cut)
+    }
+    return note + src.content
+  }
+
+  async function fork({ key, uid, layerLabel = '共享' }) {
+    const src = data.skills[key]
+    if (!src) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
+    if ((src.status || 'active') !== 'active') return { ok: false, error: '该 skill 未生效' }
+    const mine = Object.keys(data.skills).filter((k) => k.startsWith(`user:${uid}/`))
+    if (mine.length >= MAX_USER_SKILLS) {
+      return { ok: false, error: `个人 skills 已达上限 ${MAX_USER_SKILLS} 个，先移除一些` }
+    }
+    const newKey = `user:${uid}/${src.name}`
+    if (data.skills[newKey]) {
+      return { ok: false, error: `你已有同名副本「${src.name}」（先移除再复制）` }
+    }
+    const content = buildForkContent(src, layerLabel)
+    const buf = Buffer.from(content, 'utf8')
+    const skill = {
+      name: src.name,
+      url: src.url,
+      layer: `user:${uid}`,
+      content,
+      sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+      size: buf.length,
+      status: 'active',
+      origin: { type: 'fork', sourceUrl: key },
+      addedAt: new Date().toISOString(),
+      installedAt: null,
+      installedSha: null,
+    }
+    data.skills[newKey] = skill
+    await save()
+    log('skill forked', key, '→', newKey)
+    return { ok: true, skill, key: newKey }
+  }
+
   async function remove(key) {
-    if (!data.skills[key]) return { ok: false, error: 'unknown skill' }
+    if (!data.skills[key]) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
     delete data.skills[key]
     await save()
     log('skill removed', key)
@@ -159,7 +215,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
   /** org 层双审批第二步：批准后才对执行面可见。 */
   async function approve(key) {
     const s = data.skills[key]
-    if (!s) return { ok: false, error: 'unknown skill' }
+    if (!s) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
     if ((s.status || 'active') === 'active') return { ok: true }
     s.status = 'active'
     s.approvedAt = new Date().toISOString()
@@ -171,7 +227,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
   /** 执行面回报已下发（管理台显示状态用）。 */
   async function markInstalled(key, sha256) {
     const s = data.skills[key]
-    if (!s) return { ok: false, error: 'unknown skill' }
+    if (!s) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
     s.installedAt = new Date().toISOString()
     s.installedSha = String(sha256 || '').slice(0, 64)
     await save()
@@ -348,5 +404,5 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     }
   }
 
-  return { load, list, get, add, remove, markInstalled, approve, resolveMarketUrl, resolveImportUrl }
+  return { load, list, get, add, fork, remove, markInstalled, approve, resolveMarketUrl, resolveImportUrl }
 }

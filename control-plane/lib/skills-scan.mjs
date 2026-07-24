@@ -35,9 +35,10 @@ export function parseLayer(layer) {
   }
   if (typeof layer === 'string' && layer.startsWith('user:')) {
     const uid = layer.slice(5)
-    if (UID_RE.test(uid)) return { ok: true, kind: 'user', org: null, uid }
+    // '..' 会在执行面拼成 <usersRoot>/../ 路径逃逸——UID_RE 允许点故须显式排除
+    if (UID_RE.test(uid) && !uid.includes('..')) return { ok: true, kind: 'user', org: null, uid }
   }
-  return { ok: false, error: 'layer 必须是 platform / org:<org> / user:<uid>' }
+  return { ok: false, error: '目标层不合法' }
 }
 
 /** 来源校验：https + 白名单 host + 以 .md 结尾。 */

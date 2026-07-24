@@ -138,7 +138,7 @@ async function handleSkillMutation(skillsStore, body, { layer, actor, uid = null
     const rs = await skillsStore.resolveImportUrl(String(body.url || ''))
     if (!rs.ok) return { ok: false, error: rs.error }
     const name = String(body.name || '').trim() || rs.suggestedName || ''
-    if (!name) return { ok: false, error: '无法从链接推断名称，请填写 name' }
+    if (!name) return { ok: false, error: '无法从链接推断名称，请在「名称」里手动填一个' }
     const r = await skillsStore.add({ name, url: rs.url, layer, origin: rs.origin })
     if (!r.ok) return { ok: false, error: r.error }
     log(`${actor} skill add-url`, r.key, rs.origin.type)
@@ -509,7 +509,7 @@ async function main() {
             // 空串=移出组织。org 变更经同步器下发，执行面热加载重启该 App 换挂载。
             const org = String(body.org || '').trim()
             if (org && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(org)) {
-              return json(res, 400, { ok: false, error: 'org 须为小写字母数字连字符' })
+              return json(res, 400, { ok: false, error: '部门名只能用小写字母、数字、连字符（如 sales-team）' }) // prettier-ignore
             }
             await store.upsert(uid, { org: org || null })
           } else return json(res, 400, { ok: false, error: 'unknown action' })
@@ -574,6 +574,22 @@ async function main() {
         if (req.method === 'POST' && p === '/api/skill') {
           // 用户装卸自己的 L2：layer 强制 user:<uid>，approve 拒绝，remove 限本人
           const body = await readBody(req)
+          if (body.action === 'fork') {
+            // 复制共享 skill 到自己的个人层（附来源注释）。可见性校验：
+            // 只能复制系统全局层，或本人所在部门的公司部门层。
+            const srcKey = String(body.key || '')
+            const src = skillsStore.get(srcKey)
+            if (!src) return json(res, 404, { ok: false, error: 'unknown skill' })
+            const visible =
+              src.layer === 'platform' || (user.org && src.layer === `org:${user.org}`)
+            if (!visible) return json(res, 403, { ok: false, error: '只能复制你可见的共享 skill' })
+            const r = await skillsStore.fork({
+              key: srcKey,
+              uid,
+              layerLabel: src.layer === 'platform' ? '系统全局层' : `公司部门层·${src.layer.slice(4)}`,
+            })
+            return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, name: r.skill.name } : r)
+          }
           const r = await handleSkillMutation(skillsStore, body, {
             layer: `user:${uid}`,
             actor: 'user',

@@ -194,8 +194,38 @@ function originLabel(origin) {
     github: 'GitHub',
     raw: '直链',
     market_search: 'Skills.sh',
+    fork: '复制',
   }
   return origin?.type && map[origin.type] ? map[origin.type] : '手动'
+}
+
+/** 层展示名（2026-07-25 川哥拍板：L0=系统全局层 / L1=公司部门层 / L2=个人层）。 */
+function layerName(layer, { short = false } = {}) {
+  if (layer === 'platform') return short ? '系统全局' : '系统全局层'
+  if (layer.startsWith('org:')) return `${short ? '部门' : '公司部门层'}·${layer.slice(4)}`
+  return `${short ? '个人' : '个人层'}·${layer.slice(5)}`
+}
+
+function layerBadgeHtml(layer) {
+  const cls = layer === 'platform' ? 'b-mute' : layer.startsWith('org:') ? 'b-info' : 'b-pend'
+  return `<span class="badge ${cls}">${escapeHtml(layerName(layer, { short: true }))}</span>`
+}
+
+/** 市场弹层壳（multica CreateSkillDialog 模式：列表页只留「+ 添加」按钮）。 */
+function marketModal({ title, apiBase, layerPickerHtml = '', pickLayerJs = 'return undefined' }) {
+  return `<div id="mkModal" class="mkmodal">
+<div class="panel" style="max-width:460px;width:100%;margin:0;max-height:85svh;overflow-y:auto">
+<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+  <b style="font-size:15px">${title}</b>
+  <button class="btn ghost sm" onclick="mkClose()" style="padding:4px 8px">${I.x}</button>
+</div>
+${marketWidget({ apiBase, layerPickerHtml, pickLayerJs })}
+</div></div>
+<script>
+function mkOpen(){document.getElementById('mkModal').style.display='flex'}
+function mkClose(){document.getElementById('mkModal').style.display='none'}
+document.getElementById('mkModal').addEventListener('click',function(e){if(e.target===this)mkClose()})
+</script>`
 }
 
 /**
@@ -252,21 +282,31 @@ async function mkApi(body){
   if(r.status===401)location.reload()
   return d
 }
+function elp(tag,props,txt){var e=document.createElement(tag);if(props)Object.assign(e,props);if(txt!=null)e.textContent=txt;return e}
 async function searchSkills(){
   const q=document.getElementById('skQ').value.trim()
   const box=document.getElementById('skResults')
-  if(!q){box.innerHTML='';return}
-  box.innerHTML='<div class="tiny" style="padding:10px 0"><span class="spin"></span> 搜索中…</div>'
+  box.textContent=''
+  if(!q)return
+  box.appendChild(elp('div',{className:'tiny',style:'padding:10px 0'},'搜索中…'))
   try{
     const r=await fetch(MK_API+'/skill-search?q='+encodeURIComponent(q)).then(x=>x.json())
     if(!r.ok)throw new Error(r.error||'搜索失败')
-    if(!r.results.length){box.innerHTML='<div class="tiny" style="padding:10px 0">没搜到相关 skill</div>';return}
-    box.innerHTML=r.results.map(function(s){
-      return '<div class="skr"><div style="min-width:0"><b style="font-size:13px">'+s.skillId+'</b>'+
-      '<div class="tiny mono" style="overflow:hidden;text-overflow:ellipsis">'+s.source+' · '+fmtN(s.installs)+' 装</div></div>'+
-      '<div><button class="btn ghost sm" onclick="installMarket(this,\\''+s.skillId+'\\',\\''+s.source+'\\')">安装</button></div></div>'
-    }).join('')
-  }catch(e){box.innerHTML='<div class="warn" style="font-size:12.5px;padding:8px 0">'+e.message+'</div>'}
+    box.textContent=''
+    if(!r.results.length){box.appendChild(elp('div',{className:'tiny',style:'padding:10px 0'},'没搜到相关 skill'));return}
+    // 用 DOM API + textContent 构建，外部 skills.sh 数据绝不进 innerHTML/onclick（防 XSS）
+    r.results.forEach(function(s){
+      const row=elp('div',{className:'skr'})
+      const left=elp('div',{style:'min-width:0'})
+      left.appendChild(elp('b',{style:'font-size:13px'},s.skillId))
+      left.appendChild(elp('div',{className:'tiny mono',style:'overflow:hidden;text-overflow:ellipsis'},s.source+' · '+fmtN(s.installs)+' 装'))
+      const right=elp('div')
+      const btn=elp('button',{className:'btn ghost sm'},'安装')
+      btn.dataset.skillId=s.skillId; btn.dataset.source=s.source
+      btn.addEventListener('click',function(){installMarket(this,this.dataset.skillId,this.dataset.source)})
+      right.appendChild(btn); row.appendChild(left); row.appendChild(right); box.appendChild(row)
+    })
+  }catch(e){box.textContent='';box.appendChild(elp('div',{className:'warn',style:'font-size:12.5px;padding:8px 0'},e.message))}
 }
 async function installMarket(btn,skillId,source){
   const layer=pickLayer(); if(layer===null)return
@@ -314,6 +354,7 @@ const MARKET_CSS = `
 .skr{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line)}
 .skr>div:last-child{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:none}
 .skerr{color:var(--warn-fg);font-size:11px;max-width:150px;text-align:right;line-height:1.4}
+.mkmodal{position:fixed;inset:0;background:rgba(20,20,20,.5);display:none;z-index:60;align-items:center;justify-content:center;padding:16px}
 `
 
 function skillStatus(s) {
@@ -345,7 +386,7 @@ export function adminPage(data) {
 <td id="orgc_${uidj}">${
         u.org
           ? `<span class="badge b-info">${escapeHtml(u.org)}</span> <button class="btn danger sm" onclick="editOrg('${uidj}','${escapeHtml(u.org)}')" title="修改">改</button>`
-          : `<button class="btn ghost sm" onclick="editOrg('${uidj}','')">设组织</button>`
+          : `<button class="btn ghost sm" onclick="editOrg('${uidj}','')">设部门</button>`
       }</td>
 <td>${bindDot(u.xai)} ${bindDot(u.kimi)}</td>
 <td class="mono" style="font-size:12px">${u.usageCount || 0}${u.lastActiveAt ? `<div class="tiny">${escapeHtml(u.lastActiveAt.slice(5, 16).replace('T', ' '))}</div>` : ''}</td>
@@ -369,27 +410,23 @@ export function adminPage(data) {
     )
     .join('')
 
-  const layerBadge = (layer) =>
-    layer === 'platform'
-      ? '<span class="badge b-mute">L0</span>'
-      : layer.startsWith('org:')
-        ? `<span class="badge b-info">L1·${escapeHtml(layer.slice(4))}</span>`
-        : `<span class="badge b-pend">L2·${escapeHtml(layer.slice(5))}</span>`
+  // multica skills-page 列式布局：全宽表格，来源/层/状态各一列
   const skillRows = skills
     .map((s) => {
       const keyj = escapeHtml(s.key)
       const isPending = (s.status || 'active') === 'pending'
-      return `<div class="row">
-<div style="min-width:0">
-  <b style="font-size:13.5px">${escapeHtml(s.name)}</b>
-  ${layerBadge(s.layer)}
-  <div class="tiny mono">${originLabel(s.origin)} · ${(s.size / 1024).toFixed(1)}KB · ${escapeHtml((s.sha256 || '').slice(0, 8))}</div>
-</div>
-<div style="display:flex;gap:6px;align-items:center;flex:none">
-  ${skillStatus(s)}
+      return `<tr>
+<td><b>${escapeHtml(s.name)}</b></td>
+<td>${layerBadgeHtml(s.layer)}</td>
+<td class="muted" style="font-size:12.5px">${originLabel(s.origin)}</td>
+<td class="mono" style="font-size:12px">${(s.size / 1024).toFixed(1)}KB</td>
+<td class="mono" style="font-size:11px">${escapeHtml((s.sha256 || '').slice(0, 8))}</td>
+<td>${skillStatus(s)}</td>
+<td><div style="display:flex;gap:6px;align-items:center">
   ${isPending ? `<button class="btn sm" onclick="approveSkill('${keyj}')">批准</button>` : ''}
   <button class="btn danger sm" onclick="rmSkill('${keyj}')" title="移除">${I.x}</button>
-</div></div>`
+</div></td>
+</tr>`
     })
     .join('')
 
@@ -426,52 +463,55 @@ export function adminPage(data) {
     .join('')}
 </div>
 
-<div id="cols" style="display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:16px;align-items:start">
-<div style="min-width:0">
-  <div class="panel fade" style="--i:2">
-    <div class="ptitle">${I.users} 用户（${users.length}）</div>
-    <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
-    <thead><tr><th>用户</th><th>Bot appId</th><th>引擎</th><th>组织</th><th>绑定</th><th>用量</th><th>状态</th><th></th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="8" style="text-align:center;padding:28px 0"><div class="muted">还没有用户</div><div class="tiny" style="margin-top:4px">点右上「注册链接」发给用户扫码建 Bot，回到这里关联激活</div></td></tr>'}</tbody>
-    </table></div>
+<div class="panel fade" style="--i:2">
+  <div class="ptitle">${I.users} 用户（${users.length}）</div>
+  <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
+  <thead><tr><th>用户</th><th>Bot appId</th><th>引擎</th><th>部门</th><th>绑定</th><th>用量</th><th>状态</th><th></th></tr></thead>
+  <tbody>${rows || '<tr><td colspan="8" style="text-align:center;padding:28px 0"><div class="muted">还没有用户</div><div class="tiny" style="margin-top:4px">点右上「注册链接」发给用户扫码建 Bot，回到这里关联激活</div></td></tr>'}</tbody>
+  </table></div>
+</div>
+
+<div class="panel fade" style="--i:3">
+  <div class="ptitle" style="margin-bottom:0">${I.box} Skills（${skills.length}）
+    <button class="btn sm" style="margin-left:auto" onclick="mkOpen()">${I.plus} 添加 Skill</button>
   </div>
-  ${(data.unlinkedBots || []).length ? `<div class="panel fade" style="--i:3">
+  <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table style="margin-top:10px">
+  <thead><tr><th>名称</th><th>层</th><th>来源</th><th>大小</th><th>sha</th><th>状态</th><th></th></tr></thead>
+  <tbody>${skillRows || '<tr><td colspan="7" style="text-align:center;padding:28px 0"><div class="muted">还没有 skill</div><div class="tiny" style="margin-top:4px">点右上「添加 Skill」搜市场或贴链接安装</div></td></tr>'}</tbody>
+  </table></div>
+  <div class="tiny" style="margin-top:10px">内容仅白名单域 · ≤100KB · 危险模式扫描 · 公司部门层需二次批准 · 执行面 ≤60s 同步</div>
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start" id="cols">
+  <div class="panel fade" style="--i:4;margin:0">
+    <div class="ptitle">${I.org} 部门（${orgs.length}）</div>
+    ${orgRows || '<div class="tiny">暂无部门 —— 在用户表点「设部门」即自动创建；skill 装到公司部门层后部门成员沙箱可见</div>'}
+  </div>
+  ${(data.unlinkedBots || []).length ? `<div class="panel fade" style="--i:4;margin:0">
     <div class="ptitle">${I.bot()} 待关联 Bot（${data.unlinkedBots.length}）—— 已扫码注册，分配 uid 后激活</div>
     ${unlinked}
   </div>` : ''}
 </div>
 
-<div style="min-width:0">
-  <div class="panel fade" style="--i:3">
-    <div class="ptitle">${I.box} Skills 市场</div>
-    ${marketWidget({
-      apiBase: '/admin/api',
-      layerPickerHtml: `<div style="display:flex;gap:6px;align-items:center;margin-bottom:10px">
+${marketModal({
+    title: '添加 Skill',
+    apiBase: '/admin/api',
+    layerPickerHtml: `<div style="display:flex;gap:6px;align-items:center;margin-bottom:10px">
       <span class="tiny">装到</span>
       <select id="skLayer" style="padding:5px 8px;font-size:12.5px" onchange="document.getElementById('skOrg').style.display=this.value==='org'?'':'none'">
-        <option value="platform">L0 平台层</option><option value="org">L1 组织层</option>
+        <option value="platform">系统全局层</option><option value="org">公司部门层</option>
       </select>
-      <input id="skOrg" placeholder="org 名" style="width:96px;padding:5px 8px;font-size:12.5px;display:none"></div>`,
-      pickLayerJs: `
+      <input id="skOrg" placeholder="部门名" style="width:96px;padding:5px 8px;font-size:12.5px;display:none"></div>`,
+    pickLayerJs: `
   let layer=document.getElementById('skLayer').value
   if(layer==='org'){
     const org=document.getElementById('skOrg').value.trim()
-    if(!org){alert('填 org 名');return null}
+    if(!org){alert('填部门名');return null}
+    if(!/^[a-z0-9][a-z0-9-]{0,39}$/.test(org)){alert('部门名只能用小写字母、数字、连字符（如 sales-team）');return null}
     layer='org:'+org
   }
   return layer`,
-    })}
-    <div id="skInstalled" style="margin-top:12px;border-top:1px solid var(--line)">
-      ${skillRows || '<div class="tiny" style="padding:12px 0 2px">已装列表为空 —— 搜索市场安装，或切「链接导入」贴 GitHub / Skills.sh 链接</div>'}
-    </div>
-    <div class="tiny" style="margin-top:10px">内容仅白名单域 · ≤100KB · 危险模式扫描 · L1 需二次批准 · 执行面 ≤60s 同步</div>
-  </div>
-  <div class="panel fade" style="--i:4">
-    <div class="ptitle">${I.org} 组织（${orgs.length}）</div>
-    ${orgRows || '<div class="tiny">暂无组织 —— 在用户表点「设组织」即自动创建；L1 skills 装到组织层后组员沙箱可见</div>'}
-  </div>
-</div>
-</div>
+  })}
 
 <footer>H 平台管理台 · 会话 12h · 操作即时同步执行面（用户 ≤18s / skills ≤60s）</footer>
 
@@ -502,7 +542,7 @@ async function op(uid,action,extra){
 }
 function editOrg(uid,cur){
   const cell=document.getElementById('orgc_'+uid)
-  cell.innerHTML='<span style="display:inline-flex;gap:4px"><input id="orgi_'+uid+'" value="'+cur+'" placeholder="org 名,空=移出" style="width:90px;padding:4px 7px;font-size:12px"><button class="btn sm" onclick="op(\\''+uid+'\\',\\'org\\',document.getElementById(\\'orgi_'+uid+'\\').value.trim())">存</button></span>'
+  cell.innerHTML='<span style="display:inline-flex;gap:4px"><input id="orgi_'+uid+'" value="'+cur+'" placeholder="部门名,空=移出" style="width:90px;padding:4px 7px;font-size:12px"><button class="btn sm" onclick="op(\\''+uid+'\\',\\'org\\',document.getElementById(\\'orgi_'+uid+'\\').value.trim())">存</button></span>'
   document.getElementById('orgi_'+uid).focus()
 }
 async function linkBot(appId){
@@ -517,7 +557,7 @@ async function genLink(){
   else alert(r.error||'失败')
 }
 async function approveSkill(key){
-  if(!confirm('批准「'+key+'」下发到组织层？组员沙箱将可见'))return
+  if(!confirm('批准「'+key+'」下发到公司部门层？部门成员沙箱将可见'))return
   const r=await api('/admin/api/skill',{action:'approve',key})
   if(r.ok)location.reload();else alert(r.error||'失败')
 }
@@ -620,8 +660,12 @@ export function dashboardPage(user, extras = {}) {
     .join('')
   const sharedItems = sharedSkills
     .map(
-      (s) => `<div class="row"><div><b style="font-size:13.5px">${escapeHtml(s.name)}</b></div>
-<span class="badge ${s.layer === 'platform' ? 'b-mute' : 'b-info'}">${s.layer === 'platform' ? '平台共享' : `组织·${escapeHtml(s.layer.slice(4))}`}</span></div>`,
+      (s) => `<div class="row"><div style="min-width:0"><b style="font-size:13.5px">${escapeHtml(s.name)}</b>
+<div class="tiny">${(s.size / 1024).toFixed(1)}KB</div></div>
+<div style="display:flex;gap:8px;align-items:center;flex:none">
+${layerBadgeHtml(s.layer)}
+<button class="btn ghost sm" onclick="forkSkill('${escapeHtml(s.key)}','${escapeHtml(s.name)}')">复制到我的</button>
+</div></div>`,
     )
     .join('')
   const body = `
@@ -629,7 +673,7 @@ export function dashboardPage(user, extras = {}) {
   <span style="color:var(--text-2)">${I.bot(22)}</span>
   <h1 style="margin-right:auto">我的 Agent</h1>
   <span class="badge b-info">${engine === 'kimi' ? 'Kimi 引擎' : 'Grok 引擎'}</span>
-  ${user.org ? `<span class="badge b-mute">组织·${escapeHtml(user.org)}</span>` : ''}
+  ${user.org ? `<span class="badge b-mute">部门·${escapeHtml(user.org)}</span>` : ''}
 </header>
 <div class="tiny fade mono" style="margin:-8px 0 14px">uid ${escapeHtml(user.uid)}${user.appId ? ` · ${escapeHtml(user.appId)}` : ''}</div>
 
@@ -660,20 +704,23 @@ ${providerRow('kimi', 'Kimi Code', user.kimi, 'kimi 引擎使用 · 国内直连
 </div>
 
 <div class="panel fade" style="--i:4">
-<div class="ptitle">${I.box} 我的 Skills（${mySkills.length}）</div>
-${myItems || '<div class="tiny" style="margin-bottom:8px">还没装过 —— 下面搜市场或贴链接，装好后你的 Agent 就会用（只对你自己生效）</div>'}
-<div style="margin-top:${mySkills.length ? '12px;border-top:1px solid var(--line);padding-top:12px' : '4px'}">
-${marketWidget({ apiBase: '/api' })}
+<div class="ptitle" style="margin-bottom:0">${I.box} 我的 Skills（${mySkills.length}）
+  <button class="btn sm" style="margin-left:auto" onclick="mkOpen()">${I.plus} 添加</button>
 </div>
-<div class="tiny" style="margin-top:8px">装进你的个人层（grok 引擎生效）· 安全扫描后 ≤60s 同步 · 上限 20 个</div>
+<div style="margin-top:8px">
+${myItems || '<div class="tiny" style="padding:6px 0">还没装过 —— 点「添加」搜市场或贴链接；也可以在下方共享列表「复制到我的」再自行调整（只对你自己生效）</div>'}
+</div>
+<div class="tiny" style="margin-top:8px">个人层（grok 引擎生效）· 安全扫描后 ≤60s 同步 · 上限 50 个</div>
 </div>
 
 <div class="panel fade" style="--i:5">
 <div class="ptitle">${I.org} 共享 Skills（${sharedSkills.length}）</div>
-${sharedItems || '<div class="tiny">暂无 —— 平台/组织装载后这里会出现，自动可用</div>'}
+<div class="tiny" style="margin:-6px 0 4px">系统全局与部门共享给你的，自动可用；「复制到我的」会生成带来源注释的个人副本，可自行调整，同名时你的副本优先。</div>
+${sharedItems || '<div class="tiny">暂无 —— 系统全局/公司部门装载后这里会出现，自动可用</div>'}
 </div>
 
 <footer>H 平台 · 会话 24 小时有效 · 遇到问题回飞书 Bot 反馈</footer>
+${marketModal({ title: '添加 Skill', apiBase: '/api' })}
 <style>${MARKET_CSS}</style>
 
 <div id="modal"><div class="panel">
@@ -752,6 +799,12 @@ async function rmMySkill(key) {
   const r = await api('/api/skill', { action: 'remove', key })
   if (r.ok) location.reload()
   else alert(r.error || '移除失败')
+}
+async function forkSkill(key, name) {
+  if (!confirm('复制「' + name + '」到我的 Skills？会附来源注释，之后可自行调整；同名时你的副本优先生效。')) return
+  const r = await api('/api/skill', { action: 'fork', key })
+  if (r.ok) location.reload()
+  else alert(r.error || '复制失败')
 }
 </script>`
   return page('我的 Agent · H 平台', body)
