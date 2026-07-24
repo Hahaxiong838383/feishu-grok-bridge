@@ -187,7 +187,8 @@ async function main() {
             log('vault read error', uid, String(err.message || err).slice(0, 120))
             return json(res, 500, { ok: false, error: 'vault error' })
           }
-          // 只下发 access —— refresh_token 永不出控制面
+          // 只下发 access —— refresh_token 永不出控制面。needRebind 让执行面
+          // 区分「从未绑定」与「绑过但订阅授权失效」，给用户不同提示。
           return json(res, 200, {
             ok: true,
             uid,
@@ -207,6 +208,8 @@ async function main() {
                   expires_in: cred.kimi.expires_in,
                 }
               : null,
+            xaiNeedRebind: Boolean(user.xai?.needRebind),
+            kimiNeedRebind: Boolean(user.kimi?.needRebind),
           })
         }
         return json(res, 404, { ok: false, error: 'not found' })
