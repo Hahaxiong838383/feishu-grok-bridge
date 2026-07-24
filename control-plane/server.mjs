@@ -249,6 +249,7 @@ async function main() {
             openId: u.openId || '',
             engine: u.engine === 'kimi' ? 'kimi' : 'grok',
             active: Boolean(u.active && u.appId),
+            org: u.org || null,
           }))
           return json(res, 200, { ok: true, users })
         }
