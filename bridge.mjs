@@ -34,6 +34,11 @@ import {
 } from './lib/chat-history.mjs'
 import { MessageDedupe } from './lib/dedupe.mjs'
 import { createGrokRunner } from './lib/grok-runner.mjs'
+import { createKimiRunner } from './lib/kimi-runner.mjs'
+import {
+  createControlClient,
+  makeCredentialSync,
+} from './lib/control-client.mjs'
 import {
   classifyMode,
   createArchiveHelpers,
@@ -42,6 +47,7 @@ import {
 } from './lib/grok-session.mjs'
 import {
   ensureUserGrokScaffold,
+  ensureUserKimiScaffold,
   resolveSandboxSpec,
 } from './lib/sandbox.mjs'
 import {
@@ -238,6 +244,7 @@ async function startApp(cred, ctx, shared) {
     healthPort,
     appCount,
     healthRef,
+    controlClient,
   } = shared
   const { sendText, sendCard, sendReply } = sender
 
@@ -367,6 +374,44 @@ async function startApp(cred, ctx, shared) {
     ].join('\n')
   }
 
+
+  // H-P1.4：user app「配置」命令 → 控制面 magic link（10min 一次性）。
+  async function handleConfigCommand(client, chatId, senderOpenId) {
+    if (!controlClient?.enabled) {
+      await sendText(
+        client,
+        chatId,
+        '配置中心暂未启用（控制面未接入），请联系管理员。',
+      ).catch(() => {})
+      return
+    }
+    try {
+      const r = await controlClient.issueMagicLink(ctx.uid, {
+        name: ctx.name,
+        openId: senderOpenId,
+        appId: cred.appId,
+      })
+      await sendCard(client, chatId, {
+        title: '⚙️ 打开我的配置中心',
+        template: 'blue',
+        body: [
+          '点下方链接打开你的专属配置页（**一次性**、10 分钟内有效）：',
+          '',
+          r.url,
+          '',
+          '在页面里可以：',
+          '- 绑定你自己的 **xAI SuperGrok** / **Kimi Code** 订阅（BYOS）',
+          '- 切换对话引擎（Grok / Kimi）',
+        ].join('\n'),
+      }).catch(() => sendText(client, chatId, `打开配置中心：${r.url}`))
+    } catch (err) {
+      await sendText(
+        client,
+        chatId,
+        `生成配置链接失败：${String(err.message || err).slice(0, 160)}`,
+      ).catch(() => {})
+    }
+  }
 
   function runEvolveScript(script, args = []) {
     return new Promise((resolve) => {
@@ -562,19 +607,39 @@ async function startApp(cred, ctx, shared) {
           BRIDGE_ENGINE: ctx.engine,
         }
       : {}
-  // H-P1.3：user app 的 grok 进程跑进 bwrap OS 沙箱（挂载矩阵只含用户树 +
+  // H-P1.3：user app 的引擎进程跑进 bwrap OS 沙箱（挂载矩阵只含用户树 +
   // 只读平台层，owner 路径物理不可达）。owner sandbox=null = spawn 零变化。
   const sandbox =
     ctx.kind === 'user' ? await resolveSandboxSpec(ctx) : null
+  // H-P1.4：user app 的 BYOS 凭据同步闭包（每次跑前从控制面拉 access 写入沙箱）。
+  let syncCredentials = null
   if (sandbox) {
-    await ensureUserGrokScaffold(sandbox, { log })
+    if (sandbox.engine === 'kimi') {
+      await ensureUserKimiScaffold(sandbox, { log })
+    } else {
+      await ensureUserGrokScaffold(sandbox, { log })
+    }
     log(
       'sandbox enabled',
       `uid=${sandbox.uid}`,
+      `engine=${sandbox.engine}`,
       `bwrap=${sandbox.bwrapBin}`,
-      `grokBin=${sandbox.grokBinHost}`,
       `userRoot=${sandbox.userRootHost}`,
     )
+    if (controlClient?.enabled) {
+      syncCredentials = makeCredentialSync({
+        client: controlClient,
+        spec: sandbox,
+        engine: sandbox.engine,
+        uid: ctx.uid,
+        log,
+      })
+    } else {
+      log(
+        'control client disabled',
+        'H_CONTROL_URL/H_CONTROL_TOKEN 未配置 — user app 无 BYOS 凭据来源',
+      )
+    }
   }
   // user app 的 session 归档落自己 .grok/sessions-archive，且不进 owner memory
   const appArchiveSessionDir = sandbox
@@ -585,14 +650,27 @@ async function startApp(cred, ctx, shared) {
         memorySink: false,
       }).archiveSessionDir
     : archiveSessionDir
-  const { runGrok } = createGrokRunner({
-    log,
-    liveTracker,
-    archiveSessionDir: appArchiveSessionDir,
-    extraEnv: runnerExtraEnv,
-    engine: ctx.engine,
-    sandbox,
-  })
+  // 引擎分发：kimi user app 走 kimi runner（直连、bwrap），其余走 grok runner。
+  // owner 恒 grok（engine='grok', sandbox=null）→ 逐字节零变化。
+  const runnerApi =
+    sandbox && sandbox.engine === 'kimi'
+      ? createKimiRunner({
+          log,
+          liveTracker,
+          sandbox,
+          extraEnv: runnerExtraEnv,
+          syncCredentials,
+        })
+      : createGrokRunner({
+          log,
+          liveTracker,
+          archiveSessionDir: appArchiveSessionDir,
+          extraEnv: runnerExtraEnv,
+          engine: ctx.engine,
+          sandbox,
+          syncCredentials,
+        })
+  const runTask = runnerApi.runGrok || runnerApi.run
 
   const dispatcher = new Lark.EventDispatcher({
     encryptKey: process.env.FEISHU_ENCRYPT_KEY || '',
@@ -710,6 +788,21 @@ async function startApp(cred, ctx, shared) {
           .replace(/@_user_\d+/g, '')
           .replace(/^(?:\/grok|@grok|grok[:：]\s*)/i, '')
           .trim()
+
+        // ─── H-P1.4：user app「配置」命令 → 返回控制面 magic link ───
+        // 仅 user app（owner 无 BYOS 配置需求）；纯命令词才触发，避免误伤任务。
+        if (ctx.kind === 'user') {
+          const probe = cleaned.trim()
+          if (
+            /^(?:\/config|配置|绑定|绑定订阅|登录|设置订阅|配置中心|控制台|面板)$/i.test(
+              probe,
+            )
+          ) {
+            await handleConfigCommand(client, chatId, senderOpenId)
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
+        }
 
         // ─── 身份 L：解析前缀/口语 → 默认管理 + 产品/AI 粘滞 ───
         // （user app roleEnabled=false：跳过粘滞读写，恒 leader 默认，无徽章）
@@ -1110,7 +1203,7 @@ async function startApp(cred, ctx, shared) {
 
                   const [, historyText] = await Promise.all([startCardP, prepP])
 
-                  const reply = await runGrok(mergedBody, {
+                  const reply = await runTask(mergedBody, {
                     sessionKey,
                     chatId: taskChatId,
                     cwd: taskCwd,
@@ -1352,6 +1445,19 @@ async function main() {
   const { archiveSessionDir } = createArchiveHelpers({ root: ROOT, log })
   const dedupe = new MessageDedupe(dedupePath(), { log })
 
+  // H-P1.4：控制面客户端（BYOS 凭据 + magic link）。dev198 直连 ai.kidshub.cn，
+  // 不走 xray。未配置 H_CONTROL_URL/H_CONTROL_TOKEN 时 enabled=false，user app
+  // 退化为「无 BYOS 凭据」（owner 完全不受影响）。
+  const controlClient = createControlClient({
+    baseUrl: process.env.H_CONTROL_URL || '',
+    token: process.env.H_CONTROL_TOKEN || '',
+    log,
+  })
+  log(
+    'control client',
+    controlClient.enabled ? `enabled url=${process.env.H_CONTROL_URL}` : 'disabled',
+  )
+
   const healthPort = Number(process.env.HEALTH_PORT ?? 18765)
   const shared = {
     dedupe,
@@ -1366,6 +1472,7 @@ async function main() {
     healthPort,
     appCount: apps.length,
     healthRef: { handle: null },
+    controlClient,
   }
 
   const handles = []
