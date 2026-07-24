@@ -348,7 +348,7 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 
 - [ ] **H-P1.1** bridge 多 App 连接池（复用 dedupe / queue / session-key，key 已含 appId 位）
 - [ ] **H-P1.2** 用户模型：users 表（openId ↔ appId ↔ 目录根 ↔ 订阅状态）+ qr-login 开通流串通
-- [ ] **H-P1.3** per-user 目录隔离：`workspace/users/<uid>/{workspace,memory,skills,grok-config}`；`GROK_ALLOWED_ROOTS` 钉死
+- [ ] **H-P1.3** per-user 目录隔离：`/srv/h-platform/users/<uid>/`（完整布局见「分层体系设计」节）；`GROK_ALLOWED_ROOTS` 钉死
 - [ ] **H-P1.4** BYOS-xAI：SuperGrok 接入（授权 URL + 粘贴 code 流实测；fallback 凭据文件上传，omp import schema 复用）；平台 `XAI_API_KEY` 体验档
 - [ ] **H-P1.5** token-manager per-user 化（集中 keep-warm，迁移 rotation war 解法）
 - [ ] **H-P1.6** dashboard v0：magic link 登录 + 订阅绑定 + bot 状态 + 基础 prompt 编辑
@@ -438,6 +438,104 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 **跨机通道**：控制面 ↔ 执行面走既有 frp/SSH 链路加一条内部 API（mTLS 或 token 鉴权）：配置/凭据下发 + 健康上报。
 
 **凭据位置取舍（关联 R6）**：P1 凭据库与 token-manager 同在云侧（keep-warm 需 7×24），AES 密钥 env 注入不落盘；「云存密文、密钥在执行端」的分离加固列为 P2 项。
+
+### 记忆 / 知识库 / Skills 分层体系设计（2026-07-24 补）
+
+**核心原则：记忆与知识分离。** 记忆（对话衍生、含隐私）**永远只在个人层**；知识（文档、skill、prompt 模板，不含任何用户对话内容）才允许分层共享。
+
+#### 四层模型
+
+| 层 | 归属 | 内容 | 读写 | 维护者 |
+|----|------|------|------|--------|
+| **L0 平台层** | 所有用户共享 | 通道必备 skills（lark-* 全家桶 / help / feishu-channel-rules）、平台 FAQ KB、基础人格 prompt 模板 | 实例只读 | 平台（川哥） |
+| **L1 组织层** | 同 org 用户共享 | 公司级 skills（内部 SOP / 内部 API 封装）、公司 KB、org 附加 prompt 段 | 实例只读 | org admin（dashboard 管理） |
+| **L2 个人层** | 单用户私有 | **全部记忆**、私有 skills、自定义 prompt 段、私有 KB、个人 MCP 配置 | 实例读写 | 用户自己（dashboard + 对话内沉淀） |
+| **L3 会话层** | 单会话 | session 文件、运行时上下文 | 运行时 | 系统（GC + 归档） |
+
+**同名解析优先级：L2 > L1 > L0**（个人 shadow 公司，公司 shadow 平台）——用户装了同名 skill 即覆盖公司版，公司定制覆盖平台默认。
+
+#### 文件系统落位（执行面 dev198，升级 H-P1.3 布局）
+
+```
+/srv/h-platform/
+├── shared/                    # L0（git 仓管理，延续 mycc→skills 同步模式）
+│   ├── skills/  kb/  prompts/
+├── orgs/<org_id>/             # L1（git 仓 per org）
+│   ├── skills/  kb/  prompts/
+└── users/<uid>/               # L2
+    ├── workspace/             # 任务工作区
+    ├── memory/                # 私有记忆：MEMORY.md 热索引 + 原子条目（A canonical 数据模型）
+    ├── skills/                # 个人 skills（实体目录）
+    ├── kb/                    # 私有知识库 + 独立索引
+    ├── prompts/               # 自定义 prompt 段 + evolve 提案
+    ├── mcp/                   # 个人 MCP server 配置
+    └── grok-config/           # 引擎配置目录（skills 合成视图 + auth 由 token-manager 下发）
+```
+
+**合成机制**（引擎只认单一 skills 目录，如 `~/.grok/skills`）：
+- P1：`grok-config/skills/` 为 **symlink farm**——L0/L1 逐 skill 只读软链 + L2 实体目录，同名按 L2>L1>L0 跳过低层；用户在 dashboard 开关 skill = 增删 symlink，实时生效
+- P2 容器化：天然升级为 bind mount——`shared/` `orgs/` 只读挂载，`users/<uid>/` 读写挂载，内核级强隔离，合成逻辑不变
+
+#### 记忆隔离（隐私红线）
+
+1. 用户对话记忆、偏好、事实沉淀**只写 `users/<uid>/memory/`**，任何共享层永不出现用户对话内容
+2. session 归档复用 `archive-to-memory.mjs` 范式，per-user 化：归档产物只进自己的 memory
+3. **提升路径必须显式**：用户可把某条个人经验「发布」为 org skill / KB 条目——dashboard 主动操作 + 预览确认，**绝不自动提升**；发布前脱敏检查（无 openId / 无对话原文）
+4. 平台可见性诚实披露：执行面在平台机器上，运维者技术上可见文件——写入隐私政策；per-user 记忆加密（用户侧密钥）列为 P3 可选项，默认不开（会牺牲服务端检索能力）
+5. 用户注销：`users/<uid>/` 整目录销毁 + 凭据库删除，一键完成
+
+#### Skills 三源体系
+
+```
+              ┌─ 市场源（外部 hub）──安全门──┐
+用户 skills = ├─ 公司源（L1，org admin 推送）├──▶ symlink 合成 ──▶ 引擎加载
+              └─ 个人源（L2，自建/上传/改装）─┘
+```
+
+**格式标准：押注 SKILL.md 开放标准**（Anthropic 2025-12 发布规范；grok build `~/.grok/skills` 原生兼容；P2 多引擎 codex/claude code 同样通吃——一份 skill 全引擎复用）。
+
+**市场对接（P1 双源起步）**：
+
+| Hub | 定位 | 对接方式 |
+|-----|------|---------|
+| **Skills.sh**（Vercel） | 最大生态（83K+ skills / 8M 安装），npm 式 | dashboard 市场 tab 搜索 → 预览 SKILL.md → `npx skills add <repo>` 装入 L2 |
+| **ClawHub**（OpenClaw 生态） | 最精策展（3.2K），语义搜索 + 版本回滚 | `npx clawhub install <slug>`，版本化管理直接复用其回滚能力 |
+| SkillsMP（800K 爬库） | ❌ 不接 | 无策展 = 供应链风险放大器 |
+| anthropics/skills 官方仓 | 白名单直装 | git 源 |
+
+**安全门（skills = 任意代码，供应链是最大风险面）**，三道闸：
+1. **来源白名单**：仅上表允许的 hub / git 源；任意 URL 安装默认关闭
+2. **装前静态扫描**：SKILL.md + 附属脚本自动扫描（外联域名 / 凭据路径访问 / 危险命令模式），扫描报告在安装确认页展示
+3. **分层审批**：装入 L2（个人）→ 用户自己确认即可（受限权限模式兜底）；推入 L1（公司）→ **org admin 审批 + 平台复核**；L0 只有平台可动
+
+**公司级 skills 管理**：org admin 在 dashboard「公司 skills」页上架/下架/升版（背后 git 仓，版本可回滚——延续 `mycc 4-Assets → ~/.grok/skills` 同步脚本模式的多租户版）；推送即对全 org 用户生效（下次会话加载）。
+
+#### 知识库分层检索
+
+- 每层**索引物理独立**（shared 一份 / org 一份 / user 一份）——从结构上杜绝检索混库泄漏
+- 查询时按用户权限并行查三层 → 合并重排（bge 语义 top-k，复用已验证方案）→ 命中项标注来源层
+- P1 轻量起步：md/txt + grep/bge；上传摄取（pdf/url→md）与完整 RAG 归 P3
+- 私有 KB 上传入口在 dashboard；org KB 由 org admin 管理
+
+#### Prompt 分层拼装
+
+运行时拼装顺序（bridge `buildAgentRules` 机制扩展）：
+
+```
+L0 基础人格模板 → L1 org 附加段 → L2 用户自定义段（dashboard 编辑）→ 会话注入（记忆召回/KB 命中）
+```
+
+进化闭环 per-user 化：现有 evolve advisor（friction→mine→propose→用户确认→apply）作用域限定 L2——用户的进化提案只改自己的 prompt 段，飞书卡片确认后生效；org/平台层 prompt 变更走管理流程，不走自动进化。
+
+#### 现有资产映射（都有单用户原型，H 是多租户化）
+
+| H 组件 | 现有原型 |
+|--------|---------|
+| 四层 skills 合成 | mycc `4-Assets` → `~/.grok/skills` 同步 + bridge 三身份 per-role workspace |
+| 用户记忆数据模型 | A canonical（topic 文件 + MEMORY.md 热索引 + INDEX-full） |
+| session 归档入记忆 | `archive-to-memory.mjs` |
+| prompt 分层 + 进化 | `buildAgentRules` + `prompts/<role>/PROMPT.md` 进化补丁 + evolve advisor |
+| KB 语义检索 | bge top-k 方案（kid_semantic_match 实证） |
 
 ### OAuth 接入流实测清单（P1 首要风险，先验后写码）
 
@@ -530,6 +628,7 @@ H 已定稿（2026-07-24 BYOS 多用户平台）──► 川哥说「启动方�
 | 2026-07-22 | **M 归档暂停**：用户确认先记录、后续再启动；决策页 + MEMORY + handoff 已挂；不改生产 |
 | 2026-07-24 | **H 规划定稿（BYOS 多用户平台）**：三轮推演收敛（对标调研 / 三层账号模型 / 五组件 / P1–P3 / OAuth 实测清单）；只规划未授权实施 |
 | 2026-07-24 | **P1 交互规格 + 部署拓扑补章**：Bot 先行/订阅后置/体验档垫底四步旅程 + 状态机；控制面上云（阿里云 HK 挂域名）/ 执行面 dev198 不暴露公网 |
+| 2026-07-24 | **记忆/KB/Skills 分层体系设计补章**：L0-L3 四层模型 + symlink→容器挂载合成 + 记忆隐私红线 + skills 三源（Skills.sh/ClawHub 对接 + org 级 + 个人）+ 三道安全门 |
 
 ---
 
