@@ -1226,6 +1226,10 @@ async function startApp(cred, ctx, shared) {
                     forceCard: true,
                   })
                   health.lastOutboundOkAt = Date.now()
+                  // A2：user app 上报使用量到控制面（best-effort）
+                  if (ctx.kind === 'user' && controlClient?.enabled) {
+                    void controlClient.reportUsage(ctx.uid, true).catch(() => {})
+                  }
                   if (ctx.kind === 'owner') void appendFriction(ROOT, {
                     role: taskRole,
                     kind: 'task_ok',

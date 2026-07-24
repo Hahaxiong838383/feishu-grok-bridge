@@ -253,6 +253,12 @@ async function main() {
           }))
           return json(res, 200, { ok: true, users })
         }
+        if (req.method === 'POST' && p === '/internal/usage') {
+          const body = await readBody(req)
+          const uid = String(body.uid || '')
+          if (store.get(uid)) await store.recordUsage(uid, { ok: body.ok !== false })
+          return json(res, 200, { ok: true })
+        }
         if (req.method === 'GET' && p === '/internal/rebind-pending') {
           // B2：needRebind 且冷却期外的 → bridge 拉去主动推飞书卡片
           const now = Date.now()

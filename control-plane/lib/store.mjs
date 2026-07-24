@@ -78,5 +78,16 @@ export function createStore(file, { log = () => {} } = {}) {
     return next
   }
 
-  return { load, get, list, upsert, save }
+  // A2：记一次使用（bridge 每次任务完成上报）。usageCount + 最后活跃时间。
+  async function recordUsage(uid, { ok = true } = {}) {
+    assertLoaded()
+    const u = state.users[uid]
+    if (!u) return
+    u.usageCount = (u.usageCount || 0) + 1
+    u.lastActiveAt = new Date().toISOString()
+    if (!ok) u.lastErrorAt = u.lastActiveAt
+    await save()
+  }
+
+  return { load, get, list, upsert, save, recordUsage }
 }

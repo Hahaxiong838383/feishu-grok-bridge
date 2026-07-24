@@ -144,6 +144,7 @@ export function adminPage(data) {
 </td>
 <td>${bindDot(u.xai)}</td>
 <td>${bindDot(u.kimi)}</td>
+<td class="muted">${u.usageCount || 0} 次${u.lastActiveAt ? `<div style="font-size:11px">${escapeHtml(u.lastActiveAt.slice(5, 16).replace('T', ' '))}</div>` : ''}</td>
 <td>${active ? '<span class="ok">● 在线</span>' : '<span class="muted">○ 停用</span>'}</td>
 <td>
   ${u.appId ? (active
@@ -173,8 +174,8 @@ export function adminPage(data) {
 <div class="card">
 <b>用户（${data.users.length}）</b>
 <div style="overflow-x:auto"><table>
-<thead><tr><th>用户</th><th>Bot appId</th><th>引擎</th><th>xAI</th><th>Kimi</th><th>状态</th><th>操作</th></tr></thead>
-<tbody>${rows || '<tr><td colspan="7" class="muted">暂无用户</td></tr>'}</tbody>
+<thead><tr><th>用户</th><th>Bot appId</th><th>引擎</th><th>xAI</th><th>Kimi</th><th>用量</th><th>状态</th><th>操作</th></tr></thead>
+<tbody>${rows || '<tr><td colspan="8" class="muted">暂无用户</td></tr>'}</tbody>
 </table></div>
 </div>
 
