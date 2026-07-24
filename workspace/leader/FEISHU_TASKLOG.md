@@ -77,3 +77,9 @@
 | 2026-07-23 | Agent harness 挂 wiki 同级 | 与人类 AI协作方法论平级 | https://futurus.feishu.cn/wiki/BCrEwVWwji8gPLkWWktce9uknkd | parent=IyEYwq… space=产研 |
 | 2026-07-23 | harness 自身落地 | leader AGENTS+LR04+skill§10 开工/收工卡 | wiki Agent BCrEw… | skill v1.1 |
 | 2026-07-23 | BOM规则记忆 | FUTU-03-06-017 读后摘要入库 | wiki IdjSw0WEkiSdzKk1N77cFZJHnOf | exports/FUTU_03_06_017_BOM_RULES_SUMMARY.md |
+- 2026-07-24 session-archive cf57f4ee 「AI协作方法论 BRO-PDCA 提炼定稿」5.1MB → cf57f4ee-912d-4e76-9dc5-fd407e58f423.1784856707639
+
+| 2026-07-24 | 3176 预计完成 7/25(六)→7/28(二) | 多维表 rec recvqalExupqXS 字段「预计完成时间*」 | 回读 2026-07-28 00:00:00 |
+| 2026-07-24 | P003 包材升版编号排查 | 线上 FQT/包材 sheet 对照 03-06-017 | 见会话报告：根料号/设计版本/FQT 断链 |
+| 2026-07-24 | P003 包材编号升版落地 | Max/Ultra 根+包装箱 AV013；屏标题 AV011；FQT002 整机料号；sheet 标题同步 | 回读 PASS |
+| 2026-07-24 | 记忆+落盘 P003 包材升版 | MEMORY/PACK-BOM/BOM.md/exports 摘要；OPEN 三项待提醒 | commit 见 git |

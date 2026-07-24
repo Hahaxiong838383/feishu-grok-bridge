@@ -31,6 +31,21 @@
 - 摘要：`exports/FUTU_03_06_017_BOM_RULES_SUMMARY.md`
 - tags：#管理 #BOM #PRD #MRO #金蝶 #工艺
 
+## P003 包材 BOM 编号对齐（2026-07-24 · 表内已落 · 有 OPEN）
+> 触发：P003 BOM / 包材升版 / STH000008 / STH000009 / STH000013 / FQT 产品BOM / 金蝶导入包材 / 套组包材
+- **已做（线上回读 PASS）**：说明书变更后上阶跟升
+  - Max：`STH000008AV013` · 包装箱 `STH000001AV013` · 设计BOM **V1.3** · wiki `G4W2wqGKai6GPEkY7WzcopJ9nHb`
+  - Ultra：`STH000009AV013` · 包装箱 `STH000005AV013` · 设计BOM **V1.3** · wiki `LffGwxi21i6vkgkKbJKcSjmznsg`
+  - 屏：标题/设计版本对齐 **AV011 / V1.1**（根表内本已 AV011）· wiki `VvgTwTITninjgtkHuh3cEKPhnDd`
+  - FQT002 整机笔误 `SME000000`→**`SME000215AV010`**
+  - FQT 包材引用已是 AV013/AV011，与包材根闭环
+- **OPEN（后续触发再提醒，勿默默当完成）**
+  1. FQT Change List 是否补记「包材子件 AV012/AV010→AV013/AV011」；FQT 自身是否申新 AV（金蝶惯例）
+  2. 套组 FQT001/003 是否挂**屏包材裁剪子集**（工艺 V1.8.1：套组保留 PE 袋等、剔除外盒/吸塑）
+  3. 金蝶/ERP 正式导入与 Beta_Base 存档路径是否已换新文件名
+- 摘要：`exports/P003_PACK_BOM_RENUMBER_2026-07-24.md` · 包材快照 `archive/.../bom/PACK-BOM-LATEST.md`
+- tags：#产品 #P003 #BOM #包材 #MRO #OPEN
+
 ## 进化（suggest-only）
 - 达门槛会主动提醒收益/利弊；回复：同意进化 / 应用提案 / 跳过进化 / 评估进化
 - 文档：`workspace/evolve/README.md` · skill `prompt-skill-evolve`
@@ -123,3 +138,4 @@
 - ★★  会话归档 `f1e5ef12`「POC台架预算优化 人力与3-6月排期」reason=soft_max size=5.6MB path=`/home/chuan/.grok/sessions-archive/f1e5ef12-051c-4bc2-b62e-d9e3a761622c.1784792819682` topics=【近期对话上下文（自动注入，可参考）】 说要做什么即可，例如：改主 PRD 锚点、同步产品仓、排访谈日历、P2 到期跟进、其它管理事项。 [user:ou_6bde3a204] 仔细读取 https://futurus.feishu.cn/wiki/AGvww2KrjiCLickrajacLaxrnjg ，https: / 【近期对话上下文（自动注入，可参考）】 demo + 后续优化重排。先读现行预算文档再改一版。按反馈重算：3.2/3.3 共用「1 AI 全职 + 1 实习」、去掉 3.4 风险金、4.1 改为 3 个月 demo + 后续优化，并同步本地与飞书文档。本地 V1.1 已写好，正在解析飞书节点并回写文档。【管理】**预算 [2026-07-23] #session-archive #飞书 #记忆 #路径
 - ★★  会话归档 `1f333d8c`「Feishu Wiki Process Version Subdirectory Insert」reason=soft_max size=7.2MB path=`/home/chuan/.grok/sessions-archive/1f333d8c-fd5a-4797-85a8-ed047d1ed9b1.1784794237238` topics=【近期对话上下文（自动注入，可参考）】 项是什么钱，并同步飞书。【管理】**已改成 V1.2 人话版，并覆盖飞书同一链接。数字与 V1.1 相同，只把表述写完整。** **文档** https://futurus.feishu.cn/wiki/LNKKwtcHuinLHwkrHQPcKWLHnMd 本地：`leader / 【近期对话上下文（自动注入，可参考）】 **28～48 万**，中间值大约 **38 万**（已含系统集成 + 贾维斯） - 硬件在尽量复用 I504 现有模组后，大约 **45～80 万** - **不再单列风险金**（每项已是区间） **可直接贴纪要的决议句** 同意按推荐档 B 启动：整包约 70～130 万（中 [2026-07-23] #session-archive #飞书 #记忆 #路径
 - ★★  会话归档 `2e2b881d`「补链证证据算入交付并重命名文档」reason=soft_max size=5.3MB path=`/home/chuan/.grok/sessions-archive/2e2b881d-283c-4700-ae8c-d0f780cdd177.1784799089028` topics=【近期对话上下文（自动注入，可参考）】 软/AI | 28～48（中位 ~38） | **25～40（中位 ~32）** | | 硬件管理口径 | 45～80 | **30～55** | 压缩来源：I504 强制复用、PHUD 降配演示、副驾新开不塞进默认中位、主机锚定 0.5～3.5 万、台架/供电/治具共用、3.2 / 【近期对话上下文（自动注入，可参考）】 与白板规范，再重画并回写飞书。改成左→右分层流程图（思维导图式结构 + 信号连线），先本地渲染验收再覆盖交付版画板。按分层条带做清晰左→右流程结构，避免节点堆叠。分层 DSL 版结构清晰，采用该版；去掉易交叉的回环连线后上传飞书。用户已要求改框图，覆盖写入交付版架构画板。【管理】 / 【近期对话上下文（自动注入，可参考）】 exports/50x-arx/boards/poc-architecture-flow.json`（已同步为 `poc-architecture-sys.json`） 打开文档第 2 节即可看新图。若还要改成「中心辐射思维导图」或再减连线，说一声即可。 [user:ou_6bd [2026-07-23] #session-archive #飞书 #记忆 #路径
+- ★★  会话归档 `cf57f4ee`「AI协作方法论 BRO-PDCA 提炼定稿」reason=soft_max size=5.1MB path=`/home/chuan/.grok/sessions-archive/cf57f4ee-912d-4e76-9dc5-fd407e58f423.1784856707639` topics=【近期对话上下文（自动注入，可参考）】 预算`（wiki 节点标题已同步） **本次补进交付版** - **过程版飞书链接**（页头元信息 + §5 + §8）：https://futurus.feishu.cn/wiki/CDO4wCukPiysYnkh6wqcst5enKc - **§5 具体预算计算过程**：口径 / 【近期对话上下文（自动注入，可参考）】 4 行任务，交付物的文档链接，打开之后 404 了，你看一下怎么回事，该怎么修复。 [assistant] 【管理】先查多维表 2774 的交付物字段实际写了什么链接，再对飞书回读验是否 404 并修复。根因是交付物字段把两条 wiki 链塞进同一个 Markdown 链接（中间 / 【近期对话上下文（自动注入，可参考）】 新增「AI 协作方法论 · Agent 默认」 - `~/.grok/memory/MEMORY.md` — 全局同主题条（跨会话检索） **Skills** - 仓内：`workspace/.grok/skills/ai-collab-method/`（SKILL v1.1 + [2026-07-24] #session-archive #飞书 #记忆 #路径
