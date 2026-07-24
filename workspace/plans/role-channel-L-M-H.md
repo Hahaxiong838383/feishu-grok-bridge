@@ -315,7 +315,7 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 | 层 | 模式 | 说明 |
 |----|------|------|
 | 免费体验 | 平台 `XAI_API_KEY` 限量额度 | 防冷启动劝退；按量付费成本可控 |
-| **主形态 BYOS** | 用户接**自己的订阅**（OAuth） | P1 只做 SuperGrok；P2 加 ChatGPT / Claude / custom endpoint（Hermes 式 base_url+key） |
+| **主形态 BYOS** | 用户接**自己的订阅**（OAuth） | P1 只做 SuperGrok；P2 加 **Kimi Code**（建议 P2 首位：国内订阅门槛最低 ~$19/月）/ ChatGPT / Claude / custom endpoint（Hermes 式 base_url+key） |
 | 高级 BYOK | 用户自己的 API key | env 注入，最简单 |
 
 **铁律**：**不共享川哥个人 OAuth 给用户**——消费者订阅 ToS 单点封号炸弹（antigravity ToS ban 前车之鉴），主账号被封连带 dev198 通道 / omp / team 全线。
@@ -326,7 +326,7 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 |---|------|---------|--------|
 | 1 | 通道层 | bridge 单 App WS；`app-lock` 已一 app 一锁 | 多 App WS 连接池（EventDispatcher per app），单进程 N 连接，上限压测 |
 | 2 | 开通流 | qr-login 模块（多账号 AES-256-GCM 凭据库 + Express + SSE 前端页） | + 用户归属表 + 自助开通向导 |
-| 3 | 执行层 | grok build headless 生产验证；`grok-runner.mjs` | **runner 接口 + per-engine 适配器**（grok build / codex / claude code 官方 CLI 优先；omp 兜底 40+ provider）；P2 起 rootless 容器 per-user；**bypassPermissions 必须死** |
+| 3 | 执行层 | grok build headless 生产验证；`grok-runner.mjs` | **runner 接口 + per-engine 适配器**（grok build / kimi-code CLI / codex / claude code 官方 CLI 优先；omp 兜底 40+ provider）；P2 起 rootless 容器 per-user；**bypassPermissions 必须死** |
 | 4 | 配置面 | qr 扫码页（:3200） | Bot 卡片 magic link → per-user dashboard（订阅 / 记忆 / KB / skills / MCP）；前端信息架构参考 1052-OS；KB 参考 LangBot RAG 或 bge 语义方案 |
 | 5 | 凭据与 token | `grok-xai-refresh` keep-warm；omp rotation war 解法（SOP 齐备） | per-user AES 凭据库 + 集中 token-manager（唯一刷新者 / 写回一致 / 绝不打印明文 / 一键撤销） |
 
@@ -360,8 +360,8 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 #### H-P2 · 硬隔离 + 多引擎
 
 - [ ] rootless 容器 per-user（volume 挂记忆 / KB / skills）；出网 per-容器注入本机 xray proxy
-- [ ] runner 适配器 ×3：grok build / codex / claude code（headless 跑法均有实战 SOP）+ omp 兜底
-- [ ] BYOS 扩容：ChatGPT / Claude / custom endpoint
+- [ ] runner 适配器：grok build / kimi-code CLI / codex / claude code（前三家 headless 有实战或开源可考）+ omp 兜底
+- [ ] BYOS 扩容：**Kimi Code 优先**（国内用户订阅门槛最低）→ ChatGPT / Claude / custom endpoint
 - [ ] Webhook 备选（原 H-1：challenge + 签名，与 WS 主备）供企业场景
 
 #### H-P3 · 配置面完全体
@@ -542,6 +542,7 @@ L0 基础人格模板 → L1 org 附加段 → L2 用户自定义段（dashboard
 | Provider | 流程假设 | 关键验证点 | 已有资产 |
 |----------|---------|-----------|---------|
 | xAI SuperGrok | PKCE 授权 URL + code 粘贴 | 官方 client_id localhost 回调能否取 code；refresh rotation | `omp-supergrok-bypass-import.sh` + rotation war SOP |
+| Kimi Code | CLI `/login` OAuth 或 API key | 订阅通道 model=`kimi-for-coding`（API 通道=`kimi-k2.7-code`，勿混）；7 天配额刷新制 | omp 内置 kimi-code provider；CLI MIT 开源（TS）可直读登录实现 |
 | ChatGPT（codex） | 同上 | JWT exp 解码；`chatgpt_plan_type` 档位差异 | `omp-chatgpt-bypass-import.sh` |
 | Claude | 同上 | 凭据存储路径确认 | omp `CLIPROXY_TYPE_TO_PROVIDER` 内置映射 |
 | custom endpoint | base_url + api_key 表单 | 连通性冒烟 | Hermes `custom_providers` 范式 |
@@ -629,6 +630,7 @@ H 已定稿（2026-07-24 BYOS 多用户平台）──► 川哥说「启动方�
 | 2026-07-24 | **H 规划定稿（BYOS 多用户平台）**：三轮推演收敛（对标调研 / 三层账号模型 / 五组件 / P1–P3 / OAuth 实测清单）；只规划未授权实施 |
 | 2026-07-24 | **P1 交互规格 + 部署拓扑补章**：Bot 先行/订阅后置/体验档垫底四步旅程 + 状态机；控制面上云（阿里云 HK 挂域名）/ 执行面 dev198 不暴露公网 |
 | 2026-07-24 | **记忆/KB/Skills 分层体系设计补章**：L0-L3 四层模型 + symlink→容器挂载合成 + 记忆隐私红线 + skills 三源（Skills.sh/ClawHub 对接 + org 级 + 个人）+ 三道安全门 |
+| 2026-07-24 | **BYOS 加入 Kimi Code**：订阅 ~$19/月 7天配额制、CLI MIT 开源、omp 内置 provider；国内门槛最低建议 P2 首位 |
 
 ---
 
