@@ -154,6 +154,19 @@ export function adminPage(data) {
 </tr>`
     })
     .join('')
+  const skillRows = (data.skills || [])
+    .map((s) => {
+      const synced = s.installedSha === s.sha256
+      return `<tr>
+<td><b>${escapeHtml(s.name)}</b></td>
+<td>${s.layer === 'platform' ? 'L0 平台' : `L1 ${escapeHtml(s.layer.slice(4))}`}</td>
+<td class="muted">${(s.size / 1024).toFixed(1)}KB</td>
+<td class="mono">${escapeHtml((s.sha256 || '').slice(0, 8))}</td>
+<td>${synced ? '<span class="ok">✓ 已下发</span>' : '<span class="warn">⏳ 待同步</span>'}</td>
+<td><button class="btn danger" onclick="rmSkill('${escapeHtml(s.name)}')">移除</button></td>
+</tr>`
+    })
+    .join('')
   const unlinked = data.unlinkedBots
     .map(
       (b) => `<tr>
@@ -187,6 +200,22 @@ ${data.unlinkedBots.length ? `<div class="card">
 </table></div>
 </div>` : ''}
 
+<div class="card">
+<b>Skills 市场（${(data.skills || []).length}）—— 平台/组织层共享 skill</b>
+<div style="overflow-x:auto"><table>
+<thead><tr><th>名称</th><th>层</th><th>大小</th><th>sha256</th><th>下发</th><th>操作</th></tr></thead>
+<tbody>${skillRows || '<tr><td colspan="6" class="muted">暂无 skill</td></tr>'}</tbody>
+</table></div>
+<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+  <input id="skName" placeholder="名称（如 brand-guidelines）" style="padding:6px;border:1px solid #d0d3d6;border-radius:6px;width:180px">
+  <input id="skUrl" placeholder="https://raw.githubusercontent.com/.../SKILL.md" style="padding:6px;border:1px solid #d0d3d6;border-radius:6px;flex:1;min-width:260px">
+  <select id="skLayer"><option value="platform">平台层 L0</option><option value="org">组织层 L1</option></select>
+  <input id="skOrg" placeholder="org 名" style="padding:6px;border:1px solid #d0d3d6;border-radius:6px;width:90px;display:none">
+  <button class="btn" onclick="addSkill()">安装</button>
+</div>
+<div class="muted" style="margin-top:6px;font-size:12px">来源白名单：raw.githubusercontent.com · ≤100KB · 装前危险模式扫描 · 执行面 ≤60s 同步落盘</div>
+</div>
+
 <footer>H 平台管理台 · 会话 12h · 操作即时同步到执行面（≤5s 热加载）</footer>
 
 <style>
@@ -216,6 +245,27 @@ async function genLink(){
   const r=await api('/admin/api/register-link',{})
   if(r.ok){const el=document.getElementById('linkOut');el.innerHTML=' 复制发用户（30min）：<span class="code" style="font-size:12px;letter-spacing:0">'+r.url+'</span>'}
   else alert(r.error||'失败')
+}
+document.getElementById('skLayer').onchange=function(){
+  document.getElementById('skOrg').style.display=this.value==='org'?'':'none'
+}
+async function addSkill(){
+  const name=document.getElementById('skName').value.trim()
+  const url=document.getElementById('skUrl').value.trim()
+  let layer=document.getElementById('skLayer').value
+  if(layer==='org'){
+    const org=document.getElementById('skOrg').value.trim()
+    if(!org)return alert('填 org 名')
+    layer='org:'+org
+  }
+  if(!name||!url)return alert('名称和 URL 都要填')
+  const r=await api('/admin/api/skill',{action:'add',name,url,layer})
+  if(r.ok)location.reload();else alert(r.error||'安装失败')
+}
+async function rmSkill(name){
+  if(!confirm('移除 skill「'+name+'」？执行面将在 ≤60s 内同步删除'))return
+  const r=await api('/admin/api/skill',{action:'remove',name})
+  if(r.ok)location.reload();else alert(r.error||'失败')
 }
 </script>`
   return page('管理台 · H 平台', body)

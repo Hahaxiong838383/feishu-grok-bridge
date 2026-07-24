@@ -39,6 +39,7 @@ import {
   createControlClient,
   makeCredentialSync,
 } from './lib/control-client.mjs'
+import { createSkillsSync } from './lib/skills-sync.mjs'
 import {
   classifyMode,
   createArchiveHelpers,
@@ -1833,6 +1834,25 @@ async function main() {
       )
     }, Number(process.env.REBIND_PUSH_INTERVAL_MS || 30 * 60 * 1000))
     rebindTimer.unref?.()
+  }
+
+  // ── D2 skills 市场同步：控制面已审内容 → L0 shared / L1 org 落盘（沙箱 ro
+  // 挂载即全员可见）。装前本地复扫（skills-sync 内部），H_SKILLS_SYNC=0 可关。
+  if (controlClient?.enabled && process.env.H_SKILLS_SYNC !== '0') {
+    const skillsSync = createSkillsSync({
+      client: controlClient,
+      sharedRoot: process.env.H_SHARED_ROOT || '/srv/h-platform/shared',
+      orgsRoot: process.env.H_ORGS_ROOT || '/srv/h-platform/orgs',
+      manifestFile: process.env.H_SKILLS_MANIFEST || '/srv/h-platform/.skills-manifest.json',
+      log,
+    })
+    const skillsTimer = setInterval(() => {
+      skillsSync.runOnce().catch((e) =>
+        log('skills-sync error', String(e.message || e).slice(0, 120)),
+      )
+    }, Number(process.env.SKILLS_SYNC_INTERVAL_MS || 60_000))
+    skillsTimer.unref?.()
+    void skillsSync.runOnce()
   }
 }
 

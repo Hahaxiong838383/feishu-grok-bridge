@@ -29,6 +29,7 @@ import {
 } from './lib/html.mjs'
 import { createRegisterFlows } from './lib/register-flows.mjs'
 import { createSessions } from './lib/session.mjs'
+import { createSkillsStore } from './lib/skills-store.mjs'
 import { createStore } from './lib/store.mjs'
 import { createTokenManager } from './lib/token-manager.mjs'
 import { createVault, loadVaultKey } from './lib/vault.mjs'
@@ -146,6 +147,9 @@ async function main() {
   } else {
     log('register disabled', 'FEISHU_CREDENTIAL_SECRET 未配置 — 注册流不可用')
   }
+  // D2 skills 市场：管理台装/删，执行面同步器拉取（内容已在控制面过安全门）
+  const skillsStore = createSkillsStore(path.join(DATA_DIR, 'skills.json'), { log })
+  await skillsStore.load()
   const tokenManager = createTokenManager({ vault, store, log })
   tokenManager.startLoop({
     intervalMs: Number(process.env.TOKEN_SWEEP_INTERVAL_MS || 20 * 60 * 1000),
@@ -286,6 +290,31 @@ async function main() {
           }
           return json(res, 200, { ok: true })
         }
+        if (req.method === 'GET' && p === '/internal/skills') {
+          // 执行面同步器：只给元数据（sha 变了才拉正文，省流量）
+          const skills = skillsStore.list().map((s) => ({
+            name: s.name,
+            layer: s.layer,
+            sha256: s.sha256,
+            size: s.size,
+          }))
+          return json(res, 200, { ok: true, skills })
+        }
+        if (req.method === 'GET' && p.startsWith('/internal/skill/')) {
+          // 单数前缀 /internal/skill/<name>，避免与列表端点前缀冲突（register 路由教训）
+          const name = p.slice('/internal/skill/'.length)
+          const s = skillsStore.get(name)
+          if (!s) return json(res, 404, { ok: false, error: 'unknown skill' })
+          return json(res, 200, {
+            ok: true,
+            skill: { name: s.name, layer: s.layer, sha256: s.sha256, content: s.content },
+          })
+        }
+        if (req.method === 'POST' && p === '/internal/skills-installed') {
+          const body = await readBody(req)
+          await skillsStore.markInstalled(String(body.name || ''), body.sha256)
+          return json(res, 200, { ok: true })
+        }
         if (req.method === 'POST' && p === '/internal/register-link') {
           const link = sessions.issueRegisterLink()
           log('register link issued')
@@ -366,7 +395,7 @@ async function main() {
           const unlinkedBots = botStore
             ? (await botStore.list()).filter((b) => !linked.has(b.appId))
             : []
-          return html(res, 200, adminPage({ users, unlinkedBots }))
+          return html(res, 200, adminPage({ users, unlinkedBots, skills: skillsStore.list() }))
         }
         if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })
         if (req.method === 'POST' && p === '/admin/api/user') {
@@ -396,6 +425,25 @@ async function main() {
         if (req.method === 'POST' && p === '/admin/api/register-link') {
           const link = sessions.issueRegisterLink()
           return json(res, 200, { ok: true, url: link.url })
+        }
+        if (req.method === 'POST' && p === '/admin/api/skill') {
+          const body = await readBody(req)
+          if (body.action === 'add') {
+            const r = await skillsStore.add({
+              name: String(body.name || '').trim(),
+              url: String(body.url || '').trim(),
+              layer: String(body.layer || 'platform'),
+            })
+            if (!r.ok) return json(res, 400, { ok: false, error: r.error })
+            log('admin skill add', r.skill.name, r.skill.layer)
+            return json(res, 200, { ok: true })
+          }
+          if (body.action === 'remove') {
+            const r = await skillsStore.remove(String(body.name || ''))
+            if (!r.ok) return json(res, 404, { ok: false, error: r.error })
+            return json(res, 200, { ok: true })
+          }
+          return json(res, 400, { ok: false, error: 'unknown action' })
         }
         return json(res, 404, { ok: false, error: 'not found' })
       }
