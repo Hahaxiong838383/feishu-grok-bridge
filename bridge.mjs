@@ -10,14 +10,23 @@
  * P2: 发送限速 · debounce · /stop /new · 进度卡片
  * P3: 模块拆分 · health 探针 · 媒体入站（Webhook/多账号延后）
  * L: 身份通道 leader 默认 · 产品/AI 短粘滞 · 自然前缀
+ * H-P1: 多 App 连接池（owner + 内测 user）· users.json 注册表 · 显式 owner 锚定
  */
-import { createHash, createDecipheriv, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as Lark from '@larksuiteoapi/node-sdk'
 
 import { acquireAppLock, defaultLockPath, releaseAppLock } from './lib/app-lock.mjs'
+import {
+  buildAllowSet,
+  loadAllCredentials,
+  loadUserRegistry,
+  selectApps,
+  usersFilePath,
+  usersRootPath,
+} from './lib/app-registry.mjs'
 import {
   appendHistory,
   formatHistoryForPrompt,
@@ -113,51 +122,25 @@ function log(...args) {
   if (file) fs.appendFile(file, `${line}\n`).catch(() => {})
 }
 
-// ─── credentials ─────────────────────────────────────────────
+// ─── helpers ─────────────────────────────────────────────────
 
-function decryptSecret(secretKey, value) {
-  const key = createHash('sha256').update(secretKey, 'utf8').digest()
-  const decipher = createDecipheriv(
-    'aes-256-gcm',
-    key,
-    Buffer.from(value.iv, 'base64'),
-  )
-  decipher.setAuthTag(Buffer.from(value.tag, 'base64'))
-  return Buffer.concat([
-    decipher.update(Buffer.from(value.ciphertext, 'base64')),
-    decipher.final(),
-  ]).toString('utf8')
-}
-
-async function loadCredential() {
-  const secret = process.env.FEISHU_CREDENTIAL_SECRET
-  const filePath = process.env.FEISHU_ACCOUNTS_FILE
-  if (!secret || secret.length < 32) {
-    throw new Error('FEISHU_CREDENTIAL_SECRET missing/too short')
-  }
-  if (!filePath) throw new Error('FEISHU_ACCOUNTS_FILE missing')
-  const raw = JSON.parse(await fs.readFile(filePath, 'utf8'))
-  const accounts = Object.values(raw.accounts || {})
-  if (!accounts.length) throw new Error('no accounts in store — scan QR first')
-  accounts.sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)))
-  const acc = accounts[0]
-  return {
-    appId: acc.appId,
-    appSecret: decryptSecret(secret, acc.appSecret),
-    brand: acc.brand || 'feishu',
-    openId: acc.openId || '',
-    savedAt: acc.savedAt,
-  }
-}
-
-function parseAllowList(credentialOpenId) {
-  const extra = (process.env.ALLOW_OPEN_IDS || '')
+function parseAllowEnv() {
+  return (process.env.ALLOW_OPEN_IDS || '')
     .split(/[,\s]+/)
     .map((s) => s.trim())
     .filter(Boolean)
-  const set = new Set(extra)
-  if (credentialOpenId) set.add(credentialOpenId)
-  return set
+}
+
+/** 卡片标题拼徽章：badge 为空（user app 无三身份）时不留前导空格。 */
+function bt(badge, text) {
+  return badge ? `${badge} ${text}` : text
+}
+
+/** user app 关闭三身份时的 roleSticky 替身（永不读写磁盘）。 */
+const NOOP_ROLE_STICKY = {
+  get: async () => null,
+  set: async () => null,
+  clear: async () => null,
 }
 
 function sessionMapPath() {
@@ -235,21 +218,29 @@ async function fetchBotOpenId(client) {
   return ''
 }
 
-// ─── main ────────────────────────────────────────────────────
+// ─── per-App startup（原 main 主体参数化，H-P1）──────────────
 
-async function main() {
-  await loadEnvFile(path.join(ROOT, '.env'))
-  const checkOnly = process.argv.includes('--check')
+async function startApp(cred, ctx, shared) {
+  const {
+    dedupe,
+    sender,
+    sessionRuntime,
+    inboundDebounce,
+    sessionQueue,
+    liveTracker,
+    archiveSessionDir,
+    maxParallel,
+    debounceMs,
+    healthPort,
+    appCount,
+    healthRef,
+  } = shared
+  const { sendText, sendCard, sendReply } = sender
 
-  const defaultCwd = path.resolve(
-    (process.env.GROK_CWD || path.join(ROOT, 'workspace')).replace(
-      /^~(?=$|\/)/,
-      process.env.HOME || '',
-    ),
-  )
+  // owner ctx.cwd = 现有 GROK_CWD 解析值；user ctx.cwd = /srv/h-platform/users/<uid>/workspace
+  const defaultCwd = ctx.cwd
 
-  const cred = await loadCredential()
-  const allow = parseAllowList(cred.openId)
+  const allow = buildAllowSet(ctx.allowExtra, cred.openId)
   log(
     'credential loaded',
     `appId=${cred.appId}`,
@@ -258,20 +249,17 @@ async function main() {
     `defaultCwd=${defaultCwd}`,
   )
 
-  let lockRelease = null
   const lockPath = defaultLockPath(ROOT, cred.appId)
-  if (!checkOnly) {
-    const lock = acquireAppLock(lockPath, {
-      appId: cred.appId,
-      brand: cred.brand,
-    })
-    if (!lock.ok) {
-      console.error(`[fatal] ${lock.message}`)
-      process.exit(2)
-    }
-    lockRelease = lock.release
-    log('app lock acquired', lockPath)
+  const lock = acquireAppLock(lockPath, {
+    appId: cred.appId,
+    brand: cred.brand,
+  })
+  if (!lock.ok) {
+    console.error(`[fatal] ${lock.message}`)
+    process.exit(2)
   }
+  const lockRelease = lock.release
+  log('app lock acquired', lockPath)
 
   const domain = cred.brand === 'lark' ? Lark.Domain.Lark : Lark.Domain.Feishu
   const client = new Lark.Client({
@@ -294,11 +282,6 @@ async function main() {
     log('tenant_token error', String(e.message || e).slice(0, 200))
   }
 
-  if (checkOnly) {
-    log('check ok')
-    process.exit(0)
-  }
-
   await ensureWorkspaceScaffold(defaultCwd)
 
   const health = createHealthState({
@@ -310,21 +293,48 @@ async function main() {
   health.botOpenId = botOpenId
   log('bot open_id', botOpenId || '(unknown — group @ falls back to any mention)')
 
-  const mapStore = new SessionMapStore(sessionMapPath(), { log })
-  const dedupe = new MessageDedupe(dedupePath(), { log })
+  const mapStore = new SessionMapStore(ctx.sessionMapPath, { log })
   const roleStickyPath =
     process.env.ROLE_STICKY_FILE ||
     path.join(ROOT, 'workspace', '.role-sticky.json')
-  const roleSticky = createRoleStickyStore(roleStickyPath, { log })
-  log(
-    'role L',
-    `default=leader stickyMs=${stickyMs()}`,
-    `leader=${cwdForRole('leader', { root: ROOT, defaultCwd })}`,
-    `pm=${cwdForRole('pm', { root: ROOT, defaultCwd })}`,
-    `ai=${cwdForRole('ai', { root: ROOT, defaultCwd })}`,
-  )
+  const roleSticky = ctx.roleEnabled
+    ? createRoleStickyStore(roleStickyPath, { log })
+    : NOOP_ROLE_STICKY
+  if (ctx.roleEnabled) {
+    log(
+      'role L',
+      `default=leader stickyMs=${stickyMs()}`,
+      `leader=${cwdForRole('leader', { root: ROOT, defaultCwd })}`,
+      `pm=${cwdForRole('pm', { root: ROOT, defaultCwd })}`,
+      `ai=${cwdForRole('ai', { root: ROOT, defaultCwd })}`,
+    )
+  } else {
+    log(
+      'user app',
+      `uid=${ctx.uid}`,
+      `engine=${ctx.engine}`,
+      `cwd=${ctx.cwd}`,
+      `roots=${(ctx.allowedRoots || []).join(':')}`,
+    )
+  }
 
   function helpBody() {
+    if (!ctx.roleEnabled) {
+      return [
+        '可改文件 / 跑命令，直接下任务即可。支持图片/文件附件。',
+        '',
+        '**口语控制**',
+        '- `停` — 中止当前任务',
+        '- `新话题` — 开新 session',
+        '- `帮助` — 本说明',
+        '',
+        '**兼容命令** `/stop` `/new` `/help`',
+        '',
+        `工作区：\`${ctx.cwd}\``,
+        `max_turns=${process.env.GROK_MAX_TURNS || 40}（短问 ${process.env.GROK_SHORT_MAX_TURNS || 8}）`,
+        `timeout=${process.env.GROK_TIMEOUT_MS || 600000}ms · debounce=${debounceMs}ms`,
+      ].join('\n')
+    }
     const mins = Math.round(stickyMs() / 60000)
     return [
       '可改文件 / 跑命令，直接下任务即可。支持图片/文件附件。',
@@ -538,112 +548,22 @@ async function main() {
     }
   }
 
-
-  const maxParallel = Number(process.env.GROK_MAX_PARALLEL || 3)
-  const queueTimeoutMs = Number(process.env.GROK_QUEUE_TIMEOUT_MS || 0)
-  // Quicksilver: 默认 300ms（原 600），连发仍合并；INBOUND_DEBOUNCE_MS=0 关闭
-  const debounceMs = Number(process.env.INBOUND_DEBOUNCE_MS ?? 300)
-  const sendMinInterval = Number(process.env.SEND_MIN_INTERVAL_MS ?? 120)
-
-  const sendLimiter = createSendRateLimiter({
-    minIntervalMs: sendMinInterval,
-    maxTries: Number(process.env.SEND_MAX_TRIES || 4),
-    log,
-  })
-  const sender = createFeishuSender({ limiter: sendLimiter, log })
-  const { sendText, sendCard, sendReply } = sender
-
-  const sessionRuntime = createSessionRuntime()
-  const inboundDebounce = createInboundDebounce({
-    delayMs: debounceMs,
-    maxBatch: Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH || 8),
-    log,
-  })
-  const sessionQueue = createSessionQueue({
-    maxParallel,
-    taskTimeoutMs: queueTimeoutMs,
-    log,
-    onTaskTimeout: (key, ms) => {
-      log('queue eviction', key.slice(0, 48), ms)
-    },
-  })
-
-  const liveTracker = createLiveSessionTracker()
-  const { archiveSessionDir } = createArchiveHelpers({ root: ROOT, log })
+  // per-App runner：user app 注入受限 GROK_ALLOWED_ROOTS；owner 不注入 = 零变化
+  const runnerExtraEnv =
+    ctx.kind === 'user' &&
+    Array.isArray(ctx.allowedRoots) &&
+    ctx.allowedRoots.length
+      ? {
+          GROK_ALLOWED_ROOTS: ctx.allowedRoots.join(':'),
+          BRIDGE_ENGINE: ctx.engine,
+        }
+      : {}
   const { runGrok } = createGrokRunner({
     log,
     liveTracker,
     archiveSessionDir,
-  })
-
-  let wsClient = null
-  let healthHandle = null
-
-  const healthPort = Number(process.env.HEALTH_PORT ?? 18765)
-  try {
-    healthHandle = await startHealthServer({
-      port: healthPort,
-      host: process.env.HEALTH_HOST || '127.0.0.1',
-      log,
-      getSnapshot: () =>
-        buildHealthSnapshot({
-          health,
-          sessionQueue,
-          sessionRuntime,
-          liveGrokSessions: liveTracker.liveGrokSessions,
-          maxParallel,
-          extra: {
-            debounceMs,
-            groupScope: groupSessionScope(),
-            queueStats: sessionQueue.stats(),
-            runtime: sessionRuntime.snapshot(),
-          },
-        }),
-      isOk: (s) => Boolean(s.connected),
-    })
-  } catch (err) {
-    log('health server start fail', String(err.message || err).slice(0, 160))
-  }
-
-  const shutdown = async (signal) => {
-    log('shutdown', signal || 'exit')
-    health.connected = false
-    try {
-      if (wsClient && typeof wsClient.close === 'function') {
-        wsClient.close({ force: true })
-      }
-    } catch (err) {
-      log('ws close err', String(err.message || err).slice(0, 100))
-    }
-    try {
-      if (healthHandle?.close) await healthHandle.close()
-    } catch {
-      /* ignore */
-    }
-    if (lockRelease) {
-      try {
-        lockRelease()
-      } catch {
-        /* ignore */
-      }
-    } else {
-      releaseAppLock(lockPath, process.pid)
-    }
-    await dedupe.flush().catch(() => {})
-  }
-
-  process.on('SIGINT', () => {
-    shutdown('SIGINT').finally(() => process.exit(0))
-  })
-  process.on('SIGTERM', () => {
-    shutdown('SIGTERM').finally(() => process.exit(0))
-  })
-  process.on('exit', () => {
-    try {
-      releaseAppLock(lockPath, process.pid)
-    } catch {
-      /* ignore */
-    }
+    extraEnv: runnerExtraEnv,
+    engine: ctx.engine,
   })
 
   const dispatcher = new Lark.EventDispatcher({
@@ -764,12 +684,13 @@ async function main() {
           .trim()
 
         // ─── 身份 L：解析前缀/口语 → 默认管理 + 产品/AI 粘滞 ───
+        // （user app roleEnabled=false：跳过粘滞读写，恒 leader 默认，无徽章）
         const rKey = roleStickyKey({
           chatType: chatType || 'p2p',
           chatId,
           openId: senderOpenId,
         })
-        const stickyEntry = await roleSticky.get(rKey)
+        const stickyEntry = ctx.roleEnabled ? await roleSticky.get(rKey) : null
         // 角色解析用纯文本（去掉媒体块），避免附件说明干扰
         const textOnlyRaw = extractText(message)
           .replace(/@_user_\d+/g, '')
@@ -780,7 +701,7 @@ async function main() {
 
         if (resolved.isHelp) {
           await sendCard(client, chatId, {
-            title: '🛠 执行型 Grok · 方案 L',
+            title: ctx.roleEnabled ? '🛠 执行型 Grok · 方案 L' : '🛠 执行型 Grok',
             template: 'blue',
             body: helpBody(),
           })
@@ -788,28 +709,33 @@ async function main() {
           return 'ok'
         }
 
-        // 更新粘滞
-        if (resolved.explicitRole === 'leader' || resolved.clearSticky) {
-          await roleSticky.clear(rKey)
-        } else if (resolved.explicitRole === 'pm' || resolved.explicitRole === 'ai') {
-          await roleSticky.set(rKey, resolved.explicitRole)
+        // 更新粘滞（owner only）
+        if (ctx.roleEnabled) {
+          if (resolved.explicitRole === 'leader' || resolved.clearSticky) {
+            await roleSticky.clear(rKey)
+          } else if (resolved.explicitRole === 'pm' || resolved.explicitRole === 'ai') {
+            await roleSticky.set(rKey, resolved.explicitRole)
+          }
         }
 
         // 重新读粘滞（set 后）用于徽章剩余时间
-        const stickyAfter = await roleSticky.get(rKey)
-        const role = resolved.role
+        const stickyAfter = ctx.roleEnabled ? await roleSticky.get(rKey) : null
+        const role = ctx.roleEnabled ? resolved.role : 'leader'
         const fromSticky = Boolean(
-          !resolved.explicitRole &&
+          ctx.roleEnabled &&
+            !resolved.explicitRole &&
             stickyAfter &&
             (stickyAfter.role === 'pm' || stickyAfter.role === 'ai'),
         )
         const stickyRemainingMs = stickyAfter?.expiresAt
           ? Math.max(0, stickyAfter.expiresAt - Date.now())
           : resolved.stickyRemainingMs || 0
-        const badge = roleBadge(role, { fromSticky, stickyRemainingMs })
+        const badge = ctx.roleEnabled
+          ? roleBadge(role, { fromSticky, stickyRemainingMs })
+          : ''
 
-        // ─── 进化决策口语（同意/应用/跳过/评估）───
-        {
+        // ─── 进化决策口语（同意/应用/跳过/评估）── owner app 专属 ──
+        if (ctx.kind === 'owner') {
           const rawDec = (resolved.body || roleSource || cleaned || '').trim()
           if (/^(评估进化|检查进化|要不要进化|进化评估)([\s!！.。]*)$/i.test(rawDec)) {
             await maybeProactiveEvolveAdvise(client, chatId, {
@@ -828,11 +754,11 @@ async function main() {
           }
         }
 
-        // 仅切换身份、无任务正文
-        if (resolved.switchOnly && !mediaResult.files?.length) {
+        // 仅切换身份、无任务正文（owner only；user app 无三身份）
+        if (ctx.roleEnabled && resolved.switchOnly && !mediaResult.files?.length) {
           const label = ROLE_META[role]?.label || role
           await sendCard(client, chatId, {
-            title: `${badge} 已切换`,
+            title: bt(badge, '已切换'),
             template: role === 'leader' ? 'grey' : 'purple',
             body: [
               role === 'leader'
@@ -862,11 +788,15 @@ async function main() {
           taskText = cleaned
         }
 
-        let cwd = cwdForRole(role, { root: ROOT, defaultCwd })
+        let cwd = ctx.roleEnabled
+          ? cwdForRole(role, { root: ROOT, defaultCwd })
+          : ctx.cwd
         let body = taskText
         try {
           const forCwd = (resolved.body || textOnlyRaw || taskText).trim()
-          const parsedCwd = parseCwdDirective(forCwd, cwd)
+          const parsedCwd = parseCwdDirective(forCwd, cwd, {
+            allowedRoots: ctx.allowedRoots,
+          })
           cwd = parsedCwd.cwd
           if (forCwd && forCwd !== parsedCwd.body && !mediaResult.files?.length) {
             body = parsedCwd.body
@@ -877,7 +807,7 @@ async function main() {
           }
         } catch (e) {
           await sendCard(client, chatId, {
-            title: `${badge} ⚠️ 参数错误`,
+            title: bt(badge, '⚠️ 参数错误'),
             template: 'orange',
             body: String(e.message || e),
           }).catch(() => sendText(client, chatId, `⚠️ ${e.message}`))
@@ -887,7 +817,7 @@ async function main() {
 
         if (!String(body || '').trim() && !mediaResult.files?.length) {
           await sendCard(client, chatId, {
-            title: `${badge} 空消息`,
+            title: bt(badge, '空消息'),
             template: 'grey',
             body: '没有任务正文。直接说事，或发「帮助」。',
           })
@@ -909,7 +839,9 @@ async function main() {
         if (resolved.isStop) {
           const killed = sessionRuntime.stop(sessionKey)
           await sendCard(client, chatId, {
-            title: killed ? `${badge} ⏹ 已请求停止` : `${badge} ⏹ 无运行中任务`,
+            title: killed
+              ? bt(badge, '⏹ 已请求停止')
+              : bt(badge, '⏹ 无运行中任务'),
             template: killed ? 'orange' : 'grey',
             body: killed
               ? `已向当前会话发送 SIGTERM。\n\`${sessionKey.slice(0, 48)}…\``
@@ -946,7 +878,7 @@ async function main() {
           // 若新话题后还带了任务正文，继续往下执行；否则只确认
           if (!String(body || '').trim()) {
             await sendCard(client, chatId, {
-              title: `${badge} 🆕 新话题`,
+              title: bt(badge, '🆕 新话题'),
               template: 'purple',
               body: [
                 '已切换新 Grok session，后续消息不再 resume 旧上下文。',
@@ -1005,12 +937,13 @@ async function main() {
               const taskChatId = meta.chatId || chatId
               const taskOpenId = meta.senderOpenId || senderOpenId
               const taskRole = meta.role || role || 'leader'
-              const taskBadge =
-                meta.badge ||
-                roleBadge(taskRole, {
-                  fromSticky: meta.fromSticky,
-                  stickyRemainingMs: meta.stickyRemainingMs || 0,
-                })
+              const taskBadge = ctx.roleEnabled
+                ? meta.badge ||
+                  roleBadge(taskRole, {
+                    fromSticky: meta.fromSticky,
+                    stickyRemainingMs: meta.stickyRemainingMs || 0,
+                  })
+                : ''
               const taskMode = classifyMode(mergedBody)
 
               const busy = sessionRuntime.isBusy(sessionKey)
@@ -1018,7 +951,7 @@ async function main() {
               if (busy || qDepth > 0) {
                 const pos = qDepth + 1
                 await sendCard(client, taskChatId, {
-                  title: `${taskBadge} 📥 已入队`,
+                  title: bt(taskBadge, '📥 已入队'),
                   template: 'turquoise',
                   body: [
                     `当前会话忙碌，任务已排队 **#${pos}**。`,
@@ -1050,11 +983,11 @@ async function main() {
                   const min = Math.round((Date.now() - started) / 60000)
                   const d = sessionRuntime.depth(sessionKey)
                   sendCard(client, taskChatId, {
-                    title: `${taskBadge} ⏳ 执行中 · ${min} 分钟`,
+                    title: bt(taskBadge, `⏳ 执行中 · ${min} 分钟`),
                     template: 'wathet',
                     body: [
                       `心跳 **#${beat}** · 仍在跑 grok`,
-                      `身份 ${taskBadge} · session: \`${sessionKey.slice(0, 36)}…\``,
+                      `身份 ${taskBadge || '默认'} · session: \`${sessionKey.slice(0, 36)}…\``,
                       d.children ? `子进程: ${d.children}` : '',
                       '',
                       '说「停」或 `/stop` 可中止。',
@@ -1078,10 +1011,10 @@ async function main() {
 
                   // Quicksilver 感知延迟：先发「开始」卡，scaffold/history 并行准备
                   const startCardP = sendCard(client, taskChatId, {
-                    title: `${taskBadge} 🚀 开始执行`,
+                    title: bt(taskBadge, '🚀 开始执行'),
                     template: 'wathet',
                     body: [
-                      `**身份** ${taskBadge}`,
+                      taskBadge ? `**身份** ${taskBadge}` : '',
                       `**cwd** \`${taskCwd}\``,
                       `**模式** ${taskMode.mode} · max_turns=${taskMode.maxTurns}`,
                       `**session** \`${sessionKey.slice(0, 42)}…\``,
@@ -1160,12 +1093,12 @@ async function main() {
                   })
                   const sec = Math.round((Date.now() - started) / 1000)
                   await sendReply(client, taskChatId, reply, {
-                    title: `${taskBadge} ✅ 完成 · ${sec}s`,
+                    title: bt(taskBadge, `✅ 完成 · ${sec}s`),
                     template: 'green',
                     forceCard: true,
                   })
                   health.lastOutboundOkAt = Date.now()
-                  void appendFriction(ROOT, {
+                  if (ctx.kind === 'owner') void appendFriction(ROOT, {
                     role: taskRole,
                     kind: 'task_ok',
                     summary: String(mergedBody).slice(0, 200),
@@ -1177,8 +1110,8 @@ async function main() {
                     tags: ['bridge'],
                   }).catch(() => {})
 
-                  // 任务完成后主动评估是否提醒进化（冷却内静默）
-                  void maybeProactiveEvolveAdvise(client, taskChatId, {
+                  // 任务完成后主动评估是否提醒进化（冷却内静默；owner 专属）
+                  if (ctx.kind === 'owner') void maybeProactiveEvolveAdvise(client, taskChatId, {
                     role: taskRole,
                   })
                   await appendHistory(
@@ -1205,7 +1138,7 @@ async function main() {
                   const msg = String(err.message || err).slice(0, 800)
                   health.lastError = msg
                   log('handle error', msg)
-                  void appendFriction(ROOT, {
+                  if (ctx.kind === 'owner') void appendFriction(ROOT, {
                     role: taskRole,
                     kind: /max\s*turns/i.test(msg)
                       ? 'max_turns'
@@ -1224,8 +1157,8 @@ async function main() {
                   const stopped = /stopped by user/i.test(msg)
                   await sendCard(client, taskChatId, {
                     title: stopped
-                      ? `${taskBadge} ⏹ 已停止`
-                      : `${taskBadge} ⚠️ 执行失败`,
+                      ? bt(taskBadge, '⏹ 已停止')
+                      : bt(taskBadge, '⚠️ 执行失败'),
                     template: stopped ? 'orange' : 'red',
                     body: stopped ? '任务已被「停」/ `/stop` 中止。' : msg,
                   }).catch(() =>
@@ -1255,24 +1188,263 @@ async function main() {
     },
   })
 
-  wsClient = new Lark.WSClient({
+  const handle = {
     appId: cred.appId,
-    appSecret: cred.appSecret,
-    domain,
-    loggerLevel: Lark.LoggerLevel.info,
+    cred,
+    ctx,
+    health,
+    lockPath,
+    lockRelease,
+    wsClient: null,
+    connect: async () => {
+      handle.wsClient = new Lark.WSClient({
+        appId: cred.appId,
+        appSecret: cred.appSecret,
+        domain,
+        loggerLevel: Lark.LoggerLevel.info,
+      })
+      const tag = appCount > 1 ? ` app=${cred.appId}` : ''
+      log(`starting WS long connection…${tag}`)
+      health.startedAt = Date.now()
+      await handle.wsClient.start({ eventDispatcher: dispatcher })
+      health.connected = true
+      const healthHandle = healthRef.handle
+      log(
+        'WS started — agent mode ready',
+        `parallel=${maxParallel}`,
+        `group_scope=${groupSessionScope()}`,
+        `debounce=${debounceMs}ms`,
+        healthHandle?.port ? `health=:${healthHandle.port}` : 'health=off',
+        ...(tag ? [tag.trim()] : []),
+      )
+    },
+  }
+  return handle
+}
+
+// ─── main ────────────────────────────────────────────────────
+
+async function main() {
+  await loadEnvFile(path.join(ROOT, '.env'))
+  const checkOnly = process.argv.includes('--check')
+
+  const defaultCwd = path.resolve(
+    (process.env.GROK_CWD || path.join(ROOT, 'workspace')).replace(
+      /^~(?=$|\/)/,
+      process.env.HOME || '',
+    ),
+  )
+
+  const creds = await loadAllCredentials(process.env)
+  const registry = await loadUserRegistry(usersFilePath(process.env), { log })
+  if (registry) {
+    log(
+      'user registry loaded',
+      usersFilePath(process.env),
+      `owner=${registry.ownerAppId}`,
+      `users=${registry.users.length}`,
+      `activated=${registry.users.filter((u) => u.appId).length}`,
+    )
+  }
+  const ownerDefaults = {
+    cwd: defaultCwd,
+    allowExtra: parseAllowEnv(),
+    sessionMapPath: sessionMapPath(),
+  }
+  const { apps } = selectApps(creds, registry, {
+    ownerDefaults,
+    usersRoot: usersRootPath(process.env),
+    log,
   })
 
-  log('starting WS long connection…')
-  health.startedAt = Date.now()
-  await wsClient.start({ eventDispatcher: dispatcher })
-  health.connected = true
-  log(
-    'WS started — agent mode ready',
-    `parallel=${maxParallel}`,
-    `group_scope=${groupSessionScope()}`,
-    `debounce=${debounceMs}ms`,
-    healthHandle?.port ? `health=:${healthHandle.port}` : 'health=off',
-  )
+  if (checkOnly) {
+    for (const { cred, ctx } of apps) {
+      const allow = buildAllowSet(ctx.allowExtra, cred.openId)
+      log(
+        'credential loaded',
+        `appId=${cred.appId}`,
+        `openId=${cred.openId || '(none)'}`,
+        `allow=${allow.size}`,
+        `defaultCwd=${ctx.cwd}`,
+      )
+      const domain = cred.brand === 'lark' ? Lark.Domain.Lark : Lark.Domain.Feishu
+      const client = new Lark.Client({
+        appId: cred.appId,
+        appSecret: cred.appSecret,
+        appType: Lark.AppType.SelfBuild,
+        domain,
+        loggerLevel: Lark.LoggerLevel.info,
+      })
+      try {
+        const tokenRes = await client.auth.tenantAccessToken.internal({
+          data: { app_id: cred.appId, app_secret: cred.appSecret },
+        })
+        log(
+          'tenant_token',
+          tokenRes?.code === 0 ? 'ok' : `code=${tokenRes?.code} msg=${tokenRes?.msg}`,
+        )
+      } catch (e) {
+        log('tenant_token error', String(e.message || e).slice(0, 200))
+      }
+    }
+    log('check ok')
+    process.exit(0)
+  }
+
+  // ─── 跨 App 共享单例（dedupe / 发送限速 / 全局并发闸门）───
+  const maxParallel = Number(process.env.GROK_MAX_PARALLEL || 3)
+  const queueTimeoutMs = Number(process.env.GROK_QUEUE_TIMEOUT_MS || 0)
+  // Quicksilver: 默认 300ms（原 600），连发仍合并；INBOUND_DEBOUNCE_MS=0 关闭
+  const debounceMs = Number(process.env.INBOUND_DEBOUNCE_MS ?? 300)
+  const sendMinInterval = Number(process.env.SEND_MIN_INTERVAL_MS ?? 120)
+
+  const sendLimiter = createSendRateLimiter({
+    minIntervalMs: sendMinInterval,
+    maxTries: Number(process.env.SEND_MAX_TRIES || 4),
+    log,
+  })
+  const sender = createFeishuSender({ limiter: sendLimiter, log })
+
+  const sessionRuntime = createSessionRuntime()
+  const inboundDebounce = createInboundDebounce({
+    delayMs: debounceMs,
+    maxBatch: Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH || 8),
+    log,
+  })
+  const sessionQueue = createSessionQueue({
+    maxParallel,
+    taskTimeoutMs: queueTimeoutMs,
+    log,
+    onTaskTimeout: (key, ms) => {
+      log('queue eviction', key.slice(0, 48), ms)
+    },
+  })
+
+  const liveTracker = createLiveSessionTracker()
+  const { archiveSessionDir } = createArchiveHelpers({ root: ROOT, log })
+  const dedupe = new MessageDedupe(dedupePath(), { log })
+
+  const healthPort = Number(process.env.HEALTH_PORT ?? 18765)
+  const shared = {
+    dedupe,
+    sender,
+    sessionRuntime,
+    inboundDebounce,
+    sessionQueue,
+    liveTracker,
+    archiveSessionDir,
+    maxParallel,
+    debounceMs,
+    healthPort,
+    appCount: apps.length,
+    healthRef: { handle: null },
+  }
+
+  const handles = []
+  for (const { cred, ctx } of apps) {
+    handles.push(await startApp(cred, ctx, shared))
+  }
+
+  let healthHandle = null
+  try {
+    healthHandle = await startHealthServer({
+      port: healthPort,
+      host: process.env.HEALTH_HOST || '127.0.0.1',
+      log,
+      getSnapshot: () => {
+        const primary = handles[0]
+        const appsSection = {}
+        for (const h of handles) {
+          appsSection[h.appId] = {
+            kind: h.ctx.kind,
+            uid: h.ctx.uid,
+            engine: h.ctx.engine,
+            connected: Boolean(h.health.connected),
+            botOpenId: h.health.botOpenId || '',
+            startedAt: h.health.startedAt,
+            lastInboundAt: h.health.lastInboundAt,
+            lastOutboundOkAt: h.health.lastOutboundOkAt,
+            lastError: h.health.lastError
+              ? String(h.health.lastError).slice(0, 300)
+              : null,
+          }
+        }
+        const snap = buildHealthSnapshot({
+          health: primary.health,
+          sessionQueue,
+          sessionRuntime,
+          liveGrokSessions: liveTracker.liveGrokSessions,
+          maxParallel,
+          extra: {
+            debounceMs,
+            groupScope: groupSessionScope(),
+            queueStats: sessionQueue.stats(),
+            runtime: sessionRuntime.snapshot(),
+            appCount: handles.length,
+            apps: appsSection,
+          },
+        })
+        // 多 App：全部连上才算 connected（单 App 与旧语义一致）
+        snap.connected = handles.every((h) => Boolean(h.health.connected))
+        return snap
+      },
+      isOk: (s) => Boolean(s.connected),
+    })
+  } catch (err) {
+    log('health server start fail', String(err.message || err).slice(0, 160))
+  }
+  shared.healthRef.handle = healthHandle
+
+  const shutdown = async (signal) => {
+    log('shutdown', signal || 'exit')
+    for (const h of handles) {
+      h.health.connected = false
+      try {
+        if (h.wsClient && typeof h.wsClient.close === 'function') {
+          h.wsClient.close({ force: true })
+        }
+      } catch (err) {
+        log('ws close err', String(err.message || err).slice(0, 100))
+      }
+    }
+    try {
+      if (healthHandle?.close) await healthHandle.close()
+    } catch {
+      /* ignore */
+    }
+    for (const h of handles) {
+      if (h.lockRelease) {
+        try {
+          h.lockRelease()
+        } catch {
+          /* ignore */
+        }
+      } else {
+        releaseAppLock(h.lockPath, process.pid)
+      }
+    }
+    await dedupe.flush().catch(() => {})
+  }
+
+  process.on('SIGINT', () => {
+    shutdown('SIGINT').finally(() => process.exit(0))
+  })
+  process.on('SIGTERM', () => {
+    shutdown('SIGTERM').finally(() => process.exit(0))
+  })
+  process.on('exit', () => {
+    for (const h of handles) {
+      try {
+        releaseAppLock(h.lockPath, process.pid)
+      } catch {
+        /* ignore */
+      }
+    }
+  })
+
+  for (const h of handles) {
+    await h.connect()
+  }
 }
 
 main().catch((err) => {
