@@ -372,7 +372,7 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 - [ ] **H-P1.1** bridge 多 App 连接池（复用 dedupe / queue / session-key，key 已含 appId 位）
 - [ ] **H-P1.2** 用户模型：users 表（openId ↔ appId ↔ 目录根 ↔ 订阅状态）+ qr-login 开通流串通
 - [x] **H-P1.3a** per-user 目录布局 `/srv/h-platform/users/<uid>/`（已建）
-- [ ] **H-P1.3b** ⚠️ **bwrap 沙箱隔离**（验收暴露：目录约束拦不住绝对路径）：见 `plans/h-p1-3-sandbox.md`，**开通真实用户前置门**；bwrap 隔离原语已实测挡住越界
+- [~] **H-P1.3b** **bwrap 沙箱隔离**（实施完成 commit `827839b`，待真机窗口终验）：`lib/sandbox.mjs` 挂载矩阵 + runner 集成（仅 user 套 bwrap，owner 零变化）+ skills 三层(config paths)+ 23 单测；**cc 独立复核越界拦截**：动作③同路径 PROMPT.md/auth.json 均 No such file ✅；grok 沙箱内 headless 跑通(static-pie 零补挂载)；凭据副本测后已删。见 `plans/h-p1-3-sandbox.md`
 - [ ] **H-P1.4** BYOS 双 provider：SuperGrok + **Kimi Code**（HD3 提前）接入（授权 URL + 粘贴 code 流实测；fallback 凭据文件上传）；体验档不做（HD2）
 - [ ] **H-P1.5** token-manager per-user 化（集中 keep-warm，迁移 rotation war 解法）
 - [ ] **H-P1.6** dashboard v0：magic link 登录 + 订阅绑定 + bot 状态 + 基础 prompt 编辑
@@ -658,6 +658,7 @@ H 已定稿（2026-07-24 BYOS 多用户平台）──► 川哥说「启动方�
 | 2026-07-24 | **H 启动（川哥口令）· Sprint 0 完成**：ai.kidshub.cn DNS+TLS+占位页公网可达；dev198 分支+目录骨架；R1 案头通过（自建自用不触共享限制） |
 | 2026-07-24 | **HD1-3 拍板**：内测首批 Ryan（futurus 企业租户，覆盖 R1 实测点）；内测纯 BYOS 无体验档；P1 双引擎 grok build + Kimi Code |
 | 2026-07-24 | **P1.1/P1.2 真机验收**：多App连接池+用户模型✅；动作③暴露目录隔离≠文件隔离❌ → P1.3 升级 bwrap 沙箱（原语实测挡住越界），设为开通真实用户前置门 |
+| 2026-07-24 | **P1.3b bwrap 沙箱实施完成**：user grok 进程挂载隔离，cc 独立复核动作③同路径已挡（No such file），grok 沙箱内跑通，owner 零变化；待真机窗口终验 |
 
 ---
 
