@@ -41,6 +41,10 @@ import {
   parseCwdDirective,
 } from './lib/grok-session.mjs'
 import {
+  ensureUserGrokScaffold,
+  resolveSandboxSpec,
+} from './lib/sandbox.mjs'
+import {
   buildHealthSnapshot,
   createHealthState,
   startHealthServer,
@@ -558,12 +562,36 @@ async function startApp(cred, ctx, shared) {
           BRIDGE_ENGINE: ctx.engine,
         }
       : {}
+  // H-P1.3：user app 的 grok 进程跑进 bwrap OS 沙箱（挂载矩阵只含用户树 +
+  // 只读平台层，owner 路径物理不可达）。owner sandbox=null = spawn 零变化。
+  const sandbox =
+    ctx.kind === 'user' ? await resolveSandboxSpec(ctx) : null
+  if (sandbox) {
+    await ensureUserGrokScaffold(sandbox, { log })
+    log(
+      'sandbox enabled',
+      `uid=${sandbox.uid}`,
+      `bwrap=${sandbox.bwrapBin}`,
+      `grokBin=${sandbox.grokBinHost}`,
+      `userRoot=${sandbox.userRootHost}`,
+    )
+  }
+  // user app 的 session 归档落自己 .grok/sessions-archive，且不进 owner memory
+  const appArchiveSessionDir = sandbox
+    ? createArchiveHelpers({
+        root: ROOT,
+        log,
+        grokHomeDir: sandbox.grokHomeHost,
+        memorySink: false,
+      }).archiveSessionDir
+    : archiveSessionDir
   const { runGrok } = createGrokRunner({
     log,
     liveTracker,
-    archiveSessionDir,
+    archiveSessionDir: appArchiveSessionDir,
     extraEnv: runnerExtraEnv,
     engine: ctx.engine,
+    sandbox,
   })
 
   const dispatcher = new Lark.EventDispatcher({

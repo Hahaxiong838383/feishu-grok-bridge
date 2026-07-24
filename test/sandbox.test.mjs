@@ -1,0 +1,321 @@
+#!/usr/bin/env node
+/**
+ * H-P1.3 · bwrap 沙箱单元测试
+ * buildSandboxSpec（owner=null / user=spec）/ buildBwrapArgs（挂载矩阵断言：
+ * 不挂 /home/chuan、用户目录 rw、平台层 ro、clearenv+ns 隔离）/
+ * buildSandboxEnv（白名单防 bridge secret 泄漏 + 路径映射）/ toSandboxPath /
+ * ensureUserGrokScaffold / grok-session per-app grokHome 参数化
+ */
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+
+import { ownerCtx, userCtx } from '../lib/app-registry.mjs'
+import {
+  SANDBOX_GROK_BIN,
+  SANDBOX_GROK_HOME,
+  SANDBOX_HOME,
+  SANDBOX_NODE_DIR,
+  SANDBOX_SHARED,
+  SANDBOX_WORKSPACE,
+  buildBwrapArgs,
+  buildSandboxEnv,
+  buildSandboxSpec,
+  ensureUserGrokScaffold,
+  toSandboxPath,
+} from '../lib/sandbox.mjs'
+import { grokHome, sessionDirFor } from '../lib/grok-session.mjs'
+
+let passed = 0
+function ok(name) {
+  passed += 1
+  console.log('  ✓', name)
+}
+
+const TEST_USER = {
+  uid: 'u-test',
+  name: 'Test',
+  feishuOpenId: '',
+  appId: 'cli_fake',
+  engine: 'grok',
+}
+const SPEC_OPTS = {
+  env: { HOME: '/home/chuan' },
+  grokBinHost: '/home/chuan/.grok/downloads/grok-0.2.111-linux-x86_64',
+  nodeDirHost: '/home/chuan/.local/node',
+  sharedHost: '/srv/h-platform/shared',
+  bwrapBin: '/usr/bin/bwrap',
+}
+
+function userSpec() {
+  return buildSandboxSpec(userCtx(TEST_USER), SPEC_OPTS)
+}
+
+/** 把 bwrap argv 解析成 [op, src, dest] 三元组列表（op 为挂载类指令时）。 */
+function mounts(args) {
+  const out = []
+  for (let i = 0; i < args.length; i++) {
+    if (['--ro-bind', '--bind', '--symlink'].includes(args[i])) {
+      out.push([args[i], args[i + 1], args[i + 2]])
+      i += 2
+    }
+  }
+  return out
+}
+
+// ---------- buildSandboxSpec ----------
+{
+  assert.equal(buildSandboxSpec(ownerCtx({ cwd: '/x' }), SPEC_OPTS), null)
+  ok('owner ctx → spec 为 null（不产生沙箱）')
+
+  assert.equal(buildBwrapArgs(ownerCtx({ cwd: '/x' }), SPEC_OPTS), null)
+  ok('owner ctx → buildBwrapArgs 为 null（不产生 bwrap）')
+
+  const spec = userSpec()
+  assert.equal(spec.userRootHost, '/srv/h-platform/users/u-test')
+  assert.equal(spec.grokHomeHost, '/srv/h-platform/users/u-test/.grok')
+  assert.equal(spec.cwdHost, '/srv/h-platform/users/u-test/workspace')
+  assert.equal(spec.home, SANDBOX_HOME)
+  assert.equal(spec.cwd, SANDBOX_WORKSPACE)
+  assert.equal(spec.grokBin, SANDBOX_GROK_BIN)
+  ok('user ctx → spec 宿主/容器路径成对正确')
+}
+
+// ---------- buildBwrapArgs 挂载矩阵 ----------
+{
+  const spec = userSpec()
+  const args = buildBwrapArgs(spec, { env: { HOME: SANDBOX_HOME } })
+  const ms = mounts(args)
+
+  // 1) 沙箱内不存在任何 /home/chuan 挂载点（owner home 物理不可达）
+  assert.ok(
+    ms.every(([, , dest]) => !String(dest).startsWith('/home/chuan')),
+    'no mount dest under /home/chuan',
+  )
+  ok('无任何挂载点落在 /home/chuan（owner home 沙箱内不存在）')
+
+  // 2) owner 敏感树绝不作为挂载源：~/.grok 整目录、bridge checkout、home 根
+  for (const [, src] of ms) {
+    assert.notEqual(src, '/home/chuan')
+    assert.notEqual(src, '/home/chuan/.grok')
+    assert.ok(!String(src).includes('feishu-grok-bridge'))
+    assert.ok(!String(src).includes('fgb-h-p1'))
+  }
+  ok('挂载源不含 owner home 根 / owner ~/.grok 整目录 / bridge 源码')
+
+  // 3) /home/chuan 下白名单源（grok 二进制、node）只允许 ro-bind 进 /opt
+  for (const [op, src, dest] of ms) {
+    if (String(src).startsWith('/home/chuan')) {
+      assert.equal(op, '--ro-bind')
+      assert.ok(String(dest).startsWith('/opt/'))
+    }
+  }
+  ok('/home/chuan 下仅二进制/runtime 以 ro-bind 挂进 /opt')
+
+  // 4) 用户目录 rw bind 到 /home/agent
+  assert.ok(
+    ms.some(
+      ([op, src, dest]) =>
+        op === '--bind' &&
+        src === '/srv/h-platform/users/u-test' &&
+        dest === SANDBOX_HOME,
+    ),
+  )
+  ok('用户目录 --bind（rw）→ /home/agent')
+
+  // 5) 唯一的 rw bind 就是用户目录（其余全 ro/tmpfs）
+  const rw = ms.filter(([op]) => op === '--bind')
+  assert.equal(rw.length, 1)
+  ok('全矩阵唯一 rw bind = 用户目录')
+
+  // 6) 平台层 L0 ro
+  assert.ok(
+    ms.some(
+      ([op, src, dest]) =>
+        op === '--ro-bind' &&
+        src === '/srv/h-platform/shared' &&
+        dest === SANDBOX_SHARED,
+    ),
+  )
+  ok('L0 /shared 只读挂载')
+
+  // 7) users 父目录绝不整体挂载（其他用户不可达）
+  assert.ok(ms.every(([, src]) => src !== '/srv/h-platform/users'))
+  assert.ok(ms.every(([, src]) => src !== '/srv/h-platform'))
+  ok('users/ 父目录与平台根不挂载（其他用户物理不可达）')
+
+  // 8) 隔离与 env 纪律
+  for (const flag of [
+    '--unshare-all',
+    '--share-net',
+    '--die-with-parent',
+    '--clearenv',
+    '--proc',
+    '--dev',
+    '--tmpfs',
+  ]) {
+    assert.ok(args.includes(flag), `missing ${flag}`)
+  }
+  ok('unshare-all + share-net + die-with-parent + clearenv + proc/dev/tmpfs 齐备')
+
+  // 9) chdir 容器内 workspace；grok 二进制挂载点与 spec.grokBin 一致
+  const ci = args.indexOf('--chdir')
+  assert.equal(args[ci + 1], SANDBOX_WORKSPACE)
+  assert.ok(
+    ms.some(
+      ([op, src, dest]) =>
+        op === '--ro-bind' &&
+        src === SPEC_OPTS.grokBinHost &&
+        dest === SANDBOX_GROK_BIN,
+    ),
+  )
+  assert.ok(
+    ms.some(
+      ([op, src, dest]) =>
+        op === '--ro-bind' &&
+        src === SPEC_OPTS.nodeDirHost &&
+        dest === SANDBOX_NODE_DIR,
+    ),
+  )
+  ok('chdir=/home/agent/workspace；grok/node 挂载点正确')
+
+  // 10) org 层：无 org 不出现 /org；有 org 以 ro 挂
+  assert.ok(!args.includes('/org'))
+  const specOrg = buildSandboxSpec(userCtx(TEST_USER), {
+    ...SPEC_OPTS,
+    orgHost: '/srv/h-platform/orgs/acme',
+  })
+  const orgMs = mounts(buildBwrapArgs(specOrg, {}))
+  assert.ok(
+    orgMs.some(
+      ([op, src, dest]) =>
+        op === '--ro-bind' &&
+        src === '/srv/h-platform/orgs/acme' &&
+        dest === '/org',
+    ),
+  )
+  ok('org 层：缺省不挂 /org；有 org 时 ro 挂载')
+}
+
+// ---------- buildSandboxEnv 白名单 ----------
+{
+  const spec = userSpec()
+  const baseEnv = {
+    HOME: '/home/chuan',
+    PATH: '/home/chuan/.local/bin:/usr/bin',
+    FEISHU_CREDENTIAL_SECRET: 'super-secret-value',
+    FEISHU_ENCRYPT_KEY: 'enc-key',
+    GROK_HOME: '/home/chuan/.grok',
+    HTTP_PROXY: 'http://127.0.0.1:10808',
+    HTTPS_PROXY: 'http://127.0.0.1:10808',
+    NO_PROXY: 'localhost,127.0.0.1,.feishu.cn',
+  }
+  const env = buildSandboxEnv(spec, {
+    baseEnv,
+    extraEnv: {
+      GROK_ALLOWED_ROOTS: '/srv/h-platform/users/u-test',
+      BRIDGE_ENGINE: 'grok',
+    },
+  })
+  assert.equal(env.FEISHU_CREDENTIAL_SECRET, undefined)
+  assert.equal(env.FEISHU_ENCRYPT_KEY, undefined)
+  assert.equal(env.GROK_HOME, undefined)
+  ok('bridge 进程 secret/owner env 不进沙箱（白名单机制）')
+
+  assert.equal(env.HOME, SANDBOX_HOME)
+  assert.ok(env.PATH.startsWith(`${SANDBOX_NODE_DIR}/bin:`))
+  assert.ok(!env.PATH.includes('/home/chuan'))
+  ok('HOME/PATH 为容器内路径')
+
+  assert.equal(env.HTTP_PROXY, 'http://127.0.0.1:10808')
+  assert.equal(env.NO_PROXY, 'localhost,127.0.0.1,.feishu.cn')
+  assert.equal(env.no_proxy, 'localhost,127.0.0.1,.feishu.cn')
+  ok('proxy 三件套 + NO_PROXY 透传（含小写别名）')
+
+  assert.equal(env.GROK_ALLOWED_ROOTS, SANDBOX_HOME)
+  assert.equal(env.BRIDGE_ENGINE, 'grok')
+  ok('extraEnv 注入且 GROK_ALLOWED_ROOTS 映射为容器路径')
+
+  // env 进 bwrap argv 的 --setenv 形式
+  const args = buildBwrapArgs(spec, { env })
+  const si = args.indexOf('--setenv')
+  assert.ok(si > -1)
+  assert.ok(!args.includes('super-secret-value'))
+  ok('bwrap argv 含 --setenv 且无 secret 值')
+}
+
+// ---------- toSandboxPath ----------
+{
+  const spec = userSpec()
+  assert.equal(
+    toSandboxPath(spec, '/srv/h-platform/users/u-test/workspace'),
+    SANDBOX_WORKSPACE,
+  )
+  assert.equal(toSandboxPath(spec, '/srv/h-platform/users/u-test'), SANDBOX_HOME)
+  assert.equal(
+    toSandboxPath(spec, '/srv/h-platform/users/u-test2/x'),
+    '/srv/h-platform/users/u-test2/x',
+  )
+  assert.equal(toSandboxPath(spec, '/etc/hosts'), '/etc/hosts')
+  ok('toSandboxPath 前缀精确映射（不误吞相邻 uid 前缀）')
+}
+
+// ---------- ensureUserGrokScaffold ----------
+{
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fgb-sandbox-'))
+  try {
+    const spec = buildSandboxSpec(
+      { kind: 'user', uid: 'u-x', cwd: path.join(dir, 'workspace'), allowedRoots: [dir] },
+      SPEC_OPTS,
+    )
+    await ensureUserGrokScaffold(spec)
+    for (const d of ['sessions', 'logs', 'skills']) {
+      const st = await fs.stat(path.join(dir, '.grok', d))
+      assert.ok(st.isDirectory())
+    }
+    const cfg = await fs.readFile(path.join(dir, '.grok', 'config.toml'), 'utf8')
+    assert.ok(cfg.includes('auto_update = false'))
+    assert.ok(cfg.includes(`${SANDBOX_GROK_HOME}/skills`))
+    assert.ok(cfg.includes(`${SANDBOX_SHARED}/skills`))
+    assert.ok(!cfg.includes('mcp_servers'))
+    assert.ok(!cfg.includes('Bearer'))
+    ok('scaffold 建齐 sessions/logs/skills + config.toml（容器路径/无MCP/无token）')
+
+    // 不覆盖已有 config
+    await fs.writeFile(path.join(dir, '.grok', 'config.toml'), '# custom\n')
+    await ensureUserGrokScaffold(spec)
+    const again = await fs.readFile(path.join(dir, '.grok', 'config.toml'), 'utf8')
+    assert.equal(again, '# custom\n')
+    ok('scaffold 不覆盖已有 config.toml')
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+}
+
+// ---------- grok-session per-app grokHome 参数化 ----------
+{
+  const prev = process.env.GROK_HOME
+  delete process.env.GROK_HOME
+  const legacy = grokHome()
+  assert.equal(legacy, path.join(process.env.HOME || '', '.grok'))
+  assert.equal(grokHome('/srv/h-platform/users/u-test/.grok'), '/srv/h-platform/users/u-test/.grok')
+  ok('grokHome(override) 优先级：override > env > HOME 缺省')
+
+  const d = sessionDirFor('/home/agent/workspace', 'sid-1', '/srv/h-platform/users/u-test/.grok')
+  assert.equal(
+    d,
+    path.join(
+      '/srv/h-platform/users/u-test/.grok',
+      'sessions',
+      encodeURIComponent('/home/agent/workspace'),
+      'sid-1',
+    ),
+  )
+  const dLegacy = sessionDirFor('/x/y', 'sid-2')
+  assert.ok(dLegacy.startsWith(legacy))
+  ok('sessionDirFor 第三参指向用户 .grok；缺省行为不变')
+  if (prev !== undefined) process.env.GROK_HOME = prev
+}
+
+console.log(`\nsandbox.test: ${passed} assertions passed`)
