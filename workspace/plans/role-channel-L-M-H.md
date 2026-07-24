@@ -412,8 +412,8 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 **结论：dev198 不直接暴露公网。** dashboard/注册/凭据等「控制面」放云 VPS（建议复用阿里云 HK，nginx+frps 已在跑），执行面留 dev198。
 
 ```
-用户浏览器/飞书 ──HTTPS──▶ 云 VPS（阿里云 HK）
-                            ├─ dashboard + qr-login 扫码页（公网域名+TLS）
+用户浏览器/飞书 ──HTTPS ai.kidshub.cn──▶ 云 VPS（阿里云 HK）
+                            ├─ dashboard + qr-login 扫码页（ai.kidshub.cn + TLS）
                             ├─ users 表 / AES 凭据库 / token-manager(keep-warm)
                             │
                             │ 既有 frp/SSH 内部通道（不新增公网面）
@@ -479,7 +479,7 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 | HD1 | 内测名单与规模 | 2～5 熟人 |
 | HD2 | 体验档预算上限 | 定额/月，超停 |
 | HD3 | P1 引擎范围 | grok build only |
-| HD4 | 控制面域名（子域选哪个主域） | 部署位已定阿里云 HK（见 P1 部署拓扑）；子域名川哥定 |
+| HD4 | 控制面域名 | ✅ 已定 **`ai.kidshub.cn`**（2026-07-24，kidshub.cn 阿里云最新托管）；部署位阿里云 HK |
 | HD5 | M（川哥三 Bot）与 H 关系 | M 可作为多 App 连接池的首个消费者与 H-P1.1 合并实施，或独立推进 |
 
 ---
