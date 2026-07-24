@@ -30,3 +30,4 @@ workspace/.inbound-media/
 workspace/.chat-history/
 workspace/.msg-dedupe.json
 workspace/.session-map.json
+workspace/.tmp*/

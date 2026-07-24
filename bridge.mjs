@@ -651,6 +651,8 @@ async function main() {
     verificationToken: process.env.FEISHU_VERIFICATION_TOKEN || '',
     loggerLevel: Lark.LoggerLevel.info,
   }).register({
+    // 已读回执 no-op：消掉 SDK 'no im.message.message_read_v1 handle' warn
+    'im.message.message_read_v1': async () => 'ok',
     'im.message.receive_v1': async (data) => {
       try {
         const message = data?.message || data
