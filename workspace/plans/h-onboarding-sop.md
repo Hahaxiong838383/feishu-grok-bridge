@@ -10,28 +10,27 @@
 
 ## 步骤
 
-### ① 用户扫码建自己的 Bot（凭据入 accounts）
+### ① 用户自助扫码建 Bot（公网注册链接，2026-07-24 上线）
 
-QR 注册服务在 dev198 `127.0.0.1:3200`（仅本地）。二维码是飞书 PersonalAgent **注册码**——**谁扫谁授权**，扫码人用自己飞书账号建一个 PersonalAgent Bot。
+管理员签发一次性注册链接（HMAC 无状态、30min 有效），发给用户即可，无需隧道/截图：
 
 ```bash
-# cc/川哥：SSH 隧道打开注册页，生成二维码
-ssh -f -N -L 3200:127.0.0.1:3200 dev198
-open http://127.0.0.1:3200/
+TOKEN=$(ssh aliyun-hk "grep '^SERVICE_TOKEN=' /srv/h-control/.env | cut -d= -f2")
+curl -sS -X POST https://ai.kidshub.cn/internal/register-link -H "Authorization: Bearer $TOKEN"
+# → {"url":"https://ai.kidshub.cn/register/<token>", ...}
 ```
 
-- 页面出现二维码 → **截图发给 Ryan**（二维码不含本地性，是飞书注册码）
-- Ryan 用**自己的飞书**扫码 → 授权 → 后台轮询到授权 → **Ryan 的 Bot appId/secret 自动 AES 入 accounts 库**
-- 记下 Ryan 的 **appId**（页面/日志会显示，或 `h-user.mjs` 校验时报）
-
-> 产品化 TODO(P2)：QR 页面公网化（frp / 控制面代理），用户自助扫码，免隧道。
+把 `url` 发给用户 → 用户手机打开 → 点「开始创建」→ 控制面调飞书拿二维码 → 用户**自己的飞书**扫码授权 → Bot 建成，凭据（appId/secret，AES 同 dev198 密钥）**自动入控制面 bot-store**。页面显示 appId。
+- 注册流全在控制面（公网），dev198 执行面不暴露；二维码内容是飞书 applink（`open.feishu.cn/page/launcher`）。
+- 链接泄露最多建孤立 Bot（不激活无害）。
 
 ### ② 激活用户（改 users.json）
 
 ```bash
 ssh dev198
 cd ~/feishu-grok-bridge
-# openId 自动从 accounts 取；engine 选 grok 或 kimi（Ryan 两个都有，先给他常用的）
+# appId 不在本地会自动从控制面 /internal/bot-cred 拉取写入 accounts；
+# openId 自动取；engine 选 grok 或 kimi（Ryan 两个都有，先给他常用的）
 node scripts/h-user.mjs activate ryan <Ryan的appId> grok
 node scripts/h-user.mjs list         # 确认 ✅ active
 ```

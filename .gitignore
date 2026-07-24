@@ -38,3 +38,4 @@ workspace/leader/inbox/
 workspace/leader/images/
 workspace/leader/output.png
 workspace/leader/_h2_*
+control-plane/node_modules/

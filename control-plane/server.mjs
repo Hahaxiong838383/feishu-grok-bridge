@@ -16,8 +16,11 @@ import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import QRCode from 'qrcode'
+import { createBotStore } from './lib/bot-store.mjs'
 import { createFlows } from './lib/flows.mjs'
-import { dashboardPage, errorPage, landingPage } from './lib/html.mjs'
+import { dashboardPage, errorPage, landingPage, registerPage } from './lib/html.mjs'
+import { createRegisterFlows } from './lib/register-flows.mjs'
 import { createSessions } from './lib/session.mjs'
 import { createStore } from './lib/store.mjs'
 import { createTokenManager } from './lib/token-manager.mjs'
@@ -123,6 +126,18 @@ async function main() {
   await store.load()
   const sessions = createSessions({ secret: SESSION_SECRET, baseUrl: BASE_URL })
   const flows = createFlows({ vault, store, log })
+
+  // 注册流（公网自助建 Bot）。需 FEISHU_CREDENTIAL_SECRET（与 dev198 同值）加密
+  // Bot 凭据，dev198 拉过去直接可解。未配置则注册流禁用（不影响其余功能）。
+  const FEISHU_SECRET = process.env.FEISHU_CREDENTIAL_SECRET || ''
+  let botStore = null
+  let registerFlows = null
+  if (FEISHU_SECRET.length >= 32) {
+    botStore = createBotStore(path.join(DATA_DIR, 'bot-accounts.json'), FEISHU_SECRET, { log })
+    registerFlows = createRegisterFlows({ botStore, log })
+  } else {
+    log('register disabled', 'FEISHU_CREDENTIAL_SECRET 未配置 — 注册流不可用')
+  }
   const tokenManager = createTokenManager({ vault, store, log })
   tokenManager.startLoop({
     intervalMs: Number(process.env.TOKEN_SWEEP_INTERVAL_MS || 20 * 60 * 1000),
@@ -158,6 +173,47 @@ async function main() {
         })
       }
 
+      // ── 注册流（公网自助建 Bot，凭 register token，无需登录）──────
+      // page 分支须排除 /register/api/*，否则 GET status 被当成 token。
+      if (
+        req.method === 'GET' &&
+        p.startsWith('/register/') &&
+        !p.startsWith('/register/api/')
+      ) {
+        const token = p.slice('/register/'.length)
+        if (!registerFlows) return html(res, 503, errorPage('注册暂未开放'))
+        if (!sessions.verifyRegisterToken(token)) {
+          return html(res, 400, errorPage('注册链接无效或已过期'))
+        }
+        return html(res, 200, registerPage(token))
+      }
+      if (req.method === 'POST' && p === '/register/api/start') {
+        if (!registerFlows) return json(res, 503, { ok: false, error: '注册暂未开放' })
+        const body = await readBody(req)
+        if (!sessions.verifyRegisterToken(body.token)) {
+          return json(res, 401, { ok: false, error: '注册链接无效或已过期' })
+        }
+        try {
+          const flow = await registerFlows.start('feishu')
+          const qrDataUri = await QRCode.toDataURL(flow.qrUrl, { margin: 1, width: 240 })
+          return json(res, 200, { ok: true, flowId: flow.id, qrUrl: flow.qrUrl, qrDataUri })
+        } catch (err) {
+          log('register start error', String(err.message || err).slice(0, 200))
+          return json(res, 502, { ok: false, error: '发起注册失败，请重试' })
+        }
+      }
+      if (req.method === 'GET' && p === '/register/api/status') {
+        if (!registerFlows) return json(res, 503, { ok: false, error: '注册暂未开放' })
+        const flow = registerFlows.get(url.searchParams.get('id') || '')
+        if (!flow) return json(res, 404, { ok: false, error: 'unknown flow' })
+        return json(res, 200, {
+          ok: true,
+          status: flow.status,
+          appId: flow.status === 'done' ? flow.appId : '',
+          error: flow.error || '',
+        })
+      }
+
       // ── internal（执行面，Bearer SERVICE_TOKEN）────────────
       if (p.startsWith('/internal/')) {
         if (!bearerOk(req, SERVICE_TOKEN)) return json(res, 401, { ok: false, error: 'unauthorized' })
@@ -175,6 +231,19 @@ async function main() {
           const link = sessions.issueMagicLink(uid)
           log('magic link issued', `uid=${uid}`)
           return json(res, 200, { ok: true, url: link.url, expiresInSec: link.expiresInSec })
+        }
+        if (req.method === 'POST' && p === '/internal/register-link') {
+          const link = sessions.issueRegisterLink()
+          log('register link issued')
+          return json(res, 200, { ok: true, url: link.url, expiresInSec: link.expiresInSec })
+        }
+        if (req.method === 'GET' && p.startsWith('/internal/bot-cred/')) {
+          if (!botStore) return json(res, 503, { ok: false, error: 'register disabled' })
+          const appId = p.slice('/internal/bot-cred/'.length)
+          const entry = await botStore.getEncrypted(appId)
+          if (!entry) return json(res, 404, { ok: false, error: 'unknown appId' })
+          // 返回与 dev198 accounts 完全同构的加密条目（appSecret 仍是 {iv,tag,ct}）
+          return json(res, 200, { ok: true, account: entry })
         }
         if (req.method === 'GET' && p.startsWith('/internal/creds/')) {
           const uid = p.slice('/internal/creds/'.length)

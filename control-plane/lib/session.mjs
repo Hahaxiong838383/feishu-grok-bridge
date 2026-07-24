@@ -77,5 +77,37 @@ export function createSessions({ secret, baseUrl }) {
     return magic.size
   }
 
-  return { issueMagicLink, consumeMagicLink, issueCookie, verifyCookie, pendingCount }
+  // 注册链接：HMAC 无状态、限时（默认 30min）、可多次打开（注册可能重试）。
+  // 建成的 Bot 仍需 cc 激活才上线，所以链接泄露最多建孤立 Bot（不激活无害）。
+  const REGISTER_TTL_MS = 30 * 60 * 1000
+  function issueRegisterLink(ttlMs = REGISTER_TTL_MS) {
+    const exp = Date.now() + ttlMs
+    const payload = Buffer.from(
+      `reg.${exp}.${crypto.randomBytes(6).toString('hex')}`,
+    ).toString('base64url')
+    const token = `${payload}.${sign(payload)}`
+    return { token, url: `${baseUrl}/register/${token}`, expiresInSec: Math.floor(ttlMs / 1000) }
+  }
+  function verifyRegisterToken(token) {
+    const [payload, mac] = String(token || '').split('.')
+    if (!payload || !mac) return false
+    const want = sign(payload)
+    const a = Buffer.from(mac)
+    const b = Buffer.from(want)
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false
+    const raw = Buffer.from(payload, 'base64url').toString('utf8')
+    if (!raw.startsWith('reg.')) return false
+    const exp = Number(raw.split('.')[1])
+    return Number.isFinite(exp) && exp > Date.now()
+  }
+
+  return {
+    issueMagicLink,
+    consumeMagicLink,
+    issueCookie,
+    verifyCookie,
+    pendingCount,
+    issueRegisterLink,
+    verifyRegisterToken,
+  }
 }

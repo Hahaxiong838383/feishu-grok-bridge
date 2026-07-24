@@ -93,6 +93,74 @@ function providerRow(key, label, info, extra = '') {
   }</div></div><div>${state} &nbsp;${btn}</div></div>`
 }
 
+export function registerPage(token) {
+  const body = `
+<h1>🤖 创建你的专属 Agent Bot</h1>
+<h2>用你自己的飞书扫码，一分钟建好</h2>
+
+<div class="card">
+<p class="muted" style="margin:0 0 10px">点「开始」生成二维码 → 用<b>你自己的飞书 App</b> 扫码 → 确认授权，即在你名下创建一个 PersonalAgent Bot。</p>
+<p style="text-align:center"><button class="btn" id="startBtn" onclick="start()">开始创建</button></p>
+<div id="qrbox" style="display:none;text-align:center">
+  <img id="qrimg" alt="扫码授权" style="width:220px;height:220px;border-radius:10px;background:#fff;padding:8px"/>
+  <p class="muted">手机飞书扫码，或 <a id="qrlink" href="#" target="_blank" rel="noopener">点此在飞书打开</a></p>
+  <p id="rstate"><span class="spin"></span> 等待扫码授权…</p>
+</div>
+<div id="donebox" style="display:none;text-align:center">
+  <p class="ok" style="font-size:16px">✅ Bot 创建成功！</p>
+  <p class="muted">appId：<span class="code" id="appId" style="font-size:13px;letter-spacing:0">—</span></p>
+  <p class="muted">已通知管理员激活。激活后你就能在飞书里找到这个 Bot，发「配置」绑定你的订阅开始用。</p>
+</div>
+</div>
+<footer>H 平台 · 注册链接限时有效 · Bot 建成后需管理员激活上线</footer>
+
+<script>
+const TOKEN = ${JSON.stringify(token)}
+let pollTimer = null
+async function start() {
+  document.getElementById('startBtn').disabled = true
+  document.getElementById('startBtn').textContent = '生成中…'
+  try {
+    const res = await fetch('/register/api/start', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ token: TOKEN }),
+    })
+    const r = await res.json()
+    if (!r.ok) throw new Error(r.error || '发起失败')
+    document.getElementById('startBtn').style.display = 'none'
+    document.getElementById('qrbox').style.display = 'block'
+    document.getElementById('qrimg').src = r.qrDataUri
+    document.getElementById('qrlink').href = r.qrUrl
+    poll(r.flowId)
+  } catch (e) {
+    document.getElementById('startBtn').disabled = false
+    document.getElementById('startBtn').textContent = '重试'
+    alert(e.message)
+  }
+}
+function poll(flowId) {
+  clearInterval(pollTimer)
+  pollTimer = setInterval(async () => {
+    try {
+      const res = await fetch('/register/api/status?id=' + encodeURIComponent(flowId))
+      const r = await res.json()
+      if (r.status === 'pending') return
+      clearInterval(pollTimer)
+      if (r.status === 'done') {
+        document.getElementById('qrbox').style.display = 'none'
+        document.getElementById('donebox').style.display = 'block'
+        document.getElementById('appId').textContent = r.appId || ''
+      } else {
+        const map = { expired:'二维码超时，请刷新页面重试', denied:'授权被拒绝', error:'出错：'+(r.error||'') }
+        document.getElementById('rstate').innerHTML = '<span class="warn">'+(map[r.status]||r.status)+'</span>'
+      }
+    } catch {}
+  }, 3000)
+}
+</script>`
+  return page('创建 Agent Bot · H 平台', body)
+}
+
 export function dashboardPage(user) {
   const engine = user.engine === 'kimi' ? 'kimi' : 'grok'
   const body = `

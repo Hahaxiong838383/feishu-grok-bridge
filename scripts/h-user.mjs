@@ -15,6 +15,27 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// 读 bridge .env（拿 H_CONTROL_URL/TOKEN + FEISHU_ACCOUNTS_FILE）
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+try {
+  const envText = fs.readFileSync(path.join(__dirname, '..', '.env'), 'utf8')
+  for (const line of envText.split('\n')) {
+    const t = line.trim()
+    if (!t || t.startsWith('#')) continue
+    const i = t.indexOf('=')
+    if (i <= 0) continue
+    const k = t.slice(0, i).trim()
+    let v = t.slice(i + 1).trim()
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+      v = v.slice(1, -1)
+    }
+    if (process.env[k] === undefined) process.env[k] = v
+  }
+} catch {
+  /* .env 缺失时用默认/环境值 */
+}
 
 const USERS = process.env.H_USERS_FILE || '/srv/h-platform/users.json'
 const ROOT = process.env.H_USERS_ROOT || '/srv/h-platform/users'
@@ -47,6 +68,34 @@ function findUser(d, uid) {
   return d.users.find((u) => u.uid === uid)
 }
 
+/** 从控制面拉 Bot 凭据（与本地 accounts 同构的加密条目），写入本地 accounts。 */
+async function pullBotCred(appId) {
+  const base = (process.env.H_CONTROL_URL || '').replace(/\/$/, '')
+  const token = process.env.H_CONTROL_TOKEN || ''
+  if (!base || !token) return null
+  let res
+  try {
+    res = await fetch(`${base}/internal/bot-cred/${encodeURIComponent(appId)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(15000),
+    })
+  } catch (e) {
+    console.error(`  ⚠️ 拉控制面 bot-cred 失败: ${e.message}`)
+    return null
+  }
+  if (!res.ok) return null
+  const data = await res.json().catch(() => null)
+  if (!data?.ok || !data.account) return null
+  // 写入本地 accounts（同构条目直接落）
+  const store = load(ACCOUNTS, { accounts: {} })
+  store.accounts = store.accounts || {}
+  store.accounts[appId] = data.account
+  const tmp = `${ACCOUNTS}.tmp.${process.pid}`
+  fs.writeFileSync(tmp, `${JSON.stringify(store, null, 2)}\n`)
+  fs.renameSync(tmp, ACCOUNTS)
+  return data.account
+}
+
 const [cmd, ...rest] = process.argv.slice(2)
 const d = load(USERS, { ownerAppId: '', users: [] })
 
@@ -69,9 +118,16 @@ if (cmd === 'activate') {
   if (!uid || !appId) die('用法: activate <uid> <appId> [feishuOpenId] [grok|kimi]')
   if (!/^[A-Za-z0-9_.-]{1,64}$/.test(uid)) die(`uid 非法: ${uid}`)
   if (appId === d.ownerAppId) die(`appId=${appId} 是 ownerAppId，禁止当普通用户激活`)
-  const acc = load(ACCOUNTS, { accounts: {} }).accounts || {}
+  let acc = load(ACCOUNTS, { accounts: {} }).accounts || {}
   if (!acc[appId]) {
-    die(`appId=${appId} 不在 accounts 库 — 该用户还没扫码建 Bot（先扫码，凭据入库后再激活）`)
+    // 本地没有 → 从控制面拉（用户经公网注册页扫码建的 Bot 凭据在控制面）
+    const pulled = await pullBotCred(appId)
+    if (pulled) {
+      console.log(`  ↓ 已从控制面拉取 Bot 凭据 ${appId} 写入本地 accounts`)
+      acc = load(ACCOUNTS, { accounts: {} }).accounts || {}
+    } else {
+      die(`appId=${appId} 本地 accounts 无、控制面也没有 — 用户扫码建 Bot 了吗？`)
+    }
   }
   // 第 3 参若是 grok/kimi，说明省略了 openId
   let feishuOpenId = a3
