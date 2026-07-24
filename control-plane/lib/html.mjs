@@ -104,9 +104,21 @@ ${err ? `<p class="warn">${escapeHtml(err)}</p>` : ''}
 </div>
 <script>
 async function login(){
-  const pw=document.getElementById('pw').value
-  const r=await fetch('/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})})
-  if(r.ok){location.href='/admin'}else{const d=await r.json().catch(()=>({}));alert(d.error||'密码错误')}
+  const btn=document.querySelector('button.btn')
+  const pw=(document.getElementById('pw').value||'').trim()
+  if(!pw){alert('请输入密码');return}
+  const old=btn.textContent; btn.disabled=true; btn.textContent='登录中…'
+  try{
+    const r=await fetch('/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})})
+    if(r.ok){location.href='/admin';return}
+    let msg='密码错误'
+    try{const d=await r.json();msg=d.error||('登录失败 HTTP '+r.status)}catch{msg='登录失败 HTTP '+r.status}
+    alert(msg)
+  }catch(e){
+    alert('登录请求失败：'+(e&&e.message||e)+'。请检查网络后重试。')
+  }finally{
+    btn.disabled=false; btn.textContent=old
+  }
 }
 </script>`,
   )
@@ -155,6 +167,7 @@ export function adminPage(data) {
 <h1>⚙️ H 平台管理台</h1>
 <div style="margin:10px 0"><button class="btn" onclick="genLink()">＋ 生成注册链接</button>
 <button class="btn ghost" onclick="location.reload()">刷新</button>
+<a class="btn ghost" href="/admin/logout">登出</a>
 <span id="linkOut" class="muted"></span></div>
 
 <div class="card">

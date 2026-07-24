@@ -318,6 +318,12 @@ async function main() {
           })
           return res.end(JSON.stringify({ ok: true }))
         }
+        if (req.method === 'GET' && p === '/admin/logout') {
+          return html(res, 302, '', {
+            'Set-Cookie': 'hadm=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax',
+            Location: '/admin',
+          })
+        }
         const isAdmin = sessions.verifyAdminCookie(req.headers.cookie)
         if (req.method === 'GET' && p === '/admin') {
           if (!ADMIN_PASSWORD) return html(res, 503, errorPage('管理台未启用（ADMIN_PASSWORD 未配置）'))
