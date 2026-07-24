@@ -3,7 +3,7 @@
 **日期**：2026-07-21  
 **仓**：`~/feishu-grok-bridge`（dev198）  
 **决策人**：川哥  
-**状态**：L 已上线 · **M 规划已归档（2026-07-22，暂不开工）** · H 待启动  
+**状态**：L 已上线 · **M 规划已归档（2026-07-22，暂不开工）** · **H 规划已定稿（2026-07-24，BYOS，待启动）**  
 
 > **M 启动口令（用户说即可）**：`启动方案 M` / `开 M-a` / `多 Bot 开工`  
 > **冻结决策**：规划定稿已写入本文 M 章；川哥明确「先记录归档，后续再启动」——**禁止擅自注册 Bot / 改生产 bridge unit**。
@@ -296,46 +296,127 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 
 ---
 
-## H · 重量（产品化 / 多用户）— TODO 落盘
+## H · 多用户平台（BYOS）— 规划定稿（2026-07-24，待启动）
 
-**触发条件（满足任一 + 有明确用户）**
+> **决策**（2026-07-24 川哥拍板）：按 BYOS（用户自带订阅）形态落规划；**只规划、未授权实施**。
+> **启动口令**：`启动方案 H` / `H P1 开工`
+> **冻结**：禁止擅自注册 Bot / 新建用户实例 / 改生产 bridge / 向任何外部用户开放。实施逐阶段过门禁。
 
-1. 团队他人要用同一套 Agent（非仅川哥）  
-2. 企业策略强制 HTTP Webhook、不能只用 WS  
-3. 需要群内 @不同身份自动分派 + 审计  
-4. 需要跨 bot 任务编排（PMO 式调度）
+### 产品形态（一句话）
 
-### H 能力包
+飞书 agent 网关：任何用户扫码获得**自己的**飞书 Bot，背后是**自己的** agent 实例（独立记忆 / 知识库 / skills / MCP），LLM 用**自己的订阅**（BYOS），配置界面从 Bot 卡片一键打开。
 
-| ID | 能力 | 说明 | 依赖 |
-|----|------|------|------|
-| H-1 | **Webhook 备选**（原 P3-3） | challenge + 签名；与 WS 互斥或主备；复用 dedupe/queue | 公网/穿透、encrypt key |
-| H-2 | **多账号统一运维**（原 P3-4 升级） | FEISHU1～n 或 account 表；一进程多 app 仅当隔离验收通过 | M 稳定 |
-| H-3 | **前台调度 Bot（可选）** | 轻量分类 → 转发 Leader/PM/AI；回执带身份 | 分类规则 + 人工可覆盖 |
-| H-4 | **权限分级** | 按角色 deny 工具/路径；非白名单用户只读或拒绝 | allowlist 扩展 |
-| H-5 | **可观测与自愈** | health→告警/自动重启；队列积压、无入站过久 | 已有 health 扩展 |
-| H-6 | **审计** | 任务日志按身份/用户落盘；敏感操作二次确认 | 合规需求时 |
+### 与旧 H 的关系
 
-### H 任务拆解（启动时）
+旧 H（团队多人共用 + Webhook）是本形态子集：原 H-1 Webhook / H-4 权限分级 / H-5 可观测自愈 / H-6 审计全部保留，归入 P2/P3 服务于多用户平台。
 
-- [ ] **H-0 需求冻结**：谁用、哪些群、是否外网、是否要审计  
-- [ ] **H-1 Webhook**：`lib/webhook-server.mjs` + 签名校验 + 与 WS 切换开关  
-- [ ] **H-2 多账号**：账户表 + 每 app 独立 runtime；open_id 应用级勿混用  
-- [ ] **H-3 调度（可选）**：规则路由表（关键词/群/显式 @）+ 失败回落默认管理  
-- [ ] **H-4 权限**：`GROK_ALLOWED_ROOTS` 分角色；危险工具矩阵  
-- [ ] **H-5 告警**：health 503 / lastInbound 过旧 → 飞书通知 + systemd  
-- [ ] **H-6 验收**：双人并行、错 bot 不泄数据、Webhook 重投不重复执行  
+### 账号模型（三层，2026-07-24 三轮推演收敛）
 
-### H 明确不做（除非新决策）
+| 层 | 模式 | 说明 |
+|----|------|------|
+| 免费体验 | 平台 `XAI_API_KEY` 限量额度 | 防冷启动劝退；按量付费成本可控 |
+| **主形态 BYOS** | 用户接**自己的订阅**（OAuth） | P1 只做 SuperGrok；P2 加 ChatGPT / Claude / custom endpoint（Hermes 式 base_url+key） |
+| 高级 BYOK | 用户自己的 API key | env 注入，最简单 |
 
-- 为每个杂活开专属 Bot  
-- 无 oracle 的「全自动智能路由」当唯一入口  
-- 把 mycc 五通道与 Grok 三身份强行合并成一套配置（可参考、不混部署）
+**铁律**：**不共享川哥个人 OAuth 给用户**——消费者订阅 ToS 单点封号炸弹（antigravity ToS ban 前车之鉴），主账号被封连带 dev198 通道 / omp / team 全线。
 
-### H 预估
+### 五组件架构（现状资产 → H 改造）
 
-- 工程：1～2 周（视 Webhook/多人范围）  
-- 风险：安全面扩大、运维复杂度、与 mycc 飞书多通道概念易混淆  
+| # | 组件 | 现状资产 | H 改造 |
+|---|------|---------|--------|
+| 1 | 通道层 | bridge 单 App WS；`app-lock` 已一 app 一锁 | 多 App WS 连接池（EventDispatcher per app），单进程 N 连接，上限压测 |
+| 2 | 开通流 | qr-login 模块（多账号 AES-256-GCM 凭据库 + Express + SSE 前端页） | + 用户归属表 + 自助开通向导 |
+| 3 | 执行层 | grok build headless 生产验证；`grok-runner.mjs` | **runner 接口 + per-engine 适配器**（grok build / codex / claude code 官方 CLI 优先；omp 兜底 40+ provider）；P2 起 rootless 容器 per-user；**bypassPermissions 必须死** |
+| 4 | 配置面 | qr 扫码页（:3200） | Bot 卡片 magic link → per-user dashboard（订阅 / 记忆 / KB / skills / MCP）；前端信息架构参考 1052-OS；KB 参考 LangBot RAG 或 bge 语义方案 |
+| 5 | 凭据与 token | `grok-xai-refresh` keep-warm；omp rotation war 解法（SOP 齐备） | per-user AES 凭据库 + 集中 token-manager（唯一刷新者 / 写回一致 / 绝不打印明文 / 一键撤销） |
+
+### 对标调研结论（2026-07-24，详见当日 cc 调研）
+
+| 方案 | 结论 |
+|------|------|
+| **自研演进（本仓）** | ✅ **主干**。资产复用率最高，产品形态 100% 贴合 |
+| LangBot 17K★ / AstrBot 37K★ | 零件库：抄 RAG / WebUI 信息架构；**不当底座**（WebUI 是管理员面，租户模型错位） |
+| coze-studio | ❌ 开源版单账号；引擎是 workflow 非 coding agent |
+| fork grok-build | ❌ 844K 行 Rust 单 commit、拒 PR 关 issues，fork=负债；**原样当引擎二进制**，多用户做在编排层 |
+| 1052-OS（qr 模块上游） | 零件库：单用户 React 配置前端可抄 |
+
+### 分阶段
+
+#### H-P1 · 内测（2～5 用户，单引擎 grok build）
+
+**开工门禁**：① 川哥点名启动 ② 内测用户名单确定 ③ R1（飞书 PersonalAgent 政策/配额）小流量验证通过
+
+- [ ] **H-P1.1** bridge 多 App 连接池（复用 dedupe / queue / session-key，key 已含 appId 位）
+- [ ] **H-P1.2** 用户模型：users 表（openId ↔ appId ↔ 目录根 ↔ 订阅状态）+ qr-login 开通流串通
+- [ ] **H-P1.3** per-user 目录隔离：`workspace/users/<uid>/{workspace,memory,skills,grok-config}`；`GROK_ALLOWED_ROOTS` 钉死
+- [ ] **H-P1.4** BYOS-xAI：SuperGrok 接入（授权 URL + 粘贴 code 流实测；fallback 凭据文件上传，omp import schema 复用）；平台 `XAI_API_KEY` 体验档
+- [ ] **H-P1.5** token-manager per-user 化（集中 keep-warm，迁移 rotation war 解法）
+- [ ] **H-P1.6** dashboard v0：magic link 登录 + 订阅绑定 + bot 状态 + 基础 prompt 编辑
+- [ ] **H-P1.7** per-user 并发闸门 + task-budget 计量（现 `task-budget.mjs` 扩展）
+- [ ] **H-P1.8** 验收：2 真实用户各自 Bot 跑真任务互不可见；停一个用户实例不影响他人；凭据撤销即失效
+
+**P1 安全底线**：非注册用户拒绝；用户实例**无 bypassPermissions**（受限权限模式起步）；凭据 AES 落库不入日志；用户数据不出 dev198。
+
+#### H-P2 · 硬隔离 + 多引擎
+
+- [ ] rootless 容器 per-user（volume 挂记忆 / KB / skills）；出网 per-容器注入本机 xray proxy
+- [ ] runner 适配器 ×3：grok build / codex / claude code（headless 跑法均有实战 SOP）+ omp 兜底
+- [ ] BYOS 扩容：ChatGPT / Claude / custom endpoint
+- [ ] Webhook 备选（原 H-1：challenge + 签名，与 WS 主备）供企业场景
+
+#### H-P3 · 配置面完全体
+
+- [ ] 知识库（RAG / bge 语义检索 + 上传管理）
+- [ ] skills 开关市场 + MCP server 配置 UI
+- [ ] 记忆管理 UI（查看 / 编辑 / 遗忘）
+- [ ] 审计与告警（原 H-5/H-6：按用户落盘、敏感操作确认、health→飞书告警）
+
+### OAuth 接入流实测清单（P1 首要风险，先验后写码）
+
+| Provider | 流程假设 | 关键验证点 | 已有资产 |
+|----------|---------|-----------|---------|
+| xAI SuperGrok | PKCE 授权 URL + code 粘贴 | 官方 client_id localhost 回调能否取 code；refresh rotation | `omp-supergrok-bypass-import.sh` + rotation war SOP |
+| ChatGPT（codex） | 同上 | JWT exp 解码；`chatgpt_plan_type` 档位差异 | `omp-chatgpt-bypass-import.sh` |
+| Claude | 同上 | 凭据存储路径确认 | omp `CLIPROXY_TYPE_TO_PROVIDER` 内置映射 |
+| custom endpoint | base_url + api_key 表单 | 连通性冒烟 | Hermes `custom_providers` 范式 |
+
+### 风险与待验证
+
+| # | 风险 | 验证/缓解 |
+|---|------|----------|
+| R1 | 飞书 PersonalAgent「批量引导他人创建」的政策与 API 配额 | 2～3 真实用户小流量先行；不过门不开放注册 |
+| R2 | 多 WS 长连接单进程上限 | 压测；超限拆多进程（M 的 `@.service` 模板复用） |
+| R3 | dev198 单机算力 / 容器并发 | P1 观测；P2 前定扩容（Studio / 云） |
+| R4 | DMIT 出网带宽多用户共享 | 监控；必要时按用户分节点 |
+| R5 | 某家 OAuth 流无法服务器化 | 实测清单逐家过；fallback 凭据上传 |
+| R6 | 平台保管订阅级凭据的安全责任 | AES + 隔离 + 审计脱敏 + 一键撤销；P1 验收含安全项 |
+
+### H 明确不做（2026-07-24 更新）
+
+- **不**共享川哥个人 OAuth 给任何用户
+- **不** fork grok-build 内核（原样当二进制）
+- **不**用 LangBot / AstrBot / coze 当底座（只抄零件）
+- R1 未过验证前**不**开放注册
+- 无 oracle 的「全自动智能路由」不当唯一入口（保留旧条目）
+- P1 **不**做计费系统（体验档定额粗控即可）
+
+### 预估
+
+| 阶段 | 工程 |
+|------|------|
+| H-P1 | 1～2 周 |
+| H-P2 | 2～3 周 |
+| H-P3 | 按需迭代 |
+
+### 决策待办（启动时川哥拍板）
+
+| # | 问题 | 建议 |
+|---|------|------|
+| HD1 | 内测名单与规模 | 2～5 熟人 |
+| HD2 | 体验档预算上限 | 定额/月，超停 |
+| HD3 | P1 引擎范围 | grok build only |
+| HD4 | dashboard 部署位 | dev198 + frp 或阿里云 HK |
+| HD5 | M（川哥三 Bot）与 H 关系 | M 可作为多 App 连接池的首个消费者与 H-P1.1 合并实施，或独立推进 |
 
 ---
 
@@ -348,7 +429,7 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
                          │否
                          └── 停在 L，精力回产品/管理本身
 
-出现多人/Webhook 硬需求 ──► 启动 H（可与 M 并行设计、串行上线）
+H 已定稿（2026-07-24 BYOS 多用户平台）──► 川哥说「启动方案 H」+ 过 P1 门禁再动工
 ```
 
 ### Review 清单（L 满 2 周时填）
@@ -379,6 +460,7 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 | 2026-07-21 | L 上线（commit `fc15af3`）；M/H 本文件落盘 |
 | 2026-07-22 | M 规划定稿：对齐 Grok 子 Agent/workflow；分层模型、权限矩阵、M-0～M-13、渐进 M-a/b/c |
 | 2026-07-22 | **M 归档暂停**：用户确认先记录、后续再启动；决策页 + MEMORY + handoff 已挂；不改生产 |
+| 2026-07-24 | **H 规划定稿（BYOS 多用户平台）**：三轮推演收敛（对标调研 / 三层账号模型 / 五组件 / P1–P3 / OAuth 实测清单）；只规划未授权实施 |
 
 ---
 
