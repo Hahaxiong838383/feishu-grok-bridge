@@ -49,9 +49,9 @@
   <text x="790" y="289" text-anchor="middle" font-size="11" fill="#6b7280">PersonalAgent × N</text>
   <rect x="930" y="246" width="200" height="60" rx="8" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
   <text x="1030" y="271" text-anchor="middle" font-size="13" fill="#111827">xAI</text>
-  <text x="1030" y="289" text-anchor="middle" font-size="11" fill="#6b7280">SuperGrok OAuth / API（BYOS）</text>
+  <text x="1030" y="289" text-anchor="middle" font-size="11" fill="#6b7280">SuperGrok OAuth（BYOS · P1）</text>
   <rect x="930" y="350" width="200" height="52" rx="8" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.2" stroke-dasharray="4,3"/>
-  <text x="1030" y="372" text-anchor="middle" font-size="12" fill="#9ca3af">OpenAI / Anthropic / custom</text>
+  <text x="1030" y="372" text-anchor="middle" font-size="12" fill="#9ca3af">Kimi / OpenAI / Anthropic / custom</text>
   <text x="1030" y="389" text-anchor="middle" font-size="11" fill="#9ca3af">（P2 扩展）</text>
   <rect x="40" y="520" width="1120" height="220" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5" stroke-dasharray="6,4"/>
   <text x="56" y="544" font-size="13" font-weight="600" fill="#1d4ed8">执行面 · dev198（公司内网 · 不暴露公网 · 出站连接 only）</text>
