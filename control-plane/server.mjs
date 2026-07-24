@@ -1,0 +1,294 @@
+#!/usr/bin/env node
+/**
+ * h-control · H 平台控制面（aliyun-hk, ai.kidshub.cn 反代 127.0.0.1:18790）
+ *
+ * P1.5/P1.6：dashboard v0（magic link 登录）+ BYOS device-flow OAuth（xAI/Kimi）
+ * + AES vault + token-manager keep-warm + 执行面内部 API。
+ *
+ * 铁律：
+ *  - refresh_token 永不离开本机（/internal/creds 只下发 access）。
+ *  - owner 凭据不进 vault，本服务永不触碰。
+ *  - secret 全部来自 .env / .vault-key，不入 git。
+ */
+import crypto from 'node:crypto'
+import fs from 'node:fs/promises'
+import http from 'node:http'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { createFlows } from './lib/flows.mjs'
+import { dashboardPage, errorPage, landingPage } from './lib/html.mjs'
+import { createSessions } from './lib/session.mjs'
+import { createStore } from './lib/store.mjs'
+import { createTokenManager } from './lib/token-manager.mjs'
+import { createVault, loadVaultKey } from './lib/vault.mjs'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+
+async function loadEnvFile(file) {
+  try {
+    const text = await fs.readFile(file, 'utf8')
+    for (const line of text.split('\n')) {
+      const t = line.trim()
+      if (!t || t.startsWith('#')) continue
+      const i = t.indexOf('=')
+      if (i <= 0) continue
+      const k = t.slice(0, i).trim()
+      let v = t.slice(i + 1).trim()
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+        v = v.slice(1, -1)
+      }
+      if (process.env[k] === undefined) process.env[k] = v
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err
+  }
+}
+
+function log(...args) {
+  console.log(`[${new Date().toISOString()}]`, ...args.map(String))
+}
+
+function json(res, code, obj) {
+  const body = JSON.stringify(obj)
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  })
+  res.end(body)
+}
+
+function html(res, code, body, headers = {}) {
+  res.writeHead(code, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    ...headers,
+  })
+  res.end(body)
+}
+
+function readBody(req, limit = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0
+    const chunks = []
+    req.on('data', (c) => {
+      size += c.length
+      if (size > limit) {
+        reject(new Error('body too large'))
+        req.destroy()
+        return
+      }
+      chunks.push(c)
+    })
+    req.on('end', () => {
+      if (!chunks.length) return resolve({})
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      } catch {
+        reject(new Error('invalid json'))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+function bearerOk(req, token) {
+  const h = String(req.headers.authorization || '')
+  if (!h.startsWith('Bearer ')) return false
+  const got = Buffer.from(h.slice(7))
+  const want = Buffer.from(token)
+  return got.length === want.length && crypto.timingSafeEqual(got, want)
+}
+
+async function main() {
+  await loadEnvFile(path.join(__dirname, '.env'))
+  await loadEnvFile('/srv/h-control/.env')
+
+  const PORT = Number(process.env.PORT || 18790)
+  const HOST = process.env.HOST || '127.0.0.1'
+  const BASE_URL = (process.env.BASE_URL || 'https://ai.kidshub.cn').replace(/\/$/, '')
+  const DATA_DIR = process.env.DATA_DIR || '/srv/h-control/data'
+  const SERVICE_TOKEN = process.env.SERVICE_TOKEN || ''
+  const SESSION_SECRET = process.env.SESSION_SECRET || ''
+  if (!SERVICE_TOKEN || SERVICE_TOKEN.length < 32) {
+    console.error('[fatal] SERVICE_TOKEN missing/short (need >=32 chars) — set it in .env')
+    process.exit(2)
+  }
+
+  const vaultKey = await loadVaultKey(
+    process.env.VAULT_KEY_FILE || path.join(DATA_DIR, '.vault-key'),
+  )
+  const vault = createVault(path.join(DATA_DIR, 'vault'), vaultKey)
+  const store = createStore(path.join(DATA_DIR, 'users.json'), { log })
+  await store.load()
+  const sessions = createSessions({ secret: SESSION_SECRET, baseUrl: BASE_URL })
+  const flows = createFlows({ vault, store, log })
+  const tokenManager = createTokenManager({ vault, store, log })
+  tokenManager.startLoop({
+    intervalMs: Number(process.env.TOKEN_SWEEP_INTERVAL_MS || 20 * 60 * 1000),
+  })
+
+  const startedAt = new Date().toISOString()
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host || 'local'}`)
+    const p = url.pathname
+    try {
+      // ── public ────────────────────────────────────────────
+      if (req.method === 'GET' && p === '/healthz') {
+        return json(res, 200, {
+          ok: true,
+          service: 'h-control',
+          startedAt,
+          users: store.list().length,
+          flows: flows.stats(),
+          magicPending: sessions.pendingCount(),
+          tokenManager: tokenManager.status,
+        })
+      }
+      if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
+        return html(res, 200, landingPage())
+      }
+      if (req.method === 'GET' && p.startsWith('/d/')) {
+        const uid = sessions.consumeMagicLink(p.slice(3))
+        if (!uid) return html(res, 400, errorPage('链接无效或已过期'))
+        return html(res, 302, '', {
+          'Set-Cookie': sessions.issueCookie(uid),
+          Location: '/dashboard',
+        })
+      }
+
+      // ── internal（执行面，Bearer SERVICE_TOKEN）────────────
+      if (p.startsWith('/internal/')) {
+        if (!bearerOk(req, SERVICE_TOKEN)) return json(res, 401, { ok: false, error: 'unauthorized' })
+        if (req.method === 'POST' && p === '/internal/magic-link') {
+          const body = await readBody(req)
+          const uid = String(body.uid || '').trim()
+          if (!/^[A-Za-z0-9_.-]{1,64}$/.test(uid)) {
+            return json(res, 400, { ok: false, error: 'bad uid' })
+          }
+          await store.upsert(uid, {
+            name: body.name ? String(body.name).slice(0, 64) : undefined,
+            openId: body.openId ? String(body.openId).slice(0, 64) : undefined,
+            appId: body.appId ? String(body.appId).slice(0, 64) : undefined,
+          })
+          const link = sessions.issueMagicLink(uid)
+          log('magic link issued', `uid=${uid}`)
+          return json(res, 200, { ok: true, url: link.url, expiresInSec: link.expiresInSec })
+        }
+        if (req.method === 'GET' && p.startsWith('/internal/creds/')) {
+          const uid = p.slice('/internal/creds/'.length)
+          const user = store.get(uid)
+          if (!user) return json(res, 404, { ok: false, error: 'unknown uid' })
+          let cred = null
+          try {
+            cred = await vault.read(uid)
+          } catch (err) {
+            log('vault read error', uid, String(err.message || err).slice(0, 120))
+            return json(res, 500, { ok: false, error: 'vault error' })
+          }
+          // 只下发 access —— refresh_token 永不出控制面
+          return json(res, 200, {
+            ok: true,
+            uid,
+            engine: user.engine === 'kimi' ? 'kimi' : 'grok',
+            xai: cred?.xai?.access
+              ? {
+                  access: cred.xai.access,
+                  expires_at: cred.xai.expires_at,
+                  email: cred.xai.email || '',
+                  user_id: cred.xai.user_id || '',
+                }
+              : null,
+            kimi: cred?.kimi?.access_token
+              ? {
+                  access_token: cred.kimi.access_token,
+                  expires_at: cred.kimi.expires_at,
+                  expires_in: cred.kimi.expires_in,
+                }
+              : null,
+          })
+        }
+        return json(res, 404, { ok: false, error: 'not found' })
+      }
+
+      // ── dashboard（cookie session）─────────────────────────
+      const uid = sessions.verifyCookie(req.headers.cookie)
+      if (req.method === 'GET' && p === '/dashboard') {
+        if (!uid) return html(res, 302, '', { Location: '/' })
+        const user = store.get(uid)
+        if (!user) return html(res, 400, errorPage('账号不存在，请回飞书重新获取链接'))
+        return html(res, 200, dashboardPage(user))
+      }
+      if (p.startsWith('/api/')) {
+        if (!uid) return json(res, 401, { ok: false, error: 'unauthorized' })
+        const user = store.get(uid)
+        if (!user) return json(res, 401, { ok: false, error: 'unknown user' })
+
+        if (req.method === 'POST' && p === '/api/engine') {
+          const body = await readBody(req)
+          const engine = body.engine === 'kimi' ? 'kimi' : body.engine === 'grok' ? 'grok' : null
+          if (!engine) return json(res, 400, { ok: false, error: 'engine 必须是 grok/kimi' })
+          await store.upsert(uid, { engine })
+          log('engine set', `uid=${uid}`, engine)
+          return json(res, 200, { ok: true, engine })
+        }
+        if (req.method === 'POST' && p === '/api/oauth/start') {
+          const body = await readBody(req)
+          const provider = body.provider === 'xai' ? 'xai' : body.provider === 'kimi' ? 'kimi' : null
+          if (!provider) return json(res, 400, { ok: false, error: 'provider 必须是 xai/kimi' })
+          try {
+            const flow = await flows.start(uid, provider)
+            return json(res, 200, {
+              ok: true,
+              flowId: flow.id,
+              userCode: flow.userCode,
+              verificationUri: flow.verificationUri,
+              verificationUriComplete: flow.verificationUriComplete,
+            })
+          } catch (err) {
+            log('oauth start error', provider, String(err.message || err).slice(0, 200))
+            return json(res, 502, { ok: false, error: '发起授权失败，请稍后重试' })
+          }
+        }
+        if (req.method === 'GET' && p === '/api/oauth/status') {
+          const flow = flows.get(url.searchParams.get('id') || '')
+          if (!flow || flow.uid !== uid) return json(res, 404, { ok: false, error: 'unknown flow' })
+          return json(res, 200, { ok: true, status: flow.status, error: flow.error || '' })
+        }
+        if (req.method === 'POST' && p === '/api/oauth/unbind') {
+          const body = await readBody(req)
+          const provider = body.provider === 'xai' ? 'xai' : body.provider === 'kimi' ? 'kimi' : null
+          if (!provider) return json(res, 400, { ok: false, error: 'provider 必须是 xai/kimi' })
+          await vault.merge(uid, { [provider]: null })
+          await store.upsert(uid, { [provider]: { bound: false, needRebind: false, email: '' } })
+          log('unbound', `uid=${uid}`, provider)
+          return json(res, 200, { ok: true })
+        }
+        return json(res, 404, { ok: false, error: 'not found' })
+      }
+
+      html(res, 404, errorPage('页面不存在'))
+    } catch (err) {
+      log('request error', p, String(err.message || err).slice(0, 200))
+      if (!res.headersSent) json(res, 500, { ok: false, error: 'internal error' })
+    }
+  })
+
+  server.listen(PORT, HOST, () => {
+    log(`h-control listening on ${HOST}:${PORT}`, `base=${BASE_URL}`)
+  })
+
+  const shutdown = () => {
+    log('shutdown')
+    server.close(() => process.exit(0))
+    setTimeout(() => process.exit(0), 3000).unref?.()
+  }
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
+}
+
+main().catch((err) => {
+  console.error('[fatal]', err)
+  process.exit(1)
+})

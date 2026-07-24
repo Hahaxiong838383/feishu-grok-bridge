@@ -1,0 +1,25 @@
+[Unit]
+Description=H platform control plane (dashboard + BYOS OAuth + token-manager)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=h-control
+Group=h-control
+WorkingDirectory=/srv/h-control/app
+ExecStart=/usr/bin/node /srv/h-control/app/server.mjs
+Restart=always
+RestartSec=5
+# aliyun-hk 是 1.6G 小内存机：硬上限兜底，防失控挤死 nginx/其他站点
+MemoryMax=200M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/h-control/data /srv/h-control/logs
+PrivateTmp=true
+StandardOutput=append:/srv/h-control/logs/h-control.log
+StandardError=append:/srv/h-control/logs/h-control.log
+
+[Install]
+WantedBy=multi-user.target
