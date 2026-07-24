@@ -83,3 +83,4 @@
 | 2026-07-24 | P003 包材升版编号排查 | 线上 FQT/包材 sheet 对照 03-06-017 | 见会话报告：根料号/设计版本/FQT 断链 |
 | 2026-07-24 | P003 包材编号升版落地 | Max/Ultra 根+包装箱 AV013；屏标题 AV011；FQT002 整机料号；sheet 标题同步 | 回读 PASS |
 | 2026-07-24 | 记忆+落盘 P003 包材升版 | MEMORY/PACK-BOM/BOM.md/exports 摘要；OPEN 三项待提醒 | commit 见 git |
+- 2026-07-24 360协作包 路宁Ryan → exports/360_brief_路宁Ryan.md（P2主责3/协作18+IM/文档证据）

@@ -1,7 +1,7 @@
 ---
 id: leader-evolve-2026-07-21
 role: leader
-status: pending
+status: applied
 created: 2026-07-21T07:43:31.392Z
 targets:
   - workspace/leader/PROMPT.md

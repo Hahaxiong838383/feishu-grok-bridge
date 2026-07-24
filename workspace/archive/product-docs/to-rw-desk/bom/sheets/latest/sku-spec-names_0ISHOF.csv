@@ -1,0 +1,19 @@
+ERP料号,产品,,,天猫/京东sku规格名,,,,,天猫/京东sku规格名-简化
+FQT,P003_Max_无屏,,,爱视可空间光学读写台【Max】1.0,,,,,EyesCare Max 1.0
+FQT,P003_Ultra_无屏,,,爱视可空间光学读写台【Ultra】1.0,,,,,EyesCare Ultra 1.0
+FQT,P003_护眼屏1,,,爱视可护眼屏1.0,,,,,EyesCare LF Display 1.0
+FQT,P003_Max_护眼屏1,,,爱视可读写台【Max+护眼屏】套组1.0,,,,,EyesCare Max+LF Display 1.0
+FQT,P003_Ultra_护眼屏1,,,爱视可读写台【Ultra+护眼屏】套组1.0,,,,,EyesCare Ultra+LF Display 1.0
+FQT,P003_护眼屏2,,,爱视可护眼屏2.0,,,,,EyesCare LF Display 2.0
+FQT,P003_Max_护眼屏2,,,爱视可读写台【Max+护眼屏】套组2.0,,,,,EyesCare Max+LF Display 2.0
+FQT,P003_Ultra_护眼屏2,,,爱视可读写台【Ultra+护眼屏】套组2.0,,,,,EyesCare Ultra+LF Display 2.0
+,,,,,,,,,
+,,,,"config 命名规则：
+N(无屏)
+A(友达)
+V(VAVE)
+N(单机)
+S1(套装1.0)
+S2(套装2.0)
+T 读写台
+S 护眼屏",,,,,

@@ -1,0 +1,728 @@
+{
+  "max-pack": [
+    {
+      "no": "1",
+      "cat": "STH",
+      "pn": "STH000008AV012",
+      "name": "Max版_包材组件",
+      "qty": "",
+      "desc": "20260430：下级变更上级升级  20260611：下级物料变更，组件相应升级",
+      "depth": 0
+    },
+    {
+      "no": "1.1",
+      "cat": "STH",
+      "pn": "STH000007AV011",
+      "name": "消费者工具次组件",
+      "qty": "1",
+      "desc": "",
+      "depth": 1
+    },
+    {
+      "no": "1.1.1",
+      "cat": "MMS",
+      "pn": "MMS000036AV010",
+      "name": "M6快拆螺丝",
+      "qty": "1",
+      "desc": "Screw_Machine_M6_Manual",
+      "depth": 2
+    },
+    {
+      "no": "1.1.2",
+      "cat": "MMS",
+      "pn": "MMS000041AV010",
+      "name": "M4*8机牙螺钉_平头",
+      "qty": "8",
+      "desc": "M4*8机牙螺钉，平头，PH2十字槽，黑色，带螺纹胶",
+      "depth": 2
+    },
+    {
+      "no": "1.1.3",
+      "cat": "MMT",
+      "pn": "MMT000044AV010",
+      "name": "平面镜擦拭布",
+      "qty": "1",
+      "desc": "25cm*25cm，灰色，麂皮绒，独立包装",
+      "depth": 2
+    },
+    {
+      "no": "1.1.4",
+      "cat": "MMT",
+      "pn": "MMT000050AV010",
+      "name": "PH2十字头螺丝刀",
+      "qty": "1",
+      "desc": "",
+      "depth": 2
+    },
+    {
+      "no": "1.2",
+      "cat": "MMD",
+      "pn": "MMD000278AV010",
+      "name": "曲面反射镜保护膜",
+      "qty": "1",
+      "desc": "",
+      "depth": 1
+    },
+    {
+      "no": "1.3",
+      "cat": "MMD",
+      "pn": "MMD000274AV010",
+      "name": "平面反射镜保护膜_前",
+      "qty": "1",
+      "desc": "Mirror_Protect_Film_Front",
+      "depth": 1
+    },
+    {
+      "no": "1.4",
+      "cat": "MMD",
+      "pn": "MMD000275AV010",
+      "name": "平面反射镜保护膜_后",
+      "qty": "1",
+      "desc": "Mirror_Protect_Film_Back",
+      "depth": 1
+    },
+    {
+      "no": "1.5",
+      "cat": "MMD",
+      "pn": "MMD000277AV010",
+      "name": "3.1寸显示屏镜片保护膜",
+      "qty": "1",
+      "desc": "3.1LCD_Lens_Protect_Film",
+      "depth": 1
+    },
+    {
+      "no": "1.6",
+      "cat": "SCB",
+      "pn": "SCB000096AV010",
+      "name": "电源适配器_联想",
+      "qty": "1",
+      "desc": "一端氮化镓插头，一端Type-C公头，联想品牌",
+      "depth": 1
+    },
+    {
+      "no": "1.7",
+      "cat": "MMD",
+      "pn": "MMD000273AV011",
+      "name": "书写垫板",
+      "qty": "1",
+      "desc": "20260430：材质及厚度根据实物更新，版本升级到R1.1",
+      "depth": 1
+    },
+    {
+      "no": "1.8",
+      "cat": "STH",
+      "pn": "STH000001AV012",
+      "name": "手动版包装箱组件",
+      "qty": "1",
+      "desc": "20260430：下级变更上级升级  20260611：下级物料变更，组件相应升级",
+      "depth": 1
+    },
+    {
+      "no": "1.8.1",
+      "cat": "STH",
+      "pn": "STH000010AV011",
+      "name": "手动版包装箱次组件",
+      "qty": "1",
+      "desc": "20260430：新增 20260611：下级物料变更，组件相应升级",
+      "depth": 2
+    },
+    {
+      "no": "1.8.1.1",
+      "cat": "PAC",
+      "pn": "PAC000009AV010",
+      "name": "手动版外包装箱",
+      "qty": "1",
+      "desc": "590*490*238mm、BE楞牛皮纸(max版丝印）",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.2",
+      "cat": "PAT",
+      "pn": "PAT000029AV010",
+      "name": "顶层泡棉",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.3",
+      "cat": "PAT",
+      "pn": "PAT000030AV010",
+      "name": "平面镜保护泡棉",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.4",
+      "cat": "PAT",
+      "pn": "PAT000018AV010",
+      "name": "主机层泡棉",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.5",
+      "cat": "PAT",
+      "pn": "PAT000019AV010",
+      "name": "配件层上盖泡棉",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.6",
+      "cat": "PAT",
+      "pn": "PAT000020AV010",
+      "name": "手动版升降支架头保护泡棉",
+      "qty": "1",
+      "desc": "直径120mm、内部切口88.4*34mm、高94mm、EPE",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.7",
+      "cat": "PAT",
+      "pn": "PAT000021AV011",
+      "name": "配件底层泡棉",
+      "qty": "1",
+      "desc": "Accessory_Bottom_Foam",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.8",
+      "cat": "PAT",
+      "pn": "PAT000023AV010",
+      "name": "底座平口袋",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.9",
+      "cat": "PAT",
+      "pn": "PAT000024AV010",
+      "name": "支架平口袋",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.10",
+      "cat": "PAT",
+      "pn": "PAT000025AV010",
+      "name": "大平口袋",
+      "qty": "2",
+      "desc": "450*450mm、白色CPE 07（带封口）",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.11",
+      "cat": "PAT",
+      "pn": "PAT000026AV010",
+      "name": "小平口袋",
+      "qty": "2",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.12",
+      "cat": "PAB",
+      "pn": "PAB000012AV010",
+      "name": "纸盒",
+      "qty": "2",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.2",
+      "cat": "STH",
+      "pn": "STH000011AV011",
+      "name": "说明书套件",
+      "qty": "1",
+      "desc": "20260430：新增，包含Max&Ultra内容",
+      "depth": 2
+    },
+    {
+      "no": "1.8.2.1",
+      "cat": "PAM",
+      "pn": "PAM000016AV011",
+      "name": "说明书",
+      "qty": "1",
+      "desc": "20260430：新增，包含Max&Ultra内容",
+      "depth": 3
+    },
+    {
+      "no": "1.8.2.3",
+      "cat": "PAQ",
+      "pn": "PAQ000002AV010",
+      "name": "保修卡",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.2.4",
+      "cat": "PAB",
+      "pn": "PAB000013AV010",
+      "name": "说明书信封",
+      "qty": "1",
+      "desc": "175*116mm、外圆角11.5mm、内圆角4mm、小圆角1mm、300g无光铜版纸",
+      "depth": 3
+    },
+    {
+      "no": "1.9",
+      "cat": "PAT",
+      "pn": "PAT000022AV010",
+      "name": "包装封口胶带",
+      "qty": "1",
+      "desc": "590mm*48mm、牛皮纸（工厂自裁剪）",
+      "depth": 1
+    },
+    {
+      "no": "1.10",
+      "cat": "PAT",
+      "pn": "PAT000032AV010",
+      "name": "SN码标签",
+      "qty": "1",
+      "desc": "",
+      "depth": 1
+    },
+    {
+      "no": "1.11",
+      "cat": "PAT",
+      "pn": "PAT000033AV010",
+      "name": "SN码&3C标签",
+      "qty": "1",
+      "desc": "",
+      "depth": 1
+    }
+  ],
+  "ultra-pack": [
+    {
+      "no": "1",
+      "cat": "STH",
+      "pn": "STH000009AV012",
+      "name": "Ultra版_包材组件",
+      "qty": "",
+      "desc": "20260430：下级变更上级升级  20260611：下级物料变更，组件相应升级",
+      "depth": 0
+    },
+    {
+      "no": "1.1",
+      "cat": "STH",
+      "pn": "STH000007AV011",
+      "name": "消费者工具次组件",
+      "qty": "1",
+      "desc": "",
+      "depth": 1
+    },
+    {
+      "no": "4.1.1",
+      "cat": "MMS",
+      "pn": "MMS000036AV010",
+      "name": "M6快拆螺丝",
+      "qty": "1",
+      "desc": "Screw_Machine_M6_Manual",
+      "depth": 2
+    },
+    {
+      "no": "4.1.2",
+      "cat": "MMS",
+      "pn": "MMS000041AV010",
+      "name": "M4*8机牙螺钉_平头",
+      "qty": "8",
+      "desc": "M4*8机牙螺钉，平头，PH2十字槽，黑色，带螺纹胶",
+      "depth": 2
+    },
+    {
+      "no": "4.1.3",
+      "cat": "MMT",
+      "pn": "MMT000044AV010",
+      "name": "平面镜擦拭布",
+      "qty": "1",
+      "desc": "25cm*25cm，灰色，麂皮绒，独立包装",
+      "depth": 2
+    },
+    {
+      "no": "4.1.4",
+      "cat": "MMT",
+      "pn": "MMT000050AV010",
+      "name": "PH2十字头螺丝刀",
+      "qty": "1",
+      "desc": "",
+      "depth": 2
+    },
+    {
+      "no": "1.2",
+      "cat": "MMD",
+      "pn": "MMD000278AV010",
+      "name": "曲面反射镜保护膜",
+      "qty": "1",
+      "desc": "",
+      "depth": 1
+    },
+    {
+      "no": "1.3",
+      "cat": "MMD",
+      "pn": "MMD000274AV010",
+      "name": "平面反射镜保护膜_前",
+      "qty": "1",
+      "desc": "Mirror_Protect_Film_Front",
+      "depth": 1
+    },
+    {
+      "no": "1.4",
+      "cat": "MMD",
+      "pn": "MMD000275AV010",
+      "name": "平面反射镜保护膜_后",
+      "qty": "1",
+      "desc": "Mirror_Protect_Film_Back",
+      "depth": 1
+    },
+    {
+      "no": "1.5",
+      "cat": "MMD",
+      "pn": "MMD000277AV010",
+      "name": "3.1寸显示屏镜片保护膜",
+      "qty": "1",
+      "desc": "3.1LCD_Lens_Protect_Film",
+      "depth": 1
+    },
+    {
+      "no": "1.6",
+      "cat": "SCB",
+      "pn": "SCB000098AV010",
+      "name": "电源适配器_华硕",
+      "qty": "1",
+      "desc": "一端氮化镓插头，一端Type-C公头，100W，华硕品牌",
+      "depth": 1
+    },
+    {
+      "no": "1.7",
+      "cat": "MMD",
+      "pn": "MMD000273AV011",
+      "name": "书写垫板",
+      "qty": "1",
+      "desc": "20260430：材质及厚度根据实物更新，版本升级到R1.1",
+      "depth": 1
+    },
+    {
+      "no": "1.8",
+      "cat": "STH",
+      "pn": "STH000005AV012",
+      "name": "电动版包装箱组件",
+      "qty": "1",
+      "desc": "20260430：下级变更上级升级  20260611：下级物料变更，组件相应升级",
+      "depth": 1
+    },
+    {
+      "no": "1.8.1",
+      "cat": "STH",
+      "pn": "STH000012AV011",
+      "name": "电动版包装箱次组件",
+      "qty": "1",
+      "desc": "20260430：新增 20260611：下级物料变更，组件相应升级",
+      "depth": 2
+    },
+    {
+      "no": "1.8.1.1",
+      "cat": "PAC",
+      "pn": "PAC000010AV010",
+      "name": "电动版外包装箱",
+      "qty": "1",
+      "desc": "590*490*238mm、BE楞牛皮纸(Ultra版丝印）",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.2",
+      "cat": "PAT",
+      "pn": "PAT000029AV010",
+      "name": "顶层泡棉",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.3",
+      "cat": "PAT",
+      "pn": "PAT000030AV010",
+      "name": "平面镜保护泡棉",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.4",
+      "cat": "PAT",
+      "pn": "PAT000018AV010",
+      "name": "主机层泡棉",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.5",
+      "cat": "PAT",
+      "pn": "PAT000019AV010",
+      "name": "配件层上盖泡棉",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.6",
+      "cat": "PAT",
+      "pn": "PAT000027AV010",
+      "name": "电动版升降支架头保护泡棉",
+      "qty": "1",
+      "desc": "直径120mm、内部切口110*34mm、高98mm、EPE",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.7",
+      "cat": "PAT",
+      "pn": "PAT000021AV011",
+      "name": "配件底层泡棉",
+      "qty": "1",
+      "desc": "Accessory_Bottom_Foam",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.8",
+      "cat": "PAT",
+      "pn": "PAT000023AV010",
+      "name": "底座平口袋",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.9",
+      "cat": "PAT",
+      "pn": "PAT000024AV010",
+      "name": "支架平口袋",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.10",
+      "cat": "PAT",
+      "pn": "PAT000025AV010",
+      "name": "大平口袋",
+      "qty": "2",
+      "desc": "450*450mm、白色CPE 07（带封口）",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.11",
+      "cat": "PAT",
+      "pn": "PAT000026AV010",
+      "name": "小平口袋",
+      "qty": "2",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.1.12",
+      "cat": "PAB",
+      "pn": "PAB000012AV010",
+      "name": "纸盒",
+      "qty": "2",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.2",
+      "cat": "STH",
+      "pn": "STH000011AV011",
+      "name": "说明书套件",
+      "qty": "1",
+      "desc": "20260430：新增，包含Max&Ultra内容",
+      "depth": 2
+    },
+    {
+      "no": "1.8.2.1",
+      "cat": "PAM",
+      "pn": "PAM000016AV011",
+      "name": "说明书",
+      "qty": "1",
+      "desc": "20260430：新增，包含Max&Ultra内容",
+      "depth": 3
+    },
+    {
+      "no": "1.8.2.3",
+      "cat": "PAQ",
+      "pn": "PAQ000002AV010",
+      "name": "保修卡",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.8.2.4",
+      "cat": "PAB",
+      "pn": "PAB000013AV010",
+      "name": "说明书信封",
+      "qty": "1",
+      "desc": "175*116mm、外圆角11.5mm、内圆角4mm、小圆角1mm、300g无光铜版纸",
+      "depth": 3
+    },
+    {
+      "no": "1.9",
+      "cat": "PAT",
+      "pn": "PAT000022AV010",
+      "name": "包装封口胶带",
+      "qty": "1",
+      "desc": "590mm*48mm、牛皮纸（工厂自裁剪）",
+      "depth": 1
+    },
+    {
+      "no": "1.10",
+      "cat": "PAT",
+      "pn": "PAT000032AV010",
+      "name": "SN码标签",
+      "qty": "1",
+      "desc": "",
+      "depth": 1
+    },
+    {
+      "no": "1.11",
+      "cat": "PAT",
+      "pn": "PAT000033AV010",
+      "name": "SN码&3C标签",
+      "qty": "1",
+      "desc": "",
+      "depth": 1
+    }
+  ],
+  "screen-pack": [
+    {
+      "no": "1",
+      "cat": "STH",
+      "pn": "STH000013AV011",
+      "name": "护眼屏幕_包材组件",
+      "qty": "",
+      "desc": "LCD_Assy_Package_Assy",
+      "depth": 0
+    },
+    {
+      "no": "1.1",
+      "cat": "STH",
+      "pn": "STH000014AV011",
+      "name": "护眼屏幕_外包装盒组件",
+      "qty": "1",
+      "desc": "LCD_Assy_Packing_Box_Assy",
+      "depth": 1
+    },
+    {
+      "no": "1.1.1",
+      "cat": "STH",
+      "pn": "STH000015AV010",
+      "name": "护眼屏幕_外包装盒次组件",
+      "qty": "1",
+      "desc": "LCD_Assy_Packing_Box_SubAssy",
+      "depth": 2
+    },
+    {
+      "no": "1.1.1.1",
+      "cat": "PAB",
+      "pn": "PAB000014AV010",
+      "name": "护眼屏幕_外包装盒",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.1.1.2",
+      "cat": "PAT",
+      "pn": "PAT000034AV010",
+      "name": "护眼屏幕_吸塑内衬",
+      "qty": "1",
+      "desc": "LCD_Assy_Inner_Support",
+      "depth": 3
+    },
+    {
+      "no": "1.1.1.3",
+      "cat": "PAT",
+      "pn": "PAT000035AV010",
+      "name": "护眼屏幕_PE收纳袋",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.1.1.4",
+      "cat": "PAT",
+      "pn": "PAT000037AV010",
+      "name": "护眼屏幕_易撕贴",
+      "qty": "2",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.1.2",
+      "cat": "STH",
+      "pn": "STH000016AV011",
+      "name": "护眼屏幕_说明书套件",
+      "qty": "1",
+      "desc": "",
+      "depth": 2
+    },
+    {
+      "no": "1.1.2.1",
+      "cat": "PAM",
+      "pn": "PAM000018AV011",
+      "name": "护眼屏幕_说明书",
+      "qty": "1",
+      "desc": "",
+      "depth": 3
+    },
+    {
+      "no": "1.1.2.3",
+      "cat": "PAQ",
+      "pn": "PAQ000003AV010",
+      "name": "护眼屏幕_保修卡",
+      "qty": "1",
+      "desc": "LCD_Assy_Warranty_Card",
+      "depth": 3
+    },
+    {
+      "no": "1.1.2.4",
+      "cat": "PAB",
+      "pn": "PAB000015AV010",
+      "name": "护眼屏幕_说明书信封",
+      "qty": "1",
+      "desc": "LCD_Assy_Manual_Packet",
+      "depth": 3
+    },
+    {
+      "no": "1.2",
+      "cat": "PAT",
+      "pn": "PAT000036AV010",
+      "name": "护眼屏幕_SN码&3C标签",
+      "qty": "1",
+      "desc": "LCD_Assy_SN_Code&3C_Label",
+      "depth": 1
+    },
+    {
+      "no": "1.3",
+      "cat": "PAT",
+      "pn": "PAT000038AV010",
+      "name": "护眼屏幕_SN码标签",
+      "qty": "1",
+      "desc": "LCD_Assy_SN_Code_Label",
+      "depth": 1
+    },
+    {
+      "no": "1.4",
+      "cat": "SCB",
+      "pn": "SCB000095AV010",
+      "name": "双TypeC数据线",
+      "qty": "1",
+      "desc": "",
+      "depth": 1
+    }
+  ]
+}

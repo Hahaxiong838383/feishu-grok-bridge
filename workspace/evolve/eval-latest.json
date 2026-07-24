@@ -1,0 +1,56 @@
+{
+  "at": "2026-07-22T08:58:12.962Z",
+  "passed": 8,
+  "total": 8,
+  "failedRequired": [],
+  "results": [
+    {
+      "id": "prompt.leader.exists",
+      "required": true,
+      "ok": true,
+      "detail": "len=748"
+    },
+    {
+      "id": "prompt.pm.exists",
+      "required": true,
+      "ok": true,
+      "detail": "len=639"
+    },
+    {
+      "id": "prompt.ai.exists",
+      "required": true,
+      "ok": true,
+      "detail": "len=921"
+    },
+    {
+      "id": "skill.prompt-skill-evolve",
+      "required": true,
+      "ok": true,
+      "detail": "ok"
+    },
+    {
+      "id": "skill.agent-self-improve",
+      "required": true,
+      "ok": true,
+      "detail": "len=3214"
+    },
+    {
+      "id": "no.secrets.in.prompts",
+      "required": true,
+      "ok": true,
+      "detail": "clean"
+    },
+    {
+      "id": "evolve.scripts.present",
+      "required": true,
+      "ok": true,
+      "detail": "all"
+    },
+    {
+      "id": "suggest_only.apply.guard",
+      "required": true,
+      "ok": true,
+      "detail": "apply requires --yes"
+    }
+  ]
+}

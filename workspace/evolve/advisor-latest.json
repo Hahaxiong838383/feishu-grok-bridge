@@ -1,0 +1,55 @@
+{
+  "ok": true,
+  "score": 1,
+  "ready": false,
+  "notify": {
+    "yes": false,
+    "why": "not_ready"
+  },
+  "package": {
+    "title": "🧬 进化就绪提醒（请你拍板）",
+    "score": 1,
+    "ready": false,
+    "benefits": [
+      "把重复踩坑收成角色 PROMPT / 规则，减少下次同错",
+      "长任务 Max turns / soft 轮转相关摩擦可推动上下文与步骤纪律优化",
+      "高价值流程可沉淀为 skill，飞书口令可复用",
+      "三身份分别进化，避免管理/产品/AI 串台"
+    ],
+    "pros": [
+      "suggest-only：只提案，不自动改生产（你确认后才 apply）",
+      "有 lineage 备份，可回滚 PROMPT 文本",
+      "当前就绪分 1/4+，证据：三身份 PROMPT 已齐备，具备可进化载体"
+    ],
+    "cons": [
+      "进化后若无回归 eval，可能改坏 skill 口径（已提供 eval-skills 门控）",
+      "过度频繁进化会稀释 PROMPT 注意力 → 有冷却窗口",
+      "LLM 提案（可选）有 token 成本；默认模板提案近乎零成本",
+      "应用后需你或一次抽检确认飞书/业务口径仍正确"
+    ],
+    "actions": [
+      "回复 **同意进化** → 系统 mine+propose（仍不自动 apply）",
+      "回复 **应用提案** → 对最新 pending 提案执行 apply --yes + eval",
+      "回复 **跳过进化** / **暂不** → 进入冷却，暂不打扰",
+      "也可指定身份：`同意进化 产品` / `同意进化 AI`"
+    ],
+    "reasons": [
+      "三身份 PROMPT 已齐备，具备可进化载体"
+    ],
+    "metrics": {
+      "days": 7,
+      "errors": 0,
+      "corrects": 0,
+      "maxTurns": 0,
+      "oks": 70,
+      "promptOk": 3,
+      "pendingProposals": 0,
+      "samples": {
+        "errors": [],
+        "corrects": []
+      }
+    }
+  },
+  "cardPreview": "**就绪分** 1 · 暂未达强建议线\n\n**为何提醒**\n- 三身份 PROMPT 已齐备，具备可进化载体\n\n**预期收益**\n- 把重复踩坑收成角色 PROMPT / 规则，减少下次同错\n- 长任务 Max turns / soft 轮转相关摩擦可推动上下文与步骤纪律优化\n- 高价值流程可沉淀为 skill，飞书口令可复用\n- 三身份分别进化，避免管理/产品/AI 串台\n\n**优势**\n- suggest-only：只提案，不自动改生产（你确认后才 apply）\n- 有 lineage 备份，可回滚 PROMPT 文本\n- 当前就绪分 1/4+，证据：三身份 PROMPT 已齐备，具备可进化载体\n\n**劣势 / 风险**\n- 进化后若无回归 eval，可能改坏 skill 口径（已提供 eval-skills 门控）\n- 过度频繁进化会稀释 PROMPT 注意力 → 有冷却窗口\n- LLM 提案（可选）有 token 成本；默认模板提案近乎零成本\n- 应用后需你或一次抽检确认飞书/业务口径仍正确\n\n**你怎么回**\n- 回复 **同意进化** → 系统 mine+propose（仍",
+  "card": "**就绪分** 1 · 暂未达强建议线\n\n**为何提醒**\n- 三身份 PROMPT 已齐备，具备可进化载体\n\n**预期收益**\n- 把重复踩坑收成角色 PROMPT / 规则，减少下次同错\n- 长任务 Max turns / soft 轮转相关摩擦可推动上下文与步骤纪律优化\n- 高价值流程可沉淀为 skill，飞书口令可复用\n- 三身份分别进化，避免管理/产品/AI 串台\n\n**优势**\n- suggest-only：只提案，不自动改生产（你确认后才 apply）\n- 有 lineage 备份，可回滚 PROMPT 文本\n- 当前就绪分 1/4+，证据：三身份 PROMPT 已齐备，具备可进化载体\n\n**劣势 / 风险**\n- 进化后若无回归 eval，可能改坏 skill 口径（已提供 eval-skills 门控）\n- 过度频繁进化会稀释 PROMPT 注意力 → 有冷却窗口\n- LLM 提案（可选）有 token 成本；默认模板提案近乎零成本\n- 应用后需你或一次抽检确认飞书/业务口径仍正确\n\n**你怎么回**\n- 回复 **同意进化** → 系统 mine+propose（仍不自动 apply）\n- 回复 **应用提案** → 对最新 pending 提案执行 apply --yes + eval\n- 回复 **跳过进化** / **暂不** → 进入冷却，暂不打扰\n- 也可指定身份：`同意进化 产品` / `同意进化 AI`\n\n_本提醒为 suggest-only，不会在你未确认时改 PROMPT/skill。_"
+}

@@ -1,0 +1,162 @@
+{
+  "max-pack": {
+    "key": "max-pack",
+    "title": "STH000008AV012_P003_Max版_包材BOM_V1.3_20260714",
+    "node": "G4W2wqGKai6GPEkY7WzcopJ9nHb",
+    "ss": "Ze7XsUsIEhdxUdt7znjcQsJUnOg",
+    "sheet_id": "jaQILh",
+    "sheet_name": "P003_Max版_包材BOM_V1.3",
+    "row_count": 49,
+    "column_count": 79,
+    "csv_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/latest/max-pack_jaQILh.csv",
+    "tabs": [
+      {
+        "chart_count": 0,
+        "column_count": 14,
+        "float_image_count": 0,
+        "index": 0,
+        "is_hidden": false,
+        "merged_cells_count": 0,
+        "pivot_table_count": 0,
+        "resource_type": "sheet",
+        "row_count": 11,
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List"
+      },
+      {
+        "chart_count": 0,
+        "column_count": 79,
+        "float_image_count": 0,
+        "frozen_rows": 8,
+        "index": 1,
+        "is_hidden": false,
+        "merged_cells_count": 3,
+        "pivot_table_count": 0,
+        "resource_type": "sheet",
+        "row_count": 49,
+        "sheet_id": "jaQILh",
+        "sheet_name": "P003_Max版_包材BOM_V1.3"
+      },
+      {
+        "chart_count": 0,
+        "column_count": 79,
+        "float_image_count": 0,
+        "frozen_rows": 8,
+        "index": 2,
+        "is_hidden": false,
+        "merged_cells_count": 3,
+        "pivot_table_count": 0,
+        "resource_type": "sheet",
+        "row_count": 50,
+        "sheet_id": "5G7iAp",
+        "sheet_name": "P003_Max版_包材BOM_V1.2"
+      }
+    ]
+  },
+  "ultra-pack": {
+    "key": "ultra-pack",
+    "title": "STH000009AV012_P003_Ultra版_包材BOM_V1.3_20260714",
+    "node": "LffGwxi21i6vkgkKbJKcSjmznsg",
+    "ss": "US8SsMQnbhwsKWtAzW6cBEdJn4i",
+    "sheet_id": "UmK5pb",
+    "sheet_name": "P003_Ultra版_包材BOM_V1.3",
+    "row_count": 195,
+    "column_count": 79,
+    "csv_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/latest/ultra-pack_UmK5pb.csv",
+    "tabs": [
+      {
+        "chart_count": 0,
+        "column_count": 14,
+        "float_image_count": 0,
+        "index": 0,
+        "is_hidden": false,
+        "merged_cells_count": 0,
+        "pivot_table_count": 0,
+        "resource_type": "sheet",
+        "row_count": 11,
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List"
+      },
+      {
+        "chart_count": 0,
+        "column_count": 79,
+        "float_image_count": 0,
+        "frozen_rows": 8,
+        "index": 1,
+        "is_hidden": false,
+        "merged_cells_count": 2,
+        "pivot_table_count": 0,
+        "resource_type": "sheet",
+        "row_count": 195,
+        "sheet_id": "UmK5pb",
+        "sheet_name": "P003_Ultra版_包材BOM_V1.3"
+      },
+      {
+        "chart_count": 0,
+        "column_count": 79,
+        "float_image_count": 0,
+        "frozen_rows": 8,
+        "index": 2,
+        "is_hidden": false,
+        "merged_cells_count": 2,
+        "pivot_table_count": 0,
+        "resource_type": "sheet",
+        "row_count": 196,
+        "sheet_id": "pMDOUO",
+        "sheet_name": "P003_Ultra版_包材BOM_V1.2"
+      }
+    ]
+  },
+  "screen-pack": {
+    "key": "screen-pack",
+    "title": "STH000013AV010_P003_护眼屏幕_包材BOM_V1.1_20260714",
+    "node": "VvgTwTITninjgtkHuh3cEKPhnDd",
+    "ss": "TiDksvtHHhnHzJt60RfciTP9nud",
+    "sheet_id": "1Zc4n8",
+    "sheet_name": "P003_护眼屏幕_包材BOM_V1.1",
+    "row_count": 24,
+    "column_count": 24,
+    "csv_path": "/home/chuan/feishu-grok-bridge/workspace/archive/product-docs/to-rw-desk/bom/sheets/latest/screen-pack_1Zc4n8.csv",
+    "tabs": [
+      {
+        "chart_count": 0,
+        "column_count": 14,
+        "float_image_count": 0,
+        "index": 0,
+        "is_hidden": false,
+        "merged_cells_count": 0,
+        "pivot_table_count": 0,
+        "resource_type": "sheet",
+        "row_count": 11,
+        "sheet_id": "0xLWrE",
+        "sheet_name": "Change  List"
+      },
+      {
+        "chart_count": 0,
+        "column_count": 24,
+        "float_image_count": 0,
+        "index": 1,
+        "is_hidden": false,
+        "merged_cells_count": 2,
+        "pivot_table_count": 0,
+        "resource_type": "sheet",
+        "row_count": 24,
+        "sheet_id": "1Zc4n8",
+        "sheet_name": "P003_护眼屏幕_包材BOM_V1.1"
+      },
+      {
+        "chart_count": 0,
+        "column_count": 24,
+        "float_image_count": 0,
+        "index": 2,
+        "is_hidden": false,
+        "merged_cells_count": 2,
+        "pivot_table_count": 0,
+        "resource_type": "sheet",
+        "row_count": 25,
+        "sheet_id": "4tGPhi",
+        "sheet_name": "P003_护眼屏幕_包材BOM_V1.0"
+      }
+    ]
+  }
+}
