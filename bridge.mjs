@@ -1476,6 +1476,36 @@ async function main() {
   }
 
   const handles = []
+
+  // 启动一个 App 并连接（热加载新增 App 用）。
+  async function startAndConnect(cred, ctx) {
+    const h = await startApp(cred, ctx, shared)
+    handles.push(h)
+    await h.connect()
+    return h
+  }
+
+  // 停止一个 App（close ws + 释放锁 + 从 handles 移除）。B1 热加载停用/切引擎用。
+  async function stopHandle(h) {
+    h.health.connected = false
+    try {
+      if (h.wsClient && typeof h.wsClient.close === 'function') {
+        h.wsClient.close({ force: true })
+      }
+    } catch (e) {
+      log('hot-reload ws close err', String(e.message || e).slice(0, 80))
+    }
+    try {
+      if (h.lockRelease) h.lockRelease()
+      else releaseAppLock(h.lockPath, process.pid)
+    } catch {
+      /* ignore */
+    }
+    const i = handles.indexOf(h)
+    if (i >= 0) handles.splice(i, 1)
+  }
+
+  // 初始启动（owner + 已激活 user）——先建 handle，稍后统一 connect。
   for (const { cred, ctx } of apps) {
     handles.push(await startApp(cred, ctx, shared))
   }
@@ -1487,7 +1517,7 @@ async function main() {
       host: process.env.HEALTH_HOST || '127.0.0.1',
       log,
       getSnapshot: () => {
-        const primary = handles[0]
+        const primary = handles.find((h) => h.ctx.kind === 'owner') || handles[0]
         const appsSection = {}
         for (const h of handles) {
           appsSection[h.appId] = {
@@ -1580,6 +1610,67 @@ async function main() {
   for (const h of handles) {
     await h.connect()
   }
+
+  // ── B1 热加载：轮询 users.json mtime，免重启增删/切引擎 user App ──
+  // owner App 永不受影响。h-user.mjs 原子写(tmp+rename) → mtime 变 → diff reload。
+  async function reloadUsers() {
+    let creds
+    let registry
+    try {
+      creds = await loadAllCredentials(process.env)
+      registry = await loadUserRegistry(usersFilePath(process.env), { log })
+    } catch (e) {
+      log('hot-reload load fail', String(e.message || e).slice(0, 120))
+      return
+    }
+    const { apps: targetApps } = selectApps(creds, registry, {
+      ownerDefaults,
+      usersRoot: usersRootPath(process.env),
+      log,
+    })
+    const targetByAppId = new Map(targetApps.map((a) => [a.cred.appId, a]))
+    const currentByAppId = new Map(handles.map((h) => [h.appId, h]))
+    // 停用 / 切引擎（owner 永不动）
+    for (const h of [...handles]) {
+      if (h.ctx.kind === 'owner') continue
+      const target = targetByAppId.get(h.appId)
+      if (!target) {
+        log('hot-reload stop', h.appId, `uid=${h.ctx.uid}`)
+        await stopHandle(h)
+      } else if (target.ctx.engine !== h.ctx.engine) {
+        log('hot-reload restart engine', h.appId, `${h.ctx.engine}->${target.ctx.engine}`)
+        await stopHandle(h)
+        await startAndConnect(target.cred, target.ctx)
+      }
+    }
+    // 新增激活
+    for (const [appId, target] of targetByAppId) {
+      if (!currentByAppId.has(appId)) {
+        log('hot-reload start', appId, `uid=${target.ctx.uid}`, `engine=${target.ctx.engine}`)
+        await startAndConnect(target.cred, target.ctx)
+      }
+    }
+  }
+
+  let usersMtime = 0
+  try {
+    usersMtime = (await fs.stat(usersFilePath(process.env))).mtimeMs
+  } catch {
+    /* first stat may miss */
+  }
+  const hotReloadTimer = setInterval(async () => {
+    try {
+      const st = await fs.stat(usersFilePath(process.env))
+      if (st.mtimeMs !== usersMtime) {
+        usersMtime = st.mtimeMs
+        log('hot-reload triggered (users.json changed)')
+        await reloadUsers()
+      }
+    } catch {
+      /* users.json 暂不可读，跳过本轮 */
+    }
+  }, Number(process.env.HOT_RELOAD_INTERVAL_MS || 5000))
+  hotReloadTimer.unref?.()
 }
 
 main().catch((err) => {

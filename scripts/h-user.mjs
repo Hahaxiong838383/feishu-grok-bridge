@@ -151,7 +151,7 @@ if (cmd === 'activate') {
   // 预建沙箱工作区（bridge 启动时也会建，这里提前避免首条消息等待）
   fs.mkdirSync(path.join(ROOT, uid, 'workspace'), { recursive: true })
   console.log(`✅ 已激活 ${uid} (engine=${engine}, appId=${appId})`)
-  console.log(`⚠️  需重启 bridge 生效: systemctl --user restart feishu-grok-bridge`)
+  console.log(`  ↻ ≤5s 内热加载自动生效（B1），无需重启`)
   process.exit(0)
 }
 
@@ -163,7 +163,7 @@ if (cmd === 'deactivate') {
   u.appId = ''
   saveUsers(d)
   console.log(`⏸  已停用 ${uid}（appId 清空，park）`)
-  console.log(`⚠️  需重启 bridge 生效: systemctl --user restart feishu-grok-bridge`)
+  console.log(`  ↻ ≤5s 内热加载自动生效（B1），无需重启`)
   process.exit(0)
 }
 
@@ -174,7 +174,7 @@ if (cmd === 'engine') {
   if (!u) die(`未找到 uid=${uid}`)
   u.engine = engine
   saveUsers(d)
-  console.log(`✅ ${uid} engine → ${engine}（重启 bridge 生效）`)
+  console.log(`✅ ${uid} engine → ${engine}（≤5s 热加载生效）`)
   process.exit(0)
 }
 
