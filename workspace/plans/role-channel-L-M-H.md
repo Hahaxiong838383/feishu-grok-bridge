@@ -314,8 +314,8 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 
 | 层 | 模式 | 说明 |
 |----|------|------|
-| 免费体验 | 平台 `XAI_API_KEY` 限量额度 | 防冷启动劝退；按量付费成本可控 |
-| **主形态 BYOS** | 用户接**自己的订阅**（OAuth） | P1 只做 SuperGrok；P2 加 **Kimi Code**（建议 P2 首位：国内订阅门槛最低 ~$19/月）/ ChatGPT / Claude / custom endpoint（Hermes 式 base_url+key） |
+| 免费体验 | ~~平台 key 限量~~ **P1 不做**（HD2：内测纯 BYOS） | 留作开放注册时的产品选项 |
+| **主形态 BYOS** | 用户接**自己的订阅**（OAuth） | P1 做 SuperGrok + **Kimi Code**（HD3 拍板提前，国内订阅门槛最低 ~$19/月）；P2 加/ ChatGPT / Claude / custom endpoint（Hermes 式 base_url+key） |
 | 高级 BYOK | 用户自己的 API key | env 注入，最简单 |
 
 **铁律**：**不共享川哥个人 OAuth 给用户**——消费者订阅 ToS 单点封号炸弹（antigravity ToS ban 前车之鉴），主账号被封连带 dev198 通道 / omp / team 全线。
@@ -346,7 +346,7 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 
 **开工门禁**：① 川哥点名启动 ② 内测用户名单确定 ③ R1（飞书 PersonalAgent 政策/配额）小流量验证通过
 
-**门禁状态（2026-07-24）**：① ✅ 口令已下 ② ⏳ 待川哥给名单（HD1） ③ 案头部分 ✅（结论见下）/ 真实小流量待名单
+**门禁状态（2026-07-24）**：① ✅ 口令已下 ② ✅ 名单已定（HD1：Ryan）③ 案头 ✅ / 真实小流量随 Ryan 开通跑（企业租户场景）
 
 **R1 案头验证结论（2026-07-24）**：
 - 飞书政策限制的是「机器人**对外共享**」（个人自定义机器人不能分享给外部好友/外部群，仅企业自建应用可对外）——**我们的模式是每用户在自己租户下自建自用 PersonalAgent，不触共享限制** ✅
@@ -362,7 +362,7 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 - [ ] **H-P1.1** bridge 多 App 连接池（复用 dedupe / queue / session-key，key 已含 appId 位）
 - [ ] **H-P1.2** 用户模型：users 表（openId ↔ appId ↔ 目录根 ↔ 订阅状态）+ qr-login 开通流串通
 - [ ] **H-P1.3** per-user 目录隔离：`/srv/h-platform/users/<uid>/`（完整布局见「分层体系设计」节）；`GROK_ALLOWED_ROOTS` 钉死
-- [ ] **H-P1.4** BYOS-xAI：SuperGrok 接入（授权 URL + 粘贴 code 流实测；fallback 凭据文件上传，omp import schema 复用）；平台 `XAI_API_KEY` 体验档
+- [ ] **H-P1.4** BYOS 双 provider：SuperGrok + **Kimi Code**（HD3 提前）接入（授权 URL + 粘贴 code 流实测；fallback 凭据文件上传）；体验档不做（HD2）
 - [ ] **H-P1.5** token-manager per-user 化（集中 keep-warm，迁移 rotation war 解法）
 - [ ] **H-P1.6** dashboard v0：magic link 登录 + 订阅绑定 + bot 状态 + 基础 prompt 编辑
 - [ ] **H-P1.7** per-user 并发闸门 + task-budget 计量（现 `task-budget.mjs` 扩展）
@@ -374,7 +374,7 @@ GROK_MAX_PARALLEL=4   # 工程并行可略高
 
 - [ ] rootless 容器 per-user（volume 挂记忆 / KB / skills）；出网 per-容器注入本机 xray proxy
 - [ ] runner 适配器：grok build / kimi-code CLI / codex / claude code（前三家 headless 有实战或开源可考）+ omp 兜底
-- [ ] BYOS 扩容：**Kimi Code 优先**（国内用户订阅门槛最低）→ ChatGPT / Claude / custom endpoint
+- [ ] BYOS 扩容：ChatGPT / Claude / custom endpoint（Kimi 已提前至 P1）
 - [ ] Webhook 备选（原 H-1：challenge + 签名，与 WS 主备）供企业场景
 
 #### H-P3 · 配置面完全体
@@ -592,9 +592,9 @@ L0 基础人格模板 → L1 org 附加段 → L2 用户自定义段（dashboard
 
 | # | 问题 | 建议 |
 |---|------|------|
-| HD1 | 内测名单与规模 | 2～5 熟人 |
-| HD2 | 体验档预算上限 | 定额/月，超停 |
-| HD3 | P1 引擎范围 | grok build only |
+| HD1 | 内测名单 | ✅ 已定（2026-07-24）：首批 1 人 `ryan.lu@futurus.co`（Ryan · **企业租户**——正好覆盖 R1 实测点 a） |
+| HD2 | 体验档预算 | ✅ 已定（2026-07-24）：**不设预算上限——内测期纯 BYOS**（用户自己订阅，平台无成本敞口）；体验档非 P1 必做项，留作开放注册时的产品选项 |
+| HD3 | P1 引擎范围 | ✅ 已定（2026-07-24）：**grok build + Kimi Code** 双引擎（Kimi 从 P2 提前到 P1） |
 | HD4 | 控制面域名 | ✅ 已定 **`ai.kidshub.cn`**（2026-07-24，kidshub.cn 阿里云最新托管）；部署位阿里云 HK |
 | HD5 | M（川哥三 Bot）与 H 关系 | M 可作为多 App 连接池的首个消费者与 H-P1.1 合并实施，或独立推进 |
 
@@ -645,6 +645,7 @@ H 已定稿（2026-07-24 BYOS 多用户平台）──► 川哥说「启动方�
 | 2026-07-24 | **记忆/KB/Skills 分层体系设计补章**：L0-L3 四层模型 + symlink→容器挂载合成 + 记忆隐私红线 + skills 三源（Skills.sh/ClawHub 对接 + org 级 + 个人）+ 三道安全门 |
 | 2026-07-24 | **BYOS 加入 Kimi Code**：订阅 ~$19/月 7天配额制、CLI MIT 开源、omp 内置 provider；国内门槛最低建议 P2 首位 |
 | 2026-07-24 | **H 启动（川哥口令）· Sprint 0 完成**：ai.kidshub.cn DNS+TLS+占位页公网可达；dev198 分支+目录骨架；R1 案头通过（自建自用不触共享限制） |
+| 2026-07-24 | **HD1-3 拍板**：内测首批 Ryan（futurus 企业租户，覆盖 R1 实测点）；内测纯 BYOS 无体验档；P1 双引擎 grok build + Kimi Code |
 
 ---
 
