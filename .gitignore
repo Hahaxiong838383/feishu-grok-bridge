@@ -31,3 +31,10 @@ workspace/.inbound-media/
 workspace/.msg-dedupe.json
 workspace/.session-map.json
 workspace/.tmp*/
+
+# 隐私墙:leader 工作区含人事数据(360 brief/人员records),绝不入库
+workspace/leader/exports/
+workspace/leader/inbox/
+workspace/leader/images/
+workspace/leader/output.png
+workspace/leader/_h2_*
