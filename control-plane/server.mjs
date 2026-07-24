@@ -291,13 +291,17 @@ async function main() {
           return json(res, 200, { ok: true })
         }
         if (req.method === 'GET' && p === '/internal/skills') {
-          // 执行面同步器：只给元数据（sha 变了才拉正文，省流量）
-          const skills = skillsStore.list().map((s) => ({
-            name: s.name,
-            layer: s.layer,
-            sha256: s.sha256,
-            size: s.size,
-          }))
+          // 执行面同步器：只给元数据（sha 变了才拉正文，省流量）。
+          // org 层 pending（双审批未批）不下发。
+          const skills = skillsStore
+            .list()
+            .filter((s) => s.status === 'active')
+            .map((s) => ({
+              name: s.name,
+              layer: s.layer,
+              sha256: s.sha256,
+              size: s.size,
+            }))
           return json(res, 200, { ok: true, skills })
         }
         if (req.method === 'GET' && p.startsWith('/internal/skill/')) {
@@ -395,7 +399,28 @@ async function main() {
           const unlinkedBots = botStore
             ? (await botStore.list()).filter((b) => !linked.has(b.appId))
             : []
-          return html(res, 200, adminPage({ users, unlinkedBots, skills: skillsStore.list() }))
+          const skills = skillsStore.list()
+          // 组织聚合：users.org ∪ skills 的 org: 层 → {name, members, skills}
+          const orgMap = new Map()
+          for (const u of users) {
+            if (!u.org) continue
+            const o = orgMap.get(u.org) || { name: u.org, members: 0, skills: 0 }
+            o.members += 1
+            orgMap.set(u.org, o)
+          }
+          for (const s of skills) {
+            if (!s.layer.startsWith('org:')) continue
+            const name = s.layer.slice(4)
+            const o = orgMap.get(name) || { name, members: 0, skills: 0 }
+            o.skills += 1
+            orgMap.set(name, o)
+          }
+          return html(res, 200, adminPage({
+            users,
+            unlinkedBots,
+            skills,
+            orgs: [...orgMap.values()].sort((a, b) => a.name.localeCompare(b.name)),
+          }))
         }
         if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })
         if (req.method === 'POST' && p === '/admin/api/user') {
@@ -406,8 +431,15 @@ async function main() {
           else if (body.action === 'deactivate') await store.upsert(uid, { active: false })
           else if (body.action === 'engine') {
             await store.upsert(uid, { engine: body.engine === 'kimi' ? 'kimi' : 'grok' })
+          } else if (body.action === 'org') {
+            // 空串=移出组织。org 变更经同步器下发，执行面热加载重启该 App 换挂载。
+            const org = String(body.org || '').trim()
+            if (org && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(org)) {
+              return json(res, 400, { ok: false, error: 'org 须为小写字母数字连字符' })
+            }
+            await store.upsert(uid, { org: org || null })
           } else return json(res, 400, { ok: false, error: 'unknown action' })
-          log('admin op', body.action, `uid=${uid}`, body.engine || '')
+          log('admin op', body.action, `uid=${uid}`, body.engine || body.org || '')
           return json(res, 200, { ok: true })
         }
         if (req.method === 'POST' && p === '/admin/api/link') {
@@ -426,6 +458,29 @@ async function main() {
           const link = sessions.issueRegisterLink()
           return json(res, 200, { ok: true, url: link.url })
         }
+        if (req.method === 'GET' && p === '/admin/api/skill-search') {
+          // 服务端代理 skills.sh 搜索（浏览器有 CORS 且不想引前端依赖）。
+          const q = String(url.searchParams.get('q') || '').slice(0, 80)
+          if (!q.trim()) return json(res, 400, { ok: false, error: '搜索词为空' })
+          try {
+            const r = await fetch(
+              `https://skills.sh/api/search?q=${encodeURIComponent(q)}`,
+              { signal: AbortSignal.timeout(10_000) },
+            )
+            if (!r.ok) return json(res, 502, { ok: false, error: `市场返回 HTTP ${r.status}` })
+            const d = await r.json()
+            const results = (Array.isArray(d?.skills) ? d.skills : []).slice(0, 12).map((s) => ({
+              skillId: String(s.skillId || '').slice(0, 64),
+              name: String(s.name || s.skillId || '').slice(0, 64),
+              source: String(s.source || '').slice(0, 128),
+              installs: Number(s.installs) || 0,
+            }))
+            return json(res, 200, { ok: true, results })
+          } catch (err) {
+            log('skill-search error', String(err.message || err).slice(0, 120))
+            return json(res, 502, { ok: false, error: '市场搜索超时或不可达' })
+          }
+        }
         if (req.method === 'POST' && p === '/admin/api/skill') {
           const body = await readBody(req)
           if (body.action === 'add') {
@@ -436,6 +491,25 @@ async function main() {
             })
             if (!r.ok) return json(res, 400, { ok: false, error: r.error })
             log('admin skill add', r.skill.name, r.skill.layer)
+            return json(res, 200, { ok: true, status: r.skill.status })
+          }
+          if (body.action === 'add-from-market') {
+            // 市场结果 → 候选路径解析出 raw URL → 走与手填完全相同的安全门。
+            const skillId = String(body.skillId || '').trim()
+            const rs = await skillsStore.resolveMarketUrl(String(body.source || '').trim(), skillId)
+            if (!rs.ok) return json(res, 400, { ok: false, error: rs.error })
+            const r = await skillsStore.add({
+              name: skillId,
+              url: rs.url,
+              layer: String(body.layer || 'platform'),
+            })
+            if (!r.ok) return json(res, 400, { ok: false, error: r.error })
+            log('admin skill add-from-market', r.skill.name, r.skill.layer, rs.url)
+            return json(res, 200, { ok: true, status: r.skill.status })
+          }
+          if (body.action === 'approve') {
+            const r = await skillsStore.approve(String(body.name || ''))
+            if (!r.ok) return json(res, 404, { ok: false, error: r.error })
             return json(res, 200, { ok: true })
           }
           if (body.action === 'remove') {
@@ -454,7 +528,12 @@ async function main() {
         if (!uid) return html(res, 302, '', { Location: '/' })
         const user = store.get(uid)
         if (!user) return html(res, 400, errorPage('账号不存在，请回飞书重新获取链接'))
-        return html(res, 200, dashboardPage(user))
+        // 用户可见 skills：L0 平台层 + 本人 org 的 L1 层（仅已批准的）
+        const visibleSkills = skillsStore
+          .list()
+          .filter((s) => s.status === 'active')
+          .filter((s) => s.layer === 'platform' || (user.org && s.layer === `org:${user.org}`))
+        return html(res, 200, dashboardPage(user, { skills: visibleSkills }))
       }
       if (p.startsWith('/api/')) {
         if (!uid) return json(res, 401, { ok: false, error: 'unauthorized' })

@@ -1,53 +1,124 @@
 /**
- * h-control · server-rendered pages (zero framework, mobile-first — users
- * open these from the Feishu chat on a phone).
+ * h-control · server-rendered pages (zero framework, zero external deps).
+ *
+ * 设计系统（taste + minimalist skill 定稿，2026-07-24）：
+ *  - warm monochrome：米白画布 + 纯白面板 + 1px 边线，无重阴影
+ *  - 单一墨色主按钮；状态一律淡彩 badge（绿/红/黄/蓝）
+ *  - 数据（appId/sha/数字）全部等宽字体；系统字体栈（含 PingFang）
+ *  - 深浅色自适应（prefers-color-scheme）；图标全部内联 SVG，无 emoji
+ *  - 动效仅 CSS：级联淡入 + :active 按压 + hover 边线过渡
+ *  - 用户侧页面移动优先（飞书手机打开）；管理台桌面双栏、移动塌缩单列
  */
 
 const BASE_CSS = `
-:root{color-scheme:light dark}
+:root{color-scheme:light dark;
+ --bg:#FBFBFA;--surface:#FFFFFF;--line:#EAEAEA;--line-2:#DDDBD7;
+ --text:#1F2328;--text-2:#787774;--text-3:#A8A5A0;
+ --ink:#141414;--ink-2:#2D2D2D;--on-ink:#FFFFFF;
+ --accent:#2F5FD0;
+ --ok-bg:#EDF3EC;--ok-fg:#346538;
+ --warn-bg:#FDEBEC;--warn-fg:#9F2F2D;
+ --pend-bg:#FBF3DB;--pend-fg:#956400;
+ --info-bg:#E1F3FE;--info-fg:#1F6C9F;
+ --r:10px}
+@media (prefers-color-scheme:dark){:root{
+ --bg:#151514;--surface:#1D1D1C;--line:#2B2B29;--line-2:#3A3A37;
+ --text:#E8E6E3;--text-2:#9B9892;--text-3:#6B6963;
+ --ink:#E8E6E3;--ink-2:#CFCDC9;--on-ink:#161616;
+ --accent:#7A9BEC;
+ --ok-bg:rgba(52,101,56,.22);--ok-fg:#8FC796;
+ --warn-bg:rgba(159,47,45,.2);--warn-fg:#E89693;
+ --pend-bg:rgba(149,100,0,.2);--pend-fg:#D9B36A;
+ --info-bg:rgba(31,108,159,.22);--info-fg:#7FBFE8}}
 *{box-sizing:border-box}
-body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC",sans-serif;
- margin:0;background:#f5f6f8;color:#1f2329}
-@media (prefers-color-scheme:dark){body{background:#111;color:#eee}}
-.wrap{max-width:560px;margin:0 auto;padding:20px 16px 48px}
-.card{background:#fff;border-radius:12px;padding:18px 16px;margin:14px 0;
- box-shadow:0 1px 3px rgba(0,0,0,.08)}
-@media (prefers-color-scheme:dark){.card{background:#1d1e20}}
-h1{font-size:20px;margin:10px 0 2px}
-h2{font-size:15px;margin:0 0 10px;color:#646a73}
-.row{display:flex;justify-content:space-between;align-items:center;padding:7px 0}
-.muted{color:#8f959e;font-size:13px}
-.ok{color:#0a8f4d;font-weight:600}
-.warn{color:#d83931;font-weight:600}
-.btn{display:inline-block;border:0;border-radius:8px;padding:9px 16px;font-size:14px;
- background:#3370ff;color:#fff;cursor:pointer;text-decoration:none}
-.btn.ghost{background:transparent;color:#3370ff;border:1px solid #3370ff}
-.btn.danger{background:transparent;color:#d83931;border:1px solid #d83931;padding:6px 12px;font-size:13px}
-.btn[disabled]{opacity:.5;pointer-events:none}
-.code{font-family:ui-monospace,Menlo,monospace;font-size:22px;letter-spacing:3px;
- background:#f0f1f3;border-radius:8px;padding:10px 14px;display:inline-block;user-select:all}
-@media (prefers-color-scheme:dark){.code{background:#2a2b2e}}
-.radio{display:flex;gap:10px;margin-top:8px}
-.radio label{flex:1;border:1.5px solid #d0d3d6;border-radius:10px;padding:10px;
- text-align:center;cursor:pointer;font-size:14px}
+body{margin:0;background:var(--bg);color:var(--text);font-size:14px;line-height:1.6;
+ font-family:-apple-system,"SF Pro Text",BlinkMacSystemFont,"PingFang SC","Noto Sans CJK SC","Helvetica Neue",sans-serif;
+ -webkit-font-smoothing:antialiased}
+.mono{font-family:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace}
+a{color:var(--accent);text-decoration:none}
+h1{font-size:19px;font-weight:650;letter-spacing:-.01em;margin:0}
+.wrap{max-width:560px;margin:0 auto;padding:20px 16px 56px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+ padding:20px;margin:0 0 16px;transition:border-color .2s}
+.panel:hover{border-color:var(--line-2)}
+.ptitle{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650;
+ letter-spacing:.04em;color:var(--text-2);margin:0 0 14px}
+.ptitle svg{flex:none;opacity:.75}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0}
+.row+.row{border-top:1px solid var(--line)}
+.muted{color:var(--text-2);font-size:13px}
+.tiny{color:var(--text-3);font-size:12px}
+.badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11.5px;
+ font-weight:600;letter-spacing:.03em;white-space:nowrap}
+.b-ok{background:var(--ok-bg);color:var(--ok-fg)}
+.b-warn{background:var(--warn-bg);color:var(--warn-fg)}
+.b-pend{background:var(--pend-bg);color:var(--pend-fg)}
+.b-info{background:var(--info-bg);color:var(--info-fg)}
+.b-mute{background:var(--line);color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:7px;
+ padding:8px 14px;font-size:13.5px;font-weight:600;background:var(--ink);color:var(--on-ink);
+ cursor:pointer;text-decoration:none;transition:background .15s,transform .1s;font-family:inherit}
+.btn:hover{background:var(--ink-2)}
+.btn:active{transform:scale(.98)}
+.btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line-2)}
+.btn.ghost:hover{background:var(--surface);border-color:var(--text-3)}
+.btn.danger{background:transparent;color:var(--warn-fg);border:1px solid transparent;padding:5px 9px}
+.btn.danger:hover{background:var(--warn-bg)}
+.btn.sm{padding:5px 10px;font-size:12.5px;border-radius:6px}
+.btn[disabled]{opacity:.45;pointer-events:none}
+input,select{font-family:inherit;font-size:13.5px;color:var(--text);background:var(--surface);
+ border:1px solid var(--line-2);border-radius:7px;padding:8px 10px;outline:none;
+ transition:border-color .15s}
+input:focus,select:focus{border-color:var(--accent)}
+input::placeholder{color:var(--text-3)}
+.kbd{font-family:ui-monospace,Menlo,monospace;font-size:18px;letter-spacing:2.5px;
+ background:var(--bg);border:1px solid var(--line-2);border-radius:8px;
+ padding:9px 14px;display:inline-block;user-select:all}
+.radio{display:flex;gap:10px;margin-top:10px}
+.radio label{flex:1;border:1.5px solid var(--line-2);border-radius:9px;padding:10px;
+ text-align:center;cursor:pointer;font-size:14px;transition:border-color .15s,background .15s}
 .radio input{display:none}
-.radio input:checked+span{color:#3370ff;font-weight:700}
-.radio label:has(input:checked){border-color:#3370ff;background:rgba(51,112,255,.06)}
-#modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;
+.radio input:checked+span{color:var(--accent);font-weight:700}
+.radio label:has(input:checked){border-color:var(--accent);background:color-mix(in srgb,var(--accent) 7%,transparent)}
+#modal{position:fixed;inset:0;background:rgba(20,20,20,.5);display:none;z-index:50;
  align-items:center;justify-content:center;padding:20px}
-#modal .card{max-width:420px;width:100%;margin:0}
-.spin{display:inline-block;width:14px;height:14px;border:2px solid #3370ff;
+#modal .panel{max-width:420px;width:100%;margin:0}
+.spin{display:inline-block;width:13px;height:13px;border:2px solid var(--accent);
  border-top-color:transparent;border-radius:50%;animation:sp 1s linear infinite;vertical-align:-2px}
 @keyframes sp{to{transform:rotate(360deg)}}
-footer{margin-top:26px;text-align:center;font-size:12px;color:#8f959e}
+.fade{animation:fadeUp .5s cubic-bezier(.16,1,.3,1) both;animation-delay:calc(var(--i,0)*70ms)}
+@keyframes fadeUp{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.fade{animation:none}}
+footer{margin-top:28px;text-align:center;font-size:12px;color:var(--text-3)}
+.ok{color:var(--ok-fg);font-weight:600}
+.warn{color:var(--warn-fg);font-weight:600}
 `
 
-export function page(title, body) {
+/* ── 内联图标（stroke=currentColor, 无 emoji）───────────────── */
+const I = {
+  mark: (s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 2.5 21 7v10l-9 4.5L3 17V7l9-4.5Z"/><path d="M12 11.5 21 7M12 11.5 3 7M12 11.5V21.5" stroke-linecap="round"/></svg>`,
+  users: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.4"/><path d="M2.8 20c.7-3.4 3.2-5.2 6.2-5.2s5.5 1.8 6.2 5.2"/><path d="M16 5.4a3.4 3.4 0 0 1 0 5.9M18.4 15.4c1.7.8 2.7 2.3 3 4.3"/></svg>`,
+  box: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3 21 7.5v9L12 21l-9-4.5v-9L12 3Z"/><path d="M12 12 21 7.5M12 12 3 7.5M12 12v9" stroke-linecap="round"/></svg>`,
+  org: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5.5L12 3v18M12 21l8-2.5V8l-8-2"/><path d="M7.5 8.5h1M7.5 12h1M7.5 15.5h1M15.5 10.5h1M15.5 14h1"/></svg>`,
+  search: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.2"/><path d="m20 20-4.8-4.8"/></svg>`,
+  plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+  refresh: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/></svg>`,
+  out: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h-8v16h8M10 12h11M18 8.5 21.5 12 18 15.5"/></svg>`,
+  x: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>`,
+  check: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5L19.5 7"/></svg>`,
+  bolt: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12L13 2Z"/></svg>`,
+  key: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4.2"/><path d="m11.2 12 8.3-8.3M17 6.5l3 3M14 9.5l2.2 2.2"/></svg>`,
+  chart: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V9M10 20V4M16 20v-7M21 20H3.5"/></svg>`,
+  lock: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>`,
+  bot: (s = 15) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4.5M9 4.5h6"/><circle cx="9" cy="13" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="13" r="1" fill="currentColor" stroke="none"/><path d="M9.5 16.2h5"/></svg>`,
+}
+
+export function page(title, body, { wide = false } = {}) {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>${escapeHtml(title)}</title><style>${BASE_CSS}</style></head>
-<body><div class="wrap">${body}</div></body></html>`
+<body><div class="wrap"${wide ? ' style="max-width:1180px"' : ''}>${body}</div></body></html>`
 }
 
 export function escapeHtml(s) {
@@ -60,9 +131,10 @@ export function escapeHtml(s) {
 export function landingPage() {
   return page(
     'H 平台',
-    `<div class="card" style="margin-top:60px;text-align:center">
-<h1>🤖 H 平台控制台</h1>
-<p class="muted">请在你的飞书 Bot 对话里发送「<b>配置</b>」获取一次性登录链接。</p>
+    `<div class="panel fade" style="margin-top:64px;text-align:center;padding:36px 24px">
+<div style="color:var(--text-2)">${I.mark(30)}</div>
+<h1 style="margin-top:10px">H 平台控制台</h1>
+<p class="muted" style="margin:10px 0 0">在你的飞书 Bot 对话里发送「<b>配置</b>」<br>获取一次性登录链接。</p>
 </div><footer>ai.kidshub.cn · 执行面不暴露公网</footer>`,
   )
 }
@@ -70,37 +142,21 @@ export function landingPage() {
 export function errorPage(msg) {
   return page(
     '链接无效',
-    `<div class="card" style="margin-top:60px;text-align:center">
-<h1>⚠️ ${escapeHtml(msg)}</h1>
-<p class="muted">登录链接为一次性且 10 分钟内有效。请回到飞书 Bot 重新发送「配置」。</p>
+    `<div class="panel fade" style="margin-top:64px;text-align:center;padding:32px 24px">
+<h1>${escapeHtml(msg)}</h1>
+<p class="muted" style="margin:10px 0 0">登录链接为一次性且 10 分钟内有效。<br>请回到飞书 Bot 重新发送「配置」。</p>
 </div>`,
   )
-}
-
-function providerRow(key, label, info, extra = '') {
-  const bound = Boolean(info?.bound)
-  const needRebind = Boolean(info?.needRebind)
-  const state = needRebind
-    ? '<span class="warn">需重新绑定</span>'
-    : bound
-      ? '<span class="ok">已绑定</span>'
-      : '<span class="muted">未绑定</span>'
-  const btn = bound && !needRebind
-    ? `<button class="btn danger" onclick="unbind('${key}')">解绑</button>`
-    : `<button class="btn" onclick="bind('${key}')">绑定</button>`
-  return `<div class="row"><div><b>${label}</b><div class="muted">${extra}${
-    bound && info?.email ? ` · ${escapeHtml(info.email)}` : ''
-  }</div></div><div>${state} &nbsp;${btn}</div></div>`
 }
 
 export function adminLoginPage(err) {
   return page(
     '管理员登录 · H 平台',
-    `<div class="card" style="margin-top:80px;max-width:360px">
-<h1>🔐 管理员登录</h1>
-${err ? `<p class="warn">${escapeHtml(err)}</p>` : ''}
-<p><input id="pw" type="password" placeholder="管理员密码" style="width:100%;padding:10px;border:1px solid #d0d3d6;border-radius:8px;font-size:14px" onkeydown="if(event.key==='Enter')login()"></p>
-<p><button class="btn" style="width:100%" onclick="login()">登录</button></p>
+    `<div class="panel fade" style="margin-top:88px;max-width:360px;margin-left:auto;margin-right:auto;padding:26px 22px">
+<div class="ptitle">${I.lock} 管理员登录</div>
+${err ? `<p class="warn" style="margin:0 0 10px">${escapeHtml(err)}</p>` : ''}
+<input id="pw" type="password" placeholder="管理员密码" style="width:100%" onkeydown="if(event.key==='Enter')login()">
+<button class="btn" style="width:100%;justify-content:center;margin-top:12px" onclick="login()">登录</button>
 </div>
 <script>
 async function login(){
@@ -125,105 +181,179 @@ async function login(){
 }
 
 function bindDot(info) {
-  if (info?.needRebind) return '<span class="warn">需重绑</span>'
-  return info?.bound ? '<span class="ok">✓</span>' : '<span class="muted">—</span>'
+  if (info?.needRebind) return '<span class="badge b-warn">需重绑</span>'
+  return info?.bound
+    ? '<span class="badge b-ok">已绑</span>'
+    : '<span class="tiny">—</span>'
+}
+
+function skillStatus(s) {
+  if ((s.status || 'active') === 'pending') return '<span class="badge b-pend">待批准</span>'
+  return s.installedSha === s.sha256
+    ? '<span class="badge b-ok">已下发</span>'
+    : '<span class="badge b-info">同步中</span>'
 }
 
 export function adminPage(data) {
-  const rows = data.users
+  const users = data.users || []
+  const skills = data.skills || []
+  const orgs = data.orgs || []
+  const online = users.filter((u) => u.active && u.appId).length
+  const pendingSkills = skills.filter((s) => (s.status || 'active') === 'pending').length
+  const totalUsage = users.reduce((n, u) => n + (u.usageCount || 0), 0)
+
+  const rows = users
     .map((u) => {
       const active = u.active && u.appId
+      const uidj = escapeHtml(u.uid)
       return `<tr>
-<td><b>${escapeHtml(u.uid)}</b><div class="muted">${escapeHtml(u.name || '')}</div></td>
-<td class="mono">${u.appId ? escapeHtml(u.appId) : '<span class="muted">未关联</span>'}</td>
-<td>
-  <select onchange="op('${escapeHtml(u.uid)}','engine',this.value)">
-    <option value="grok"${u.engine !== 'kimi' ? ' selected' : ''}>grok</option>
-    <option value="kimi"${u.engine === 'kimi' ? ' selected' : ''}>kimi</option>
-  </select>
-</td>
-<td>${bindDot(u.xai)}</td>
-<td>${bindDot(u.kimi)}</td>
-<td class="muted">${u.usageCount || 0} 次${u.lastActiveAt ? `<div style="font-size:11px">${escapeHtml(u.lastActiveAt.slice(5, 16).replace('T', ' '))}</div>` : ''}</td>
-<td>${active ? '<span class="ok">● 在线</span>' : '<span class="muted">○ 停用</span>'}</td>
-<td>
-  ${u.appId ? (active
-    ? `<button class="btn danger" onclick="op('${escapeHtml(u.uid)}','deactivate')">停用</button>`
-    : `<button class="btn" onclick="op('${escapeHtml(u.uid)}','activate')">激活</button>`) : ''}
-</td>
+<td><b>${uidj}</b>${u.name && u.name !== u.uid ? `<div class="tiny">${escapeHtml(u.name)}</div>` : ''}</td>
+<td class="mono" style="font-size:11px">${u.appId ? escapeHtml(u.appId) : '<span class="tiny">未关联</span>'}</td>
+<td><select onchange="op('${uidj}','engine',this.value)">
+  <option value="grok"${u.engine !== 'kimi' ? ' selected' : ''}>grok</option>
+  <option value="kimi"${u.engine === 'kimi' ? ' selected' : ''}>kimi</option>
+</select></td>
+<td id="orgc_${uidj}">${
+        u.org
+          ? `<span class="badge b-info">${escapeHtml(u.org)}</span> <button class="btn danger sm" onclick="editOrg('${uidj}','${escapeHtml(u.org)}')" title="修改">改</button>`
+          : `<button class="btn ghost sm" onclick="editOrg('${uidj}','')">设组织</button>`
+      }</td>
+<td>${bindDot(u.xai)} ${bindDot(u.kimi)}</td>
+<td class="mono" style="font-size:12px">${u.usageCount || 0}${u.lastActiveAt ? `<div class="tiny">${escapeHtml(u.lastActiveAt.slice(5, 16).replace('T', ' '))}</div>` : ''}</td>
+<td>${active ? '<span class="badge b-ok">在线</span>' : '<span class="badge b-mute">停用</span>'}</td>
+<td>${u.appId ? (active
+        ? `<button class="btn danger sm" onclick="op('${uidj}','deactivate')">停用</button>`
+        : `<button class="btn ghost sm" onclick="op('${uidj}','activate')">激活</button>`) : ''}</td>
 </tr>`
     })
     .join('')
-  const skillRows = (data.skills || [])
-    .map((s) => {
-      const synced = s.installedSha === s.sha256
-      return `<tr>
-<td><b>${escapeHtml(s.name)}</b></td>
-<td>${s.layer === 'platform' ? 'L0 平台' : `L1 ${escapeHtml(s.layer.slice(4))}`}</td>
-<td class="muted">${(s.size / 1024).toFixed(1)}KB</td>
-<td class="mono">${escapeHtml((s.sha256 || '').slice(0, 8))}</td>
-<td>${synced ? '<span class="ok">✓ 已下发</span>' : '<span class="warn">⏳ 待同步</span>'}</td>
-<td><button class="btn danger" onclick="rmSkill('${escapeHtml(s.name)}')">移除</button></td>
-</tr>`
-    })
-    .join('')
-  const unlinked = data.unlinkedBots
+
+  const unlinked = (data.unlinkedBots || [])
     .map(
-      (b) => `<tr>
-<td class="mono">${escapeHtml(b.appId)}</td>
-<td class="muted">${escapeHtml((b.openId || '').slice(0, 20))}…</td>
-<td><input id="uid_${escapeHtml(b.appId)}" placeholder="分配 uid（如 ryan）" style="padding:6px;border:1px solid #d0d3d6;border-radius:6px"></td>
-<td><button class="btn" onclick="linkBot('${escapeHtml(b.appId)}')">关联并激活</button></td>
-</tr>`,
+      (b) => `<div class="row">
+<div><span class="mono" style="font-size:11.5px">${escapeHtml(b.appId)}</span>
+<div class="tiny">${escapeHtml((b.openId || '').slice(0, 22))}…</div></div>
+<div style="display:flex;gap:6px">
+<input id="uid_${escapeHtml(b.appId)}" placeholder="分配 uid" style="width:110px;padding:5px 8px;font-size:12.5px">
+<button class="btn sm" onclick="linkBot('${escapeHtml(b.appId)}')">关联</button>
+</div></div>`,
     )
     .join('')
+
+  const skillRows = skills
+    .map((s) => {
+      const nm = escapeHtml(s.name)
+      const isPending = (s.status || 'active') === 'pending'
+      return `<div class="row">
+<div style="min-width:0">
+  <b style="font-size:13.5px">${nm}</b>
+  <span class="badge ${s.layer === 'platform' ? 'b-mute' : 'b-info'}" style="margin-left:6px">${s.layer === 'platform' ? 'L0' : `L1·${escapeHtml(s.layer.slice(4))}`}</span>
+  <div class="tiny mono">${(s.size / 1024).toFixed(1)}KB · ${escapeHtml((s.sha256 || '').slice(0, 8))}</div>
+</div>
+<div style="display:flex;gap:6px;align-items:center;flex:none">
+  ${skillStatus(s)}
+  ${isPending ? `<button class="btn sm" onclick="approveSkill('${nm}')">批准</button>` : ''}
+  <button class="btn danger sm" onclick="rmSkill('${nm}')" title="移除">${I.x}</button>
+</div></div>`
+    })
+    .join('')
+
+  const orgRows = orgs
+    .map(
+      (o) => `<div class="row">
+<div><b>${escapeHtml(o.name)}</b></div>
+<div class="tiny mono">${o.members} 成员 · ${o.skills} skills</div></div>`,
+    )
+    .join('')
+
   const body = `
-<h1>⚙️ H 平台管理台</h1>
-<div style="margin:10px 0"><button class="btn" onclick="genLink()">＋ 生成注册链接</button>
-<button class="btn ghost" onclick="location.reload()">刷新</button>
-<a class="btn ghost" href="/admin/logout">登出</a>
-<span id="linkOut" class="muted"></span></div>
+<header class="fade" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 18px">
+  <span style="color:var(--text-2)">${I.mark(22)}</span>
+  <h1 style="margin-right:auto">H 平台 · 控制台</h1>
+  <button class="btn sm" onclick="genLink()">${I.plus} 注册链接</button>
+  <button class="btn ghost sm" onclick="location.reload()">${I.refresh} 刷新</button>
+  <a class="btn ghost sm" href="/admin/logout">${I.out} 登出</a>
+</header>
+<div id="linkOut" class="muted fade" style="margin:-8px 0 12px;word-break:break-all"></div>
 
-<div class="card">
-<b>用户（${data.users.length}）</b>
-<div style="overflow-x:auto"><table>
-<thead><tr><th>用户</th><th>Bot appId</th><th>引擎</th><th>xAI</th><th>Kimi</th><th>用量</th><th>状态</th><th>操作</th></tr></thead>
-<tbody>${rows || '<tr><td colspan="8" class="muted">暂无用户</td></tr>'}</tbody>
-</table></div>
+<div class="fade" style="--i:1;display:flex;gap:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);margin-bottom:16px;overflow-x:auto">
+  ${[
+    ['用户', users.length],
+    ['在线', online],
+    ['Skills', pendingSkills ? `${skills.length} <span class="badge b-pend" style="vertical-align:2px">${pendingSkills} 待批</span>` : skills.length],
+    ['累计用量', totalUsage],
+  ]
+    .map(
+      ([label, v], i) => `<div style="flex:1;min-width:110px;padding:14px 18px;${i ? 'border-left:1px solid var(--line)' : ''}">
+  <div class="tiny" style="letter-spacing:.05em">${label}</div>
+  <div class="mono" style="font-size:21px;font-weight:650;letter-spacing:-.02em;margin-top:2px">${v}</div></div>`,
+    )
+    .join('')}
 </div>
 
-${data.unlinkedBots.length ? `<div class="card">
-<b>待关联 Bot（${data.unlinkedBots.length}）—— 已注册但未分配用户</b>
-<div style="overflow-x:auto"><table>
-<thead><tr><th>appId</th><th>openId</th><th>分配</th><th></th></tr></thead>
-<tbody>${unlinked}</tbody>
-</table></div>
-</div>` : ''}
-
-<div class="card">
-<b>Skills 市场（${(data.skills || []).length}）—— 平台/组织层共享 skill</b>
-<div style="overflow-x:auto"><table>
-<thead><tr><th>名称</th><th>层</th><th>大小</th><th>sha256</th><th>下发</th><th>操作</th></tr></thead>
-<tbody>${skillRows || '<tr><td colspan="6" class="muted">暂无 skill</td></tr>'}</tbody>
-</table></div>
-<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-  <input id="skName" placeholder="名称（如 brand-guidelines）" style="padding:6px;border:1px solid #d0d3d6;border-radius:6px;width:180px">
-  <input id="skUrl" placeholder="https://raw.githubusercontent.com/.../SKILL.md" style="padding:6px;border:1px solid #d0d3d6;border-radius:6px;flex:1;min-width:260px">
-  <select id="skLayer"><option value="platform">平台层 L0</option><option value="org">组织层 L1</option></select>
-  <input id="skOrg" placeholder="org 名" style="padding:6px;border:1px solid #d0d3d6;border-radius:6px;width:90px;display:none">
-  <button class="btn" onclick="addSkill()">安装</button>
-</div>
-<div class="muted" style="margin-top:6px;font-size:12px">来源白名单：raw.githubusercontent.com · ≤100KB · 装前危险模式扫描 · 执行面 ≤60s 同步落盘</div>
+<div id="cols" style="display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:16px;align-items:start">
+<div style="min-width:0">
+  <div class="panel fade" style="--i:2">
+    <div class="ptitle">${I.users} 用户（${users.length}）</div>
+    <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
+    <thead><tr><th>用户</th><th>Bot appId</th><th>引擎</th><th>组织</th><th>绑定</th><th>用量</th><th>状态</th><th></th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="8" style="text-align:center;padding:28px 0"><div class="muted">还没有用户</div><div class="tiny" style="margin-top:4px">点右上「注册链接」发给用户扫码建 Bot，回到这里关联激活</div></td></tr>'}</tbody>
+    </table></div>
+  </div>
+  ${(data.unlinkedBots || []).length ? `<div class="panel fade" style="--i:3">
+    <div class="ptitle">${I.bot()} 待关联 Bot（${data.unlinkedBots.length}）—— 已扫码注册，分配 uid 后激活</div>
+    ${unlinked}
+  </div>` : ''}
 </div>
 
-<footer>H 平台管理台 · 会话 12h · 操作即时同步到执行面（≤5s 热加载）</footer>
+<div style="min-width:0">
+  <div class="panel fade" style="--i:3">
+    <div class="ptitle">${I.box} Skills 市场</div>
+    <div style="display:flex;gap:6px">
+      <input id="skQ" placeholder="搜 skills.sh（37K+）…" style="flex:1;min-width:0" onkeydown="if(event.key==='Enter')searchSkills()">
+      <button class="btn sm" onclick="searchSkills()" style="padding:8px 11px">${I.search}</button>
+    </div>
+    <div style="display:flex;gap:6px;align-items:center;margin-top:8px">
+      <span class="tiny">装到</span>
+      <select id="skLayer" style="padding:5px 8px;font-size:12.5px" onchange="document.getElementById('skOrg').style.display=this.value==='org'?'':'none'">
+        <option value="platform">L0 平台层</option><option value="org">L1 组织层</option>
+      </select>
+      <input id="skOrg" placeholder="org 名" style="width:96px;padding:5px 8px;font-size:12.5px;display:none">
+    </div>
+    <div id="skResults"></div>
+    <div id="skInstalled" style="margin-top:12px;border-top:1px solid var(--line)">
+      ${skillRows || '<div class="tiny" style="padding:12px 0 2px">已装列表为空 —— 搜索安装，或展开下方手动 URL 安装</div>'}
+    </div>
+    <details style="margin-top:10px"><summary class="tiny" style="cursor:pointer">手动 URL 安装</summary>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">
+      <input id="mName" placeholder="名称（小写连字符）">
+      <input id="mUrl" placeholder="https://raw.githubusercontent.com/…/SKILL.md">
+      <button class="btn sm" onclick="addSkillUrl()" style="align-self:flex-start">安装</button>
+      </div></details>
+    <div class="tiny" style="margin-top:10px">白名单 raw.githubusercontent.com · ≤100KB · 危险模式扫描 · L1 需二次批准 · 执行面 ≤60s 同步</div>
+  </div>
+  <div class="panel fade" style="--i:4">
+    <div class="ptitle">${I.org} 组织（${orgs.length}）</div>
+    ${orgRows || '<div class="tiny">暂无组织 —— 在用户表点「设组织」即自动创建；L1 skills 装到组织层后组员沙箱可见</div>'}
+  </div>
+</div>
+</div>
+
+<footer>H 平台管理台 · 会话 12h · 操作即时同步执行面（用户 ≤18s / skills ≤60s）</footer>
 
 <style>
-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
-th,td{text-align:left;padding:8px 6px;border-bottom:1px solid rgba(128,128,128,.15)}
-th{color:#8f959e;font-weight:600;font-size:12px}
-.mono{font-family:ui-monospace,Menlo,monospace;font-size:11px}
-select{padding:5px;border:1px solid #d0d3d6;border-radius:6px;background:transparent}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{vertical-align:middle}
+tbody tr{transition:background .12s}
+tbody tr:hover{background:color-mix(in srgb,var(--line) 30%,transparent)}
+tbody tr:last-child td{border-bottom:0}
+th{color:var(--text-3);font-weight:600;font-size:11.5px;letter-spacing:.05em}
+select{padding:5px 7px;font-size:12.5px}
+.skr{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px dashed var(--line)}
+.skr>div:last-child{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:none}
+.skerr{color:var(--warn-fg);font-size:11px;max-width:150px;text-align:right;line-height:1.4}
+@media (max-width:900px){#cols{grid-template-columns:1fr}}
 </style>
 <script>
 async function api(path,body){
@@ -231,9 +361,17 @@ async function api(path,body){
   if(r.status===401){location.href='/admin';throw new Error('未登录')}
   return r.json()
 }
-async function op(uid,action,engine){
-  const r=await api('/admin/api/user',{uid,action,engine})
+async function op(uid,action,extra){
+  const payload={uid,action}
+  if(action==='engine')payload.engine=extra
+  if(action==='org')payload.org=extra
+  const r=await api('/admin/api/user',payload)
   if(r.ok){if(action!=='engine')location.reload()}else alert(r.error||'失败')
+}
+function editOrg(uid,cur){
+  const cell=document.getElementById('orgc_'+uid)
+  cell.innerHTML='<span style="display:inline-flex;gap:4px"><input id="orgi_'+uid+'" value="'+cur+'" placeholder="org 名,空=移出" style="width:90px;padding:4px 7px;font-size:12px"><button class="btn sm" onclick="op(\\''+uid+'\\',\\'org\\',document.getElementById(\\'orgi_'+uid+'\\').value.trim())">存</button></span>'
+  document.getElementById('orgi_'+uid).focus()
 }
 async function linkBot(appId){
   const uid=document.getElementById('uid_'+appId).value.trim()
@@ -243,134 +381,210 @@ async function linkBot(appId){
 }
 async function genLink(){
   const r=await api('/admin/api/register-link',{})
-  if(r.ok){const el=document.getElementById('linkOut');el.innerHTML=' 复制发用户（30min）：<span class="code" style="font-size:12px;letter-spacing:0">'+r.url+'</span>'}
+  if(r.ok){document.getElementById('linkOut').innerHTML='发给用户（30 分钟有效）：<span class="mono" style="font-size:12px;user-select:all">'+r.url+'</span>'}
   else alert(r.error||'失败')
 }
-document.getElementById('skLayer').onchange=function(){
-  document.getElementById('skOrg').style.display=this.value==='org'?'':'none'
-}
-async function addSkill(){
-  const name=document.getElementById('skName').value.trim()
-  const url=document.getElementById('skUrl').value.trim()
+function pickLayer(){
   let layer=document.getElementById('skLayer').value
   if(layer==='org'){
     const org=document.getElementById('skOrg').value.trim()
-    if(!org)return alert('填 org 名')
+    if(!org){alert('填 org 名');return null}
     layer='org:'+org
   }
+  return layer
+}
+function fmtN(n){return n>=1000?(n/1000).toFixed(1).replace(/\\.0$/,'')+'k':n}
+async function searchSkills(){
+  const q=document.getElementById('skQ').value.trim()
+  const box=document.getElementById('skResults')
+  if(!q){box.innerHTML='';return}
+  box.innerHTML='<div class="tiny" style="padding:10px 0"><span class="spin"></span> 搜索中…</div>'
+  try{
+    const r=await fetch('/admin/api/skill-search?q='+encodeURIComponent(q)).then(x=>x.json())
+    if(!r.ok)throw new Error(r.error||'搜索失败')
+    if(!r.results.length){box.innerHTML='<div class="tiny" style="padding:10px 0">没搜到相关 skill</div>';return}
+    box.innerHTML=r.results.map(function(s){
+      return '<div class="skr"><div style="min-width:0"><b style="font-size:13px">'+s.skillId+'</b>'+
+      '<div class="tiny mono" style="overflow:hidden;text-overflow:ellipsis">'+s.source+' · '+fmtN(s.installs)+' 装</div></div>'+
+      '<button class="btn ghost sm" onclick="installMarket(this,\\''+s.skillId+'\\',\\''+s.source+'\\')">安装</button></div>'
+    }).join('')
+  }catch(e){box.innerHTML='<div class="warn" style="font-size:12.5px;padding:8px 0">'+e.message+'</div>'}
+}
+async function installMarket(btn,skillId,source){
+  const layer=pickLayer(); if(!layer)return
+  btn.disabled=true;btn.textContent='安装中…'
+  const cell=btn.parentElement
+  const old=cell.querySelector('.skerr'); if(old)old.remove()
+  try{
+    const r=await api('/admin/api/skill',{action:'add-from-market',skillId,source,layer})
+    if(!r.ok)throw new Error(r.error||'安装失败')
+    btn.textContent=r.status==='pending'?'待批准':'已装'
+    setTimeout(()=>location.reload(),700)
+  }catch(e){
+    // 行内报错（alert 会阻塞页面，且设计规范要求 inline error）
+    btn.disabled=false;btn.textContent='重试'
+    const err=document.createElement('div')
+    err.className='skerr';err.textContent=e.message
+    cell.appendChild(err)
+  }
+}
+async function addSkillUrl(){
+  const layer=pickLayer(); if(!layer)return
+  const name=document.getElementById('mName').value.trim()
+  const url=document.getElementById('mUrl').value.trim()
   if(!name||!url)return alert('名称和 URL 都要填')
   const r=await api('/admin/api/skill',{action:'add',name,url,layer})
   if(r.ok)location.reload();else alert(r.error||'安装失败')
 }
+async function approveSkill(name){
+  if(!confirm('批准「'+name+'」下发到组织层？组员沙箱将可见'))return
+  const r=await api('/admin/api/skill',{action:'approve',name})
+  if(r.ok)location.reload();else alert(r.error||'失败')
+}
 async function rmSkill(name){
-  if(!confirm('移除 skill「'+name+'」？执行面将在 ≤60s 内同步删除'))return
+  if(!confirm('移除 skill「'+name+'」？执行面 ≤60s 同步删除'))return
   const r=await api('/admin/api/skill',{action:'remove',name})
   if(r.ok)location.reload();else alert(r.error||'失败')
 }
 </script>`
-  return page('管理台 · H 平台', body)
+  return page('管理台 · H 平台', body, { wide: true })
 }
 
 export function registerPage(token) {
   const body = `
-<h1>🤖 创建你的专属 Agent Bot</h1>
-<h2>用你自己的飞书扫码，一分钟建好</h2>
-
-<div class="card">
-<p class="muted" style="margin:0 0 10px">点「开始」生成二维码 → 用<b>你自己的飞书 App</b> 扫码 → 确认授权，即在你名下创建一个 PersonalAgent Bot。</p>
-<p style="text-align:center"><button class="btn" id="startBtn" onclick="start()">开始创建</button></p>
-<div id="qrbox" style="display:none;text-align:center">
-  <img id="qrimg" alt="扫码授权" style="width:220px;height:220px;border-radius:10px;background:#fff;padding:8px"/>
-  <p class="muted">手机飞书扫码，或 <a id="qrlink" href="#" target="_blank" rel="noopener">点此在飞书打开</a></p>
-  <p id="rstate"><span class="spin"></span> 等待扫码授权…</p>
+<header class="fade" style="display:flex;align-items:center;gap:10px;margin:6px 0 16px">
+  <span style="color:var(--text-2)">${I.mark(22)}</span>
+  <h1>创建你的专属 Agent Bot</h1>
+</header>
+<div class="panel fade" style="--i:1">
+<ol class="muted" style="margin:0;padding-left:20px;line-height:2">
+<li>下方会出现一个飞书二维码</li>
+<li>用<b>你自己的飞书 App</b> 扫码并确认授权</li>
+<li>授权完成后 Bot 自动创建，本页会显示结果</li>
+</ol>
 </div>
-<div id="donebox" style="display:none;text-align:center">
-  <p class="ok" style="font-size:16px">✅ Bot 创建成功！</p>
-  <p class="muted">appId：<span class="code" id="appId" style="font-size:13px;letter-spacing:0">—</span></p>
-  <p class="muted">已通知管理员激活。激活后你就能在飞书里找到这个 Bot，发「配置」绑定你的订阅开始用。</p>
+<div class="panel fade" style="--i:2;text-align:center" id="qrbox">
+  <div id="rstate" class="muted"><span class="spin"></span> 正在生成二维码…</div>
+  <img id="qr" alt="" style="display:none;width:232px;height:232px;border-radius:10px;margin:8px auto 2px">
+  <div class="tiny">二维码 5 分钟内有效 · 过期请刷新页面</div>
 </div>
+<div class="panel fade" style="display:none;text-align:center;padding:30px 20px" id="donebox">
+  <div class="ok" style="font-size:17px">Bot 创建成功</div>
+  <p class="muted" style="margin:10px 0 4px">你的 Bot appId：</p>
+  <div class="kbd mono" id="appId" style="font-size:14px;letter-spacing:1px"></div>
+  <p class="muted" style="margin:14px 0 0">请回微信/飞书告知管理员为你激活。<br>激活后在飞书搜到你的 Bot 即可开聊。</p>
 </div>
-<footer>H 平台 · 注册链接限时有效 · Bot 建成后需管理员激活上线</footer>
-
+<footer>H 平台 · 链接一次性有效 · Bot 归你的飞书账号所有</footer>
 <script>
-const TOKEN = ${JSON.stringify(token)}
-let pollTimer = null
-async function start() {
-  document.getElementById('startBtn').disabled = true
-  document.getElementById('startBtn').textContent = '生成中…'
-  try {
-    const res = await fetch('/register/api/start', {
-      method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ token: TOKEN }),
-    })
-    const r = await res.json()
-    if (!r.ok) throw new Error(r.error || '发起失败')
-    document.getElementById('startBtn').style.display = 'none'
-    document.getElementById('qrbox').style.display = 'block'
-    document.getElementById('qrimg').src = r.qrDataUri
-    document.getElementById('qrlink').href = r.qrUrl
+const TOKEN=${JSON.stringify(token)}
+let pollTimer=null
+async function start(){
+  try{
+    const r=await fetch('/register/api/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:TOKEN})}).then(x=>x.json())
+    if(!r.ok)throw new Error(r.error||'发起失败')
+    const img=document.getElementById('qr')
+    img.src=r.qrDataUri;img.style.display='block'
+    document.getElementById('rstate').innerHTML='用你的飞书扫一扫'
     poll(r.flowId)
-  } catch (e) {
-    document.getElementById('startBtn').disabled = false
-    document.getElementById('startBtn').textContent = '重试'
-    alert(e.message)
-  }
+  }catch(e){document.getElementById('rstate').innerHTML='<span class="warn">'+e.message+'</span>'}
 }
-function poll(flowId) {
+function poll(flowId){
   clearInterval(pollTimer)
-  pollTimer = setInterval(async () => {
-    try {
-      const res = await fetch('/register/api/status?id=' + encodeURIComponent(flowId))
-      const r = await res.json()
-      if (r.status === 'pending') return
+  pollTimer=setInterval(async()=>{
+    try{
+      const r=await fetch('/register/api/status?id='+encodeURIComponent(flowId)).then(x=>x.json())
+      if(r.status==='pending')return
       clearInterval(pollTimer)
-      if (r.status === 'done') {
-        document.getElementById('qrbox').style.display = 'none'
-        document.getElementById('donebox').style.display = 'block'
-        document.getElementById('appId').textContent = r.appId || ''
-      } else {
-        const map = { expired:'二维码超时，请刷新页面重试', denied:'授权被拒绝', error:'出错：'+(r.error||'') }
-        document.getElementById('rstate').innerHTML = '<span class="warn">'+(map[r.status]||r.status)+'</span>'
+      if(r.status==='done'){
+        document.getElementById('qrbox').style.display='none'
+        document.getElementById('donebox').style.display='block'
+        document.getElementById('appId').textContent=r.appId||''
+      }else{
+        const map={expired:'二维码超时，请刷新页面重试',denied:'授权被拒绝',error:'出错：'+(r.error||'')}
+        document.getElementById('rstate').innerHTML='<span class="warn">'+(map[r.status]||r.status)+'</span>'
       }
-    } catch {}
-  }, 3000)
+    }catch{}
+  },3000)
 }
+start()
 </script>`
   return page('创建 Agent Bot · H 平台', body)
 }
 
-export function dashboardPage(user) {
-  const engine = user.engine === 'kimi' ? 'kimi' : 'grok'
-  const body = `
-<h1>⚙️ 我的 Agent 配置</h1>
-<h2>uid: ${escapeHtml(user.uid)}${user.name && user.name !== user.uid ? ` · ${escapeHtml(user.name)}` : ''}</h2>
+function providerRow(key, label, info, extra = '') {
+  const bound = Boolean(info?.bound)
+  const needRebind = Boolean(info?.needRebind)
+  const state = needRebind
+    ? '<span class="badge b-warn">需重新绑定</span>'
+    : bound
+      ? '<span class="badge b-ok">已绑定</span>'
+      : '<span class="badge b-mute">未绑定</span>'
+  const btn = bound && !needRebind
+    ? `<button class="btn danger sm" onclick="unbind('${key}')">解绑</button>`
+    : `<button class="btn sm" onclick="bind('${key}')">绑定</button>`
+  return `<div class="row"><div style="min-width:0"><b>${label}</b><div class="tiny">${extra}${
+    bound && info?.email ? ` · ${escapeHtml(info.email)}` : ''
+  }</div></div><div style="display:flex;gap:8px;align-items:center;flex:none">${state}${btn}</div></div>`
+}
 
-<div class="card">
-<b>订阅绑定（BYOS）</b>
-<p class="muted" style="margin:4px 0 6px">绑定你自己的订阅账号，Agent 用你的额度对话。平台不接触你的密码，令牌加密存储。</p>
+export function dashboardPage(user, extras = {}) {
+  const engine = user.engine === 'kimi' ? 'kimi' : 'grok'
+  const skills = extras.skills || []
+  const skillItems = skills
+    .map(
+      (s) => `<div class="row"><div><b style="font-size:13.5px">${escapeHtml(s.name)}</b></div>
+<span class="badge ${s.layer === 'platform' ? 'b-mute' : 'b-info'}">${s.layer === 'platform' ? '平台共享' : `组织·${escapeHtml(s.layer.slice(4))}`}</span></div>`,
+    )
+    .join('')
+  const body = `
+<header class="fade" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 16px">
+  <span style="color:var(--text-2)">${I.bot(22)}</span>
+  <h1 style="margin-right:auto">我的 Agent</h1>
+  <span class="badge b-info">${engine === 'kimi' ? 'Kimi 引擎' : 'Grok 引擎'}</span>
+  ${user.org ? `<span class="badge b-mute">组织·${escapeHtml(user.org)}</span>` : ''}
+</header>
+<div class="tiny fade mono" style="margin:-8px 0 14px">uid ${escapeHtml(user.uid)}${user.appId ? ` · ${escapeHtml(user.appId)}` : ''}</div>
+
+<div class="panel fade" style="--i:1">
+<div class="ptitle">${I.key} 订阅绑定（BYOS）</div>
+<p class="tiny" style="margin:-6px 0 4px">绑定你自己的订阅，Agent 用你的额度对话。平台不接触密码，令牌加密存储。</p>
 ${providerRow('xai', 'xAI SuperGrok', user.xai, 'grok 引擎使用')}
 ${providerRow('kimi', 'Kimi Code', user.kimi, 'kimi 引擎使用 · 国内直连')}
 </div>
 
-<div class="card">
-<b>对话引擎</b>
-<p class="muted" style="margin:4px 0 0">选择你的飞书 Bot 背后使用哪个引擎（需已绑定对应订阅）。</p>
+<div class="panel fade" style="--i:2">
+<div class="ptitle">${I.bolt} 对话引擎</div>
 <div class="radio">
 <label><input type="radio" name="engine" value="grok" ${engine === 'grok' ? 'checked' : ''} onchange="setEngine('grok')"><span>Grok</span></label>
 <label><input type="radio" name="engine" value="kimi" ${engine === 'kimi' ? 'checked' : ''} onchange="setEngine('kimi')"><span>Kimi</span></label>
 </div>
-<div class="muted" id="engineMsg" style="margin-top:6px"></div>
+<div class="tiny" id="engineMsg" style="margin-top:8px">切换 ≤18s 生效，需已绑定对应订阅</div>
+</div>
+
+<div class="panel fade" style="--i:3">
+<div class="ptitle">${I.chart} 用量</div>
+<div style="display:flex;gap:0">
+  <div style="flex:1"><div class="tiny">累计任务</div>
+  <div class="mono" style="font-size:22px;font-weight:650">${user.usageCount || 0}</div></div>
+  <div style="flex:1;border-left:1px solid var(--line);padding-left:16px"><div class="tiny">最近活跃</div>
+  <div class="mono" style="font-size:14px;padding-top:7px">${user.lastActiveAt ? escapeHtml(user.lastActiveAt.slice(5, 16).replace('T', ' ')) : '—'}</div></div>
+</div>
+</div>
+
+<div class="panel fade" style="--i:4">
+<div class="ptitle">${I.box} 可用 Skills（${skills.length}）</div>
+${skillItems || '<div class="tiny">暂无共享 skill —— 平台/组织装载后这里会出现，你的 Agent 自动可用</div>'}
 </div>
 
 <footer>H 平台 · 会话 24 小时有效 · 遇到问题回飞书 Bot 反馈</footer>
 
-<div id="modal"><div class="card">
-<h1 id="mTitle" style="font-size:17px">绑定中…</h1>
-<p class="muted">1. 打开下方链接（会跳到官方登录页）<br>2. 用<b>你自己的账号</b>登录并确认授权<br>3. 核对页面显示的代码与下方一致</p>
-<p style="text-align:center"><span class="code" id="mCode">------</span></p>
+<div id="modal"><div class="panel">
+<h1 id="mTitle" style="font-size:16px">绑定中…</h1>
+<p class="muted" style="font-size:13px">1. 打开下方链接（跳到官方登录页）<br>2. 用<b>你自己的账号</b>登录并确认授权<br>3. 核对页面显示的代码与下方一致</p>
+<p style="text-align:center"><span class="kbd mono" id="mCode">------</span></p>
 <p style="text-align:center"><a class="btn" id="mLink" href="#" target="_blank" rel="noopener">打开授权页面</a></p>
 <p class="muted" id="mState" style="text-align:center"><span class="spin"></span> 等待授权完成…</p>
-<p style="text-align:center"><button class="btn ghost" onclick="closeModal()">关闭</button></p>
+<p style="text-align:center"><button class="btn ghost sm" onclick="closeModal()">关闭</button></p>
 </div></div>
 
 <script>
@@ -388,7 +602,7 @@ async function setEngine(engine) {
   const el = document.getElementById('engineMsg')
   try {
     const r = await api('/api/engine', { engine })
-    el.textContent = r.ok ? '已切换为 ' + (engine === 'kimi' ? 'Kimi（直连）' : 'Grok') : (r.error || '失败')
+    el.textContent = r.ok ? '已切换为 ' + (engine === 'kimi' ? 'Kimi（直连）' : 'Grok') + '，≤18s 生效' : (r.error || '失败')
   } catch (e) { el.textContent = '网络错误：' + e.message }
 }
 async function bind(provider) {
@@ -416,7 +630,7 @@ function poll(flowId) {
       if (r.status === 'pending') return
       clearInterval(pollTimer)
       if (r.status === 'done') {
-        document.getElementById('mState').innerHTML = '<span class="ok">✅ 绑定成功</span>'
+        document.getElementById('mState').innerHTML = '<span class="ok">绑定成功</span>'
         setTimeout(() => location.reload(), 900)
       } else {
         const map = { expired: '授权超时，请重试', denied: '授权被拒绝', error: '出错：' + (r.error || '') }
@@ -436,5 +650,5 @@ async function unbind(provider) {
   else alert(r.error || '解绑失败')
 }
 </script>`
-  return page('我的 Agent 配置 · H 平台', body)
+  return page('我的 Agent · H 平台', body)
 }

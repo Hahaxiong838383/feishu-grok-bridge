@@ -1654,6 +1654,11 @@ async function main() {
         log('hot-reload restart engine', h.appId, `${h.ctx.engine}->${target.ctx.engine}`)
         await stopHandle(h)
         await startAndConnect(target.cred, target.ctx)
+      } else if ((target.ctx.org || null) !== (h.ctx.org || null)) {
+        // D2/org UI：org 变更 = 沙箱 /org 挂载变（spec 在 App 启动时 resolve），须重启该 App
+        log('hot-reload restart org', h.appId, `${h.ctx.org || '-'}->${target.ctx.org || '-'}`)
+        await stopHandle(h)
+        await startAndConnect(target.cred, target.ctx)
       }
     }
     // 新增激活

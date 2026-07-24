@@ -35,7 +35,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     await fs.rename(tmp, file)
   }
 
-  /** 管理台列表（含 content 长度不含正文）。 */
+  /** 管理台列表（含 content 长度不含正文）。status: active=可下发 / pending=org 层待批准。 */
   function list() {
     return Object.values(data.skills).map((s) => ({
       name: s.name,
@@ -43,6 +43,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       layer: s.layer,
       sha256: s.sha256,
       size: s.size,
+      status: s.status || 'active',
       addedAt: s.addedAt,
       installedAt: s.installedAt || null,
       installedSha: s.installedSha || null,
@@ -94,6 +95,9 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       return { ok: false, error: `安全扫描未通过：${scan.hits.join('、')}` }
     }
     const sha256 = crypto.createHash('sha256').update(buf).digest('hex')
+    // L1 org 层双审批：装入即 pending，管理台二次「批准下发」才进 /internal/skills。
+    // 平台层 L0 单步（平台 admin 本人即审批人）。将来 org admin 角色接入时确认权移交。
+    const status = lay.kind === 'org' ? 'pending' : 'active'
     const skill = {
       name,
       url: src.url,
@@ -101,14 +105,88 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       content,
       sha256,
       size: buf.length,
+      status,
       addedAt: new Date().toISOString(),
       installedAt: null,
       installedSha: null,
     }
     data.skills[name] = skill
     await save()
-    log('skill added', name, skill.layer, `${buf.length}B`, sha256.slice(0, 8))
+    log('skill added', name, skill.layer, status, `${buf.length}B`, sha256.slice(0, 8))
     return { ok: true, skill }
+  }
+
+  /** org 层双审批第二步：批准后才对执行面可见。 */
+  async function approve(name) {
+    const s = data.skills[name]
+    if (!s) return { ok: false, error: 'unknown skill' }
+    if ((s.status || 'active') === 'active') return { ok: true }
+    s.status = 'active'
+    s.approvedAt = new Date().toISOString()
+    await save()
+    log('skill approved', name, s.layer)
+    return { ok: true }
+  }
+
+  // skills.sh 市场安装：搜索结果只给 source(owner/repo)+skillId，不给仓内路径。
+  // 按社区常见布局探测 raw.githubusercontent.com 候选路径，首个 200 即为安装 URL
+  // ——skills.sh 只当索引，内容仍只从白名单域拉，安全门(add)原样适用。
+  const MARKET_PATH_CANDIDATES = [
+    (id) => `skills/${id}/SKILL.md`,
+    (id) => `${id}/SKILL.md`,
+    (id) => `.claude/skills/${id}/SKILL.md`,
+    () => `SKILL.md`,
+  ]
+
+  async function resolveMarketUrl(source, skillId) {
+    if (!/^[\w.-]{1,64}\/[\w.-]{1,64}$/.test(String(source || ''))) {
+      return { ok: false, error: 'source 须为 owner/repo' }
+    }
+    if (!validateSkillName(skillId)) return { ok: false, error: 'skillId 不合法' }
+    // 第一层：常见布局候选路径直探（快，零 API 配额）
+    for (const branch of ['main', 'master']) {
+      for (const mk of MARKET_PATH_CANDIDATES) {
+        const url = `https://raw.githubusercontent.com/${source}/${branch}/${mk(skillId)}`
+        try {
+          const res = await fetch(url, {
+            method: 'HEAD',
+            redirect: 'error',
+            signal: AbortSignal.timeout(8000),
+          })
+          if (res.ok) return { ok: true, url }
+        } catch {
+          /* 试下一个候选 */
+        }
+      }
+    }
+    // 第二层：GitHub tree API 全仓精确找 **/<skillId>/SKILL.md（非标准布局仓，
+    // 真机踩坑 davila7/claude-code-templates）。只用来定位路径——内容仍从
+    // raw.githubusercontent.com 白名单域拉，安全门不变。未授权 60 次/时/IP，
+    // 仅作 fallback 且安装是低频管理操作，够用。
+    for (const branch of ['main', 'master']) {
+      try {
+        const res = await fetch(
+          `https://api.github.com/repos/${source}/git/trees/${branch}?recursive=1`,
+          {
+            headers: { 'User-Agent': 'h-control', Accept: 'application/vnd.github+json' },
+            signal: AbortSignal.timeout(15_000),
+          },
+        )
+        if (!res.ok) continue
+        const d = await res.json()
+        const suffix = `/${skillId}/SKILL.md`
+        const hits = (d.tree || [])
+          .map((t) => t.path)
+          .filter((p) => p === `${skillId}/SKILL.md` || p.endsWith(suffix))
+          .sort((a, b) => a.length - b.length)
+        if (hits.length) {
+          return { ok: true, url: `https://raw.githubusercontent.com/${source}/${branch}/${hits[0]}` }
+        }
+      } catch {
+        /* 试 master / 落空 */
+      }
+    }
+    return { ok: false, error: '未在该仓库找到此 skill 的 SKILL.md' }
   }
 
   async function remove(name) {
@@ -129,5 +207,5 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     return { ok: true }
   }
 
-  return { load, list, get, add, remove, markInstalled }
+  return { load, list, get, add, remove, markInstalled, approve, resolveMarketUrl }
 }
