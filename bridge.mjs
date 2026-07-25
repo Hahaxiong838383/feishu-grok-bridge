@@ -100,6 +100,7 @@ import {
 import { spawn } from 'node:child_process'
 import { matchCommand } from './lib/command-probe.mjs'
 import { GreetingState } from './lib/greeting-state.mjs'
+import { createStreamCard } from './lib/stream-card.mjs'
 import {
   createRoleStickyStore,
   cwdForRole,
@@ -246,6 +247,14 @@ function greetingCooldownMs() {
   if (raw === undefined || raw === '') return 7 * 24 * 60 * 60 * 1000
   const n = Number(raw)
   return Number.isFinite(n) && n >= 0 ? n : 7 * 24 * 60 * 60 * 1000
+}
+
+/**
+ * 流式回复开关。默认开；真机若发现卡片显示"请升级客户端"（飞书 <7.20 对
+ * JSON 2.0 卡片的兜底文案，服务端探测不到）→ 设 H_STREAM_REPLY=0 一键关。
+ */
+function streamReplyEnabled() {
+  return !/^(0|false|off|no)$/i.test(String(process.env.H_STREAM_REPLY ?? '1'))
 }
 
 function historyRoot(cwd) {
@@ -1446,7 +1455,12 @@ async function startApp(cred, ctx, shared) {
                 sessionRuntime.clearStop(sessionKey)
                 const started = Date.now()
                 let beat = 0
+                // 流式卡片自己在动，再发心跳卡就是刷屏 → 流式活着时跳过
+                let streaming = false
+                /** @type {ReturnType<typeof createStreamCard>|null} */
+                let streamCard = null
                 const heartbeat = setInterval(() => {
+                  if (streaming) return
                   beat += 1
                   const min = Math.round((Date.now() - started) / 60000)
                   const d = sessionRuntime.depth(sessionKey)
@@ -1477,34 +1491,51 @@ async function startApp(cred, ctx, shared) {
                     mergedBody.slice(0, 280) +
                     (mergedBody.length > 280 ? '…' : '')
 
+                  // H-P5 流式：一张卡从「开始」一路刷到「完成」，替代
+                  // 开始卡 + 每分钟心跳卡 + 完成卡三张。仅单聊（群里多人刷同
+                  // 一张卡体验混乱），且任何一步失败就回落到原来的三卡路径。
+                  streamCard =
+                    streamReplyEnabled() && (meta.chatType || chatType) === 'p2p'
+                      ? createStreamCard({
+                          client,
+                          chatId: taskChatId,
+                          title: bt(taskBadge, '⏳ 思考中'),
+                          log,
+                        })
+                      : null
+
                   // Quicksilver 感知延迟：先发「开始」卡，scaffold/history 并行准备
-                  const startCardP = sendCard(client, taskChatId, {
-                    title: bt(taskBadge, '🚀 开始执行'),
-                    template: 'wathet',
-                    body: [
-                      taskBadge ? `**身份** ${taskBadge}` : '',
-                      `**cwd** \`${taskCwd}\``,
-                      `**模式** ${taskMode.mode} · max_turns=${taskMode.maxTurns}`,
-                      `**session** \`${sessionKey.slice(0, 42)}…\``,
-                      batch.texts.length > 1
-                        ? `**合并** ${batch.texts.length} 条消息`
-                        : '',
-                      meta.mediaFiles?.length
-                        ? `**附件** ${meta.mediaFiles.length} 个`
-                        : '',
-                      '',
-                      '**任务**',
-                      taskPreview,
-                    ]
-                      .filter(Boolean)
-                      .join('\n'),
-                  }).catch(() =>
-                    sendText(
-                      client,
-                      taskChatId,
-                      `🚀 开始执行\ncwd: ${taskCwd}\nmode: ${taskMode.mode}/${taskMode.maxTurns}\n任务: ${taskPreview}`,
-                    ),
-                  )
+                  const startBody = [
+                    taskBadge ? `**身份** ${taskBadge}` : '',
+                    `**cwd** \`${taskCwd}\``,
+                    `**模式** ${taskMode.mode} · max_turns=${taskMode.maxTurns}`,
+                    `**session** \`${sessionKey.slice(0, 42)}…\``,
+                    batch.texts.length > 1 ? `**合并** ${batch.texts.length} 条消息` : '',
+                    meta.mediaFiles?.length ? `**附件** ${meta.mediaFiles.length} 个` : '',
+                    '',
+                    '**任务**',
+                    taskPreview,
+                  ]
+                    .filter(Boolean)
+                    .join('\n')
+
+                  // 流式起卡失败（权限/老客户端/网络）→ streaming 保持 false，
+                  // 下面照旧发三张卡，用户完全无感。
+                  if (streamCard) streaming = await streamCard.start(startBody)
+
+                  const startCardP = streaming
+                    ? Promise.resolve()
+                    : sendCard(client, taskChatId, {
+                        title: bt(taskBadge, '🚀 开始执行'),
+                        template: 'wathet',
+                        body: startBody,
+                      }).catch(() =>
+                        sendText(
+                          client,
+                          taskChatId,
+                          `🚀 开始执行\ncwd: ${taskCwd}\nmode: ${taskMode.mode}/${taskMode.maxTurns}\n任务: ${taskPreview}`,
+                        ),
+                      )
 
                   const prepP = (async () => {
                     await ensureWorkspaceScaffold(taskCwd)
@@ -1558,13 +1589,29 @@ async function startApp(cred, ctx, shared) {
                     historyText,
                     sessionRuntime,
                     role: taskRole,
+                    // 每块 stdout 都把**累积全量**推给卡片；push 内部节流 + 吞异常
+                    onProgress: streaming ? (text) => streamCard.push(text) : null,
                   })
                   const sec = Math.round((Date.now() - started) / 1000)
-                  const replyMsgId = await sendReply(client, taskChatId, reply, {
-                    title: bt(taskBadge, `✅ 完成 · ${sec}s`),
-                    template: 'green',
-                    forceCard: true,
-                  })
+                  // 流式：收尾一次性落定标题 + 正文 + 关流式（关不掉的后果见
+                  // stream-card.mjs 注释：聊天栏卡在「生成中」且按钮点了不响应）。
+                  // 收尾失败 → delivered=false → 照旧补发一张普通完成卡，
+                  // 宁可多一张卡，也不能把回复弄丢。
+                  let delivered = false
+                  if (streaming) {
+                    delivered = await streamCard.finish({
+                      heading: bt(taskBadge, `✅ 完成 · ${sec}s`),
+                      body: reply,
+                    })
+                    streaming = false
+                  }
+                  const replyMsgId = delivered
+                    ? streamCard.messageId
+                    : await sendReply(client, taskChatId, reply, {
+                        title: bt(taskBadge, `✅ 完成 · ${sec}s`),
+                        template: 'green',
+                        forceCard: true,
+                      })
                   health.lastOutboundOkAt = Date.now()
 
                   // H-P5：回复下方挂常用命令气泡。点一下 = 用户发出该文本命令，
@@ -1639,22 +1686,49 @@ async function startApp(cred, ctx, shared) {
                     tags: ['bridge'],
                   }).catch(() => {})
                   const stopped = /stopped by user/i.test(msg)
-                  await sendCard(client, taskChatId, {
-                    title: stopped
-                      ? bt(taskBadge, '⏹ 已停止')
-                      : bt(taskBadge, '⚠️ 执行失败'),
-                    template: stopped ? 'orange' : 'red',
-                    body: stopped ? '任务已被「停」/ `/stop` 中止。' : msg,
-                  }).catch(() =>
-                    sendText(
-                      client,
-                      taskChatId,
-                      stopped ? '⏹ 已停止' : `⚠️ 执行失败：${msg}`,
-                    ),
-                  )
+                  const failTitle = stopped
+                    ? bt(taskBadge, '⏹ 已停止')
+                    : bt(taskBadge, '⚠️ 执行失败')
+                  const failBody = stopped
+                    ? '任务已被「停」/ `/stop` 中止。'
+                    : msg
+                  // 出错时那张流式卡还开着 —— 不收尾就会永远「生成中」，而且
+                  // 流式模式下卡片回调无法更新卡片（常用命令按钮会哑）。
+                  // 有 partialOutput 就一并留在卡上，别让用户白等一场。
+                  let failDelivered = false
+                  if (streaming) {
+                    const partial = String(err?.partialOutput || '').trim()
+                    failDelivered = await streamCard.finish({
+                      heading: failTitle,
+                      body: partial ? `${failBody}\n\n---\n\n**已产出的部分**\n\n${partial}` : failBody,
+                      template: stopped ? 'orange' : 'red',
+                    })
+                    streaming = false
+                  }
+                  if (!failDelivered) {
+                    await sendCard(client, taskChatId, {
+                      title: failTitle,
+                      template: stopped ? 'orange' : 'red',
+                      body: failBody,
+                    }).catch(() =>
+                      sendText(
+                        client,
+                        taskChatId,
+                        stopped ? '⏹ 已停止' : `⚠️ 执行失败：${msg}`,
+                      ),
+                    )
+                  }
                   for (const id of ids) await dedupe.forget(id)
                 } finally {
                   clearInterval(heartbeat)
+                  // 兜底：正常/异常两条路都该已收尾；万一有逃逸路径，这里强制关掉
+                  // 流式（开着的卡会挡住卡片回调，让常用命令按钮变哑）。
+                  if (streaming && streamCard) {
+                    streaming = false
+                    void streamCard
+                      .finish({ heading: bt(taskBadge, '⚠️ 已结束'), body: '任务已结束。', template: 'orange' })
+                      .catch(() => {})
+                  }
                   sessionRuntime.clearStop(sessionKey)
                 }
               })

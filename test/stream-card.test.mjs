@@ -1,0 +1,161 @@
+/**
+ * 流式卡片契约测试（桩 client）。
+ *
+ * 真机 E2E 只能证明"跑通了"，证明不了这些边界：sequence 严格递增（错了 300317）、
+ * 收尾必须关流式（不关则聊天栏卡在「生成中」且卡片回调无法更新卡片）、
+ * 任何失败都要能降级（否则回复直接丢）。这些只能在这里锁。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createStreamCard } from '../lib/stream-card.mjs'
+
+function stub({ createFail = false, sendFail = false, contentFail = false, updateFail = false } = {}) {
+  const calls = { create: [], send: [], content: [], update: [], settings: [] }
+  return {
+    calls,
+    cardkit: {
+      v1: {
+        card: {
+          create: async (req) => {
+            calls.create.push(req)
+            return createFail ? { code: 99, msg: 'no perm' } : { code: 0, data: { card_id: 'c1' } }
+          },
+          update: async (req) => {
+            calls.update.push(req)
+            return updateFail ? { code: 98, msg: 'boom' } : { code: 0 }
+          },
+          settings: async (req) => {
+            calls.settings.push(req)
+            return { code: 0 }
+          },
+        },
+        cardElement: {
+          content: async (req) => {
+            calls.content.push(req)
+            return contentFail ? { code: 97, msg: 'busy' } : { code: 0 }
+          },
+        },
+      },
+    },
+    im: {
+      message: {
+        create: async (req) => {
+          calls.send.push(req)
+          return sendFail ? { code: 96, msg: 'send fail' } : { code: 0, data: { message_id: 'om_1' } }
+        },
+      },
+    },
+  }
+}
+
+const mk = (c, o = {}) => createStreamCard({ client: c, chatId: 'oc_x', title: 'T', minIntervalMs: 0, ...o })
+
+test('start：建卡片实体用 card_json，发消息用 {type:card,data:{card_id}}', async () => {
+  const c = stub()
+  const s = mk(c)
+  assert.equal(await s.start('hello'), true)
+  const created = JSON.parse(c.calls.create[0].data.data)
+  assert.equal(created.schema, '2.0', '必须 JSON 2.0，否则流式接口不认')
+  assert.equal(created.config.streaming_mode, true)
+  assert.notEqual(created.config.update_multi, false, 'update_multi=false 会被 300302 拒')
+  assert.equal(created.body.elements[0].element_id, 'md_body')
+  assert.deepEqual(JSON.parse(c.calls.send[0].data.content), { type: 'card', data: { card_id: 'c1' } })
+  assert.equal(s.messageId, 'om_1')
+  assert.equal(s.alive, true)
+})
+
+test('start 失败一律返回 false 且转 dead（调用方据此降级）', async () => {
+  for (const opt of [{ createFail: true }, { sendFail: true }]) {
+    const s = mk(stub(opt))
+    assert.equal(await s.start('x'), false)
+    assert.equal(s.alive, false)
+  }
+  const boom = { cardkit: { v1: { card: { create: async () => { throw new Error('net down') } } } } }
+  assert.equal(await mk(boom).start('x'), false)
+})
+
+test('sequence 在所有写操作上严格递增', async () => {
+  const c = stub()
+  const s = mk(c)
+  await s.start('a')
+  for (const t of ['a1', 'a12', 'a123']) {
+    s.push(t)
+    await new Promise((r) => setTimeout(r, 5))
+  }
+  await s.finish({ heading: 'done', body: 'final' })
+  const seqs = [...c.calls.content.map((r) => r.data.sequence), ...c.calls.update.map((r) => r.data.sequence)]
+  assert.ok(seqs.length >= 2, `至少应有若干次写操作，实际 ${seqs.length}`)
+  for (let i = 1; i < seqs.length; i++) {
+    assert.ok(seqs[i] > seqs[i - 1], `sequence 必须严格递增：${seqs}`)
+  }
+})
+
+test('finish 必须把 streaming_mode 关掉（否则聊天栏卡在「生成中」且按钮变哑）', async () => {
+  const c = stub()
+  const s = mk(c)
+  await s.start('a')
+  assert.equal(await s.finish({ heading: '✅ 完成', body: '正文' }), true)
+  const sent = JSON.parse(c.calls.update[0].data.card.data)
+  assert.equal(sent.config.streaming_mode, false, '收尾必须关流式')
+  assert.equal(sent.header.title.content, '✅ 完成')
+  assert.ok(sent.body.elements[0].content.includes('正文'))
+  assert.ok(sent.config.summary.content.length > 0, '摘要要覆盖掉默认的「[生成中...]」')
+})
+
+test('finish 失败 → 返回 false 且仍尽力关流式（调用方补发普通卡）', async () => {
+  const c = stub({ updateFail: true })
+  const s = mk(c)
+  await s.start('a')
+  assert.equal(await s.finish({ heading: 'x', body: 'y' }), false)
+  assert.equal(c.calls.settings.length, 1, '兜底也要调 settings 关流式')
+  assert.equal(JSON.parse(c.calls.settings[0].data.settings).config.streaming_mode, false)
+  assert.equal(s.alive, false)
+})
+
+test('单次 push 失败不判死刑（可能只是用户正在交互 200810）', async () => {
+  const c = stub({ contentFail: true })
+  const s = mk(c)
+  await s.start('a')
+  s.push('ab')
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(s.alive, true, 'push 失败不该让整张卡降级')
+  assert.equal(await s.finish({ heading: 'ok', body: 'z' }), true, '仍应能正常收尾')
+})
+
+test('内容相同不重复推；未 start 时 push 是 no-op', async () => {
+  const c = stub()
+  const s = mk(c)
+  s.push('未 start 就推')
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(c.calls.content.length, 0)
+  await s.start('a')
+  s.push('same')
+  await new Promise((r) => setTimeout(r, 10))
+  const n = c.calls.content.length
+  s.push('same')
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(c.calls.content.length, n, '相同内容不该再推一次')
+})
+
+test('超长文本截断且保持前缀不变（前缀变了打字机效果就废了）', async () => {
+  const c = stub()
+  const s = mk(c)
+  await s.start('a')
+  const long = 'x'.repeat(9000)
+  s.push(long)
+  await new Promise((r) => setTimeout(r, 10))
+  const pushed = c.calls.content[0].data.content
+  assert.ok(pushed.length < 9000, '应被截断')
+  assert.ok(pushed.startsWith('x'.repeat(1000)), '前缀必须保持')
+})
+
+test('finish 后 push 不再产生写操作', async () => {
+  const c = stub()
+  const s = mk(c)
+  await s.start('a')
+  await s.finish({ heading: 'd', body: 'b' })
+  const before = c.calls.content.length
+  s.push('还想推')
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(c.calls.content.length, before)
+})
