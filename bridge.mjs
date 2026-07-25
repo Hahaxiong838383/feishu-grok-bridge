@@ -76,6 +76,7 @@ import { createDirectoryLookup } from './lib/directory-lookup.mjs'
 import { buildDigest, digestHash } from './lib/memory-digest.mjs'
 import { ensureUserMemory } from './lib/memory-provision.mjs'
 import { ensureMemorySeed } from './lib/memory-seed.mjs'
+import { captureExchange } from './lib/memory-capture.mjs'
 import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
@@ -1656,6 +1657,18 @@ async function startApp(cred, ctx, shared) {
                         forceCard: true,
                       })
                   health.lastOutboundOkAt = Date.now()
+
+                  // H-P6.2：网关层确定性记忆捕获。沙箱内跑不了 hooks，只靠
+                  // AGENTS.md 指令让助手"自觉写"是概率性的；这里由网关自己
+                  // 判一次，与指令式自路由互为冗余。fire-and-forget，绝不
+                  // 阻塞回复；内部吞掉一切异常并过隐私门。
+                  if (ctx.kind === 'user') {
+                    void captureExchange(ctx.uid, {
+                      userText: mergedBody,
+                      replyText: reply,
+                      log,
+                    })
+                  }
 
                   // H-P5：回复下方挂常用命令气泡。点一下 = 用户发出该文本命令，
                   // 三个词都在上面的命令探针里有落点（配置 / 新会话 / 我的记忆）。
