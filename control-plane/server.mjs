@@ -28,6 +28,14 @@ import {
   registerPage,
 } from './lib/html.mjs'
 import { fetchBotProfile } from './lib/feishu-register.mjs'
+import {
+  buildApplyUrl,
+  buildAuthorizeUrl,
+  deptNameToOrgSlug,
+  exchangeCode,
+  readIdentityViaTenant,
+  readIdentityViaUserToken,
+} from './lib/feishu-identity.mjs'
 import { createRegisterFlows } from './lib/register-flows.mjs'
 import { createSessions } from './lib/session.mjs'
 import { createSkillsStore } from './lib/skills-store.mjs'
@@ -257,6 +265,22 @@ async function handleSkillMutation(skillsStore, body, { layer, actor, uid = null
   return { ok: false, error: 'unknown action' }
 }
 
+/**
+ * 账号名（uid）自动派生 —— 管理员不再手填。
+ *
+ * 用 openId 做种子而不是随机数：同一个飞书账号重扫（换机 / 重来一次）必须落到
+ * **同一个 uid**，否则会凭空多出一个孤儿账号。飞书 PersonalAgent 与飞书号一一
+ * 对应（2026-07-25 实测：川哥重扫返回的仍是原 appId），所以 openId 是稳定主键。
+ * openId 缺失时退到 appId，两者都没有才拒绝。
+ *
+ * uid 只是内部句柄，界面一律显示飞书 Bot 名（user.name）。
+ */
+function deriveUid(openId, appId) {
+  const seed = String(openId || appId || '').trim()
+  if (!seed) return ''
+  return `u-${crypto.createHash('sha256').update(seed, 'utf8').digest('hex').slice(0, 10)}`
+}
+
 function bearerOk(req, token) {
   const h = String(req.headers.authorization || '')
   if (!h.startsWith('Bearer ')) return false
@@ -303,21 +327,62 @@ async function main() {
       // 扫码成功即自动开通：建号 + 关联 Bot + 激活。dev198 同步器 ≤15s 拉到后
       // 热加载起该用户 App，全程管理员零手工。
       onProvision: async ({ uid, name, engine, org, appId, openId }) => {
-        if (!/^[A-Za-z0-9_.-]{1,64}$/.test(uid)) return { ok: false, error: 'uid 不合法' }
-        const exist = store.get(uid)
+        // 链接现在是通用的（管理员不填账号名）→ uid 由飞书身份确定性派生。
+        // token 里若带了预分配 uid（旧链接 / 特殊指派）仍然优先用。
+        const finalUid = uid || deriveUid(openId, appId)
+        if (!/^[A-Za-z0-9_.-]{1,64}$/.test(finalUid)) return { ok: false, error: 'uid 不合法' }
+        const exist = store.get(finalUid)
         if (exist?.appId && exist.appId !== appId) {
-          return { ok: false, error: `账号 ${uid} 已关联别的 Bot，请管理员处理` }
+          return { ok: false, error: `账号 ${finalUid} 已关联别的 Bot，请管理员处理` }
         }
-        await store.upsert(uid, {
+        // 部门自动读取（管理员也不填部门了）。读不到不阻断开通——留 permHint，
+        // 由机器人推授权卡片让用户点一下，之后 backfill 会补上。
+        let orgSlug = org || null
+        let orgLabel
+        let permHint
+        if (!orgSlug && openId) {
+          const cred = await botStore.getDecrypted(appId).catch(() => null)
+          if (cred) {
+            const id = await readIdentityViaTenant({
+              appId: cred.appId,
+              appSecret: cred.appSecret,
+              brand: cred.brand,
+              openId,
+            })
+            if (id.ok && id.deptName) {
+              orgSlug = deptNameToOrgSlug(id.deptName)
+              orgLabel = id.deptName
+              log('dept auto-detected', finalUid, id.deptName, `→org=${orgSlug}`)
+            } else if (id.needAuth) {
+              permHint = {
+                scope: 'contact',
+                applyUrl: id.applyUrl || buildApplyUrl(appId, ['contact:user.base:readonly'], cred.brand),
+                reason: id.reason,
+                at: new Date().toISOString(),
+                notifiedAt: '',
+              }
+              log('dept needs auth', finalUid, id.reason)
+            }
+          }
+        }
+        await store.upsert(finalUid, {
           appId,
           name: name || undefined, // 飞书里 Bot 的名字，控制台主显示
           openId: openId || undefined,
           engine,
-          org: org || null,
+          org: orgSlug,
+          orgLabel,
+          permHint,
           active: true,
         })
-        log('auto-provision', `uid=${uid}`, appId, `engine=${engine}`, org ? `org=${org}` : '')
-        return { ok: true }
+        log(
+          'auto-provision',
+          `uid=${finalUid}`,
+          appId,
+          `engine=${engine}`,
+          orgSlug ? `org=${orgSlug}` : 'org=(待认领)',
+        )
+        return { ok: true, uid: finalUid }
       },
     })
   } else {
@@ -332,23 +397,64 @@ async function main() {
    * 管理台每次加载触发（fire-and-forget，不阻塞渲染），每个 uid 至多试 3 次。
    */
   const nameFixTried = new Map()
+  const deptFixTried = new Map()
   async function backfillDisplayNames() {
     if (!botStore) return
     for (const u of store.list()) {
-      if (!u.appId || (u.name && u.name !== u.uid)) continue
-      const tried = nameFixTried.get(u.uid) || 0
-      if (tried >= 3) continue
-      nameFixTried.set(u.uid, tried + 1)
+      if (!u.appId) continue
+      let cred = null
+      const needName = !u.name || u.name === u.uid
+      // 部门也补：开通那刻若缺权限（用户还没点授权卡片），授权后这里自动补上。
+      const needDept = !u.org && Boolean(u.openId)
+      if (!needName && !needDept) continue
       try {
-        const cred = await botStore.getDecrypted(u.appId)
-        if (!cred) continue
-        const prof = await fetchBotProfile(cred.appId, cred.appSecret, cred.brand, { retries: 0 })
-        if (prof.ok && prof.name && prof.name !== u.uid) {
-          await store.upsert(u.uid, { name: prof.name })
-          log('display name backfilled', u.uid, prof.name)
+        if (needName) {
+          const tried = nameFixTried.get(u.uid) || 0
+          if (tried < 3) {
+            nameFixTried.set(u.uid, tried + 1)
+            cred = await botStore.getDecrypted(u.appId)
+            if (cred) {
+              const prof = await fetchBotProfile(cred.appId, cred.appSecret, cred.brand, { retries: 0 })
+              if (prof.ok && prof.name && prof.name !== u.uid) {
+                await store.upsert(u.uid, { name: prof.name })
+                log('display name backfilled', u.uid, prof.name)
+              }
+            }
+          }
+        }
+        if (needDept) {
+          const tried = deptFixTried.get(u.uid) || 0
+          if (tried >= 6) continue // 权限没开就一直读不到，别每次加载都空转
+          deptFixTried.set(u.uid, tried + 1)
+          cred = cred || (await botStore.getDecrypted(u.appId))
+          if (!cred) continue
+          const id = await readIdentityViaTenant({
+            appId: cred.appId,
+            appSecret: cred.appSecret,
+            brand: cred.brand,
+            openId: u.openId,
+          })
+          if (id.ok && id.deptName) {
+            await store.upsert(u.uid, {
+              org: deptNameToOrgSlug(id.deptName),
+              orgLabel: id.deptName,
+              permHint: null,
+            })
+            log('dept backfilled', u.uid, id.deptName)
+          } else if (id.needAuth && !u.permHint?.applyUrl) {
+            await store.upsert(u.uid, {
+              permHint: {
+                scope: 'contact',
+                applyUrl: id.applyUrl,
+                reason: id.reason,
+                at: new Date().toISOString(),
+                notifiedAt: '',
+              },
+            })
+          }
         }
       } catch (err) {
-        log('name backfill fail', u.uid, String(err.message || err).slice(0, 80))
+        log('profile backfill fail', u.uid, String(err.message || err).slice(0, 80))
       }
     }
   }
@@ -385,6 +491,74 @@ async function main() {
         return html(res, 302, '', {
           'Set-Cookie': sessions.issueCookie(uid),
           Location: '/dashboard',
+        })
+      }
+      // 飞书卡片「打开我的后台」按钮的落点：可重复点、7 天有效（卡片会长期躺在
+      // 聊天记录里，一次性链接点开就是已失效）。固定落 /dashboard，不接 next
+      // 参数——省掉开放重定向这一整类问题。
+      if (req.method === 'GET' && p.startsWith('/go/')) {
+        const goUid = sessions.verifyAutoLogin(p.slice('/go/'.length))
+        if (!goUid || !store.get(goUid)) {
+          return html(res, 400, errorPage('链接已过期，回飞书发一句「配置」重新获取'))
+        }
+        return html(res, 302, '', {
+          'Set-Cookie': sessions.issueCookie(goUid),
+          Location: '/dashboard',
+        })
+      }
+
+      // ── 飞书用户授权（读姓名/部门）。需该 App 已配回调白名单 ─────────
+      if (req.method === 'GET' && p === '/feishu/authz/start') {
+        const who = sessions.verifyCookie(req.headers.cookie)
+        const u = who ? store.get(who) : null
+        if (!u) return html(res, 302, '', { Location: '/' })
+        if (!u.appId) return html(res, 400, errorPage('账号还没关联飞书 Bot'))
+        const cred = botStore ? await botStore.getDecrypted(u.appId) : null
+        if (!cred) return html(res, 503, errorPage('取不到 Bot 凭据，请联系管理员'))
+        const target = buildAuthorizeUrl({
+          appId: cred.appId,
+          redirectUri: `${BASE_URL}/feishu/authz/cb`,
+          scopes: ['contact:user.base:readonly'],
+          state: sessions.issueAuthzState({ uid: who, appId: cred.appId }),
+          brand: cred.brand,
+        })
+        log('authz start', who, cred.appId)
+        return html(res, 302, '', { Location: target })
+      }
+      if (req.method === 'GET' && p === '/feishu/authz/cb') {
+        const st = sessions.verifyAuthzState(url.searchParams.get('state') || '')
+        if (!st) return html(res, 400, errorPage('授权状态无效或已过期，请重新发起'))
+        const code = url.searchParams.get('code') || ''
+        if (!code) {
+          const e = url.searchParams.get('error_description') || url.searchParams.get('error') || '授权被取消'
+          return html(res, 400, errorPage(`飞书授权未完成：${String(e).slice(0, 120)}`))
+        }
+        const cred = botStore ? await botStore.getDecrypted(st.appId) : null
+        if (!cred) return html(res, 503, errorPage('取不到 Bot 凭据，请联系管理员'))
+        const ex = await exchangeCode({
+          appId: cred.appId,
+          appSecret: cred.appSecret,
+          code,
+          redirectUri: `${BASE_URL}/feishu/authz/cb`,
+          brand: cred.brand,
+        })
+        if (!ex.ok) {
+          log('authz exchange fail', st.uid, ex.error)
+          return html(res, 502, errorPage(`换取授权失败：${ex.error}`))
+        }
+        const id = await readIdentityViaUserToken({ accessToken: ex.accessToken, brand: cred.brand })
+        const patch = {}
+        if (id.name) patch.name = id.name
+        if (id.deptName) {
+          patch.org = deptNameToOrgSlug(id.deptName)
+          patch.orgLabel = id.deptName
+          patch.permHint = null
+        }
+        if (Object.keys(patch).length) await store.upsert(st.uid, patch)
+        log('authz done', st.uid, `name=${id.name || '-'}`, `dept=${id.deptName || '-'}`, id.reason)
+        return html(res, 302, '', {
+          'Set-Cookie': sessions.issueCookie(st.uid),
+          Location: id.deptName ? '/dashboard?authz=ok' : '/dashboard?authz=nodept',
         })
       }
 
@@ -428,7 +602,8 @@ async function main() {
           status: flow.status,
           appId: flow.status === 'done' ? flow.appId : '',
           error: flow.error || '',
-          uid: flow.intent?.uid || '',
+          uid: flow.uid || flow.intent?.uid || '',
+          botName: flow.botName || '',
           provisioned: Boolean(flow.provisioned),
           provisionError: flow.provisionError || '',
         })
@@ -469,6 +644,48 @@ async function main() {
           const body = await readBody(req)
           const uid = String(body.uid || '')
           if (store.get(uid)) await store.recordUsage(uid, { ok: body.ok !== false })
+          return json(res, 200, { ok: true })
+        }
+        if (req.method === 'POST' && p === '/internal/autologin') {
+          // 飞书卡片按钮用的免登链接（7 天、可重复点）。只给已存在的账号签。
+          const body = await readBody(req)
+          const who = String(body.uid || '').trim()
+          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          const link = sessions.issueAutoLogin(who)
+          return json(res, 200, { ok: true, url: link.url, expiresInSec: link.expiresInSec })
+        }
+        if (req.method === 'GET' && p === '/internal/perm-pending') {
+          // 需求 2 的控制面侧来源：开通/补齐时发现缺飞书权限 → 执行面拉去推
+          // 授权卡片。applyUrl 是**飞书自己在错误报文里给的**官方申请链接。
+          const now = Date.now()
+          const cooldown = Number(process.env.PERM_NOTIFY_COOLDOWN_MS || 24 * 3600 * 1000)
+          const pending = []
+          for (const u of store.list()) {
+            if (!u.active || !u.appId || !u.openId) continue
+            const h = u.permHint
+            if (!h?.applyUrl) continue
+            const last = h.notifiedAt ? Date.parse(h.notifiedAt) : 0
+            if (now - last <= cooldown) continue
+            pending.push({
+              uid: u.uid,
+              appId: u.appId,
+              openId: u.openId,
+              scope: h.scope || 'contact',
+              applyUrl: h.applyUrl,
+              reason: h.reason || '',
+            })
+          }
+          return json(res, 200, { ok: true, pending })
+        }
+        if (req.method === 'POST' && p === '/internal/perm-notified') {
+          const body = await readBody(req)
+          const who = String(body.uid || '')
+          const u = store.get(who)
+          if (u?.permHint) {
+            await store.upsert(who, {
+              permHint: { ...u.permHint, notifiedAt: new Date().toISOString() },
+            })
+          }
           return json(res, 200, { ok: true })
         }
         if (req.method === 'GET' && p === '/internal/rebind-pending') {
@@ -651,7 +868,8 @@ async function main() {
             if (org && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(org)) {
               return json(res, 400, { ok: false, error: '部门名只能用小写字母、数字、连字符（如 sales-team）' }) // prettier-ignore
             }
-            await store.upsert(uid, { org: org || null })
+            // 手填时 slug 即展示名（清掉自动读来的飞书原名，免得两者打架）
+            await store.upsert(uid, { org: org || null, orgLabel: null })
           } else return json(res, 400, { ok: false, error: 'unknown action' })
           log('admin op', body.action, `uid=${uid}`, body.engine || body.org || '')
           return json(res, 200, { ok: true })
@@ -669,24 +887,13 @@ async function main() {
           return json(res, 200, { ok: true })
         }
         if (req.method === 'POST' && p === '/admin/api/register-link') {
+          // 通用开通链接：不预分配账号名、不预设部门。谁扫谁开通——账号名由飞书
+          // 身份派生、显示名取 Bot 名、部门扫码后自动读（读不到标待认领）。
+          // 同一条链接可以发给多个人，各自扫各自成号。
           const body = await readBody(req)
-          const uid = String(body.uid || '').trim()
-          if (uid && !/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(uid)) {
-            return json(res, 400, { ok: false, error: '账号名只能用小写字母、数字、-_.（如 ryan）' })
-          }
-          if (uid) {
-            const exist = store.get(uid)
-            if (exist?.appId) {
-              return json(res, 400, { ok: false, error: `账号 ${uid} 已开通并关联了 Bot，换个名字` })
-            }
-          }
-          const org = String(body.org || '').trim()
-          if (org && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(org)) {
-            return json(res, 400, { ok: false, error: '部门名只能用小写字母、数字、连字符（如 sales-team）' })
-          }
-          const link = sessions.issueRegisterLink({ uid, engine: body.engine, org })
-          log('admin register-link', uid ? `uid=${uid}` : '(无预分配)', link.engine, org || '')
-          return json(res, 200, { ok: true, url: link.url, uid: link.uid, engine: link.engine })
+          const link = sessions.issueRegisterLink({ engine: body.engine })
+          log('admin register-link', '(通用链接)', link.engine)
+          return json(res, 200, { ok: true, url: link.url, engine: link.engine })
         }
         if (req.method === 'GET' && p === '/admin/api/skill-search') {
           const r = await marketSearch(url.searchParams.get('q'), log, skillsStore)
@@ -720,7 +927,8 @@ async function main() {
         const sharedSkills = all.filter(
           (s) => s.layer === 'platform' || (user.org && s.layer === `org:${user.org}`),
         )
-        return html(res, 200, dashboardPage(user, { mySkills, sharedSkills }))
+        const authz = url.searchParams.get('authz') || ''
+        return html(res, 200, dashboardPage(user, { mySkills, sharedSkills, authz }))
       }
       if (p.startsWith('/api/')) {
         if (!uid) return json(res, 401, { ok: false, error: 'unauthorized' })

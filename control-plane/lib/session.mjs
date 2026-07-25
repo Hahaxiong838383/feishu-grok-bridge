@@ -140,6 +140,73 @@ export function createSessions({ secret, baseUrl }) {
     return { uid: '', engine: 'grok', org: '' }
   }
 
+  /**
+   * 自动登录链接（飞书卡片「打开我的后台」按钮用）。
+   *
+   * 为什么不复用 magic link：magic link 是**一次性 + 10 分钟**，为「配置」命令
+   * 当场生成当场用而设计。卡片会长期躺在聊天记录里，用户三天后点还得能用，
+   * 一次性链接点开就是「已失效」。所以这里用 HMAC 无状态签名 + 7 天有效 +
+   * 可重复点。
+   *
+   * 风险边界：链接只出现在用户与**他自己的** Bot 的单聊里，等价于他的飞书账号
+   * 本身；且只能进他自己的 dashboard（绑订阅 / 管自己的 skills），拿不到他人
+   * 数据、进不了管理台。
+   */
+  const AUTOLOGIN_TTL_MS = 7 * 24 * 60 * 60 * 1000
+  function issueAutoLogin(uid, ttlMs = AUTOLOGIN_TTL_MS) {
+    const exp = Date.now() + ttlMs
+    const payload = Buffer.from(JSON.stringify({ t: 'go', uid: String(uid), exp })).toString('base64url')
+    const token = `${payload}.${sign(payload)}`
+    return { token, url: `${baseUrl}/go/${token}`, expiresInSec: Math.floor(ttlMs / 1000) }
+  }
+  /** @returns {string|null} uid */
+  function verifyAutoLogin(token) {
+    const [payload, mac] = String(token || '').split('.')
+    if (!payload || !mac) return null
+    const a = Buffer.from(mac)
+    const b = Buffer.from(sign(payload))
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null
+    let body
+    try {
+      body = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    } catch {
+      return null
+    }
+    if (body?.t !== 'go' || !body.uid) return null
+    if (!Number.isFinite(body.exp) || body.exp <= Date.now()) return null
+    return String(body.uid)
+  }
+
+  /**
+   * 飞书 OAuth 的 state（防 CSRF：回调必须能证明是我们发起的）。
+   * 10 分钟够走完一次授权，签进 uid + appId 让回调知道要更新谁。
+   */
+  const AUTHZ_TTL_MS = 10 * 60 * 1000
+  function issueAuthzState({ uid, appId }) {
+    const exp = Date.now() + AUTHZ_TTL_MS
+    const payload = Buffer.from(
+      JSON.stringify({ t: 'authz', uid: String(uid), appId: String(appId || ''), exp }),
+    ).toString('base64url')
+    return `${payload}.${sign(payload)}`
+  }
+  /** @returns {false | {uid, appId}} */
+  function verifyAuthzState(state) {
+    const [payload, mac] = String(state || '').split('.')
+    if (!payload || !mac) return false
+    const a = Buffer.from(mac)
+    const b = Buffer.from(sign(payload))
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false
+    let body
+    try {
+      body = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+    } catch {
+      return false
+    }
+    if (body?.t !== 'authz' || !body.uid) return false
+    if (!Number.isFinite(body.exp) || body.exp <= Date.now()) return false
+    return { uid: String(body.uid), appId: String(body.appId || '') }
+  }
+
   // 管理员会话（独立 cookie `hadm`，HMAC 签名，12h）。
   const ADMIN_COOKIE = 'hadm'
   const ADMIN_TTL_MS = 12 * 60 * 60 * 1000
@@ -176,6 +243,10 @@ export function createSessions({ secret, baseUrl }) {
     pendingCount,
     issueRegisterLink,
     verifyRegisterToken,
+    issueAutoLogin,
+    verifyAutoLogin,
+    issueAuthzState,
+    verifyAuthzState,
     issueAdminCookie,
     verifyAdminCookie,
   }

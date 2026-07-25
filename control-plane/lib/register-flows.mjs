@@ -31,7 +31,9 @@ export function createRegisterFlows({ botStore, onProvision = null, log = () => 
       appId: '',
       openId: '',
       // 开通意图（来自注册链接 token）：有 uid 就自动建号+关联+激活
-      intent: intent && intent.uid ? { ...intent } : null,
+      intent: intent ? { ...intent } : null,
+      uid: '', // 开通成功后由 onProvision 回填（通用链接时才知道最终账号名）
+      botName: '',
       provisioned: false,
       provisionError: '',
       createdAt: Date.now(),
@@ -88,17 +90,19 @@ export function createRegisterFlows({ botStore, onProvision = null, log = () => 
           if (prof.ok) log('bot profile', c.appId, prof.name)
           // 自动开通：建号 + 关联 Bot + 激活（失败不影响 Bot 已建成的事实，
           // 降级到「待关联 Bot」列表，页面会提示联系管理员）
-          if (flow.intent?.uid && onProvision) {
+          if (onProvision) {
             try {
               const r = await onProvision({
-                uid: flow.intent.uid,
+                // 通用链接没有预分配 uid → 交给 onProvision 按飞书身份派生
+                uid: flow.intent?.uid || '',
                 name: flow.botName || '',
-                engine: flow.intent.engine || 'grok',
-                org: flow.intent.org || '',
+                engine: flow.intent?.engine || 'grok',
+                org: flow.intent?.org || '',
                 appId: c.appId,
                 openId: c.openId || '',
               })
               flow.provisioned = Boolean(r?.ok)
+              if (r?.uid) flow.uid = r.uid
               if (!r?.ok) flow.provisionError = String(r?.error || '自动开通失败')
             } catch (err) {
               flow.provisionError = String(err.message || err).slice(0, 160)

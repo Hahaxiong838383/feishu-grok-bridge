@@ -70,6 +70,7 @@ import {
   mentionsBot,
   parseInboundContent,
 } from './lib/message-parse.mjs'
+import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
 import { stickyMapKey } from './lib/session-key.mjs'
@@ -247,7 +248,7 @@ async function startApp(cred, ctx, shared) {
     healthRef,
     controlClient,
   } = shared
-  const { sendText, sendCard, sendReply } = sender
+  const { sendText, sendCard, sendActionCard, sendReply } = sender
 
   // owner ctx.cwd = 现有 GROK_CWD 解析值；user ctx.cwd = /srv/h-platform/users/<uid>/workspace
   const defaultCwd = ctx.cwd
@@ -376,7 +377,8 @@ async function startApp(cred, ctx, shared) {
   }
 
 
-  // H-P1.4：user app「配置」命令 → 控制面 magic link（10min 一次性）。
+  // H-P1.4：user app「配置」命令 → 控制面后台。卡片上直接放**按钮**一键打开
+  // （原来是把 magic link 贴在正文里让用户自己点文字链）。
   async function handleConfigCommand(client, chatId, senderOpenId) {
     if (!controlClient?.enabled) {
       await sendText(
@@ -387,30 +389,76 @@ async function startApp(cred, ctx, shared) {
       return
     }
     try {
-      const r = await controlClient.issueMagicLink(ctx.uid, {
-        name: ctx.name,
-        openId: senderOpenId,
-        appId: cred.appId,
-      })
-      await sendCard(client, chatId, {
-        title: '⚙️ 打开我的配置中心',
+      // 先确保控制面有这个账号（顺带回填 openId/appId），再签免登链接
+      await controlClient
+        .issueMagicLink(ctx.uid, { name: ctx.name, openId: senderOpenId, appId: cred.appId })
+        .catch(() => {})
+      const url = await dashboardUrl()
+      if (!url) throw new Error('取不到后台链接')
+      await sendActionCard(client, chatId, {
+        title: '⚙️ 我的配置中心',
         template: 'blue',
+        buttons: [{ text: '打开我的后台', url, primary: true }],
         body: [
-          '点下方链接打开你的专属配置页（**一次性**、10 分钟内有效）：',
+          '点下面的按钮进你的专属后台，可以：',
           '',
-          r.url,
-          '',
-          '在页面里可以：',
           '- 绑定你自己的 **xAI SuperGrok** / **Kimi Code** 订阅（BYOS）',
           '- 切换对话引擎（Grok / Kimi）',
+          '- 装卸你自己的 skills',
         ].join('\n'),
-      }).catch(() => sendText(client, chatId, `打开配置中心：${r.url}`))
+      })
     } catch (err) {
       await sendText(
         client,
         chatId,
         `生成配置链接失败：${String(err.message || err).slice(0, 160)}`,
       ).catch(() => {})
+    }
+  }
+
+  /** 免登后台链接（7 天可重复点）。缓存住，别每张卡片都去控制面签一次。 */
+  let dashCache = { url: '', at: 0 }
+  async function dashboardUrl() {
+    if (!controlClient?.enabled || ctx.kind !== 'user') return ''
+    const age = Date.now() - dashCache.at
+    if (dashCache.url && age < 6 * 24 * 3600 * 1000) return dashCache.url
+    try {
+      const r = await controlClient.issueAutoLogin(ctx.uid)
+      dashCache = { url: r.url, at: Date.now() }
+      return r.url
+    } catch (err) {
+      log('autologin link fail', String(err.message || err).slice(0, 120))
+      return ''
+    }
+  }
+
+  /**
+   * 需求 2：撞到飞书权限问题就主动推授权卡片。
+   * 授权链接优先用**飞书自己在错误报文里给的**官方链接（见 feishu-permission）。
+   * 同一类权限 30 分钟内只推一次，避免连续失败刷屏。
+   * @returns {boolean} 是否确实是权限问题（是则调用方不用再发通用报错）
+   */
+  const permNotifiedAt = new Map()
+  async function maybeSendPermissionCard(client, chatId, err) {
+    try {
+      const cls = classifyThrown(err)
+      if (cls.kind === 'none') return false
+      const key = `${chatId}:${cls.kind}:${cls.scopes.join(',')}`
+      const last = permNotifiedAt.get(key) || 0
+      if (Date.now() - last < 30 * 60 * 1000) return true
+      permNotifiedAt.set(key, Date.now())
+      const card = buildPermissionCard(cls, {
+        appId: cred.appId,
+        brand: cred.brand,
+        dashboardUrl: await dashboardUrl(),
+      })
+      if (!card) return false
+      await sendActionCard(client, chatId, card)
+      log('permission card sent', cls.kind, cls.scopes.join(',') || `code=${cls.code}`)
+      return true
+    } catch (e) {
+      log('permission card fail', String(e.message || e).slice(0, 120))
+      return false
     }
   }
 
@@ -1316,6 +1364,13 @@ async function startApp(cred, ctx, shared) {
       } catch (err) {
         log('handler crash', String(err.message || err).slice(0, 300))
         health.lastError = String(err.message || err).slice(0, 300)
+        // 需求 2：如果崩在飞书权限上，给用户一张可点的授权卡片，而不是让他
+        // 对着一句看不懂的报错发呆。不是权限问题就静默（保持原行为）。
+        // 注意 chatId 是 try 内的 const，catch 里取不到 —— 从 data 重新取。
+        const crashChatId = data?.message?.chat_id || data?.chat_id || ''
+        if (crashChatId) {
+          await maybeSendPermissionCard(client, crashChatId, err).catch(() => {})
+        }
       }
       return 'ok'
     },
@@ -1839,6 +1894,68 @@ async function main() {
       )
     }, Number(process.env.REBIND_PUSH_INTERVAL_MS || 30 * 60 * 1000))
     rebindTimer.unref?.()
+  }
+
+  /**
+   * 需求 2 的控制面侧来源：开通时读不到部门（缺飞书通讯录权限）→ 控制面记下
+   * applyUrl（**飞书自己给的官方授权链接**），这里拉过来推授权卡片。
+   * 用户点一下开通权限，控制面下次补齐就能把部门自动填上。
+   */
+  async function pushPermissionCards() {
+    if (!controlClient?.enabled) return
+    let data
+    try {
+      data = await controlClient.fetchPermPending()
+    } catch (e) {
+      log('perm-push fetch fail', String(e.message || e).slice(0, 100))
+      return
+    }
+    for (const item of data?.pending || []) {
+      const h = handles.find((x) => x.appId === item.appId)
+      if (!h?.client) continue
+      try {
+        let dash = ''
+        try {
+          dash = (await controlClient.issueAutoLogin(item.uid))?.url || ''
+        } catch {
+          /* 没有后台链接也能发卡片，只是少一个按钮 */
+        }
+        const card = buildPermissionCard(
+          { kind: 'scope', code: 99991672, applyUrl: item.applyUrl, scopes: ['contact:user.base:readonly'], message: '' },
+          { appId: item.appId, brand: h.cred?.brand || 'feishu', dashboardUrl: dash },
+        )
+        if (!card) continue
+        await sender.sendActionCard(
+          h.client,
+          item.openId,
+          {
+            ...card,
+            title: '补全你的部门信息',
+            body: [
+              '想自动识别你的**部门**（这样你就能看到本部门共享的 skills），但机器人还没有读取通讯录的权限。',
+              '',
+              '点下面的按钮一键开通即可 —— 你是这个机器人的创建者，有权限授予。',
+              '',
+              '不授权也完全不影响对话，部门可以让管理员手填。',
+            ].join('\n'),
+          },
+          'open_id',
+        )
+        await controlClient.markPermNotified(item.uid)
+        log('permission card pushed', `uid=${item.uid}`, item.scope)
+      } catch (e) {
+        log('permission card push fail', item.uid, String(e.message || e).slice(0, 100))
+      }
+    }
+  }
+
+  if (controlClient?.enabled && process.env.H_PERM_PUSH !== '0') {
+    const permTimer = setInterval(() => {
+      pushPermissionCards().catch((e) =>
+        log('perm-push error', String(e.message || e).slice(0, 100)),
+      )
+    }, Number(process.env.PERM_PUSH_INTERVAL_MS || 30 * 60 * 1000))
+    permTimer.unref?.()
   }
 
   // ── D2 skills 市场同步：控制面已审内容 → L0 shared / L1 org 落盘（沙箱 ro

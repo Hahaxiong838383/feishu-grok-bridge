@@ -9,6 +9,7 @@
  *  - 动效仅 CSS：级联淡入 + :active 按压 + hover 边线过渡
  *  - 用户侧页面移动优先（飞书手机打开）；管理台桌面双栏、移动塌缩单列
  */
+import { H_RELEASED_AT, H_VERSION } from './version.mjs'
 
 const BASE_CSS = `
 :root{color-scheme:light dark;
@@ -111,6 +112,14 @@ const I = {
   chart: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V9M10 20V4M16 20v-7M21 20H3.5"/></svg>`,
   lock: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>`,
   bot: (s = 15) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4.5M9 4.5h6"/><circle cx="9" cy="13" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="13" r="1" fill="currentColor" stroke="none"/><path d="M9.5 16.2h5"/></svg>`,
+}
+
+/**
+ * 顶栏版本徽章（控制台 / 用户界面共用）。放在标题右侧、`margin-right:auto`
+ * 挪到它身上——这样版本号贴着标题留在**左上角**，右侧按钮组不受影响。
+ */
+function verBadge() {
+  return `<span class="badge b-mute mono" style="margin-right:auto;letter-spacing:.2px" title="H 平台 ${escapeHtml(H_VERSION)} · 发布于 ${escapeHtml(H_RELEASED_AT)}">${escapeHtml(H_VERSION)}</span>`
 }
 
 export function page(title, body, { wide = false } = {}) {
@@ -685,8 +694,10 @@ export function adminPage(data) {
 </select></td>
 <td id="orgc_${uidj}">${
         u.org
-          ? `<span class="badge b-info">${escapeHtml(u.org)}</span> <button class="btn danger sm" onclick="editOrg('${uidj}','${escapeHtml(u.org)}')" title="修改">改</button>`
-          : `<button class="btn ghost sm" onclick="editOrg('${uidj}','')">设部门</button>`
+          ? // 中文部门名无法当 skills 层名（层名限小写 ASCII），所以 org 存 slug、
+            // orgLabel 存飞书原名；这里显示原名，鼠标悬停看 slug。
+            `<span class="badge b-info" title="${escapeHtml(u.org)}">${escapeHtml(u.orgLabel || u.org)}</span> <button class="btn danger sm" onclick="editOrg('${uidj}','${escapeHtml(u.org)}')" title="修改">改</button>`
+          : `<span class="badge b-pend" title="${u.permHint?.applyUrl ? '飞书通讯录权限未开通，机器人已推授权卡片给用户' : '扫码时未读到部门'}">待认领</span> <button class="btn ghost sm" onclick="editOrg('${uidj}','')">手填</button>`
       }</td>
 <td>${bindDot(u.xai)} ${bindDot(u.kimi)}</td>
 <td class="mono" style="font-size:12px">${u.usageCount || 0}${u.lastActiveAt ? `<div class="tiny">${escapeHtml(u.lastActiveAt.slice(5, 16).replace('T', ' '))}</div>` : ''}</td>
@@ -798,7 +809,8 @@ export function adminPage(data) {
   const body = `
 <header class="fade" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 18px">
   <span style="color:var(--text-2)">${I.mark(22)}</span>
-  <h1 style="margin-right:auto">H 平台 · 控制台</h1>
+  <h1>H 平台 · 控制台</h1>
+  ${verBadge()}
   <button class="btn sm" onclick="ivOpen()">${I.plus} 开通用户</button>
   <button class="btn ghost sm" onclick="location.reload()">${I.refresh} 刷新</button>
   <a class="btn ghost sm" href="/admin/logout">${I.out} 登出</a>
@@ -854,24 +866,18 @@ export function adminPage(data) {
     <button class="btn ghost sm" onclick="ivClose()" style="padding:4px 8px">${I.x}</button>
   </div>
   <div style="display:flex;flex-direction:column;gap:8px">
-    <div>
-      <div class="tiny" style="margin-bottom:4px">账号名（英文小写，如 ryan）</div>
-      <input id="ivUid" placeholder="ryan" style="width:100%" onkeydown="if(event.key==='Enter')ivGen()">
+    <div class="tiny" style="line-height:1.9;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:9px 11px">
+      这是一条<b>通用链接</b>——发给谁都能用，也可以群发给多个人。<br>
+      账号与显示名扫码后自动取自对方飞书身份，部门自动读取，你都不用填。
     </div>
-    <div style="display:flex;gap:8px;align-items:flex-end">
-      <div style="flex:1">
-        <div class="tiny" style="margin-bottom:4px">默认引擎</div>
-        <select id="ivEngine" style="width:100%"><option value="grok">Grok</option><option value="kimi">Kimi</option></select>
-      </div>
-      <div style="flex:1">
-        <div class="tiny" style="margin-bottom:4px">部门（可空）</div>
-        <input id="ivOrg" placeholder="sales-team" style="width:100%">
-      </div>
+    <div>
+      <div class="tiny" style="margin-bottom:4px">默认引擎（用户之后可在自己后台改）</div>
+      <select id="ivEngine" style="width:100%"><option value="grok">Grok</option><option value="kimi">Kimi</option></select>
     </div>
     <button class="btn" id="ivBtn" onclick="ivGen()" style="justify-content:center;margin-top:2px">生成开通链接</button>
     <div id="ivErr" class="skerr" style="text-align:left;max-width:none"></div>
     <div id="ivOut" style="display:none">
-      <div class="tiny" style="margin:8px 0 4px">下面这段直接发给他（含链接和步骤，30 分钟内有效）：</div>
+      <div class="tiny" style="margin:8px 0 4px">下面这段直接发给他（含链接和步骤，30 分钟内有效，可发给多人）：</div>
       <div id="ivMsg" style="font-size:12.5px;line-height:1.75;white-space:pre-wrap;word-break:break-all;user-select:all;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:10px 12px;max-height:220px;overflow-y:auto"></div>
       <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
         <button class="btn sm" id="ivCopyBtn" onclick="ivCopy('msg')">复制整段说明</button>
@@ -883,25 +889,24 @@ export function adminPage(data) {
   </div>
 </div></div>
 <script>
-function ivOpen(){document.getElementById('ivModal').style.display='flex';document.getElementById('ivUid').focus()}
+function ivOpen(){document.getElementById('ivModal').style.display='flex'}
 function ivClose(){document.getElementById('ivModal').style.display='none'}
 document.getElementById('ivModal').addEventListener('click',function(e){if(e.target===this)ivClose()})
 async function ivGen(){
-  const uid=document.getElementById('ivUid').value.trim()
   const errEl=document.getElementById('ivErr'); errEl.textContent=''
-  if(!uid){errEl.textContent='填一个账号名';return}
   const btn=document.getElementById('ivBtn'); btn.disabled=true; btn.textContent='生成中…'
   try{
-    const r=await api('/admin/api/register-link',{uid,engine:document.getElementById('ivEngine').value,org:document.getElementById('ivOrg').value.trim()})
+    const r=await api('/admin/api/register-link',{engine:document.getElementById('ivEngine').value})
     if(!r.ok)throw new Error(r.error||'生成失败')
     document.getElementById('ivUrl').textContent=r.url
     const eng=document.getElementById('ivEngine').selectedOptions[0].textContent
     document.getElementById('ivMsg').textContent=
-      '给你开通了一个专属 AI 助手（飞书机器人），两步搞定：\\n\\n'+
+      '给你开通一个专属 AI 助手（飞书机器人），两步搞定：\\n\\n'+
       '1) 手机打开这个链接，用你自己的飞书扫码授权（30 分钟内有效）：\\n'+r.url+'\\n\\n'+
       '2) 授权完成后，回飞书搜到你刚创建的机器人，发一句「配置」，\\n'+
       '   按提示绑定你自己的 '+eng+' 订阅，就能开始用了。\\n\\n'+
-      '说明：机器人归你的飞书账号所有；平台不接触你的密码，只用你自己的订阅额度。'
+      '说明：机器人归你的飞书账号所有；平台不接触你的密码，只用你自己的订阅额度。\\n'+
+      '账号名和部门都会自动识别，你不用填任何东西。'
     document.getElementById('ivOut').style.display='block'
   }catch(e){errEl.textContent=e.message}
   finally{btn.disabled=false;btn.textContent='生成开通链接'}
@@ -1032,7 +1037,7 @@ ${autoUid ? `<div class="tiny" style="margin-top:10px">已为你预留账号 <b 
     <p class="muted" style="margin:14px 0 0" id="manualHint">请把这串 ID 发给管理员为你激活。<br>激活后在飞书搜到你的 Bot 即可开聊。</p>
   </div>
 </div>
-<footer>H 平台 · 链接一次性有效 · Bot 归你的飞书账号所有</footer>
+<footer>H 平台 ${escapeHtml(H_VERSION)} · Bot 归你的飞书账号所有</footer>
 <script>
 const TOKEN=${JSON.stringify(token)}
 let pollTimer=null
@@ -1178,11 +1183,23 @@ export function dashboardPage(user, extras = {}) {
   const body = `
 <header class="fade" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 16px">
   <span style="color:var(--text-2)">${I.bot(22)}</span>
-  <h1 style="margin-right:auto">我的 Agent</h1>
+  <h1>我的 Agent</h1>
+  ${verBadge()}
   <span class="badge b-info">${engine === 'kimi' ? 'Kimi 引擎' : 'Grok 引擎'}</span>
-  ${user.org ? `<span class="badge b-mute">部门·${escapeHtml(user.org)}</span>` : ''}
+  ${
+    user.org
+      ? `<span class="badge b-mute">部门·${escapeHtml(user.orgLabel || user.org)}</span>`
+      : `<a class="badge b-pend" href="/feishu/authz/start" style="text-decoration:none" title="授权后自动读取你的飞书部门">部门待认领 · 去授权</a>`
+  }
 </header>
 <div class="tiny fade mono" style="margin:-8px 0 14px">账号 ${escapeHtml(user.uid)}${user.appId ? ` · Bot ${escapeHtml(user.appId)}` : ''}</div>
+${
+  extras.authz === 'nodept'
+    ? `<div class="panel fade" style="--i:1;border-color:var(--warn-line,var(--line));margin-bottom:12px"><b>授权成功，但没读到部门</b><div class="tiny" style="margin-top:6px;line-height:1.8">飞书返回的资料里没有部门信息——多半是这个机器人的<b>通讯录数据范围</b>还没开通。可以让管理员在控制台手填，不影响使用。</div></div>`
+    : extras.authz === 'ok'
+      ? `<div class="panel fade" style="--i:1;margin-bottom:12px"><b class="ok">部门已自动填好</b><div class="tiny" style="margin-top:6px">之后你就能看到本部门共享的 skills 了。</div></div>`
+      : ''
+}
 
 <div class="fade statbar" style="--i:1">
   ${[
