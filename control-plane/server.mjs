@@ -27,6 +27,7 @@ import {
   landingPage,
   registerPage,
 } from './lib/html.mjs'
+import { fetchBotProfile } from './lib/feishu-register.mjs'
 import { createRegisterFlows } from './lib/register-flows.mjs'
 import { createSessions } from './lib/session.mjs'
 import { createSkillsStore } from './lib/skills-store.mjs'
@@ -325,6 +326,33 @@ async function main() {
   // D2 skills 市场：管理台装/删，执行面同步器拉取（内容已在控制面过安全门）
   const skillsStore = createSkillsStore(path.join(DATA_DIR, 'skills.json'), { log })
   await skillsStore.load()
+  /**
+   * 显示名补齐：注册当时 Bot 可能尚未就绪导致 app_name 取不到（真机遇到过），
+   * 这里对「name 仍等于账号名」的已关联用户补抓一次，最终一致。
+   * 管理台每次加载触发（fire-and-forget，不阻塞渲染），每个 uid 至多试 3 次。
+   */
+  const nameFixTried = new Map()
+  async function backfillDisplayNames() {
+    if (!botStore) return
+    for (const u of store.list()) {
+      if (!u.appId || (u.name && u.name !== u.uid)) continue
+      const tried = nameFixTried.get(u.uid) || 0
+      if (tried >= 3) continue
+      nameFixTried.set(u.uid, tried + 1)
+      try {
+        const cred = await botStore.getDecrypted(u.appId)
+        if (!cred) continue
+        const prof = await fetchBotProfile(cred.appId, cred.appSecret, cred.brand, { retries: 0 })
+        if (prof.ok && prof.name && prof.name !== u.uid) {
+          await store.upsert(u.uid, { name: prof.name })
+          log('display name backfilled', u.uid, prof.name)
+        }
+      } catch (err) {
+        log('name backfill fail', u.uid, String(err.message || err).slice(0, 80))
+      }
+    }
+  }
+
   const tokenManager = createTokenManager({ vault, store, log })
   tokenManager.startLoop({
     intervalMs: Number(process.env.TOKEN_SWEEP_INTERVAL_MS || 20 * 60 * 1000),
@@ -584,6 +612,7 @@ async function main() {
           const unlinkedBots = botStore
             ? (await botStore.list()).filter((b) => !linked.has(b.appId))
             : []
+          void backfillDisplayNames().catch(() => {}) // 缺显示名的后台补抓，不阻塞
           const skills = skillsStore.list()
           // 组织聚合：users.org ∪ skills 的 org: 层 → {name, members, skills}
           const orgMap = new Map()

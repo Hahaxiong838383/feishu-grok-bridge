@@ -127,7 +127,17 @@ export async function registerVerify(appId, appSecret, brand = 'feishu') {
  * 实测（2026-07-25，owner Bot）：code=0，app_name="陈川AI助手_CC"。
  * @returns {{ok:true, name, avatarUrl, openId} | {ok:false}}
  */
-export async function fetchBotProfile(appId, appSecret, brand = 'feishu') {
+export async function fetchBotProfile(appId, appSecret, brand = 'feishu', { retries = 2, gapMs = 2500 } = {}) {
+  for (let i = 0; ; i++) {
+    const r = await fetchBotProfileOnce(appId, appSecret, brand)
+    if (r.ok && r.name) return r
+    if (i >= retries) return r
+    // 刚注册出来的 Bot 可能还没就绪（名字取不到）——隔几秒再试
+    await new Promise((s) => setTimeout(s, gapMs))
+  }
+}
+
+async function fetchBotProfileOnce(appId, appSecret, brand = 'feishu') {
   const base = OPEN_API_BASE[brand] || OPEN_API_BASE.feishu
   try {
     const tr = await fetch(`${base}${TENANT_TOKEN_PATH}`, {

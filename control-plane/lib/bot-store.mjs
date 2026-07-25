@@ -80,5 +80,28 @@ export function createBotStore(file, secretKey, { log = () => {} } = {}) {
     }))
   }
 
-  return { save, getEncrypted, list }
+  /**
+   * 解出明文 appSecret（仅控制面进程内用：调飞书 API 补齐 Bot 显示名等）。
+   * **明文绝不出进程**——不进日志、不进任何响应体。
+   */
+  async function getDecrypted(appId) {
+    const e = await getEncrypted(appId)
+    if (!e?.appSecret) return null
+    try {
+      const key = crypto.createHash('sha256').update(secretKey, 'utf8').digest()
+      const d = e.appSecret
+      const dec = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(d.iv, 'base64'))
+      dec.setAuthTag(Buffer.from(d.tag, 'base64'))
+      const plain = Buffer.concat([
+        dec.update(Buffer.from(d.ciphertext, 'base64')),
+        dec.final(),
+      ]).toString('utf8')
+      return { appId: e.appId, appSecret: plain, brand: e.brand || 'feishu', openId: e.openId || '' }
+    } catch (err) {
+      log('bot-store decrypt fail', appId, String(err.message || err).slice(0, 80))
+      return null
+    }
+  }
+
+  return { save, getEncrypted, getDecrypted, list }
 }
