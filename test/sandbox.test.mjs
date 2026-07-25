@@ -22,6 +22,7 @@ import {
   buildBwrapArgs,
   buildSandboxEnv,
   buildSandboxSpec,
+  buildSecretArgsPayload,
   ensureUserGrokScaffold,
   toSandboxPath,
 } from '../lib/sandbox.mjs'
@@ -371,6 +372,33 @@ function mounts(args) {
   assert.ok(dLegacy.startsWith(legacy))
   ok('sessionDirFor 第三参指向用户 .grok；缺省行为不变')
   if (prev !== undefined) process.env.GROK_HOME = prev
+}
+
+
+// ── 敏感 env 不得出现在命令行（2026-07-26 安全修复的回归闸）─────────────
+// 起因：排查别的问题时一条 `ps` 就把用户的 SuperGrok access token 扫出来了——
+// 它明文躺在 bwrap 的 argv 里，而 /proc/<pid>/cmdline 本机任何用户可读。
+// 改走 `--args FD`（A/B 实测：旧法 ps 命中 2 行，新法 0 行，注入效果一致）。
+{
+  const buf = buildSecretArgsPayload({ XAI_API_KEY: 'tok-abc' })
+  assert.equal(buf.toString(), '--setenv\0XAI_API_KEY\0tok-abc\0')
+  ok('buildSecretArgsPayload 产出 NUL 分隔载荷')
+
+  // 空载荷也必须写并 end()，否则 bwrap 读 fd 会一直阻塞
+  assert.equal(buildSecretArgsPayload({}).length, 0)
+  assert.equal(buildSecretArgsPayload({ XAI_API_KEY: '' }).length, 0)
+  assert.equal(buildSecretArgsPayload({ XAI_API_KEY: null }).length, 0)
+  ok('空/缺值载荷是空 Buffer')
+
+  const spec = userSpec()
+  const env = buildSandboxEnv(spec, { baseEnv: {} })
+  const args = buildBwrapArgs(spec, { env })
+  // 防的是"以后有人图省事把 key 塞进 env 白名单"——那样又会回到 argv 里
+  const suspicious = args.filter((a) => /^(sk-|eyJ|xai-|Bearer )/.test(String(a)))
+  assert.deepEqual(suspicious, [], `argv 里出现疑似凭据：${suspicious.join(', ')}`)
+  const keyish = Object.keys(env).filter((k) => /(KEY|TOKEN|SECRET|PASSWORD)$/i.test(k))
+  assert.deepEqual(keyish, [], `沙箱 env 白名单混进了敏感键：${keyish.join(', ')}`)
+  ok('argv 与 env 白名单里都没有凭据形状的值')
 }
 
 console.log(`\nsandbox.test: ${passed} assertions passed`)

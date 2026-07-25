@@ -68,3 +68,38 @@ test('负样本：正常提问绝不能被当成命令', () => {
 test('负样本：长文本不会被误判', () => {
   assert.equal(matchCommand('配置 '.repeat(50)), '')
 })
+
+// ── 授权类问法（2026-07-26 加）──────────────────────────────────────
+// 起因：平台推补授权卡片 → 川哥手机上授权完 → 回来问 bot「我刚刚已经完成授权了，
+// 你检查一下」→ 助手在沙箱里看不到控制面记录，答不了，而它技能库里唯一认识的
+// 「授权」是 lark-cli 登录，于是跑去 `lark-cli config init --new`，给了条无关
+// 链接还挂了两个等 stdin 的进程。这类问法必须在网关层截住、拿真值代答。
+
+test('真机原句必须识别成 auth（就是当初翻车那句）', () => {
+  assert.equal(matchCommand('我刚刚已经完成授权了，你检查一下'), 'auth')
+})
+
+test('常见短问法都算 auth', () => {
+  for (const s of ['授权状态', '补授权', '授权好了吗', '我授权完了', '授权成功了吗', '/auth']) {
+    assert.equal(matchCommand(s), 'auth', s)
+  }
+})
+
+test('提到别的系统的授权不拦——那是真任务，交给助手', () => {
+  for (const s of ['帮我看看 lark-cli 授权怎么配', 'github 授权失败了排查下', '给这个 skill 加授权']) {
+    assert.equal(matchCommand(s), '', s)
+  }
+})
+
+test('长文本里出现授权不拦：那是任务不是问状态', () => {
+  assert.equal(
+    matchCommand('给这个仓库加一套 OAuth 授权流程，先读现有实现再动手，别改测试'),
+    '',
+  )
+})
+
+test('精确命令词优先级不被授权规则抢走', () => {
+  assert.equal(matchCommand('配置'), 'config')
+  assert.equal(matchCommand('我的记忆'), 'memory')
+  assert.equal(matchCommand('菜单'), 'menu')
+})

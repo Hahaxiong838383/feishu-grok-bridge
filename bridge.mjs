@@ -537,6 +537,64 @@ async function startApp(cred, ctx, shared) {
     }
   }
 
+  /**
+   * 「授权好了吗」——网关层直接拿控制面真值回答（2026-07-26 加）。
+   *
+   * 为什么不交给助手：它在 bwrap 沙箱里，看不到控制面的用户记录，答不了这个
+   * 问题；而「授权」这个词在本产品里被三方争用（平台补授权 / 订阅绑定 /
+   * lark-cli 登录），它只对最后一个有工具，于是必然猜到那上面去——真机就这么
+   * 翻车过：跑了 `lark-cli config init --new`，给了条无关链接，还挂了两个进程。
+   */
+  async function handleAuthCommand(client, chatId) {
+    if (ctx.kind !== 'user' || !controlClient?.enabled) {
+      await sendText(client, chatId, '这个账号没有平台授权状态可查。').catch(() => {})
+      return
+    }
+    let st
+    try {
+      st = await controlClient.fetchAuthStatus(ctx.uid)
+      if (!st?.ok) throw new Error(st?.error || '取不到授权状态')
+    } catch (err) {
+      await sendText(
+        client,
+        chatId,
+        `查授权状态失败：${String(err.message || err).slice(0, 140)}`,
+      ).catch(() => {})
+      return
+    }
+    const bindLine = (name, b) =>
+      b.needRebind ? `${name}：已失效，需要重新绑定` : b.bound ? `${name}：已绑定` : `${name}：未绑定`
+    const ok = st.addons.upToDate
+    const lines = [
+      ok
+        ? '**机器人权限：已是最新，不用再操作。**'
+        : '**机器人权限：还差一次确认。**',
+      '',
+      `- ${bindLine('xAI SuperGrok', st.xai)}`,
+      `- ${bindLine('Kimi Code', st.kimi)}`,
+      `- 当前对话引擎：${st.engine === 'kimi' ? 'Kimi' : 'Grok'}`,
+    ]
+    if (!ok) {
+      lines.push(
+        '',
+        st.addons.everGranted
+          ? '平台新增了权限或事件订阅，需要你**本人再确认一次**才生效。点下面的按钮即可，不会新建应用。'
+          : '你还没确认过机器人的权限。点下面的按钮完成即可。',
+      )
+    }
+    const buttons = [
+      ...(ok ? [] : [{ text: '去确认授权', url: st.upgradeUrl, primary: true }]),
+      { text: '打开我的后台', url: st.dashboardUrl },
+    ]
+    await sendActionCard(client, chatId, {
+      title: ok ? '授权状态：正常' : '授权状态：待确认',
+      template: ok ? 'green' : 'orange',
+      buttons,
+      body: lines.join('\n'),
+    }).catch(() => {})
+    log('auth status answered', `uid=${ctx.uid}`, ok ? 'up-to-date' : 'stale')
+  }
+
   /** 免登后台链接（7 天可重复点）。缓存住，别每张卡片都去控制面签一次。 */
   let dashCache = { url: '', at: 0 }
   /**
@@ -1166,6 +1224,11 @@ async function startApp(cred, ctx, shared) {
           const hit = matchCommand(cleaned)
           if (hit === 'config' || hit === 'memory') {
             await handleConfigCommand(client, chatId, senderOpenId, hit)
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
+          if (hit === 'auth') {
+            await handleAuthCommand(client, chatId)
             await dedupe.commit(messageId)
             return 'ok'
           }
@@ -2401,6 +2464,58 @@ async function main() {
         log('upgrade card push fail', item.uid, String(e.message || e).slice(0, 100))
       }
     }
+  }
+
+  /**
+   * 授权刚生效 → 主动告诉用户「已生效」，让他**不用回来问**。
+   *
+   * 这是补授权链路缺的最后一环：我们推卡片请用户去授权，用户授权完，自然会
+   * 回飞书问"好了吗"——而助手在沙箱里看不到控制面记录，答不了（真机踩过）。
+   * 开了对话就得准备接住回话。
+   */
+  async function pushUpgradeConfirmations() {
+    if (!controlClient?.enabled) return
+    let data
+    try {
+      data = await controlClient.fetchUpgradeConfirmPending()
+    } catch (e) {
+      log('upgrade-confirm fetch fail', String(e.message || e).slice(0, 100))
+      return
+    }
+    for (const item of data?.pending || []) {
+      const h = handles.find((x) => x.appId === item.appId)
+      if (!h?.client) continue
+      try {
+        await sender.sendCard(
+          h.client,
+          item.openId,
+          {
+            title: '授权已生效',
+            template: 'green',
+            body: [
+              '你刚才确认的新权限**已经生效**，不用再做任何操作。',
+              '',
+              '想随时确认状态，发一句「**授权状态**」就行。',
+            ].join('\n'),
+          },
+          'open_id',
+        )
+        await controlClient.markUpgradeConfirmed(item.uid)
+        log('upgrade confirm pushed', `uid=${item.uid}`, `rev=${item.rev}`)
+      } catch (e) {
+        log('upgrade confirm push fail', item.uid, String(e.message || e).slice(0, 100))
+      }
+    }
+  }
+
+  if (controlClient?.enabled && process.env.H_UPGRADE_PUSH !== '0') {
+    // 确认卡走独立的快节奏：用户刚在手机上点完，30 秒内收到才像"刚刚生效"
+    const confirmTimer = setInterval(() => {
+      pushUpgradeConfirmations().catch((e) =>
+        log('upgrade-confirm error', String(e.message || e).slice(0, 100)),
+      )
+    }, Number(process.env.UPGRADE_CONFIRM_INTERVAL_MS || 30_000))
+    confirmTimer.unref?.()
   }
 
   if (controlClient?.enabled && process.env.H_UPGRADE_PUSH !== '0') {

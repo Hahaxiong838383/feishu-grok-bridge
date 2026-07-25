@@ -373,8 +373,15 @@ async function main() {
       onGranted: async ({ appId, addonsRev }) => {
         const owner = store.list().find((u) => u.appId === appId)
         if (!owner) return // 新建流程 provision 失败时会走到这，等关联后由管理员补
-        await store.upsert(owner.uid, { addonsRev, upgradeHint: null })
-        log('addons rev recorded', `uid=${owner.uid}`, addonsRev)
+        // 只有"我们问过他"或"他本来就是别的版本"才推确认卡：新用户刚注册完
+        // 就收一张「授权已生效」是噪音，他压根不知道我们在说哪次授权。
+        const asked = Boolean(owner.upgradeHint) || Boolean(owner.addonsRev && owner.addonsRev !== addonsRev)
+        await store.upsert(owner.uid, {
+          addonsRev,
+          upgradeHint: null,
+          upgradeConfirm: asked ? { rev: addonsRev, at: new Date().toISOString() } : null,
+        })
+        log('addons rev recorded', `uid=${owner.uid}`, addonsRev, asked ? 'confirm-queued' : '')
       },
       // 扫码成功即自动开通：建号 + 关联 Bot + 激活。dev198 同步器 ≤15s 拉到后
       // 热加载起该用户 App，全程管理员零手工。
@@ -1018,6 +1025,46 @@ async function main() {
             })
           }
           return json(res, 200, { ok: true })
+        }
+        if (req.method === 'GET' && p === '/internal/upgrade-confirm-pending') {
+          // 授权刚生效、还没告诉用户的。让用户**不用回来问**——他在手机上点完
+          // 授权，最自然的下一步就是回飞书问"好了吗"，而沙箱里的助手看不到
+          // 控制面的用户记录，答不了（2026-07-26 真机踩到）。
+          const pending = []
+          for (const u of store.list()) {
+            if (!u.active || !u.appId || !u.openId || !u.upgradeConfirm) continue
+            pending.push({ uid: u.uid, appId: u.appId, openId: u.openId, rev: u.upgradeConfirm.rev })
+          }
+          return json(res, 200, { ok: true, pending })
+        }
+        if (req.method === 'POST' && p === '/internal/upgrade-confirmed') {
+          const body = await readBody(req)
+          const who = String(body.uid || '')
+          if (store.get(who)) await store.upsert(who, { upgradeConfirm: null })
+          return json(res, 200, { ok: true })
+        }
+        if (req.method === 'GET' && p === '/internal/auth-status') {
+          // 「授权好了吗」的真值来源。网关层直接拿这个回答，不经 LLM ——
+          // 助手在沙箱里看不到这些字段，让它猜必然猜到别的系统上去。
+          const who = String(url.searchParams.get('uid') || '').trim()
+          const u = store.get(who)
+          if (!u) return json(res, 404, { ok: false, error: 'unknown uid' })
+          const link = sessions.issueAutoLogin(who)
+          return json(res, 200, {
+            ok: true,
+            uid: who,
+            addons: {
+              upToDate: u.addonsRev === H_ADDONS_REV,
+              // 只回是否一致 + 当前版本，不回他的旧指纹（对用户无意义）
+              current: H_ADDONS_REV,
+              everGranted: Boolean(u.addonsRev),
+            },
+            xai: { bound: Boolean(u.xai?.bound), needRebind: Boolean(u.xai?.needRebind) },
+            kimi: { bound: Boolean(u.kimi?.bound), needRebind: Boolean(u.kimi?.needRebind) },
+            engine: u.engine === 'kimi' ? 'kimi' : 'grok',
+            dashboardUrl: link.url,
+            upgradeUrl: `${BASE_URL}/au/${link.token}`,
+          })
         }
         if (req.method === 'GET' && p === '/internal/rebind-pending') {
           // B2：needRebind 且冷却期外的 → bridge 拉去主动推飞书卡片
