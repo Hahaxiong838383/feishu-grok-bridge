@@ -159,3 +159,31 @@ test('finish 后 push 不再产生写操作', async () => {
   await new Promise((r) => setTimeout(r, 10))
   assert.equal(c.calls.content.length, before)
 })
+
+test('收尾可追加横排按钮组（分栏 direction=horizontal）', async () => {
+  const { buildCommandButtonsV2, COMMANDS } = await import('../lib/feishu-card.mjs')
+  const c = stub()
+  const s = mk(c)
+  await s.start('a')
+  await s.finish({ heading: 'ok', body: 'z', extraElements: [buildCommandButtonsV2('SK-123')] })
+  const sent = JSON.parse(c.calls.update[0].data.card.data)
+  const cs = sent.body.elements.find((e) => e.tag === 'column_set')
+  assert.ok(cs, '收尾卡片里应有分栏容器')
+  assert.equal(cs.columns.length, 1)
+  assert.equal(cs.columns[0].direction, 'horizontal', '横排的关键属性')
+  const btns = cs.columns[0].elements
+  assert.equal(btns.length, COMMANDS.length)
+  assert.deepEqual(btns.map((b) => b.text.content), COMMANDS.map((c2) => c2.text))
+  // 回调协议必须与 bridge 的 card.action.trigger 处理器对齐
+  assert.deepEqual(btns[0].behaviors, [{ type: 'callback', value: { cmd: 'config', sk: 'SK-123' } }])
+  assert.ok(btns.every((b) => b.tag === 'button'))
+})
+
+test('不传 extraElements 时卡片只有正文（不凭空多出组件）', async () => {
+  const c = stub()
+  const s = mk(c)
+  await s.start('a')
+  await s.finish({ heading: 'ok', body: 'z' })
+  const sent = JSON.parse(c.calls.update[0].data.card.data)
+  assert.equal(sent.body.elements.length, 1)
+})

@@ -80,7 +80,7 @@ import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
 import { DEFAULT_WORKSPACE_AGENTS } from './lib/profile-files.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
-import { buildCommandCard, FOLLOW_UP_CONTENTS } from './lib/feishu-card.mjs'
+import { buildCommandCard, buildCommandButtonsV2, FOLLOW_UP_CONTENTS } from './lib/feishu-card.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
 import { stickyMapKey } from './lib/session-key.mjs'
@@ -1610,6 +1610,9 @@ async function startApp(cred, ctx, shared) {
                     delivered = await streamCard.finish({
                       heading: bt(taskBadge, `✅ 完成 · ${sec}s`),
                       body: reply,
+                      // 常用命令按钮直接放进卡片、横向一排 —— 跟随气泡的 API
+                      // 没有任何布局参数，客户端固定竖排（川哥 2026-07-25 反馈）
+                      extraElements: [buildCommandButtonsV2(sessionKey)],
                     })
                     streaming = false
                   }
@@ -1627,7 +1630,9 @@ async function startApp(cred, ctx, shared) {
                   // 仅单聊（平台错误码 230003 明确限制），且必须是刚发出的**最新**
                   // 那条（230006）—— 所以紧跟 sendReply，中间不插任何发送。
                   // 纯锦上添花：pushFollowUp 内部吞掉全部异常，绝不影响正文。
-                  if ((meta.chatType || chatType) === 'p2p' && replyMsgId) {
+                  // 只有降级到普通卡片时才挂气泡：流式卡已经带了横排按钮，
+                  // 再挂一遍竖排气泡就是同一组命令出现两次。
+                  if (!delivered && (meta.chatType || chatType) === 'p2p' && replyMsgId) {
                     void pushFollowUp(client, replyMsgId, FOLLOW_UP_CONTENTS)
                   }
                   // A2：user app 上报使用量到控制面（best-effort）
