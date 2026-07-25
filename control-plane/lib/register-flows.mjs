@@ -3,7 +3,7 @@
  * approved 则 verify 验活 + 存 bot-store。一次一个活跃 flow per register-token。
  */
 import crypto from 'node:crypto'
-import { registerBegin, registerPoll, registerVerify } from './feishu-register.mjs'
+import { fetchBotProfile, registerBegin, registerPoll, registerVerify } from './feishu-register.mjs'
 
 /**
  * @param {object} o
@@ -82,12 +82,17 @@ export function createRegisterFlows({ botStore, onProvision = null, log = () => 
           await botStore.save(c)
           flow.appId = c.appId
           flow.openId = c.openId || ''
+          // 用户建 Bot 时起的名字 = 控制台显示名（免管理员手填）。拿不到不阻断。
+          const prof = await fetchBotProfile(c.appId, c.appSecret, c.brand)
+          flow.botName = prof.ok ? prof.name : ''
+          if (prof.ok) log('bot profile', c.appId, prof.name)
           // 自动开通：建号 + 关联 Bot + 激活（失败不影响 Bot 已建成的事实，
           // 降级到「待关联 Bot」列表，页面会提示联系管理员）
           if (flow.intent?.uid && onProvision) {
             try {
               const r = await onProvision({
                 uid: flow.intent.uid,
+                name: flow.botName || '',
                 engine: flow.intent.engine || 'grok',
                 org: flow.intent.org || '',
                 appId: c.appId,

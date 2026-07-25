@@ -301,7 +301,7 @@ async function main() {
       log,
       // 扫码成功即自动开通：建号 + 关联 Bot + 激活。dev198 同步器 ≤15s 拉到后
       // 热加载起该用户 App，全程管理员零手工。
-      onProvision: async ({ uid, engine, org, appId, openId }) => {
+      onProvision: async ({ uid, name, engine, org, appId, openId }) => {
         if (!/^[A-Za-z0-9_.-]{1,64}$/.test(uid)) return { ok: false, error: 'uid 不合法' }
         const exist = store.get(uid)
         if (exist?.appId && exist.appId !== appId) {
@@ -309,6 +309,7 @@ async function main() {
         }
         await store.upsert(uid, {
           appId,
+          name: name || undefined, // 飞书里 Bot 的名字，控制台主显示
           openId: openId || undefined,
           engine,
           org: org || null,

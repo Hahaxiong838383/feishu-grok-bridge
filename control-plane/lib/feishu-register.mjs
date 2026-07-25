@@ -120,3 +120,39 @@ export async function registerVerify(appId, appSecret, brand = 'feishu') {
     return false
   }
 }
+
+/**
+ * 拿 Bot 自己的展示信息（app_name / avatar）——用户建 Bot 时起的名字，正好
+ * 当控制台的用户显示名，免管理员手填。tenant_token 即可调，无额外权限申请。
+ * 实测（2026-07-25，owner Bot）：code=0，app_name="陈川AI助手_CC"。
+ * @returns {{ok:true, name, avatarUrl, openId} | {ok:false}}
+ */
+export async function fetchBotProfile(appId, appSecret, brand = 'feishu') {
+  const base = OPEN_API_BASE[brand] || OPEN_API_BASE.feishu
+  try {
+    const tr = await fetch(`${base}${TENANT_TOKEN_PATH}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+    if (!tr.ok) return { ok: false }
+    const tb = await tr.json()
+    if (tb.code !== 0 || !tb.tenant_access_token) return { ok: false }
+    const ir = await fetch(`${base}/open-apis/bot/v3/info`, {
+      headers: { Authorization: `Bearer ${tb.tenant_access_token}` },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+    if (!ir.ok) return { ok: false }
+    const ib = await ir.json()
+    if (ib.code !== 0 || !ib.bot) return { ok: false }
+    return {
+      ok: true,
+      name: String(ib.bot.app_name || '').slice(0, 64),
+      avatarUrl: String(ib.bot.avatar_url || '').slice(0, 300),
+      openId: String(ib.bot.open_id || ''),
+    }
+  } catch {
+    return { ok: false }
+  }
+}

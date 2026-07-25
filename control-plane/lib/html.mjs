@@ -677,7 +677,7 @@ export function adminPage(data) {
       const active = u.active && u.appId
       const uidj = escapeHtml(u.uid)
       return `<tr>
-<td><b>${uidj}</b>${u.name && u.name !== u.uid ? `<div class="tiny">${escapeHtml(u.name)}</div>` : ''}</td>
+<td><b>${escapeHtml(u.name || u.uid)}</b>${u.name && u.name !== u.uid ? `<div class="tiny mono">${uidj}</div>` : ''}</td>
 <td class="mono" style="font-size:11px">${u.appId ? escapeHtml(u.appId) : '<span class="tiny">未关联</span>'}</td>
 <td><select onchange="op('${uidj}','engine',this.value)">
   <option value="grok"${u.engine !== 'kimi' ? ' selected' : ''}>grok</option>
@@ -823,8 +823,8 @@ export function adminPage(data) {
 <div class="panel fade" style="--i:2">
   <div class="ptitle">${I.users} 用户（${users.length}）</div>
   <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
-  <thead><tr><th>用户</th><th>Bot appId</th><th>引擎</th><th>部门</th><th>绑定</th><th>用量</th><th>状态</th><th></th></tr></thead>
-  <tbody>${rows || '<tr><td colspan="8" style="text-align:center;padding:28px 0"><div class="muted">还没有用户</div><div class="tiny" style="margin-top:4px">点右上「注册链接」发给用户扫码建 Bot，回到这里关联激活</div></td></tr>'}</tbody>
+  <thead><tr><th>用户（飞书名）</th><th>Bot appId</th><th>引擎</th><th>部门</th><th>绑定</th><th>用量</th><th>状态</th><th></th></tr></thead>
+  <tbody>${rows || '<tr><td colspan="8" style="text-align:center;padding:28px 0"><div class="muted">还没有用户</div><div class="tiny" style="margin-top:4px">点右上「开通用户」填个账号名生成链接，发给他扫码即自动上线</div></td></tr>'}</tbody>
   </table></div>
 </div>
 
@@ -871,10 +871,14 @@ export function adminPage(data) {
     <button class="btn" id="ivBtn" onclick="ivGen()" style="justify-content:center;margin-top:2px">生成开通链接</button>
     <div id="ivErr" class="skerr" style="text-align:left;max-width:none"></div>
     <div id="ivOut" style="display:none">
-      <div class="tiny" style="margin:6px 0 4px">把链接发给他，扫码即自动开通（30 分钟有效）：</div>
-      <div class="mono" id="ivUrl" style="font-size:11.5px;word-break:break-all;user-select:all;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 10px"></div>
-      <button class="btn ghost sm" onclick="ivCopy()" style="margin-top:8px">复制链接</button>
-      <div class="tiny" style="margin-top:8px">他扫完码就直接能用了，你这边不用再操作。</div>
+      <div class="tiny" style="margin:8px 0 4px">下面这段直接发给他（含链接和步骤，30 分钟内有效）：</div>
+      <div id="ivMsg" style="font-size:12.5px;line-height:1.75;white-space:pre-wrap;word-break:break-all;user-select:all;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:10px 12px;max-height:220px;overflow-y:auto"></div>
+      <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+        <button class="btn sm" id="ivCopyBtn" onclick="ivCopy('msg')">复制整段说明</button>
+        <button class="btn ghost sm" onclick="ivCopy('url')">只复制链接</button>
+      </div>
+      <div class="tiny" style="margin-top:8px">他扫完码即自动开通并上线，你这边不用再操作；开通后他会出现在上面的用户表里。</div>
+      <div id="ivUrl" style="display:none"></div>
     </div>
   </div>
 </div></div>
@@ -891,15 +895,22 @@ async function ivGen(){
     const r=await api('/admin/api/register-link',{uid,engine:document.getElementById('ivEngine').value,org:document.getElementById('ivOrg').value.trim()})
     if(!r.ok)throw new Error(r.error||'生成失败')
     document.getElementById('ivUrl').textContent=r.url
+    const eng=document.getElementById('ivEngine').selectedOptions[0].textContent
+    document.getElementById('ivMsg').textContent=
+      '给你开通了一个专属 AI 助手（飞书机器人），两步搞定：\\n\\n'+
+      '1) 手机打开这个链接，用你自己的飞书扫码授权（30 分钟内有效）：\\n'+r.url+'\\n\\n'+
+      '2) 授权完成后，回飞书搜到你刚创建的机器人，发一句「配置」，\\n'+
+      '   按提示绑定你自己的 '+eng+' 订阅，就能开始用了。\\n\\n'+
+      '说明：机器人归你的飞书账号所有；平台不接触你的密码，只用你自己的订阅额度。'
     document.getElementById('ivOut').style.display='block'
   }catch(e){errEl.textContent=e.message}
   finally{btn.disabled=false;btn.textContent='生成开通链接'}
 }
-function ivCopy(){
-  const txt=document.getElementById('ivUrl').textContent
-  navigator.clipboard?.writeText(txt).then(function(){
-    const b=event.target; const old=b.textContent; b.textContent='已复制'; setTimeout(function(){b.textContent=old},1200)
-  }).catch(function(){})
+function ivCopy(kind){
+  const btn=kind==='msg'?document.getElementById('ivCopyBtn'):null
+  const txt=kind==='msg'?document.getElementById('ivMsg').textContent:document.getElementById('ivUrl').textContent
+  const done=function(el){if(!el)return;const old=el.textContent;el.textContent='已复制';setTimeout(function(){el.textContent=old},1200)}
+  if(navigator.clipboard){navigator.clipboard.writeText(txt).then(function(){done(btn)}).catch(function(){})}
 }
 </script>
 ${marketModal({
