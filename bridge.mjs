@@ -47,6 +47,7 @@ import {
   parseCwdDirective,
 } from './lib/grok-session.mjs'
 import {
+  ensureGrokMemoryEnabled,
   ensureUserGrokScaffold,
   ensureUserMemoryMcp,
   ensureUserKimiScaffold,
@@ -74,6 +75,8 @@ import {
 import { createDirectoryLookup } from './lib/directory-lookup.mjs'
 import { buildDigest, digestHash } from './lib/memory-digest.mjs'
 import { ensureUserMemory } from './lib/memory-provision.mjs'
+import { ensureMemoryRouting } from './lib/memory-routing.mjs'
+import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
@@ -136,6 +139,37 @@ function log(...args) {
   console.log(line)
   const file = process.env.LOG_FILE
   if (file) fs.appendFile(file, `${line}\n`).catch(() => {})
+}
+
+// ─── H-P3.5 grok 原生记忆 → ai-memory 同步调度（写侧管线的桥）──────────
+// 会话完成后 debounce 90s 触发（grok 的记忆落盘发生在进程收尾，给它留窗），
+// main() 里另有 30min 兜底轮询。模块级定义：startApp 的 handler 与 main 的
+// 定时器都要用（两者不同函数作用域）。
+const memSyncTimers = new Map()
+
+async function runMemorySync(uid) {
+  try {
+    const r = await syncUserGrokMemory(uid, { root: ROOT, log })
+    if (r?.synced || r?.quarantined) {
+      log('memory sync', uid, `synced=${r.synced}`, `quarantined=${r.quarantined}`, `skipped=${r.skipped}`)
+    }
+  } catch (e) {
+    log('memory sync fail', uid, String(e.message || e).slice(0, 140))
+  }
+}
+
+function scheduleMemorySync(uid) {
+  if (process.env.H_MEMORY_SYNC === '0') return
+  clearTimeout(memSyncTimers.get(uid))
+  const t = setTimeout(
+    () => {
+      memSyncTimers.delete(uid)
+      void runMemorySync(uid)
+    },
+    Number(process.env.MEMORY_SYNC_DEBOUNCE_MS || 90_000),
+  )
+  t.unref?.()
+  memSyncTimers.set(uid, t)
 }
 
 // ─── helpers ─────────────────────────────────────────────────
@@ -678,11 +712,18 @@ async function startApp(cred, ctx, shared) {
       await ensureUserKimiScaffold(sandbox, { log })
     } else {
       await ensureUserGrokScaffold(sandbox, { log })
+      // H-P3.5：存量用户 config 的 [memory] enabled=false → true（写侧管线）。
+      await ensureGrokMemoryEnabled(sandbox, { log })
       // H-P3.1：拉起该用户专属的 ai-memory 实例并挂成沙箱内 MCP。
       // 失败不阻断——记忆是增益能力，不该让用户连不上 Bot（kimi 无 MCP 机制，跳过）。
       if (process.env.H_USER_MEMORY !== '0') {
         const mem = await ensureUserMemory(ctx.uid, { root: ROOT, log })
-        if (mem) await ensureUserMemoryMcp(sandbox, { ...mem, log })
+        if (mem) {
+          await ensureUserMemoryMcp(sandbox, { ...mem, log })
+          // 自动捕获：把 ai-memory 自路由指令装进 AGENTS.md（见 memory-routing.mjs
+          // 里的取舍说明——沙箱内跑不了 hooks，改走指令式自路由）
+          await ensureMemoryRouting(sandbox, { ...mem, log })
+        }
       }
     }
     log(
@@ -1315,6 +1356,9 @@ async function startApp(cred, ctx, shared) {
                     { limit: Math.max(histLimit * 2, 40) },
                   )
                   for (const id of ids) await dedupe.commit(id)
+                  // H-P3.5：user 会话收尾后延迟同步 grok 原生记忆 → ai-memory
+                  //（debounce 90s，等 grok 进程把记忆落盘）。owner 不走。
+                  if (ctx.kind === 'user' && ctx.uid) scheduleMemorySync(ctx.uid)
                   log(
                     'outbound ok',
                     'chars=',
@@ -2051,6 +2095,20 @@ async function main() {
       )
     }, Number(process.env.MEMORY_DIGEST_INTERVAL_MS || 10 * 60 * 1000))
     dgTimer.unref?.()
+  }
+
+  // ── H-P3.5 grok记忆→ai-memory 兜底轮询（debounce 之外的保险；处理 dream
+  // 巩固等发生在无会话时段的落盘）。H_MEMORY_SYNC=0 全局关。──
+  if (process.env.H_MEMORY_SYNC !== '0') {
+    const msTimer = setInterval(
+      () => {
+        for (const h of handles) {
+          if (h.ctx?.kind === 'user' && h.ctx.uid) void runMemorySync(h.ctx.uid)
+        }
+      },
+      Number(process.env.MEMORY_SYNC_INTERVAL_MS || 30 * 60 * 1000),
+    )
+    msTimer.unref?.()
   }
 
   if (controlClient?.enabled && process.env.H_PERM_PUSH !== '0') {
