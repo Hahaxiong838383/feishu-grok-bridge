@@ -52,11 +52,32 @@ function userSpec() {
   return buildSandboxSpec(userCtx(TEST_USER), SPEC_OPTS)
 }
 
+/**
+ * 挂载类 op 全集——**必须含 *-try 变体**：`--ro-bind-try` / `--bind-try` 与非
+ * try 版挂载语义完全相同（只是源不存在时跳过而不报错，bwrap 0.11.1 --help 实
+ * 证）。安全断言若只认非 try 版，一条 `--bind-try` 就能把 owner 树 rw 挂进沙箱
+ * 而全矩阵断言毫无察觉。现网已有两条 try 挂载：L1 org 层（40060e2 起）、
+ * /run/systemd/resolve（DNS stub，resolveSandboxSpec 注入）。
+ */
+const MOUNT_OPS = [
+  '--ro-bind',
+  '--ro-bind-try',
+  '--bind',
+  '--bind-try',
+  '--dev-bind',
+  '--dev-bind-try',
+  '--symlink',
+]
+/** 可写挂载 op（rw 唯一性断言用）——ro 系与 symlink 不计入。 */
+const RW_OPS = ['--bind', '--bind-try', '--dev-bind', '--dev-bind-try']
+/** 只读 bind op（含 try 变体）。 */
+const RO_OPS = ['--ro-bind', '--ro-bind-try']
+
 /** 把 bwrap argv 解析成 [op, src, dest] 三元组列表（op 为挂载类指令时）。 */
 function mounts(args) {
   const out = []
   for (let i = 0; i < args.length; i++) {
-    if (['--ro-bind', '--bind', '--symlink'].includes(args[i])) {
+    if (MOUNT_OPS.includes(args[i])) {
       out.push([args[i], args[i + 1], args[i + 2]])
       i += 2
     }
@@ -107,7 +128,7 @@ function mounts(args) {
   // 3) /home/chuan 下白名单源（grok 二进制、node）只允许 ro-bind 进 /opt
   for (const [op, src, dest] of ms) {
     if (String(src).startsWith('/home/chuan')) {
-      assert.equal(op, '--ro-bind')
+      assert.ok(RO_OPS.includes(op), `owner-home src 必须只读挂载，实际 ${op}`)
       assert.ok(String(dest).startsWith('/opt/'))
     }
   }
@@ -125,9 +146,10 @@ function mounts(args) {
   ok('用户目录 --bind（rw）→ /home/agent')
 
   // 5) 唯一的 rw bind 就是用户目录（其余全 ro/tmpfs）
-  const rw = ms.filter(([op]) => op === '--bind')
+  const rw = ms.filter(([op]) => RW_OPS.includes(op))
   assert.equal(rw.length, 1)
-  ok('全矩阵唯一 rw bind = 用户目录')
+  assert.deepEqual(rw[0], ['--bind', '/srv/h-platform/users/u-test', SANDBOX_HOME])
+  ok('全矩阵唯一 rw bind = 用户目录（*-try 变体一并计数）')
 
   // 6) 平台层 L0 ro
   assert.ok(
@@ -187,15 +209,48 @@ function mounts(args) {
     orgHost: '/srv/h-platform/orgs/acme',
   })
   const orgMs = mounts(buildBwrapArgs(specOrg, {}))
+  // 实现刻意用 --ro-bind-try（40060e2）：admin 尚未建 org 目录时跳过，而不是让
+  // bwrap 整个起不来。断言锁「挂载点 /org + 只读 + 源正确」，不锁 try 与否。
+  const orgMount = orgMs.find(([, , dest]) => dest === '/org')
+  assert.ok(orgMount, 'org 层必须挂进 /org')
+  assert.ok(RO_OPS.includes(orgMount[0]), `org 必须只读挂载，实际 ${orgMount[0]}`)
+  assert.equal(orgMount[1], '/srv/h-platform/orgs/acme')
+  ok('org 层：缺省不挂 /org；有 org 时 ro 挂载（ro-bind-try 亦可）')
+
+  // 11) 回归哨兵：解析器绝不能对 *-try 挂载失明。
+  // 历史 bug：mounts() 只认 --ro-bind/--bind/--symlink，导致 org 与
+  // /run/systemd/resolve 两条 --ro-bind-try 在上面全部安全断言里隐身，
+  // 「唯一 rw 挂载」这条核心不变量因此形同虚设。
+  const specDns = userSpec()
+  specDns.resolvRunDir = '/run/systemd/resolve'
+  const dnsMs = mounts(buildBwrapArgs(specDns, {}))
   assert.ok(
-    orgMs.some(
+    dnsMs.some(
       ([op, src, dest]) =>
-        op === '--ro-bind' &&
-        src === '/srv/h-platform/orgs/acme' &&
-        dest === '/org',
+        op === '--ro-bind-try' &&
+        src === '/run/systemd/resolve' &&
+        dest === '/run/systemd/resolve',
     ),
+    'mounts() 必须解析出 --ro-bind-try（DNS stub）',
   )
-  ok('org 层：缺省不挂 /org；有 org 时 ro 挂载')
+  // 反向哨兵：伪造一条 rw try 挂载把 owner home 挂进沙箱，必须被 rw 计数抓到。
+  const forged = [
+    ...buildBwrapArgs(userSpec(), {}),
+    '--bind-try',
+    '/home/chuan',
+    '/home/agent/pwn',
+  ]
+  const forgedMs = mounts(forged)
+  assert.equal(
+    forgedMs.filter(([op]) => RW_OPS.includes(op)).length,
+    2,
+    '伪造的 --bind-try 必须被 rw 计数捕获（否则 rw 唯一性断言可被绕过）',
+  )
+  assert.ok(
+    forgedMs.some(([, src]) => src === '/home/chuan'),
+    '伪造的 owner-home try 挂载必须出现在解析结果里',
+  )
+  ok('解析器覆盖 *-try（org/DNS 不隐身；伪造 rw try 挂载会被抓）')
 }
 
 // ---------- buildSandboxEnv 白名单 ----------
