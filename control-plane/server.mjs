@@ -824,6 +824,7 @@ async function main() {
               project: String(pg?.project || '').slice(0, 64),
               path: String(pg?.path || '').slice(0, 200),
               title: String(pg?.title || '').slice(0, 120),
+              note: pg?.note ? String(pg.note).slice(0, 200) : null,
               tier: pg?.tier ? String(pg.tier).slice(0, 16) : null,
               pinned: Boolean(pg?.pinned),
               updatedAt: String(pg?.updatedAt || '').slice(0, 32),

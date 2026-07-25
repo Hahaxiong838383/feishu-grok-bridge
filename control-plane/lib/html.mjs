@@ -1188,8 +1188,10 @@ async function memLoad(){
     const it = memEl('div','memitem')
     it.style.cssText='padding:6px 8px;border-radius:6px;cursor:pointer'
     const t = memEl('div',null,(p.pinned?'📌 ':'')+p.title); t.style.fontWeight='600'; t.style.fontSize='12.5px'
+    it.append(t)
+    if(p.note){ const n=memEl('div','tiny',p.note); n.style.cssText='opacity:.75;line-height:1.5;margin:2px 0'; it.append(n) }
     const s = memEl('div','tiny mono', p.project+'/'+p.path+' · '+String(p.updatedAt).slice(5,16).replace('T',' '))
-    it.append(t,s)
+    it.append(s)
     it.onclick = ()=>memPick(i)
     list.append(it)
   })
@@ -1213,7 +1215,7 @@ async function memLoad(){
 function memPick(i){
   MEM_SEL = i
   const p = MEM.pages[i]; if(!p) return
-  document.getElementById('memPath').textContent = p.workspace+'/'+p.project+' · '+p.path
+  document.getElementById('memPath').textContent = (p.note ? p.note+'  —  ' : '') + p.workspace+'/'+p.project+' · '+p.path
   const ta = document.getElementById('memBody'); ta.value = p.content; ta.disabled = false
   document.getElementById('memSaveBtn').disabled = false
   document.getElementById('memDelBtn').disabled = false
