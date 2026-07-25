@@ -45,6 +45,7 @@ import { createSkillsStore } from './lib/skills-store.mjs'
 import { createStore } from './lib/store.mjs'
 import { createTokenManager } from './lib/token-manager.mjs'
 import { createVault, loadVaultKey } from './lib/vault.mjs'
+import { H_VERSION } from './lib/version.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -549,6 +550,9 @@ async function main() {
         return json(res, 200, {
           ok: true,
           service: 'h-control',
+          // 版本号进 healthz：版本徽标只在登录后的页面上，公网无从核对「线上到底
+          // 是不是新版」。部署验收要能在公网一条 curl 落地，故在此暴露（非敏感）。
+          version: H_VERSION,
           startedAt,
           users: store.list().length,
           flows: flows.stats(),
@@ -1131,6 +1135,39 @@ async function main() {
           const link = sessions.issueRegisterLink({ engine: body.engine })
           log('admin register-link', '(通用链接)', link.engine)
           return json(res, 200, { ok: true, url: link.url, engine: link.engine })
+        }
+        if (req.method === 'POST' && p === '/admin/api/register-upgrade') {
+          // H-P5 增量授权：给**已存在**的用户 Bot 补权限/事件订阅。
+          // 用户重扫一次二维码确认权限 diff 即可，不用逐个进开发者后台发版审核。
+          // 典型场景：平台新增了一个事件订阅（如"用户进入与机器人的会话"），
+          // 新用户走 addons 自动带上，存量用户就靠这条链路补齐。
+          if (!registerFlows) return json(res, 503, { ok: false, error: '注册暂未开放' })
+          if (!botStore) return json(res, 503, { ok: false, error: 'no bot-store' })
+          const body = await readBody(req)
+          const appId = String(body.appId || '').trim()
+          if (!/^cli_[A-Za-z0-9]+$/.test(appId)) {
+            return json(res, 400, { ok: false, error: 'bad appId' })
+          }
+          // 只允许升级本平台已托管的 Bot —— 否则这就成了「给任意 App 요求授权」
+          // 的通用入口，管理员密码一泄就是横向面。
+          const known = await botStore.getEncrypted(appId)
+          if (!known) return json(res, 404, { ok: false, error: '该 appId 不在本平台托管范围内' })
+          try {
+            const flow = await registerFlows.start('feishu', null, { appId })
+            const qrDataUri = await QRCode.toDataURL(flow.qrUrl, { margin: 1, width: 240 })
+            log('admin register-upgrade', appId, `flow=${flow.id}`)
+            return json(res, 200, {
+              ok: true,
+              flowId: flow.id,
+              qrUrl: flow.qrUrl,
+              qrDataUri,
+              mode: flow.mode,
+              appId,
+            })
+          } catch (err) {
+            log('admin register-upgrade error', String(err.message || err).slice(0, 200))
+            return json(res, 502, { ok: false, error: '发起增量授权失败，请重试' })
+          }
         }
         if (req.method === 'GET' && p === '/admin/api/skill-search') {
           const r = await marketSearch(url.searchParams.get('q'), log, skillsStore)

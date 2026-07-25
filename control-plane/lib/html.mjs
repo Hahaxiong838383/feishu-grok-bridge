@@ -711,7 +711,12 @@ export function adminPage(data) {
 <td>${u.appId ? (active
         ? `<button class="btn danger sm" onclick="op('${uidj}','deactivate')">停用</button>`
         : `<button class="btn ghost sm" onclick="op('${uidj}','activate')">激活</button>`) : ''}
-  <button class="btn ghost sm" onclick="memView('${uidj}')" title="查看该用户记忆概览与隐私卡口拦截清单">记忆</button></td>
+  <button class="btn ghost sm" onclick="memView('${uidj}')" title="查看该用户记忆概览与隐私卡口拦截清单">记忆</button>${
+        u.appId
+          ? `
+  <button class="btn ghost sm" onclick="upgOpen('${escapeHtml(u.appId)}','${escapeHtml(u.name || u.uid)}')" title="平台新增权限/事件订阅后，让该用户重扫一次补齐——不用进开发者后台发版">补授权</button>`
+          : ''
+      }</td>
 </tr>`
     })
     .join('')
@@ -896,7 +901,71 @@ export function adminPage(data) {
     </div>
   </div>
 </div></div>
+<div id="upgModal" class="mkmodal">
+<div class="panel" style="max-width:440px;width:100%;margin:0">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+    <b style="font-size:15px">补授权 · <span id="upgWho"></span></b>
+    <button class="btn ghost sm" onclick="upgClose()" style="padding:4px 8px">${I.x}</button>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <div class="tiny" style="line-height:1.9;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:9px 11px">
+      平台新增了权限或事件订阅时，<b>存量用户</b>需要重扫一次确认才能生效。<br>
+      这条链接<b>只针对该用户已有的 Bot 增量加权限</b>，不会新建 App、不会动他别的应用。
+    </div>
+    <div class="tiny mono" id="upgApp" style="color:var(--text-2)"></div>
+    <button class="btn" id="upgBtn" onclick="upgGen()" style="justify-content:center;margin-top:2px">生成补授权二维码</button>
+    <div id="upgErr" class="skerr" style="text-align:left;max-width:none"></div>
+    <div id="upgOut" style="display:none;text-align:center">
+      <img id="upgQr" alt="补授权二维码" style="width:200px;height:200px;margin:6px auto;display:block;border:1px solid var(--line);border-radius:8px">
+      <div class="tiny" id="upgStatus" style="margin-top:4px">等待扫码…（10 分钟内有效）</div>
+      <div style="margin-top:8px"><button class="btn ghost sm" onclick="upgCopy()">复制链接发给他</button></div>
+      <div id="upgUrl" style="display:none"></div>
+    </div>
+  </div>
+</div></div>
 <script>
+let upgApp='', upgTimer=null
+function upgOpen(appId,who){
+  upgApp=appId
+  document.getElementById('upgWho').textContent=who
+  document.getElementById('upgApp').textContent=appId
+  document.getElementById('upgErr').textContent=''
+  document.getElementById('upgOut').style.display='none'
+  document.getElementById('upgModal').style.display='flex'
+}
+function upgClose(){
+  document.getElementById('upgModal').style.display='none'
+  if(upgTimer){clearInterval(upgTimer);upgTimer=null}
+}
+document.getElementById('upgModal').addEventListener('click',function(e){if(e.target===this)upgClose()})
+async function upgGen(){
+  const errEl=document.getElementById('upgErr'); errEl.textContent=''
+  const btn=document.getElementById('upgBtn'); btn.disabled=true; btn.textContent='生成中…'
+  try{
+    const r=await api('/admin/api/register-upgrade',{appId:upgApp})
+    if(!r.ok)throw new Error(r.error||'生成失败')
+    document.getElementById('upgQr').src=r.qrDataUri
+    document.getElementById('upgUrl').textContent=r.qrUrl
+    document.getElementById('upgOut').style.display='block'
+    // 轮询扫码结果：管理员能当场看到成没成，不用去翻日志
+    if(upgTimer)clearInterval(upgTimer)
+    upgTimer=setInterval(async function(){
+      try{
+        const s=await (await fetch('/register/api/status?id='+encodeURIComponent(r.flowId))).json()
+        const el=document.getElementById('upgStatus')
+        if(s.status==='done'){el.textContent='✅ 已完成，新权限已生效';clearInterval(upgTimer);upgTimer=null}
+        else if(s.status==='error'){el.textContent='❌ '+(s.error||'失败');clearInterval(upgTimer);upgTimer=null}
+        else if(s.status==='denied'){el.textContent='用户拒绝了授权';clearInterval(upgTimer);upgTimer=null}
+        else if(s.status==='expired'){el.textContent='二维码已过期，请重新生成';clearInterval(upgTimer);upgTimer=null}
+      }catch(e){}
+    },3000)
+  }catch(e){errEl.textContent=e.message}
+  finally{btn.disabled=false;btn.textContent='生成补授权二维码'}
+}
+function upgCopy(){
+  const t=document.getElementById('upgUrl').textContent
+  if(navigator.clipboard)navigator.clipboard.writeText(t).catch(function(){})
+}
 function ivOpen(){document.getElementById('ivModal').style.display='flex'}
 function ivClose(){document.getElementById('ivModal').style.display='none'}
 document.getElementById('ivModal').addEventListener('click',function(e){if(e.target===this)ivClose()})

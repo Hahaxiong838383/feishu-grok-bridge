@@ -5,7 +5,27 @@
  *
  * 流程：init（确认支持 client_secret）→ begin（拿 device_code + qrUrl）→
  * poll（轮询到 approved 拿 appId/appSecret/openId）→ verify（tenant_token 验活）。
+ *
+ * ── 2026-07-25 · 与官方 SDK 对齐（H-P5）────────────────────────────────────
+ * 扒了 @larksuiteoapi/node-sdk@1.71.1 的 `registerApp` 源码，确认我们这套手搓
+ * 流程与它**逐字一致**（同端点、同 archetype=PersonalAgent 四参数）。差别只在
+ * 官方多支持四个能力，而且**全部是拼在二维码 URL 上的 query 参数、不进 POST
+ * body** —— 所以零依赖控制面直接补 query 即可，不必引 SDK：
+ *
+ *   createOnly=true   落地页隐藏「选择已有应用」，防止用户误选自己别的 App
+ *                     导致其配置被本流程覆盖（我们此前没有这道防护）
+ *   clientID=cli_xxx  改为「给已有 App 增量授权」模式：用户重扫一次即可加权限
+ *                     /事件，不用逐个进开发者后台发版
+ *   addons=<blob>     预填权限/事件/回调，编码固定为
+ *                     JSON → gzip → base64 → URL-safe(+→- /→_) → 去掉 = 补位
+ *   avatar/name/desc  预设 Bot 头像、名称、描述（name/desc 支持 {user} 占位符）
+ *
+ * from/tp/source 三个标识也一并带上：官方链接形如
+ * `?user_code=…&from=sdk&source=node-sdk&tp=sdk`，落地页按它决定渲染哪套模板，
+ * 缺了 addons/createOnly 有可能不被识别，故与官方保持一致。
  */
+import zlib from 'node:zlib'
+
 const ACCOUNTS_BASE = {
   feishu: 'https://accounts.feishu.cn',
   lark: 'https://accounts.larksuite.com',
@@ -51,8 +71,84 @@ export async function registerInit(brand = 'feishu') {
   return methods
 }
 
-/** 开始注册，返回 { deviceCode, qrUrl, expiresInSec, intervalSec, brand }。 */
-export async function registerBegin(brand = 'feishu') {
+/**
+ * H 平台要给用户 Bot 预置的事件订阅。
+ *
+ * ⚠️ 这里**只列我们比平台默认模板多要的**（addons 是增量叠加，不能删减基础项）。
+ * `bot_p2p_chat_entered_v1` 用于「用户一打开与 Bot 的会话就推开场白」——它不在
+ * 一键创建的默认清单里（默认只有 im.message.receive_v1 等 6 个），不显式声明就
+ * 收不到。改这里等于改新用户的 App 配置，存量用户要靠 clientID 重扫模式补。
+ */
+export const H_ADDON_EVENTS = ['im.chat.access_event.bot_p2p_chat_entered_v1']
+
+export const H_ADDONS = {
+  events: { items: { tenant: H_ADDON_EVENTS } },
+}
+
+/**
+ * addons 编码（编码管线由平台固定，顺序不能换）：
+ * JSON → gzip → base64 → URL-safe（`+`→`-`，`/`→`_`）→ 去掉 `=` 补位。
+ * 结果只含 `A-Z a-z 0-9 - _`，不需要再转义。
+ */
+export function encodeAddons(addons) {
+  return zlib
+    .gzipSync(Buffer.from(JSON.stringify(addons), 'utf8'))
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '')
+}
+
+/** 反解，仅供自测/排障用（校验我们编出去的东西确实能还原）。 */
+export function decodeAddons(blob) {
+  const b64 = String(blob).replace(/-/g, '+').replace(/_/g, '/')
+  const pad = b64 + '='.repeat((4 - (b64.length % 4)) % 4)
+  return JSON.parse(zlib.gunzipSync(Buffer.from(pad, 'base64')).toString('utf8'))
+}
+
+/**
+ * 往 begin 返回的二维码 URL 上拼参数。**纯函数**，便于单测。
+ * @param {string} baseUrl verification_uri_complete（已带 user_code）
+ * @param {{addons?:object, appPreset?:{avatar?:string|string[],name?:string,desc?:string},
+ *          createOnly?:boolean, appId?:string, source?:string}} opts
+ */
+export function buildQrUrl(baseUrl, opts = {}) {
+  const u = new URL(baseUrl)
+  u.searchParams.set('from', 'sdk')
+  u.searchParams.set('source', opts.source ? `node-sdk/${opts.source}` : 'node-sdk')
+  u.searchParams.set('tp', 'sdk')
+  if (opts.addons) u.searchParams.set('addons', encodeAddons(opts.addons))
+  const p = opts.appPreset || {}
+  if (p.avatar !== undefined) {
+    const list = Array.isArray(p.avatar) ? p.avatar : [p.avatar]
+    if (list.length > 6) throw new Error('appPreset.avatar 最多 6 个')
+    for (const a of list) {
+      if (typeof a !== 'string' || !a) throw new Error('appPreset.avatar 必须是非空字符串')
+      u.searchParams.append('avatar', a)
+    }
+  }
+  if (p.name !== undefined) u.searchParams.set('name', p.name)
+  if (p.desc !== undefined) u.searchParams.set('desc', p.desc)
+  // createOnly 与 clientID 同时给时落地页以 createOnly 优先并忽略 clientID
+  // —— 语义互斥（一个只准新建、一个是改已有），这里直接拦住，别指望落地页兜。
+  if (opts.createOnly && opts.appId) {
+    throw new Error('createOnly 与 appId 互斥：要么只建新的，要么改已有的')
+  }
+  if (opts.createOnly === true) u.searchParams.set('createOnly', 'true')
+  if (opts.appId) u.searchParams.set('clientID', opts.appId)
+  return u.toString()
+}
+
+/**
+ * 开始注册，返回 { deviceCode, qrUrl, expiresInSec, intervalSec, brand }。
+ *
+ * @param {string} brand
+ * @param {{createOnly?:boolean, appId?:string, addons?:object|null,
+ *          appPreset?:object, source?:string}} [opts]
+ *   appId 非空 = **增量授权模式**（给已有 App 加权限/事件，用户重扫确认 diff）。
+ *   注意此模式下 poll 拿回的仍是该 App 的凭据，不会新建 App。
+ */
+export async function registerBegin(brand = 'feishu', opts = {}) {
   await registerInit(brand)
   const data = await postRegistration(brand, {
     action: 'begin',
@@ -61,22 +157,41 @@ export async function registerBegin(brand = 'feishu') {
     request_user_info: 'open_id',
   })
   const deviceCode = typeof data.device_code === 'string' ? data.device_code : ''
-  const qrUrl =
+  const rawQrUrl =
     typeof data.verification_uri_complete === 'string' ? data.verification_uri_complete : ''
-  if (!deviceCode || !qrUrl) {
+  if (!deviceCode || !rawQrUrl) {
     throw new Error('feishu begin 缺 device_code / verification URL')
   }
+  // 默认：新建流程一律 createOnly（防误选已有 App 被覆盖）+ 预置我们要的事件。
+  // 增量授权模式（带 appId）下 createOnly 必须关掉，两者互斥。
+  const wantAppId = String(opts.appId || '')
+  const qrUrl = buildQrUrl(rawQrUrl, {
+    addons: opts.addons === null ? null : opts.addons || H_ADDONS,
+    appPreset: opts.appPreset,
+    createOnly: wantAppId ? false : opts.createOnly !== false,
+    appId: wantAppId,
+    source: opts.source || 'h-platform',
+  })
   return {
     deviceCode,
     qrUrl,
+    rawQrUrl,
     expiresInSec: typeof data.expires_in === 'number' ? data.expires_in : 600,
     intervalSec: Math.max(1, typeof data.interval === 'number' ? data.interval : 5),
     brand,
+    mode: wantAppId ? 'update' : 'create',
   }
 }
 
-/** 轮询一次。返回 {state:'pending'|'slow_down'|'expired'|'denied'|'approved', credential?}。 */
-export async function registerPoll(deviceCode, brand = 'feishu') {
+/**
+ * 轮询一次。返回 {state:'pending'|'slow_down'|'expired'|'denied'|'approved', credential?}。
+ *
+ * @param {{allowMissingSecret?:boolean}} [opts]
+ *   增量授权模式（clientID）下平台是否仍下发 client_secret **未经实测**（需要真人
+ *   扫码才能走到这一步）。置 true 时缺 secret 不报错，credential.appSecret 为空，
+ *   由调用方沿用已存的密文 —— 宁可保守，也别让一次未知格式把整条流打成 error。
+ */
+export async function registerPoll(deviceCode, brand = 'feishu', opts = {}) {
   if (!deviceCode?.trim()) throw new Error('deviceCode required')
   const data = await postRegistration(brand, { action: 'poll', device_code: deviceCode })
   if (typeof data.error === 'string') {
@@ -89,8 +204,9 @@ export async function registerPoll(deviceCode, brand = 'feishu') {
   const appId = typeof data.client_id === 'string' ? data.client_id : ''
   const appSecret = typeof data.client_secret === 'string' ? data.client_secret : ''
   const userInfo = data.user_info && typeof data.user_info === 'object' ? data.user_info : {}
-  if (!appId || !appSecret) {
-    throw new Error('feishu approval 缺 App ID / Secret')
+  if (!appId) throw new Error('feishu approval 缺 App ID')
+  if (!appSecret && !opts.allowMissingSecret) {
+    throw new Error('feishu approval 缺 App Secret')
   }
   const resolvedBrand = userInfo.tenant_brand === 'lark' ? 'lark' : brand
   return {
