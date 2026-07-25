@@ -70,6 +70,7 @@ import {
   mentionsBot,
   parseInboundContent,
 } from './lib/message-parse.mjs'
+import { createDirectoryLookup } from './lib/directory-lookup.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
@@ -1526,6 +1527,19 @@ async function main() {
     controlClient.enabled ? `enabled url=${process.env.H_CONTROL_URL}` : 'disabled',
   )
 
+  // 目录 Bot：按 union_id 查用户真实姓名/部门。默认用 owner Bot（权限最全），
+  // 可用 H_DIRECTORY_APP_ID 指定别的。**凭据只在执行面**——控制面既有铁律是
+  // 「owner 凭据不进 vault，本服务永不触碰」，所以查询这一棒必须放这边。
+  const directoryAppId = process.env.H_DIRECTORY_APP_ID || registry?.ownerAppId || ''
+  const directoryCred = creds.find((c) => c.appId === directoryAppId) || null
+  const directory = createDirectoryLookup({
+    appId: directoryCred?.appId || '',
+    appSecret: directoryCred?.appSecret || '',
+    brand: directoryCred?.brand || 'feishu',
+    log,
+  })
+  log('directory lookup', directory.enabled ? `enabled app=${directoryAppId}` : 'disabled (无可用凭据)')
+
   const healthPort = Number(process.env.HEALTH_PORT ?? 18765)
   const shared = {
     dedupe,
@@ -1947,6 +1961,52 @@ async function main() {
         log('permission card push fail', item.uid, String(e.message || e).slice(0, 100))
       }
     }
+  }
+
+  /**
+   * union_id 接力第 2 棒：用 owner Bot（权限最全的那个）按 union_id 查用户真实
+   * 姓名与部门，回填控制面。**新用户零配置**——只有 owner 这一个 Bot 需要通讯录
+   * 权限，不像 OAuth 路要给每个用户的 Bot 单独配回调白名单。
+   *
+   * 2026-07-25 实测：姓名可读（「陈川Rayman」）；部门要给 owner Bot 补上
+   * contact:user.department:readonly / contact:department.base:readonly 的
+   * **tenant 档** + 放开通讯录范围，补上后本代码无需改动即自动生效。
+   */
+  const identityTries = new Map()
+  async function resolveIdentities() {
+    if (!controlClient?.enabled || !directory?.enabled) return
+    let data
+    try {
+      data = await controlClient.fetchIdentityPending()
+    } catch (e) {
+      log('identity fetch fail', String(e.message || e).slice(0, 100))
+      return
+    }
+    for (const item of data?.pending || []) {
+      // 权限没开时部门永远读不到，别无限轮询；重启进程会重置（届时权限可能已开）
+      const tries = identityTries.get(item.uid) || 0
+      if (tries >= 5) continue
+      identityTries.set(item.uid, tries + 1)
+      try {
+        const r = await directory.resolve(item.unionId)
+        if (!r.ok) continue
+        await controlClient.reportIdentity(item.uid, { name: r.name, deptName: r.deptName })
+        log('identity resolved', item.uid, r.name || '-', r.deptName || '(部门未开权限)', r.reason)
+        if (r.reason === 'ok') identityTries.delete(item.uid) // 全齐了，下轮它自然不在名单里
+      } catch (e) {
+        log('identity resolve fail', item.uid, String(e.message || e).slice(0, 100))
+      }
+    }
+  }
+
+  if (controlClient?.enabled && directory?.enabled && process.env.H_IDENTITY_SYNC !== '0') {
+    void resolveIdentities().catch(() => {}) // 启动后先跑一次，不等 30 分钟
+    const idTimer = setInterval(() => {
+      resolveIdentities().catch((e) =>
+        log('identity-sync error', String(e.message || e).slice(0, 100)),
+      )
+    }, Number(process.env.IDENTITY_SYNC_INTERVAL_MS || 30 * 60 * 1000))
+    idTimer.unref?.()
   }
 
   if (controlClient?.enabled && process.env.H_PERM_PUSH !== '0') {

@@ -191,6 +191,36 @@ export async function readIdentityViaTenant({ appId, appSecret, brand = 'feishu'
   }
 }
 
+/**
+ * 路 C（**主力**）：union_id 接力 —— 用户自己的 Bot 只负责把 open_id 换成
+ * union_id，真正读资料交给权限更全的目录 Bot（执行面的 owner Bot）。
+ *
+ * 为什么必须接力（2026-07-25 实证）：
+ *   open_id 是**按 App 隔离**的。拿用户 Bot 发的 open_id 去问 owner Bot，直接
+ *   报 `99992361 open_id cross app`。而 union_id 在同一开发者下**跨 App 通用**，
+ *   且用户 Bot 仅凭 contact:contact.base:readonly 就能拿到（实测 code=0 返回
+ *   open_id + union_id 两个字段）。
+ * 好处：只有目录 Bot 那一个需要通讯录权限，**新用户零配置**——这正是相对
+ * OAuth 路的决定性优势（OAuth 要给每个用户的 Bot 单独配回调白名单）。
+ *
+ * @returns {string} union_id，拿不到返回 ''
+ */
+export async function readUnionId({ appId, appSecret, brand = 'feishu', openId }) {
+  if (!appId || !appSecret || !openId) return ''
+  try {
+    const token = await tenantToken(appId, appSecret, brand)
+    if (!token) return ''
+    const b = await getJson(
+      `${apiBase(brand)}/open-apis/contact/v3/users/${encodeURIComponent(openId)}?user_id_type=open_id`,
+      token,
+    )
+    if (b.code !== 0) return ''
+    return String(b.data?.user?.union_id || '')
+  } catch {
+    return ''
+  }
+}
+
 // ── 路 B：OAuth 授权码流（需该 App 已配 redirect_urls 白名单）───────────
 
 /** 用户点这个链接完成授权。scope 用空格分隔（飞书 v1 authorize 规范）。 */

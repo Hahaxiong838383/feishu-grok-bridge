@@ -35,6 +35,7 @@ import {
   exchangeCode,
   readIdentityViaTenant,
   readIdentityViaUserToken,
+  readUnionId,
 } from './lib/feishu-identity.mjs'
 import { createRegisterFlows } from './lib/register-flows.mjs'
 import { createSessions } from './lib/session.mjs'
@@ -340,6 +341,21 @@ async function main() {
         let orgSlug = org || null
         let orgLabel
         let permHint
+        let unionId = ''
+        if (openId) {
+          const cred = await botStore.getDecrypted(appId).catch(() => null)
+          if (cred) {
+            // union_id 跨 App 通用，交给执行面的目录 Bot 查真实姓名/部门。
+            // （open_id 按 App 隔离，别的 Bot 拿去查会报 99992361 cross app）
+            unionId = await readUnionId({
+              appId: cred.appId,
+              appSecret: cred.appSecret,
+              brand: cred.brand,
+              openId,
+            })
+            if (unionId) log('union id resolved', finalUid)
+          }
+        }
         if (!orgSlug && openId) {
           const cred = await botStore.getDecrypted(appId).catch(() => null)
           if (cred) {
@@ -367,8 +383,9 @@ async function main() {
         }
         await store.upsert(finalUid, {
           appId,
-          name: name || undefined, // 飞书里 Bot 的名字，控制台主显示
+          name: name || undefined, // 先用 Bot 名兜底，目录查到真名后覆盖
           openId: openId || undefined,
+          unionId: unionId || undefined,
           engine,
           org: orgSlug,
           orgLabel,
@@ -406,8 +423,25 @@ async function main() {
       const needName = !u.name || u.name === u.uid
       // 部门也补：开通那刻若缺权限（用户还没点授权卡片），授权后这里自动补上。
       const needDept = !u.org && Boolean(u.openId)
-      if (!needName && !needDept) continue
+      // union_id 补齐：本次改造前开通的老账号没有它，补上才能进目录查询工单
+      const needUnion = !u.unionId && Boolean(u.openId)
+      if (!needName && !needDept && !needUnion) continue
       try {
+        if (needUnion) {
+          cred = cred || (await botStore.getDecrypted(u.appId))
+          if (cred) {
+            const uid2 = await readUnionId({
+              appId: cred.appId,
+              appSecret: cred.appSecret,
+              brand: cred.brand,
+              openId: u.openId,
+            })
+            if (uid2) {
+              await store.upsert(u.uid, { unionId: uid2 })
+              log('union id backfilled', u.uid)
+            }
+          }
+        }
         if (needName) {
           const tried = nameFixTried.get(u.uid) || 0
           if (tried < 3) {
@@ -645,6 +679,44 @@ async function main() {
           const uid = String(body.uid || '')
           if (store.get(uid)) await store.recordUsage(uid, { ok: body.ok !== false })
           return json(res, 200, { ok: true })
+        }
+        if (req.method === 'GET' && p === '/internal/identity-pending') {
+          // union_id 接力第 2 棒的工单：执行面持 owner 凭据来认领。
+          // 控制面**不碰 owner 凭据**（既有铁律），所以只出题不解题。
+          const pending = []
+          for (const u of store.list()) {
+            if (!u.unionId) continue
+            const needName = !u.realName
+            const needDept = !u.org
+            if (needName || needDept) {
+              pending.push({ uid: u.uid, unionId: u.unionId, needName, needDept })
+            }
+          }
+          return json(res, 200, { ok: true, pending })
+        }
+        if (req.method === 'POST' && p === '/internal/identity-resolved') {
+          const body = await readBody(req)
+          const who = String(body.uid || '')
+          const u = store.get(who)
+          if (!u) return json(res, 404, { ok: false, error: 'unknown uid' })
+          const patch = {}
+          const realName = String(body.name || '').trim().slice(0, 64)
+          if (realName) {
+            // 真实飞书姓名优先于 Bot 名当显示名（川哥要「直接显示飞书账号」）
+            patch.realName = realName
+            patch.name = realName
+          }
+          const deptName = String(body.deptName || '').trim().slice(0, 64)
+          if (deptName) {
+            patch.org = deptNameToOrgSlug(deptName)
+            patch.orgLabel = deptName
+            patch.permHint = null
+          }
+          if (Object.keys(patch).length) {
+            await store.upsert(who, patch)
+            log('identity resolved', who, realName || '-', deptName || '(无部门)')
+          }
+          return json(res, 200, { ok: true, applied: Object.keys(patch) })
         }
         if (req.method === 'POST' && p === '/internal/autologin') {
           // 飞书卡片按钮用的免登链接（7 天、可重复点）。只给已存在的账号签。
