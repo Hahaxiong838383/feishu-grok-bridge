@@ -392,7 +392,7 @@ async function startApp(cred, ctx, shared) {
         '- `停` — 中止当前任务',
         '- `新话题` — 开新 session',
         '- `帮助` — 本说明',
-        '- `菜单` — 调出常用命令按钮面板（点按钮即可，不用打字）',
+        '- 发两个字 菜单 — 调出常用命令按钮面板（点按钮即可，不用打字）',
         '',
         '**兼容命令** `/stop` `/new` `/help`',
         '',
@@ -417,7 +417,7 @@ async function startApp(cred, ctx, shared) {
       '- `停` — 中止当前任务',
       '- `新话题` — 同身份新 session',
       '- `帮助` — 本说明',
-      '- `菜单` — 调出常用命令按钮面板（点按钮即可，不用打字）',
+      '- 发两个字 菜单 — 调出常用命令按钮面板（点按钮即可，不用打字）',
       '',
       '**兼容命令** `/stop` `/new` `/help` `/cwd`',
       '',
@@ -1210,8 +1210,15 @@ async function startApp(cred, ctx, shared) {
 
         // H-P4：常用命令面板。放在 sessionKey 之后 —— 卡片要把真实 sessionKey
         // 带进按钮（回调里不重算，见 feishu-card.buildCommandCard 注释）。
-        const menuAsk = (resolved.body || roleSource || cleaned || '').trim()
-        if (/^(\/menu|菜单|命令|常用命令)([\s!！.。]*)$/i.test(menuAsk)) {
+        // 剥掉用户顺手带上的包裹符号再匹配：真机第一次就栽在这 —— 帮助文案里
+        // 命令是用反引号包着的（`菜单`），川哥照着发成了「菜单」，带书名号
+        // 4 个字符，完全匹配落空，消息被当普通任务丢给了 agent。
+        // 各类引号/括号/斜杠一律先剥，命令识别不该输在标点上。
+        const menuAsk = (resolved.body || roleSource || cleaned || '')
+          .trim()
+          .replace(/^[\s`'"「」『』《》〈〉“”‘’()（）\[\]【】]+|[\s`'"「」『』《》〈〉“”‘’()（）\[\]【】]+$/g, '')
+          .trim()
+        if (/^(\/?menu|\/?菜单|常用命令|命令面板)([\s!！.。~～]*)$/i.test(menuAsk)) {
           await sendRawCard(
             client,
             chatId,
