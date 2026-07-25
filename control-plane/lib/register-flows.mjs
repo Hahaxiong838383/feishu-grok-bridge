@@ -5,7 +5,13 @@
 import crypto from 'node:crypto'
 import { registerBegin, registerPoll, registerVerify } from './feishu-register.mjs'
 
-export function createRegisterFlows({ botStore, log = () => {} }) {
+/**
+ * @param {object} o
+ * @param {Function} [o.onProvision] 注册成功且 token 带开通意图时调用：
+ *   ({uid, engine, org, appId, openId}) => Promise<{ok, error?}>
+ *   —— 建号 + 关联 Bot + 激活一步到位，管理员零手工。
+ */
+export function createRegisterFlows({ botStore, onProvision = null, log = () => {} }) {
   const flows = new Map() // id -> flow
 
   function sweep() {
@@ -13,7 +19,7 @@ export function createRegisterFlows({ botStore, log = () => {} }) {
     for (const [id, f] of flows) if (f.createdAt < cutoff) flows.delete(id)
   }
 
-  async function start(brand = 'feishu') {
+  async function start(brand = 'feishu', intent = null) {
     sweep()
     const begin = await registerBegin(brand)
     const flow = {
@@ -24,12 +30,16 @@ export function createRegisterFlows({ botStore, log = () => {} }) {
       qrUrl: begin.qrUrl,
       appId: '',
       openId: '',
+      // 开通意图（来自注册链接 token）：有 uid 就自动建号+关联+激活
+      intent: intent && intent.uid ? { ...intent } : null,
+      provisioned: false,
+      provisionError: '',
       createdAt: Date.now(),
       deadline: Date.now() + begin.expiresInSec * 1000,
     }
     flows.set(flow.id, flow)
     void pollLoop(flow, begin.deviceCode)
-    log('register flow start', `flow=${flow.id}`, `brand=${brand}`)
+    log('register flow start', `flow=${flow.id}`, `brand=${brand}`, `uid=${flow.intent?.uid || '-'}`)
     return flow
   }
 
@@ -72,8 +82,32 @@ export function createRegisterFlows({ botStore, log = () => {} }) {
           await botStore.save(c)
           flow.appId = c.appId
           flow.openId = c.openId || ''
+          // 自动开通：建号 + 关联 Bot + 激活（失败不影响 Bot 已建成的事实，
+          // 降级到「待关联 Bot」列表，页面会提示联系管理员）
+          if (flow.intent?.uid && onProvision) {
+            try {
+              const r = await onProvision({
+                uid: flow.intent.uid,
+                engine: flow.intent.engine || 'grok',
+                org: flow.intent.org || '',
+                appId: c.appId,
+                openId: c.openId || '',
+              })
+              flow.provisioned = Boolean(r?.ok)
+              if (!r?.ok) flow.provisionError = String(r?.error || '自动开通失败')
+            } catch (err) {
+              flow.provisionError = String(err.message || err).slice(0, 160)
+              log('register provision error', flow.id, flow.provisionError)
+            }
+          }
           flow.status = 'done'
-          log('register flow done', flow.id, `appId=${c.appId}`)
+          log(
+            'register flow done',
+            flow.id,
+            `appId=${c.appId}`,
+            `provisioned=${flow.provisioned}`,
+            flow.provisionError || '',
+          )
         } catch (err) {
           flow.status = 'error'
           flow.error = `store: ${String(err.message || err).slice(0, 160)}`

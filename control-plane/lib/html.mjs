@@ -799,7 +799,7 @@ export function adminPage(data) {
 <header class="fade" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 18px">
   <span style="color:var(--text-2)">${I.mark(22)}</span>
   <h1 style="margin-right:auto">H 平台 · 控制台</h1>
-  <button class="btn sm" onclick="genLink()">${I.plus} 注册链接</button>
+  <button class="btn sm" onclick="ivOpen()">${I.plus} 开通用户</button>
   <button class="btn ghost sm" onclick="location.reload()">${I.refresh} 刷新</button>
   <a class="btn ghost sm" href="/admin/logout">${I.out} 登出</a>
 </header>
@@ -847,6 +847,61 @@ export function adminPage(data) {
   </div>` : ''}
 </div>
 
+<div id="ivModal" class="mkmodal">
+<div class="panel" style="max-width:440px;width:100%;margin:0">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+    <b style="font-size:15px">开通新用户</b>
+    <button class="btn ghost sm" onclick="ivClose()" style="padding:4px 8px">${I.x}</button>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <div>
+      <div class="tiny" style="margin-bottom:4px">账号名（英文小写，如 ryan）</div>
+      <input id="ivUid" placeholder="ryan" style="width:100%" onkeydown="if(event.key==='Enter')ivGen()">
+    </div>
+    <div style="display:flex;gap:8px;align-items:flex-end">
+      <div style="flex:1">
+        <div class="tiny" style="margin-bottom:4px">默认引擎</div>
+        <select id="ivEngine" style="width:100%"><option value="grok">Grok</option><option value="kimi">Kimi</option></select>
+      </div>
+      <div style="flex:1">
+        <div class="tiny" style="margin-bottom:4px">部门（可空）</div>
+        <input id="ivOrg" placeholder="sales-team" style="width:100%">
+      </div>
+    </div>
+    <button class="btn" id="ivBtn" onclick="ivGen()" style="justify-content:center;margin-top:2px">生成开通链接</button>
+    <div id="ivErr" class="skerr" style="text-align:left;max-width:none"></div>
+    <div id="ivOut" style="display:none">
+      <div class="tiny" style="margin:6px 0 4px">把链接发给他，扫码即自动开通（30 分钟有效）：</div>
+      <div class="mono" id="ivUrl" style="font-size:11.5px;word-break:break-all;user-select:all;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 10px"></div>
+      <button class="btn ghost sm" onclick="ivCopy()" style="margin-top:8px">复制链接</button>
+      <div class="tiny" style="margin-top:8px">他扫完码就直接能用了，你这边不用再操作。</div>
+    </div>
+  </div>
+</div></div>
+<script>
+function ivOpen(){document.getElementById('ivModal').style.display='flex';document.getElementById('ivUid').focus()}
+function ivClose(){document.getElementById('ivModal').style.display='none'}
+document.getElementById('ivModal').addEventListener('click',function(e){if(e.target===this)ivClose()})
+async function ivGen(){
+  const uid=document.getElementById('ivUid').value.trim()
+  const errEl=document.getElementById('ivErr'); errEl.textContent=''
+  if(!uid){errEl.textContent='填一个账号名';return}
+  const btn=document.getElementById('ivBtn'); btn.disabled=true; btn.textContent='生成中…'
+  try{
+    const r=await api('/admin/api/register-link',{uid,engine:document.getElementById('ivEngine').value,org:document.getElementById('ivOrg').value.trim()})
+    if(!r.ok)throw new Error(r.error||'生成失败')
+    document.getElementById('ivUrl').textContent=r.url
+    document.getElementById('ivOut').style.display='block'
+  }catch(e){errEl.textContent=e.message}
+  finally{btn.disabled=false;btn.textContent='生成开通链接'}
+}
+function ivCopy(){
+  const txt=document.getElementById('ivUrl').textContent
+  navigator.clipboard?.writeText(txt).then(function(){
+    const b=event.target; const old=b.textContent; b.textContent='已复制'; setTimeout(function(){b.textContent=old},1200)
+  }).catch(function(){})
+}
+</script>
 ${marketModal({
     title: '添加 Skill',
     apiBase: '/admin/api',
@@ -908,11 +963,6 @@ async function linkBot(appId){
   const r=await api('/admin/api/link',{uid,appId})
   if(r.ok)location.reload();else alert(r.error||'失败')
 }
-async function genLink(){
-  const r=await api('/admin/api/register-link',{})
-  if(r.ok){document.getElementById('linkOut').innerHTML='发给用户（30 分钟有效）：<span class="mono" style="font-size:12px;user-select:all">'+r.url+'</span>'}
-  else alert(r.error||'失败')
-}
 async function editSummary(key){
   const id='sd_'+key.replace(/[^A-Za-z0-9_-]/g,'_')
   const el=document.getElementById(id)
@@ -937,18 +987,21 @@ ${SKILLS_TABLE_JS}
   return page('管理台 · H 平台', body, { wide: true })
 }
 
-export function registerPage(token) {
+export function registerPage(token, intent = {}) {
+  const autoUid = String(intent.uid || '')
+  const engineName = intent.engine === 'kimi' ? 'Kimi' : 'Grok'
   const body = `
 <header class="fade" style="display:flex;align-items:center;gap:10px;margin:6px 0 16px">
   <span style="color:var(--text-2)">${I.mark(22)}</span>
-  <h1>创建你的专属 Agent Bot</h1>
+  <h1>开通你的专属 AI 助手</h1>
 </header>
 <div class="panel fade" style="--i:1">
 <ol class="muted" style="margin:0;padding-left:20px;line-height:2">
 <li>下方会出现一个飞书二维码</li>
 <li>用<b>你自己的飞书 App</b> 扫码并确认授权</li>
-<li>授权完成后 Bot 自动创建，本页会显示结果</li>
+<li>${autoUid ? '授权后自动开通，本页会告诉你下一步' : '授权完成后 Bot 自动创建，本页会显示结果'}</li>
 </ol>
+${autoUid ? `<div class="tiny" style="margin-top:10px">已为你预留账号 <b class="mono">${escapeHtml(autoUid)}</b> · 默认引擎 ${engineName}</div>` : ''}
 </div>
 <div class="panel fade" style="--i:2;text-align:center" id="qrbox">
   <div id="rstate" class="muted"><span class="spin"></span> 正在生成二维码…</div>
@@ -956,10 +1009,17 @@ export function registerPage(token) {
   <div class="tiny">二维码 5 分钟内有效 · 过期请刷新页面</div>
 </div>
 <div class="panel fade" style="display:none;text-align:center;padding:30px 20px" id="donebox">
-  <div class="ok" style="font-size:17px">Bot 创建成功</div>
-  <p class="muted" style="margin:10px 0 4px">你的 Bot appId：</p>
-  <div class="kbd mono" id="appId" style="font-size:14px;letter-spacing:1px"></div>
-  <p class="muted" style="margin:14px 0 0">请回微信/飞书告知管理员为你激活。<br>激活后在飞书搜到你的 Bot 即可开聊。</p>
+  <div class="ok" style="font-size:17px" id="doneTitle">开通成功</div>
+  <div id="doneAuto" style="display:none">
+    <p class="muted" style="margin:12px 0 0;line-height:1.9">你的 AI 助手已经上线（约 20 秒内生效）。<br>
+    打开<b>飞书</b> → 搜索你刚创建的机器人 → 发一句「<b>配置</b>」<br>
+    按提示绑定你自己的 AI 订阅，就能开始用了。</p>
+  </div>
+  <div id="doneManual" style="display:none">
+    <p class="muted" style="margin:10px 0 4px">你的 Bot appId：</p>
+    <div class="kbd mono" id="appId" style="font-size:14px;letter-spacing:1px"></div>
+    <p class="muted" style="margin:14px 0 0" id="manualHint">请把这串 ID 发给管理员为你激活。<br>激活后在飞书搜到你的 Bot 即可开聊。</p>
+  </div>
 </div>
 <footer>H 平台 · 链接一次性有效 · Bot 归你的飞书账号所有</footer>
 <script>
@@ -986,6 +1046,15 @@ function poll(flowId){
         document.getElementById('qrbox').style.display='none'
         document.getElementById('donebox').style.display='block'
         document.getElementById('appId').textContent=r.appId||''
+        if(r.provisioned){
+          document.getElementById('doneAuto').style.display='block'
+        }else{
+          document.getElementById('doneManual').style.display='block'
+          if(r.provisionError){
+            document.getElementById('doneTitle').textContent='Bot 已创建'
+            document.getElementById('manualHint').innerHTML='自动开通没成功：'+r.provisionError+'<br>把上面这串 ID 发给管理员即可。'
+          }
+        }
       }else{
         const map={expired:'二维码超时，请刷新页面重试',denied:'授权被拒绝',error:'出错：'+(r.error||'')}
         document.getElementById('rstate').innerHTML='<span class="warn">'+(map[r.status]||r.status)+'</span>'

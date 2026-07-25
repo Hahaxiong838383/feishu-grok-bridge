@@ -80,14 +80,35 @@ export function createSessions({ secret, baseUrl }) {
   // 注册链接：HMAC 无状态、限时（默认 30min）、可多次打开（注册可能重试）。
   // 建成的 Bot 仍需 cc 激活才上线，所以链接泄露最多建孤立 Bot（不激活无害）。
   const REGISTER_TTL_MS = 30 * 60 * 1000
-  function issueRegisterLink(ttlMs = REGISTER_TTL_MS) {
+  /**
+   * 注册链接：HMAC 无状态、限时、可多次打开（注册可能重试）。
+   * **开通意图（uid/engine/org）签进 token**——用户扫完码控制面据此自动建号 +
+   * 关联 Bot + 激活，管理员零手工（原来要用户回传 appId 再手动关联，太人工）。
+   * 链接泄露的风险边界：只能占用这一个预分配 uid 并建自己的 Bot，拿不到任何
+   * 他人数据；uid 已被占用时注册流会拒绝落号。
+   */
+  function issueRegisterLink({ uid = '', engine = 'grok', org = '', ttlMs = REGISTER_TTL_MS } = {}) {
     const exp = Date.now() + ttlMs
-    const payload = Buffer.from(
-      `reg.${exp}.${crypto.randomBytes(6).toString('hex')}`,
-    ).toString('base64url')
+    const body = {
+      t: 'reg',
+      exp,
+      n: crypto.randomBytes(6).toString('hex'),
+      uid: String(uid || ''),
+      engine: engine === 'kimi' ? 'kimi' : 'grok',
+      org: String(org || ''),
+    }
+    const payload = Buffer.from(JSON.stringify(body)).toString('base64url')
     const token = `${payload}.${sign(payload)}`
-    return { token, url: `${baseUrl}/register/${token}`, expiresInSec: Math.floor(ttlMs / 1000) }
+    return {
+      token,
+      url: `${baseUrl}/register/${token}`,
+      expiresInSec: Math.floor(ttlMs / 1000),
+      uid: body.uid,
+      engine: body.engine,
+      org: body.org,
+    }
   }
+  /** @returns {false | {uid, engine, org}} */
   function verifyRegisterToken(token) {
     const [payload, mac] = String(token || '').split('.')
     if (!payload || !mac) return false
@@ -96,9 +117,27 @@ export function createSessions({ secret, baseUrl }) {
     const b = Buffer.from(want)
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false
     const raw = Buffer.from(payload, 'base64url').toString('utf8')
+    // 新格式：JSON（带开通意图）。旧格式 `reg.<exp>.<rand>` 仍接受（无意图，
+    // 退回「建完 Bot 进待关联列表」的老路径），避免在途链接失效。
+    if (raw.startsWith('{')) {
+      let body
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        return false
+      }
+      if (body?.t !== 'reg') return false
+      if (!Number.isFinite(body.exp) || body.exp <= Date.now()) return false
+      return {
+        uid: String(body.uid || ''),
+        engine: body.engine === 'kimi' ? 'kimi' : 'grok',
+        org: String(body.org || ''),
+      }
+    }
     if (!raw.startsWith('reg.')) return false
     const exp = Number(raw.split('.')[1])
-    return Number.isFinite(exp) && exp > Date.now()
+    if (!Number.isFinite(exp) || exp <= Date.now()) return false
+    return { uid: '', engine: 'grok', org: '' }
   }
 
   // 管理员会话（独立 cookie `hadm`，HMAC 签名，12h）。

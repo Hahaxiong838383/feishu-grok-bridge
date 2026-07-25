@@ -296,7 +296,28 @@ async function main() {
   let registerFlows = null
   if (FEISHU_SECRET.length >= 32) {
     botStore = createBotStore(path.join(DATA_DIR, 'bot-accounts.json'), FEISHU_SECRET, { log })
-    registerFlows = createRegisterFlows({ botStore, log })
+    registerFlows = createRegisterFlows({
+      botStore,
+      log,
+      // 扫码成功即自动开通：建号 + 关联 Bot + 激活。dev198 同步器 ≤15s 拉到后
+      // 热加载起该用户 App，全程管理员零手工。
+      onProvision: async ({ uid, engine, org, appId, openId }) => {
+        if (!/^[A-Za-z0-9_.-]{1,64}$/.test(uid)) return { ok: false, error: 'uid 不合法' }
+        const exist = store.get(uid)
+        if (exist?.appId && exist.appId !== appId) {
+          return { ok: false, error: `账号 ${uid} 已关联别的 Bot，请管理员处理` }
+        }
+        await store.upsert(uid, {
+          appId,
+          openId: openId || undefined,
+          engine,
+          org: org || null,
+          active: true,
+        })
+        log('auto-provision', `uid=${uid}`, appId, `engine=${engine}`, org ? `org=${org}` : '')
+        return { ok: true }
+      },
+    })
   } else {
     log('register disabled', 'FEISHU_CREDENTIAL_SECRET 未配置 — 注册流不可用')
   }
@@ -347,19 +368,21 @@ async function main() {
       ) {
         const token = p.slice('/register/'.length)
         if (!registerFlows) return html(res, 503, errorPage('注册暂未开放'))
-        if (!sessions.verifyRegisterToken(token)) {
+        const intent = sessions.verifyRegisterToken(token)
+        if (!intent) {
           return html(res, 400, errorPage('注册链接无效或已过期'))
         }
-        return html(res, 200, registerPage(token))
+        return html(res, 200, registerPage(token, intent))
       }
       if (req.method === 'POST' && p === '/register/api/start') {
         if (!registerFlows) return json(res, 503, { ok: false, error: '注册暂未开放' })
         const body = await readBody(req)
-        if (!sessions.verifyRegisterToken(body.token)) {
+        const intent = sessions.verifyRegisterToken(body.token)
+        if (!intent) {
           return json(res, 401, { ok: false, error: '注册链接无效或已过期' })
         }
         try {
-          const flow = await registerFlows.start('feishu')
+          const flow = await registerFlows.start('feishu', intent)
           const qrDataUri = await QRCode.toDataURL(flow.qrUrl, { margin: 1, width: 240 })
           return json(res, 200, { ok: true, flowId: flow.id, qrUrl: flow.qrUrl, qrDataUri })
         } catch (err) {
@@ -376,6 +399,9 @@ async function main() {
           status: flow.status,
           appId: flow.status === 'done' ? flow.appId : '',
           error: flow.error || '',
+          uid: flow.intent?.uid || '',
+          provisioned: Boolean(flow.provisioned),
+          provisionError: flow.provisionError || '',
         })
       }
 
@@ -473,7 +499,12 @@ async function main() {
           return json(res, 200, { ok: true })
         }
         if (req.method === 'POST' && p === '/internal/register-link') {
-          const link = sessions.issueRegisterLink()
+          const body = await readBody(req)
+          const link = sessions.issueRegisterLink({
+            uid: String(body.uid || '').trim(),
+            engine: body.engine,
+            org: String(body.org || '').trim(),
+          })
           log('register link issued')
           return json(res, 200, { ok: true, url: link.url, expiresInSec: link.expiresInSec })
         }
@@ -608,8 +639,24 @@ async function main() {
           return json(res, 200, { ok: true })
         }
         if (req.method === 'POST' && p === '/admin/api/register-link') {
-          const link = sessions.issueRegisterLink()
-          return json(res, 200, { ok: true, url: link.url })
+          const body = await readBody(req)
+          const uid = String(body.uid || '').trim()
+          if (uid && !/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(uid)) {
+            return json(res, 400, { ok: false, error: '账号名只能用小写字母、数字、-_.（如 ryan）' })
+          }
+          if (uid) {
+            const exist = store.get(uid)
+            if (exist?.appId) {
+              return json(res, 400, { ok: false, error: `账号 ${uid} 已开通并关联了 Bot，换个名字` })
+            }
+          }
+          const org = String(body.org || '').trim()
+          if (org && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(org)) {
+            return json(res, 400, { ok: false, error: '部门名只能用小写字母、数字、连字符（如 sales-team）' })
+          }
+          const link = sessions.issueRegisterLink({ uid, engine: body.engine, org })
+          log('admin register-link', uid ? `uid=${uid}` : '(无预分配)', link.engine, org || '')
+          return json(res, 200, { ok: true, url: link.url, uid: link.uid, engine: link.engine })
         }
         if (req.method === 'GET' && p === '/admin/api/skill-search') {
           const r = await marketSearch(url.searchParams.get('q'), log, skillsStore)
