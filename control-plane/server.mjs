@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url'
 import QRCode from 'qrcode'
 import { createBotStore } from './lib/bot-store.mjs'
 import { createDigestStore } from './lib/digest-store.mjs'
+import { createMemoryManageStore } from './lib/memory-manage-store.mjs'
 import { createFlows } from './lib/flows.mjs'
 import {
   adminLoginPage,
@@ -443,6 +444,8 @@ async function main() {
   // D2 skills 市场：管理台装/删，执行面同步器拉取（内容已在控制面过安全门）
   // H-P3.2：执行面推来的记忆摘要（纯元数据，一 uid 一文件，600）
   const memoryDigests = createDigestStore(path.join(DATA_DIR, 'memory-digests'), { log })
+  // H-P1：全文镜像 + 操作队列（用户后台记忆管理；隐私姿态变化见 memory-manage-store.mjs）
+  const memoryManage = createMemoryManageStore(path.join(DATA_DIR, 'memory-manage'), { log })
   const skillsStore = createSkillsStore(path.join(DATA_DIR, 'skills.json'), { log })
   await skillsStore.load()
   /**
@@ -798,6 +801,65 @@ async function main() {
           log('memory digest', who, `pages=${clean.totals.pages}`, `projects=${clean.totals.projects}`)
           return json(res, 200, { ok: true })
         }
+        if (req.method === 'POST' && p === '/internal/memory-mirror') {
+          // H-P1：执行面推来的全文镜像（正文已在执行面 scrub）。公网入口 →
+          // 不可信输入姿态：条数/字段/体积全部封顶后再落盘（600，仅本人+admin 可读）。
+          const body = await readBody(req, 8 * 1024 * 1024)
+          const who = String(body.uid || '').trim()
+          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          const m = body.mirror
+          if (!m || typeof m !== 'object' || !Array.isArray(m.pages)) {
+            return json(res, 400, { ok: false, error: 'bad mirror' })
+          }
+          const clean = {
+            uid: who,
+            generatedAt: new Date().toISOString(),
+            truncated: Boolean(m.truncated),
+            totals: {
+              pages: Math.max(0, Math.min(9999, Number(m.totals?.pages) || 0)),
+              bytes: Math.max(0, Math.min(2 ** 40, Number(m.totals?.bytes) || 0)),
+            },
+            pages: m.pages.slice(0, 300).map((pg) => ({
+              workspace: String(pg?.workspace || '').slice(0, 64),
+              project: String(pg?.project || '').slice(0, 64),
+              path: String(pg?.path || '').slice(0, 200),
+              title: String(pg?.title || '').slice(0, 120),
+              tier: pg?.tier ? String(pg.tier).slice(0, 16) : null,
+              pinned: Boolean(pg?.pinned),
+              updatedAt: String(pg?.updatedAt || '').slice(0, 32),
+              bytes: Math.max(0, Math.min(2 ** 32, Number(pg?.bytes) || 0)),
+              content: String(pg?.content || '').slice(0, 64_000),
+            })),
+            quarantined: (Array.isArray(m.quarantined) ? m.quarantined : [])
+              .slice(0, 100)
+              .map((q) => ({
+                path: String(q?.path || '').slice(0, 200),
+                hit: (Array.isArray(q?.hit) ? q.hit : []).slice(0, 5).map((x) => String(x).slice(0, 24)),
+                at: String(q?.at || '').slice(0, 32),
+              })),
+            soul: String(m.soul || '').slice(0, 16_000),
+          }
+          await memoryManage.saveMirror(who, clean)
+          log('memory mirror', who, `pages=${clean.totals.pages}`, `q=${clean.quarantined.length}`)
+          return json(res, 200, { ok: true })
+        }
+        if (req.method === 'GET' && p === '/internal/memory-ops') {
+          const who = String(url.searchParams.get('uid') || '').trim()
+          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          return json(res, 200, { ok: true, ops: await memoryManage.pendingOps(who) })
+        }
+        if (req.method === 'POST' && p === '/internal/memory-ops-result') {
+          const body = await readBody(req, 256 * 1024)
+          const who = String(body.uid || '').trim()
+          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          const results = (Array.isArray(body.results) ? body.results : []).slice(0, 40).map((r) => ({
+            id: String(r?.id || '').slice(0, 16),
+            ok: Boolean(r?.ok),
+            error: r?.error ? String(r.error).slice(0, 160) : undefined,
+          }))
+          const st = await memoryManage.applyResults(who, results)
+          return json(res, 200, { ok: true, ...st })
+        }
         if (req.method === 'POST' && p === '/internal/autologin') {
           // 飞书卡片按钮用的免登链接（7 天、可重复点）。只给已存在的账号签。
           const body = await readBody(req)
@@ -1077,6 +1139,14 @@ async function main() {
           })
           return json(res, r.ok ? 200 : r.code || 400, r)
         }
+        if (req.method === 'GET' && p === '/admin/api/memory') {
+          // H-P1 管理台：查看任一用户的记忆概览 + 隔离清单（admin 会话专属）
+          const who = String(url.searchParams.get('uid') || '').trim()
+          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          const mirror = await memoryManage.getMirror(who)
+          const ops = await memoryManage.status(who)
+          return json(res, 200, { ok: true, mirror, ops })
+        }
         return json(res, 404, { ok: false, error: 'not found' })
       }
 
@@ -1116,6 +1186,42 @@ async function main() {
         if (req.method === 'GET' && p === '/api/skill-search') {
           const r = await marketSearch(url.searchParams.get('q'), log, skillsStore)
           return json(res, r.ok ? 200 : r.code, r)
+        }
+        if (req.method === 'GET' && p === '/api/memory') {
+          // H-P1：只回**本人**的镜像与队列——uid 恒取会话，接口无 uid 参数
+          //（结构性隔离：想指别人连参数位都不存在）。
+          const mirror = await memoryManage.getMirror(uid)
+          const ops = await memoryManage.status(uid)
+          return json(res, 200, { ok: true, mirror, ops })
+        }
+        if (req.method === 'POST' && p === '/api/memory-op') {
+          // 用户操作只入队；执行面轮询后在**该用户自己的实例**上执行。
+          const body = await readBody(req, 128 * 1024)
+          const kind = String(body.action || '')
+          if (!['edit', 'delete', 'soul'].includes(kind)) {
+            return json(res, 400, { ok: false, error: 'bad action' })
+          }
+          const op = { kind }
+          if (kind === 'soul') {
+            op.content = String(body.content || '').slice(0, 16_000)
+          } else {
+            const pth = String(body.path || '').trim()
+            if (!pth || pth.includes('..') || pth.startsWith('/') || pth.length > 200) {
+              return json(res, 400, { ok: false, error: 'bad path' })
+            }
+            op.path = pth
+            op.workspace = String(body.workspace || 'default').slice(0, 64)
+            op.project = String(body.project || 'main').slice(0, 64)
+            if (kind === 'edit') {
+              const content = String(body.content || '')
+              if (!content.trim()) return json(res, 400, { ok: false, error: 'empty content' })
+              op.content = content.slice(0, 64_000)
+              if (body.pinned != null) op.pinned = Boolean(body.pinned)
+              if (body.tier) op.tier = String(body.tier).slice(0, 16)
+            }
+          }
+          const r = await memoryManage.enqueueOp(uid, op)
+          return json(res, r.ok ? 200 : 429, r)
         }
         if (req.method === 'POST' && p === '/api/skill') {
           // 用户装卸自己的 L2：layer 强制 user:<uid>，approve 拒绝，remove 限本人

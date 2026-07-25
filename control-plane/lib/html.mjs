@@ -710,7 +710,8 @@ export function adminPage(data) {
 <td>${active ? '<span class="badge b-ok">在线</span>' : '<span class="badge b-mute">停用</span>'}</td>
 <td>${u.appId ? (active
         ? `<button class="btn danger sm" onclick="op('${uidj}','deactivate')">停用</button>`
-        : `<button class="btn ghost sm" onclick="op('${uidj}','activate')">激活</button>`) : ''}</td>
+        : `<button class="btn ghost sm" onclick="op('${uidj}','activate')">激活</button>`) : ''}
+  <button class="btn ghost sm" onclick="memView('${uidj}')" title="查看该用户记忆概览与隐私卡口拦截清单">记忆</button></td>
 </tr>`
     })
     .join('')
@@ -976,6 +977,34 @@ async function op(uid,action,extra){
   const r=await api('/admin/api/user',payload)
   if(r.ok){if(action!=='engine'&&action!=='role')location.reload()}else alert(r.error||'失败')
 }
+async function memView(uid){
+  // H-P1：管理台查看某用户记忆概览。内容用 textContent 注入（防存储型 XSS）。
+  const r=await fetch('/admin/api/memory?uid='+encodeURIComponent(uid))
+  const d=await r.json().catch(()=>null)
+  if(!d||!d.ok)return alert((d&&d.error)||'加载失败')
+  let box=document.getElementById('memAdminBox')
+  if(!box){
+    box=document.createElement('pre')
+    box.id='memAdminBox'
+    box.style.cssText='margin:12px 0;padding:12px;border:1px solid #8886;border-radius:8px;font:12px/1.7 ui-monospace,monospace;white-space:pre-wrap;max-height:320px;overflow:auto'
+    document.querySelector('table').parentElement.appendChild(box)
+  }
+  const m=d.mirror
+  const lines=['【'+uid+' 记忆概览】']
+  if(!m){lines.push('（执行面尚未推送镜像——该用户还没有记忆内容）')}
+  else{
+    lines.push('条目 '+m.totals.pages+' · '+(m.totals.bytes/1024).toFixed(1)+'KB · 更新 '+m.generatedAt)
+    ;(m.pages||[]).slice(0,30).forEach(p=>lines.push('· ['+p.project+'] '+p.title+'  ('+p.path+')'))
+    const qs=m.quarantined||[]
+    if(qs.length){lines.push('','【隐私卡口拦截 '+qs.length+' 件（内容未入库，留在执行机）】')
+      qs.forEach(q=>lines.push('⛔ '+q.path+'  命中: '+(q.hit||[]).join('、')))}
+    lines.push('','SOUL.md: '+(m.soul?m.soul.length+' 字符':'（未设置）'))
+  }
+  const po=(d.ops&&d.ops.pending)||[]
+  if(po.length)lines.push('待执行操作: '+po.map(o=>o.kind).join(','))
+  box.textContent=lines.join('\\n')
+  box.scrollIntoView({behavior:'smooth',block:'nearest'})
+}
 function editOrg(uid,cur){
   const cell=document.getElementById('orgc_'+uid)
   cell.innerHTML='<span style="display:inline-flex;gap:4px"><input id="orgi_'+uid+'" value="'+cur+'" placeholder="部门名,空=移出" style="width:90px;padding:4px 7px;font-size:12px"><button class="btn sm" onclick="op(\\''+uid+'\\',\\'org\\',document.getElementById(\\'orgi_'+uid+'\\').value.trim())">存</button></span>'
@@ -1113,40 +1142,104 @@ function providerRow(key, label, info, extra = '') {
  * 展示的**全部是元数据**（标题 / 归属 / 时间 / 体积）——正文永远留在执行面，
  * 不经公网。这一屏的价值是消除黑盒：让用户看见 agent 到底记了哪些主题。
  */
-function memoryPanel(extras = {}) {
-  const m = extras.memory
-  if (!m) {
-    return `<div class="panel fade" style="--i:3">
-<div class="ptitle">${I.brain} 我的记忆</div>
-<p class="tiny" style="margin:-4px 0 0;line-height:1.8">还没有记忆内容。跟你的 Bot 多聊几轮，它会自动把值得记的东西沉淀下来，这里就会出现。</p>
-</div>`
-  }
-  const rows = m.projects
-    .flatMap((p) => p.items.map((it) => ({ ...it, proj: p.name })))
-    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
-    .slice(0, 40)
-    .map(
-      (it) => `<tr>
-<td><b>${escapeHtml(it.title)}</b><div class="tiny mono">${escapeHtml(it.path)}</div></td>
-<td><span class="badge b-mute">${escapeHtml(it.proj)}</span></td>
-<td class="mono tiny">${escapeHtml(String(it.updatedAt).slice(5, 16).replace('T', ' '))}</td>
-<td class="mono tiny col-sm-hide">${(it.bytes / 1024).toFixed(1)}K</td>
-</tr>`,
-    )
-    .join('')
+function memoryPanel() {
+  // H-P1（v1.7.0）：从「摘要只读」升级为完整管理器——列表/查看/编辑/删除 +
+  // SOUL.md 人格编辑 + 隔离清单。数据来自 /api/memory（仅本人），操作经
+  // /api/memory-op 排队 → 执行机轮询执行（约 1 分钟生效）。
+  // 记忆正文一律走 DOM textContent/value 注入，绝不 innerHTML（防存储型 XSS）。
   return `<div class="panel fade" style="--i:3">
-<div class="ptitle" style="margin-bottom:0">${I.brain} 我的记忆（${m.totals.pages}）
-  ${extras.memoryStale ? '<span class="badge b-pend" style="margin-left:8px">数据可能已过期</span>' : ''}
+<div class="ptitle" style="margin-bottom:2px">${I.brain} 我的记忆 <span id="memCnt" class="badge b-mute">加载中…</span>
+  <button class="btn sm" style="margin-left:auto" onclick="memLoad()">刷新</button></div>
+<p class="tiny" style="margin:4px 0 8px;line-height:1.8">
+  助手会自动沉淀记忆（按会话节奏，非即时）。这里可查看、编辑、删除；改动排队下发到执行机，<b>约 1 分钟生效</b>。内容仅你本人与平台管理员可见。</p>
+<div id="memPend" class="tiny" style="margin:0 0 8px"></div>
+<div style="display:flex;gap:12px;flex-wrap:wrap">
+  <div id="memList" style="flex:1;min-width:240px;max-height:360px;overflow:auto;border:1px solid var(--line,#3333);border-radius:8px;padding:4px"></div>
+  <div style="flex:1.6;min-width:280px">
+    <div class="tiny mono" id="memPath" style="margin-bottom:4px">← 点左侧条目查看</div>
+    <textarea id="memBody" spellcheck="false" style="width:100%;height:280px;font:12px/1.6 ui-monospace,monospace;border-radius:8px;padding:8px;box-sizing:border-box" disabled></textarea>
+    <div style="margin-top:6px;display:flex;gap:8px">
+      <button class="btn sm" id="memSaveBtn" onclick="memSave()" disabled>保存修改</button>
+      <button class="btn danger sm" id="memDelBtn" onclick="memDel()" disabled>删除此条</button>
+    </div>
+  </div>
 </div>
-<p class="tiny" style="margin:6px 0 10px;line-height:1.8">
-  这里只显示<b>标题与归属</b>——记忆正文始终留在执行机，不经公网传输。
-  共 ${m.totals.projects} 个工作区 · ${(m.totals.bytes / 1024).toFixed(0)}KB${m.truncated ? ' · 条目过多已截断显示' : ''}
-</p>
-<div style="overflow-x:auto"><table style="width:100%;table-layout:fixed">
-<colgroup><col style="width:52%"><col style="width:20%"><col style="width:18%"><col style="width:10%"></colgroup>
-<thead><tr><th>标题</th><th>归属</th><th>更新</th><th class="col-sm-hide">大小</th></tr></thead>
-<tbody>${rows}</tbody></table></div>
-</div>`
+<div class="ptitle" style="margin-top:16px;margin-bottom:2px">🎭 助手人格（SOUL.md）</div>
+<p class="tiny" style="margin:4px 0 6px;line-height:1.8">定义助手怎么称呼你、说话风格与默认偏好。保存后下一轮对话生效。也可以直接对助手说「以后…」让它自己改。</p>
+<textarea id="soulBody" spellcheck="false" style="width:100%;height:140px;font:12px/1.6 ui-monospace,monospace;border-radius:8px;padding:8px;box-sizing:border-box"></textarea>
+<div style="margin-top:6px"><button class="btn sm" onclick="soulSave()">保存人格</button></div>
+<div id="memQuar"></div>
+</div>
+<script>
+let MEM = null, MEM_SEL = -1
+function memEl(tag, cls, text){ const e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e }
+async function memLoad(){
+  const r = await fetch('/api/memory'); const d = await r.json().catch(()=>null)
+  if(!d || !d.ok) return
+  MEM = d.mirror
+  const cnt = document.getElementById('memCnt')
+  const list = document.getElementById('memList'); list.replaceChildren()
+  const pages = (MEM && MEM.pages) || []
+  cnt.textContent = pages.length ? (pages.length + ' 条') : '暂无内容'
+  if(!pages.length){
+    list.append(memEl('div','tiny','还没有记忆。跟你的助手多聊几轮，或直接说「记住：…」。'))
+  }
+  pages.forEach((p,i)=>{
+    const it = memEl('div','memitem')
+    it.style.cssText='padding:6px 8px;border-radius:6px;cursor:pointer'
+    const t = memEl('div',null,(p.pinned?'📌 ':'')+p.title); t.style.fontWeight='600'; t.style.fontSize='12.5px'
+    const s = memEl('div','tiny mono', p.project+'/'+p.path+' · '+String(p.updatedAt).slice(5,16).replace('T',' '))
+    it.append(t,s)
+    it.onclick = ()=>memPick(i)
+    list.append(it)
+  })
+  const pend = document.getElementById('memPend'); pend.replaceChildren()
+  const po = (d.ops && d.ops.pending) || []
+  const dn = ((d.ops && d.ops.done) || []).filter(x=>!x.ok)
+  if(po.length) pend.append(memEl('span','badge b-pend','⏳ '+po.length+' 个操作待执行（约 1 分钟）'))
+  dn.slice(0,3).forEach(x=>pend.append(memEl('span','badge b-warn',(x.path||'')+' 失败：'+(x.error||''))))
+  const soul = document.getElementById('soulBody')
+  if(document.activeElement !== soul) soul.value = (MEM && MEM.soul) || ''
+  const q = document.getElementById('memQuar'); q.replaceChildren()
+  const qs = (MEM && MEM.quarantined) || []
+  if(qs.length){
+    q.append(memEl('div','ptitle','🛡 隐私卡口拦截（未同步进记忆）'))
+    const p2 = memEl('p','tiny','以下来自助手原始记录的内容命中敏感词被拦下，未进入记忆库。如属误拦请联系管理员。')
+    q.append(p2)
+    qs.forEach(x=>{ q.append(memEl('div','tiny mono','· '+x.path+'（命中：'+(x.hit||[]).join('、')+'）')) })
+  }
+  if(MEM_SEL>=0 && MEM_SEL<pages.length) memPick(MEM_SEL)
+}
+function memPick(i){
+  MEM_SEL = i
+  const p = MEM.pages[i]; if(!p) return
+  document.getElementById('memPath').textContent = p.workspace+'/'+p.project+' · '+p.path
+  const ta = document.getElementById('memBody'); ta.value = p.content; ta.disabled = false
+  document.getElementById('memSaveBtn').disabled = false
+  document.getElementById('memDelBtn').disabled = false
+  document.querySelectorAll('#memList .memitem').forEach((e,j)=>{ e.style.background = j===i?'rgba(120,120,255,.12)':'' })
+}
+async function memOp(body){
+  const r = await fetch('/api/memory-op',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+  const d = await r.json().catch(()=>({}))
+  if(!d.ok){ alert(d.error||'操作失败'); return false }
+  memLoad(); return true
+}
+function memSave(){
+  const p = MEM && MEM.pages[MEM_SEL]; if(!p) return
+  memOp({action:'edit',path:p.path,workspace:p.workspace,project:p.project,content:document.getElementById('memBody').value,pinned:p.pinned})
+}
+function memDel(){
+  const p = MEM && MEM.pages[MEM_SEL]; if(!p) return
+  if(!confirm('确认删除「'+p.title+'」？执行机侧有 git 快照可由管理员找回。')) return
+  MEM_SEL = -1
+  memOp({action:'delete',path:p.path,workspace:p.workspace,project:p.project})
+  document.getElementById('memBody').value=''; document.getElementById('memBody').disabled=true
+  document.getElementById('memSaveBtn').disabled=true; document.getElementById('memDelBtn').disabled=true
+}
+function soulSave(){ memOp({action:'soul',content:document.getElementById('soulBody').value}) }
+memLoad(); setInterval(memLoad, 45000)
+</script>`
 }
 
 export function dashboardPage(user, extras = {}) {

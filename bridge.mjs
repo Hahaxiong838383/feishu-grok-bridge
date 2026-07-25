@@ -77,6 +77,7 @@ import { buildDigest, digestHash } from './lib/memory-digest.mjs'
 import { ensureUserMemory } from './lib/memory-provision.mjs'
 import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
+import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
@@ -155,6 +156,27 @@ async function runMemorySync(uid) {
     }
   } catch (e) {
     log('memory sync fail', uid, String(e.message || e).slice(0, 140))
+  }
+  await pushMirror(uid)
+}
+
+// ── H-P1 全文镜像上行（用户后台查看/编辑的数据源）。memCtl 由 main() 启动时
+// 指向 controlClient（模块级函数与 main 定时器共用）。hash 门控防重复推。──
+let memCtl = null
+const mirrorSent = new Map()
+
+async function pushMirror(uid) {
+  if (!memCtl?.enabled || process.env.H_MEMORY_MIRROR === '0') return
+  try {
+    const m = await buildMirror(uid)
+    if (!m) return
+    const h = mirrorHash(m)
+    if (mirrorSent.get(uid) === h) return
+    await memCtl.pushMemoryMirror(uid, m)
+    mirrorSent.set(uid, h)
+    log('memory mirror pushed', uid, `pages=${m.totals.pages}`, `soul=${m.soul ? m.soul.length : 0}B`)
+  } catch (e) {
+    log('memory mirror fail', uid, String(e.message || e).slice(0, 120))
   }
 }
 
@@ -2095,6 +2117,40 @@ async function main() {
       )
     }, Number(process.env.MEMORY_DIGEST_INTERVAL_MS || 10 * 60 * 1000))
     dgTimer.unref?.()
+  }
+
+  // ── H-P1 记忆管理：镜像上行 + 操作下行（控制面排队 → 这里轮询执行）──
+  if (controlClient?.enabled && process.env.H_MEMORY_OPS !== '0') {
+    memCtl = controlClient
+    const bootPush = setTimeout(() => {
+      for (const h of handles) {
+        if (h.ctx?.kind === 'user' && h.ctx.uid) void pushMirror(h.ctx.uid)
+      }
+    }, 15_000)
+    bootPush.unref?.()
+    const opsTimer = setInterval(
+      async () => {
+        for (const h of handles) {
+          if (h.ctx?.kind !== 'user' || !h.ctx.uid) continue
+          const uid = h.ctx.uid
+          try {
+            const d = await controlClient.fetchMemoryOps(uid)
+            const ops = d?.ops || []
+            if (!ops.length) continue
+            const mem = await ensureUserMemory(uid, { root: ROOT, log })
+            if (!mem) continue
+            const results = await applyMemoryOps(uid, ops, mem, { log })
+            await controlClient.reportMemoryOpResults(uid, results)
+            mirrorSent.delete(uid) // 操作后强制重推镜像（含 soul 变化）
+            await pushMirror(uid)
+          } catch (e) {
+            log('memory ops fail', uid, String(e.message || e).slice(0, 120))
+          }
+        }
+      },
+      Number(process.env.MEMORY_OPS_INTERVAL_MS || 60_000),
+    )
+    opsTimer.unref?.()
   }
 
   // ── H-P3.5 grok记忆→ai-memory 兜底轮询（debounce 之外的保险；处理 dream
