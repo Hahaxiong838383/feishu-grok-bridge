@@ -10,8 +10,17 @@ import { fetchBotProfile, registerBegin, registerPoll, registerVerify } from './
  * @param {Function} [o.onProvision] 注册成功且 token 带开通意图时调用：
  *   ({uid, engine, org, appId, openId}) => Promise<{ok, error?}>
  *   —— 建号 + 关联 Bot + 激活一步到位，管理员零手工。
+ * @param {Function} [o.onGranted] 授权成功后调用（**新建与增量授权两种模式都调**）：
+ *   ({appId, mode, addonsRev}) => Promise<void>
+ *   —— 记下"这个 Bot 已经授过哪一版 addons"，补授权判定全靠它。放在 onProvision
+ *   之后调，保证新建模式下用户记录已经存在。
  */
-export function createRegisterFlows({ botStore, onProvision = null, log = () => {} }) {
+export function createRegisterFlows({
+  botStore,
+  onProvision = null,
+  onGranted = null,
+  log = () => {},
+}) {
   const flows = new Map() // id -> flow
 
   function sweep() {
@@ -32,6 +41,7 @@ export function createRegisterFlows({ botStore, onProvision = null, log = () => 
       id: crypto.randomBytes(12).toString('base64url'),
       brand,
       mode: begin.mode, // 'create' | 'update'
+      addonsRev: begin.addonsRev, // 本次实际请求的 addons 指纹
       targetAppId: String(opts.appId || ''),
       status: 'pending',
       error: '',
@@ -148,11 +158,22 @@ export function createRegisterFlows({ botStore, onProvision = null, log = () => 
               log('register provision error', flow.id, flow.provisionError)
             }
           }
+          // 记账"这个 Bot 已授过哪一版 addons"。放在 provision 之后：新建模式下
+          // 用户记录是 onProvision 建的，早调会写到一个还不存在的账号上。
+          // 失败不影响授权本身已经成功的事实 —— 最坏是下次多推一张补授权卡片。
+          if (onGranted) {
+            try {
+              await onGranted({ appId: c.appId, mode: flow.mode, addonsRev: flow.addonsRev })
+            } catch (err) {
+              log('register onGranted error', flow.id, String(err.message || err).slice(0, 160))
+            }
+          }
           flow.status = 'done'
           log(
             'register flow done',
             flow.id,
             `appId=${c.appId}`,
+            `rev=${flow.addonsRev}`,
             `provisioned=${flow.provisioned}`,
             flow.provisionError || '',
           )

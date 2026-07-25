@@ -2342,6 +2342,81 @@ async function main() {
     }
   }
 
+  /**
+   * H-P6 · 主动推补授权卡片（2026-07-26）。
+   *
+   * 背景：平台新增权限或事件订阅后，**存量用户必须自己重扫一次确认**才生效
+   * （新用户走 addons 自动带上）。原来只有管理台一个入口——管理员得记得自己
+   * 改过什么、再挨个点。现在改成机器人主动问。
+   *
+   * 判定不在这里：控制面按 addons 指纹算出谁没确认（`/internal/upgrade-pending`），
+   * 冷却与次数上限也在那边。这里只负责"把卡片送到"和"回报送到了"。
+   *
+   * ⚠️ 卡片按钮指向控制面的 `/au/<token>` **稳定入口**，不是授权链接本身——
+   * 授权流 10 分钟就过期，而卡片会在聊天记录里躺几天，烤死链接等于按钮必坏。
+   */
+  async function pushUpgradeCards() {
+    if (!controlClient?.enabled) return
+    let data
+    try {
+      data = await controlClient.fetchUpgradePending()
+    } catch (e) {
+      log('upgrade-push fetch fail', String(e.message || e).slice(0, 100))
+      return
+    }
+    for (const item of data?.pending || []) {
+      const h = handles.find((x) => x.appId === item.appId)
+      if (!h?.client) continue
+      try {
+        let upgradeUrl = ''
+        try {
+          upgradeUrl = (await controlClient.issueAutoLogin(item.uid))?.upgradeUrl || ''
+        } catch {
+          /* 拿不到链接就别发了——发一张点不动的卡片比不发更糟 */
+        }
+        if (!upgradeUrl) {
+          log('upgrade card skip (no url)', `uid=${item.uid}`)
+          continue
+        }
+        await sender.sendActionCard(
+          h.client,
+          item.openId,
+          {
+            title: '需要你确认一项新授权',
+            template: 'blue',
+            body: [
+              '平台给助手加了新的能力，需要你**本人确认一次**才能生效——你是这个机器人的创建者，只有你能授权。',
+              '',
+              '点下面的按钮，在飞书里确认新增的权限即可，**不会新建应用，也不会动你别的应用**。',
+              '',
+              '不确认也不影响现在的对话，只是新功能用不上。',
+            ].join('\n'),
+            buttons: [{ text: '去确认授权', url: upgradeUrl }],
+          },
+          'open_id',
+        )
+        await controlClient.markUpgradeNotified(item.uid)
+        log('upgrade card pushed', `uid=${item.uid}`, `rev=${item.rev}`)
+      } catch (e) {
+        log('upgrade card push fail', item.uid, String(e.message || e).slice(0, 100))
+      }
+    }
+  }
+
+  if (controlClient?.enabled && process.env.H_UPGRADE_PUSH !== '0') {
+    const upgradeTimer = setInterval(() => {
+      pushUpgradeCards().catch((e) =>
+        log('upgrade-push error', String(e.message || e).slice(0, 100)),
+      )
+    }, Number(process.env.UPGRADE_PUSH_INTERVAL_MS || 60 * 60 * 1000))
+    upgradeTimer.unref?.()
+    // 开机后先跑一次（等 App 都起来）。冷却与次数上限在控制面，重启不会变成重复打扰。
+    const kick = setTimeout(() => {
+      pushUpgradeCards().catch((e) => log('upgrade-push error', String(e.message || e).slice(0, 100)))
+    }, 30_000)
+    kick.unref?.()
+  }
+
   if (controlClient?.enabled && process.env.H_REBIND_PUSH !== '0') {
     const rebindTimer = setInterval(() => {
       pushRebindReminders().catch((e) =>

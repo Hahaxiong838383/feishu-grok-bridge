@@ -149,3 +149,37 @@ test('版本号在两个页面顶栏都渲染出来了', () => {
     assert.match(html, /badge b-mute mono[^>]*>v\d+\.\d+\.\d+</, `${name} 顶栏缺版本号`)
   }
 })
+
+test('管理台标出待补授权：addonsRev 不一致 / 缺失都算待补', () => {
+  const mk = (uid, rev) => ({
+    uid,
+    name: uid,
+    appId: `cli_${uid}`,
+    engine: 'grok',
+    active: true,
+    usageCount: 1,
+    xai: {},
+    kimi: {},
+    ...(rev === undefined ? {} : { addonsRev: rev }),
+  })
+  const html = adminPage({
+    users: [mk('uptodate', 'abc123'), mk('stale', 'old999'), mk('legacy')],
+    unlinkedBots: [],
+    skills: [],
+    orgs: [],
+    addonsRev: 'abc123',
+  })
+  // 三个人里两个待补 → 提示行给出人数，行内各挂一个徽标
+  assert.match(html, /<b>2 人待补授权<\/b>/)
+  assert.equal(html.match(/待补授权<\/span>/g).length, 2)
+})
+
+test('没传 addonsRev 时一个都不标（控制面没开这功能就别吓管理员）', () => {
+  const html = adminPage({
+    users: [{ uid: 'a', appId: 'cli_a', engine: 'grok', active: true, xai: {}, kimi: {} }],
+    unlinkedBots: [],
+    skills: [],
+    orgs: [],
+  })
+  assert.doesNotMatch(html, /待补授权/)
+})

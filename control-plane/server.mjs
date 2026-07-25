@@ -29,7 +29,7 @@ import {
   landingPage,
   registerPage,
 } from './lib/html.mjs'
-import { fetchBotProfile } from './lib/feishu-register.mjs'
+import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
 import {
   buildApplyUrl,
   buildAuthorizeUrl,
@@ -361,11 +361,21 @@ async function main() {
   const FEISHU_AUTHZ_ENABLED = process.env.H_FEISHU_AUTHZ === '1'
   let botStore = null
   let registerFlows = null
+  /** appId -> {flow, at}：/au 入口的节流缓存，防连点堆出一串轮询循环。 */
+  const upgradeFlowCache = new Map()
   if (FEISHU_SECRET.length >= 32) {
     botStore = createBotStore(path.join(DATA_DIR, 'bot-accounts.json'), FEISHU_SECRET, { log })
     registerFlows = createRegisterFlows({
       botStore,
       log,
+      // 授权成功（新建或增量）→ 记下这个 Bot 已授过哪一版 addons。
+      // 补授权判定完全靠这个字段：与 H_ADDONS_REV 不一致即"该补了"。
+      onGranted: async ({ appId, addonsRev }) => {
+        const owner = store.list().find((u) => u.appId === appId)
+        if (!owner) return // 新建流程 provision 失败时会走到这，等关联后由管理员补
+        await store.upsert(owner.uid, { addonsRev, upgradeHint: null })
+        log('addons rev recorded', `uid=${owner.uid}`, addonsRev)
+      },
       // 扫码成功即自动开通：建号 + 关联 Bot + 激活。dev198 同步器 ≤15s 拉到后
       // 热加载起该用户 App，全程管理员零手工。
       onProvision: async ({ uid, name, engine, org, appId, openId }) => {
@@ -593,6 +603,40 @@ async function main() {
           'Set-Cookie': sessions.issueCookie(goUid),
           Location: `/dashboard${frag}`,
         })
+      }
+
+      // 补授权卡片按钮的落点（H-P6，2026-07-26）。
+      //
+      // **为什么不能把授权链接直接烤进卡片**：授权流是 device-grant，10 分钟就
+      // 过期，而卡片会在聊天记录里躺几天。所以卡片里放的是这个**稳定入口**，
+      // 用户什么时候点、什么时候现开一条流程再 302 过去。
+      //
+      // token 就是 /go 那套免登 token（7 天、可重复点），不新增凭据面：能拿到
+      // 它的人本来就能进这个用户的后台。
+      if (req.method === 'GET' && p.startsWith('/au/')) {
+        const auUid = sessions.verifyAutoLogin(p.slice('/au/'.length))
+        const auUser = auUid ? store.get(auUid) : null
+        if (!auUser) {
+          return html(res, 400, errorPage('链接已过期，回飞书发一句「配置」重新获取'))
+        }
+        if (!registerFlows || !auUser.appId) {
+          return html(res, 503, errorPage('暂时无法发起授权，请联系管理员'))
+        }
+        try {
+          // 节流：同一个 App 60 秒内复用同一条流程。每条流程都会起一个 5s 轮询
+          // 循环打飞书，连点/预取会白白堆出一串。
+          const cached = upgradeFlowCache.get(auUser.appId)
+          let flow = cached && Date.now() - cached.at < 60_000 ? cached.flow : null
+          if (!flow || flow.status !== 'pending') {
+            flow = await registerFlows.start('feishu', null, { appId: auUser.appId })
+            upgradeFlowCache.set(auUser.appId, { flow, at: Date.now() })
+          }
+          log('upgrade flow via card', `uid=${auUid}`, `flow=${flow.id}`)
+          return html(res, 302, '', { Location: flow.qrUrl })
+        } catch (err) {
+          log('upgrade flow via card failed', String(err.message || err).slice(0, 160))
+          return html(res, 502, errorPage('发起授权失败，请稍后重试或联系管理员'))
+        }
       }
 
       // ── 飞书用户授权（读姓名/部门）。需该 App 已配回调白名单 ─────────
@@ -890,7 +934,14 @@ async function main() {
           const who = String(body.uid || '').trim()
           if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
           const link = sessions.issueAutoLogin(who)
-          return json(res, 200, { ok: true, url: link.url, expiresInSec: link.expiresInSec })
+          return json(res, 200, {
+            ok: true,
+            url: link.url,
+            // 同一个 token 的补授权入口。执行面别自己拼 URL——base 与 token 格式
+            // 都是控制面的实现细节，拼错了表现为卡片按钮点开是 400。
+            upgradeUrl: `${BASE_URL}/au/${link.token}`,
+            expiresInSec: link.expiresInSec,
+          })
         }
         if (req.method === 'GET' && p === '/internal/perm-pending') {
           // 需求 2 的控制面侧来源：开通/补齐时发现缺飞书权限 → 执行面拉去推
@@ -922,6 +973,48 @@ async function main() {
           if (u?.permHint) {
             await store.upsert(who, {
               permHint: { ...u.permHint, notifiedAt: new Date().toISOString() },
+            })
+          }
+          return json(res, 200, { ok: true })
+        }
+        if (req.method === 'GET' && p === '/internal/upgrade-pending') {
+          // H-P6：平台加了权限/事件订阅后，存量用户需要重扫一次确认才生效。
+          // 判定靠 addonsRev（授权当时记下的 addons 指纹）与当前 H_ADDONS_REV
+          // 比对 —— **不是靠管理员记得自己改过什么**。
+          //
+          // 没有 addonsRev 的存量记录一律算"待补"：这个字段是 v1.11.0 才有的，
+          // 而这批人恰恰就是没授过新事件的那批。宁可多问一次，也别让事件永远
+          // 收不到（那种失败是静默的，不报错、不告警）。
+          const now = Date.now()
+          const cooldown = Number(process.env.UPGRADE_NOTIFY_COOLDOWN_MS || 72 * 3600 * 1000)
+          const maxPushes = Number(process.env.UPGRADE_NOTIFY_MAX || 3)
+          const pending = []
+          for (const u of store.list()) {
+            if (!u.active || !u.appId || !u.openId) continue
+            if (u.addonsRev === H_ADDONS_REV) continue
+            const h = u.upgradeHint || {}
+            // 同一版 addons 最多打扰 maxPushes 次，之后只留管理台手动兜底
+            if (h.rev === H_ADDONS_REV && (h.pushes || 0) >= maxPushes) continue
+            const last = h.rev === H_ADDONS_REV && h.notifiedAt ? Date.parse(h.notifiedAt) : 0
+            if (now - last <= cooldown) continue
+            pending.push({ uid: u.uid, appId: u.appId, openId: u.openId, rev: H_ADDONS_REV })
+          }
+          return json(res, 200, { ok: true, pending, rev: H_ADDONS_REV })
+        }
+        if (req.method === 'POST' && p === '/internal/upgrade-notified') {
+          const body = await readBody(req)
+          const who = String(body.uid || '')
+          const u = store.get(who)
+          if (u) {
+            // 计数按 rev 归零：换了一版 addons 就重新给 maxPushes 次机会
+            const h = u.upgradeHint || {}
+            const same = h.rev === H_ADDONS_REV
+            await store.upsert(who, {
+              upgradeHint: {
+                rev: H_ADDONS_REV,
+                pushes: (same ? h.pushes || 0 : 0) + 1,
+                notifiedAt: new Date().toISOString(),
+              },
             })
           }
           return json(res, 200, { ok: true })
@@ -1092,6 +1185,8 @@ async function main() {
             unlinkedBots,
             skills,
             orgs: [...orgMap.values()].sort((a, b) => a.name.localeCompare(b.name)),
+            // 当前 addons 指纹：用户表据此标出谁还没补授权
+            addonsRev: H_ADDONS_REV,
           }))
         }
         if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })

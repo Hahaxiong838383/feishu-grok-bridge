@@ -24,6 +24,7 @@
  * `?user_code=…&from=sdk&source=node-sdk&tp=sdk`，落地页按它决定渲染哪套模板，
  * 缺了 addons/createOnly 有可能不被识别，故与官方保持一致。
  */
+import crypto from 'node:crypto'
 import zlib from 'node:zlib'
 
 const ACCOUNTS_BASE = {
@@ -84,6 +85,23 @@ export const H_ADDON_EVENTS = ['im.chat.access_event.bot_p2p_chat_entered_v1']
 export const H_ADDONS = {
   events: { items: { tenant: H_ADDON_EVENTS } },
 }
+
+/**
+ * addons 指纹。用户授权时把当时的指纹存进他的记录；与当前不一致 = **需要补授权**。
+ *
+ * 为什么用内容哈希而不是手工版本号：手工的一定会忘记升——那种失败是静默的
+ * （新事件订阅不到就是"事件永远不来"，不报错、不告警），比多推一张卡片糟得多。
+ * H_ADDONS 是字面量，键序稳定，JSON.stringify 可直接当指纹输入。
+ *
+ * `null` 表示这一次刻意没带 addons（存量 Bot 的手工流程），单独给个值以示区分。
+ */
+export function addonsRev(addons) {
+  if (!addons) return 'none'
+  return crypto.createHash('sha256').update(JSON.stringify(addons)).digest('hex').slice(0, 12)
+}
+
+/** 当前平台要求的 addons 指纹（用户记录里的 addonsRev 与它比对）。 */
+export const H_ADDONS_REV = addonsRev(H_ADDONS)
 
 /**
  * addons 编码（编码管线由平台固定，顺序不能换）：
@@ -165,8 +183,9 @@ export async function registerBegin(brand = 'feishu', opts = {}) {
   // 默认：新建流程一律 createOnly（防误选已有 App 被覆盖）+ 预置我们要的事件。
   // 增量授权模式（带 appId）下 createOnly 必须关掉，两者互斥。
   const wantAppId = String(opts.appId || '')
+  const sentAddons = opts.addons === null ? null : opts.addons || H_ADDONS
   const qrUrl = buildQrUrl(rawQrUrl, {
-    addons: opts.addons === null ? null : opts.addons || H_ADDONS,
+    addons: sentAddons,
     appPreset: opts.appPreset,
     createOnly: wantAppId ? false : opts.createOnly !== false,
     appId: wantAppId,
@@ -180,6 +199,8 @@ export async function registerBegin(brand = 'feishu', opts = {}) {
     intervalSec: Math.max(1, typeof data.interval === 'number' ? data.interval : 5),
     brand,
     mode: wantAppId ? 'update' : 'create',
+    // 本次实际请求的 addons 指纹 —— 授权成功后写进用户记录，作为"他已经授过哪一版"的依据
+    addonsRev: addonsRev(sentAddons),
   }
 }
 

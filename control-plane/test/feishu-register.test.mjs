@@ -13,7 +13,9 @@ import {
   buildQrUrl,
   encodeAddons,
   decodeAddons,
+  addonsRev,
   H_ADDONS,
+  H_ADDONS_REV,
   H_ADDON_EVENTS,
 } from '../lib/feishu-register.mjs'
 
@@ -85,4 +87,26 @@ test('appPreset：name/desc 支持 {user} 占位符且被正确转义', () => {
   const u = new URL(buildQrUrl(BASE, { appPreset: { name: '{user} 的助手', desc: 'a&b=c' } }))
   assert.equal(u.searchParams.get('name'), '{user} 的助手')
   assert.equal(u.searchParams.get('desc'), 'a&b=c')
+})
+
+// ── addons 指纹（补授权判定的依据，H-P6）──────────────────────────────
+
+test('指纹随 addons 内容变化：加一个事件订阅就必须是新指纹', () => {
+  const before = addonsRev({ events: { items: { tenant: ['a.b.c'] } } })
+  const after = addonsRev({ events: { items: { tenant: ['a.b.c', 'd.e.f'] } } })
+  assert.notEqual(before, after, '内容变了指纹没变 = 存量用户永远收不到补授权提醒')
+})
+
+test('同样的内容指纹稳定（否则每次重启都会把所有人标成待补授权）', () => {
+  assert.equal(addonsRev(H_ADDONS), addonsRev(H_ADDONS))
+  assert.equal(H_ADDONS_REV, addonsRev(H_ADDONS))
+})
+
+test('没带 addons 时给一个可区分的值，不能和真指纹撞上', () => {
+  assert.equal(addonsRev(null), 'none')
+  assert.notEqual(addonsRev(H_ADDONS), 'none')
+})
+
+test('指纹够短能进 JSON 记录，且只含十六进制', () => {
+  assert.match(H_ADDONS_REV, /^[0-9a-f]{12}$/)
 })

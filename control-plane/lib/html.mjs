@@ -843,6 +843,11 @@ export function adminPage(data) {
   const skills = data.skills || []
   const orgs = data.orgs || []
   const online = users.filter((u) => u.active && u.appId).length
+  // 谁还没补授权：授权当时记下的 addons 指纹 ≠ 当前要求的那一版。
+  // 存量记录没有 addonsRev（v1.11.0 前开通的）→ 一律算待补，正是要找的那批人。
+  const curRev = data.addonsRev || ''
+  const needUpgrade = (u) => Boolean(curRev && u.appId && u.addonsRev !== curRev)
+  const staleCount = users.filter(needUpgrade).length
   const pendingSkills = skills.filter((s) => (s.status || 'active') === 'pending').length
   const totalUsage = users.reduce((n, u) => n + (u.usageCount || 0), 0)
 
@@ -871,14 +876,22 @@ export function adminPage(data) {
 </select></td>
 <td>${bindDot(u.xai)} ${bindDot(u.kimi)}</td>
 <td class="mono col-md-hide" style="font-size:12px">${u.usageCount || 0}${u.lastActiveAt ? `<div class="tiny">${escapeHtml(u.lastActiveAt.slice(5, 16).replace('T', ' '))}</div>` : ''}</td>
-<td>${active ? '<span class="badge b-ok">在线</span>' : '<span class="badge b-mute">停用</span>'}</td>
+<td>${active ? '<span class="badge b-ok">在线</span>' : '<span class="badge b-mute">停用</span>'}${
+        needUpgrade(u)
+          ? '<div style="margin-top:3px"><span class="badge b-pend" title="平台新增了权限或事件订阅，该用户尚未重扫确认">待补授权</span></div>'
+          : ''
+      }</td>
 <td>${u.appId ? (active
         ? `<button class="btn danger sm" onclick="op('${uidj}','deactivate')">停用</button>`
         : `<button class="btn ghost sm" onclick="op('${uidj}','activate')">激活</button>`) : ''}
   <button class="btn ghost sm" onclick="memView('${uidj}')" title="查看该用户记忆概览与隐私卡口拦截清单">记忆</button>${
         u.appId
           ? `
-  <button class="btn ghost sm" onclick="upgOpen('${escapeHtml(u.appId)}','${escapeHtml(u.name || u.uid)}')" title="平台新增权限/事件订阅后，让该用户重扫一次补齐——不用进开发者后台发版">补授权</button>`
+  <button class="btn ${needUpgrade(u) ? '' : 'ghost '}sm" onclick="upgOpen('${escapeHtml(u.appId)}','${escapeHtml(u.name || u.uid)}')" title="${
+              needUpgrade(u)
+                ? '该用户尚未确认最新的权限/事件订阅。机器人已在自动推卡片提醒，这里是手动兜底'
+                : '已是最新版权限。这里可以再发一次授权二维码'
+            }">补授权</button>`
           : ''
       }</td>
 </tr>`
@@ -1060,7 +1073,11 @@ ${(data.unlinkedBots || []).length ? `<div class="card">
 
 ${shellPane('users', {
     title: `用户（${users.length}）`,
-    desc: '引擎、部门、角色改完即时生效；停用后该用户的 Bot 不再响应消息。',
+    desc: `引擎、部门、角色改完即时生效；停用后该用户的 Bot 不再响应消息。${
+      staleCount
+        ? `<br><b>${staleCount} 人待补授权</b> —— 机器人会自动推卡片提醒（每 72 小时最多一次、共 3 次），你也可以点该行「补授权」手动发。`
+        : ''
+    }`,
     body: `<div class="card" style="padding:14px 20px">
   <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
   <thead><tr><th>用户（飞书名）</th><th>Bot appId</th><th>引擎</th><th>部门</th><th>角色</th><th>绑定</th><th class="col-md-hide">用量</th><th>状态</th><th></th></tr></thead>
