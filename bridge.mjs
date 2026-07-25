@@ -75,6 +75,7 @@ import {
 import { createDirectoryLookup } from './lib/directory-lookup.mjs'
 import { buildDigest, digestHash } from './lib/memory-digest.mjs'
 import { ensureUserMemory } from './lib/memory-provision.mjs'
+import { ensureMemorySeed } from './lib/memory-seed.mjs'
 import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
@@ -814,6 +815,15 @@ async function startApp(cred, ctx, shared) {
           // 里的取舍说明——沙箱内跑不了 hooks，改走指令式自路由）
           await ensureMemoryRouting(sandbox, { ...mem, log })
         }
+        // H-P6：把「项目记忆 / 全局记忆」的英文空壳换成中文骨架，并把既往
+        // 对话里值得长期记住的点回填进去 —— 否则用户进后台看到的是一段
+        // 「This file is automatically managed by ...」的英文模板，等同于空。
+        // 幂等且只动**确认没有真内容**的文件（looksUnseeded 是红线，有单测锁）。
+        await ensureMemorySeed(ctx.uid, {
+          name: ctx.name || '',
+          org: ctx.orgLabel || ctx.org || '',
+          log,
+        }).catch((err) => log('memory seed fail', String(err.message || err).slice(0, 140)))
       }
     }
     log(
