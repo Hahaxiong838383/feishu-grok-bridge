@@ -48,6 +48,7 @@ import {
 } from './lib/grok-session.mjs'
 import {
   ensureUserGrokScaffold,
+  ensureUserMemoryMcp,
   ensureUserKimiScaffold,
   resolveSandboxSpec,
 } from './lib/sandbox.mjs'
@@ -71,6 +72,7 @@ import {
   parseInboundContent,
 } from './lib/message-parse.mjs'
 import { createDirectoryLookup } from './lib/directory-lookup.mjs'
+import { ensureUserMemory } from './lib/memory-provision.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
@@ -675,6 +677,12 @@ async function startApp(cred, ctx, shared) {
       await ensureUserKimiScaffold(sandbox, { log })
     } else {
       await ensureUserGrokScaffold(sandbox, { log })
+      // H-P3.1：拉起该用户专属的 ai-memory 实例并挂成沙箱内 MCP。
+      // 失败不阻断——记忆是增益能力，不该让用户连不上 Bot（kimi 无 MCP 机制，跳过）。
+      if (process.env.H_USER_MEMORY !== '0') {
+        const mem = await ensureUserMemory(ctx.uid, { root: ROOT, log })
+        if (mem) await ensureUserMemoryMcp(sandbox, { ...mem, log })
+      }
     }
     log(
       'sandbox enabled',
