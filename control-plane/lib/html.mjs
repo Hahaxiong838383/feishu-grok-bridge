@@ -800,8 +800,9 @@ export function adminPage(data) {
 
   const orgRows = orgs
     .map(
+      // 展示飞书部门原名，底下小字给 slug —— 装 L1 skills 时要填的是 slug
       (o) => `<div class="row">
-<div><b>${escapeHtml(o.name)}</b></div>
+<div><b>${escapeHtml(o.label || o.name)}</b>${o.label ? `<div class="tiny mono">${escapeHtml(o.name)}</div>` : ''}</div>
 <div class="tiny mono">${o.members} 成员 · ${o.skills} skills</div></div>`,
     )
     .join('')

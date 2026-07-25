@@ -697,7 +697,11 @@ async function main() {
           for (const u of store.list()) {
             if (!u.unionId) continue
             const needName = !u.realName
-            const needDept = !u.org
+            // 没有 org、或 org 是「未经飞书确认」的（orgLabel 空且非管理员手填）
+            // 都要认领一次。否则手填的 `product` 和自动识别的「产品」会分裂成两个
+            // 部门层，同一个部门的同事互相看不见共享 skills。
+            // 管理员显式手填的（orgManual）不动——那是人的决定，机器不覆盖。
+            const needDept = !u.org || (!u.orgLabel && !u.orgManual)
             if (needName || needDept) {
               pending.push({ uid: u.uid, unionId: u.unionId, needName, needDept })
             }
@@ -917,7 +921,10 @@ async function main() {
           const orgMap = new Map()
           for (const u of users) {
             if (!u.org) continue
-            const o = orgMap.get(u.org) || { name: u.org, members: 0, skills: 0 }
+            const o = orgMap.get(u.org) || { name: u.org, label: '', members: 0, skills: 0 }
+            // 中文部门名当不了层名（层名限小写 ASCII），所以层名是 slug、展示用
+            // orgLabel。装 L1 skills 时管理员填的是 slug，面板两个都要给出来。
+            if (u.orgLabel && !o.label) o.label = u.orgLabel
             o.members += 1
             orgMap.set(u.org, o)
           }
@@ -950,8 +957,9 @@ async function main() {
             if (org && !/^[a-z0-9][a-z0-9-]{0,39}$/.test(org)) {
               return json(res, 400, { ok: false, error: '部门名只能用小写字母、数字、连字符（如 sales-team）' }) // prettier-ignore
             }
-            // 手填时 slug 即展示名（清掉自动读来的飞书原名，免得两者打架）
-            await store.upsert(uid, { org: org || null, orgLabel: null })
+            // 手填时 slug 即展示名（清掉自动读来的飞书原名，免得两者打架）。
+            // orgManual 标记让自动识别绕开这条——人的决定优先于机器。
+            await store.upsert(uid, { org: org || null, orgLabel: null, orgManual: Boolean(org) })
           } else return json(res, 400, { ok: false, error: 'unknown action' })
           log('admin op', body.action, `uid=${uid}`, body.engine || body.org || '')
           return json(res, 200, { ok: true })
