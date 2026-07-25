@@ -80,7 +80,7 @@ import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
 import { DEFAULT_WORKSPACE_AGENTS } from './lib/profile-files.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
-import { buildCommandCard } from './lib/feishu-card.mjs'
+import { buildCommandCard, FOLLOW_UP_CONTENTS } from './lib/feishu-card.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
 import { stickyMapKey } from './lib/session-key.mjs'
@@ -98,6 +98,7 @@ import {
   saveAdvisorState,
 } from './lib/evolve-advisor.mjs'
 import { spawn } from 'node:child_process'
+import { matchCommand } from './lib/command-probe.mjs'
 import {
   createRoleStickyStore,
   cwdForRole,
@@ -300,7 +301,7 @@ async function startApp(cred, ctx, shared) {
     healthRef,
     controlClient,
   } = shared
-  const { sendText, sendCard, sendActionCard, sendRawCard, sendReply } = sender
+  const { sendText, sendCard, sendActionCard, sendRawCard, sendReply, pushFollowUp } = sender
 
   // owner ctx.cwd = 现有 GROK_CWD 解析值；user ctx.cwd = /srv/h-platform/users/<uid>/workspace
   const defaultCwd = ctx.cwd
@@ -433,7 +434,51 @@ async function startApp(cred, ctx, shared) {
 
   // H-P1.4：user app「配置」命令 → 控制面后台。卡片上直接放**按钮**一键打开
   // （原来是把 magic link 贴在正文里让用户自己点文字链）。
-  async function handleConfigCommand(client, chatId, senderOpenId) {
+  //
+  // H-P5（2026-07-25）：加 kind='memory' 分支。跟随气泡「我的记忆」点击后会变成
+  // 用户发出的一条**文本**消息，而此前「我的记忆」只有卡片回调、没有文本命令 ——
+  // 不补这条，气泡点下去会被当普通任务丢给 agent。
+  const BACKEND_COPY = {
+    config: {
+      title: '⚙️ 我的配置中心',
+      body: [
+        '点下面的按钮进你的专属后台，可以：',
+        '',
+        '- 绑定你自己的 **xAI SuperGrok** / **Kimi Code** 订阅（BYOS）',
+        '- 切换对话引擎（Grok / Kimi）',
+        '- 装卸你自己的 skills',
+      ].join('\n'),
+    },
+    memory: {
+      title: '🧠 我的记忆',
+      body: [
+        '点下面的按钮进后台的记忆面板，可以：',
+        '',
+        '- 查看助手记住了什么，逐条**编辑或删除**',
+        '- 改助手人格（SOUL.md）与两份行为约定（AGENTS.md）',
+        '- 看被隐私门拦下、没有入库的内容',
+      ].join('\n'),
+    },
+  }
+
+  async function handleConfigCommand(client, chatId, senderOpenId, kind = 'config') {
+    const copy = BACKEND_COPY[kind] || BACKEND_COPY.config
+    // owner 没有「用户后台」（dashboardUrl 对 owner 恒返回空，by design）→ 给管理台。
+    if (ctx.kind === 'owner') {
+      const base = String(process.env.H_CONTROL_URL || '').replace(
+        /^(https?:\/\/[^/]*).*$/,
+        '$1',
+      )
+      if (base) {
+        await sendActionCard(client, chatId, {
+          title: copy.title,
+          template: 'blue',
+          buttons: [{ text: '打开管理台', url: `${base}/admin`, primary: true }],
+          body: `${copy.body}\n\n（你是平台管理员，这里进的是**管理台**，需要管理员密码。）`,
+        }).catch(() => {})
+        return
+      }
+    }
     if (!controlClient?.enabled) {
       await sendText(
         client,
@@ -450,16 +495,10 @@ async function startApp(cred, ctx, shared) {
       const url = await dashboardUrl()
       if (!url) throw new Error('取不到后台链接')
       await sendActionCard(client, chatId, {
-        title: '⚙️ 我的配置中心',
+        title: copy.title,
         template: 'blue',
         buttons: [{ text: '打开我的后台', url, primary: true }],
-        body: [
-          '点下面的按钮进你的专属后台，可以：',
-          '',
-          '- 绑定你自己的 **xAI SuperGrok** / **Kimi Code** 订阅（BYOS）',
-          '- 切换对话引擎（Grok / Kimi）',
-          '- 装卸你自己的 skills',
-        ].join('\n'),
+        body: copy.body,
       })
     } catch (err) {
       await sendText(
@@ -1019,16 +1058,17 @@ async function startApp(cred, ctx, shared) {
           .replace(/^(?:\/grok|@grok|grok[:：]\s*)/i, '')
           .trim()
 
-        // ─── H-P1.4：user app「配置」命令 → 返回控制面 magic link ───
-        // 仅 user app（owner 无 BYOS 配置需求）；纯命令词才触发，避免误伤任务。
-        if (ctx.kind === 'user') {
-          const probe = cleaned.trim()
-          if (
-            /^(?:\/config|配置|绑定|绑定订阅|登录|设置订阅|配置中心|控制台|面板)$/i.test(
-              probe,
-            )
-          ) {
-            await handleConfigCommand(client, chatId, senderOpenId)
+        // ─── H-P1.4：「配置」命令 → 控制面后台；H-P5：「我的记忆」→ 记忆面板 ───
+        // 纯命令词才触发，避免误伤任务；先剥包裹符号（stripWrapChars 注释里有教训）。
+        //
+        // 2026-07-25 放开 owner：原来这里 gate 在 `ctx.kind === 'user'`，因为 owner
+        // 没有 BYOS 配置需求。但跟随气泡对 owner 也会下发，气泡点击 = 用户发出该
+        // 文本 —— 再 gate 住就会让 owner 点气泡后消息掉进 agent。owner 走管理台
+        // 分支（与 card.action.trigger 里既有的 owner 兜底同一套）。
+        {
+          const hit = matchCommand(cleaned)
+          if (hit === 'config' || hit === 'memory') {
+            await handleConfigCommand(client, chatId, senderOpenId, hit)
             await dedupe.commit(messageId)
             return 'ok'
           }
@@ -1210,15 +1250,8 @@ async function startApp(cred, ctx, shared) {
 
         // H-P4：常用命令面板。放在 sessionKey 之后 —— 卡片要把真实 sessionKey
         // 带进按钮（回调里不重算，见 feishu-card.buildCommandCard 注释）。
-        // 剥掉用户顺手带上的包裹符号再匹配：真机第一次就栽在这 —— 帮助文案里
-        // 命令是用反引号包着的（`菜单`），川哥照着发成了「菜单」，带书名号
-        // 4 个字符，完全匹配落空，消息被当普通任务丢给了 agent。
-        // 各类引号/括号/斜杠一律先剥，命令识别不该输在标点上。
-        const menuAsk = (resolved.body || roleSource || cleaned || '')
-          .trim()
-          .replace(/^[\s`'"「」『』《》〈〉“”‘’()（）\[\]【】]+|[\s`'"「」『』《》〈〉“”‘’()（）\[\]【】]+$/g, '')
-          .trim()
-        if (/^(\/?menu|\/?菜单|常用命令|命令面板)([\s!！.。~～]*)$/i.test(menuAsk)) {
+        // 命令探针统一走 lib/command-probe.mjs（含剥包裹符号，教训见该文件注释）。
+        if (matchCommand(resolved.body || roleSource || cleaned || '') === 'menu') {
           await sendRawCard(
             client,
             chatId,
@@ -1467,12 +1500,21 @@ async function startApp(cred, ctx, shared) {
                     role: taskRole,
                   })
                   const sec = Math.round((Date.now() - started) / 1000)
-                  await sendReply(client, taskChatId, reply, {
+                  const replyMsgId = await sendReply(client, taskChatId, reply, {
                     title: bt(taskBadge, `✅ 完成 · ${sec}s`),
                     template: 'green',
                     forceCard: true,
                   })
                   health.lastOutboundOkAt = Date.now()
+
+                  // H-P5：回复下方挂常用命令气泡。点一下 = 用户发出该文本命令，
+                  // 三个词都在上面的命令探针里有落点（配置 / 新会话 / 我的记忆）。
+                  // 仅单聊（平台错误码 230003 明确限制），且必须是刚发出的**最新**
+                  // 那条（230006）—— 所以紧跟 sendReply，中间不插任何发送。
+                  // 纯锦上添花：pushFollowUp 内部吞掉全部异常，绝不影响正文。
+                  if ((meta.chatType || chatType) === 'p2p' && replyMsgId) {
+                    void pushFollowUp(client, replyMsgId, FOLLOW_UP_CONTENTS)
+                  }
                   // A2：user app 上报使用量到控制面（best-effort）
                   if (ctx.kind === 'user' && controlClient?.enabled) {
                     void controlClient.reportUsage(ctx.uid, true).catch(() => {})
