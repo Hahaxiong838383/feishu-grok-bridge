@@ -103,27 +103,79 @@ function readBody(req, limit = 64 * 1024) {
   })
 }
 
-/** skills.sh 搜索的服务端代理（浏览器有 CORS 且不引前端依赖）。管理台+用户共用。 */
-async function marketSearch(qRaw, log) {
-  const q = String(qRaw || '').slice(0, 80)
-  if (!q.trim()) return { ok: false, code: 400, error: '搜索词为空' }
-  try {
+/**
+ * 多源市场搜索（服务端代理：浏览器有 CORS 且不引前端依赖）。管理台+用户共用。
+ *  - skills.sh：/api/search，结果给 source(owner/repo)+skillId → 走候选路径解析
+ *  - ClaudeSkills.info：/api/skills 全量，每条带 repo_url（GitHub tree 格式，
+ *    正是 resolveImportUrl 已支持的）+ stars → **白名单零扩展**直接可装
+ * 单源失败不影响另一源（Promise.allSettled）。
+ */
+async function marketSearch(qRaw, log, skillsStore) {
+  const q = String(qRaw || '').trim().slice(0, 80)
+  if (!q) return { ok: false, code: 400, error: '搜索词为空' }
+  const lower = q.toLowerCase()
+
+  const fromSkillsSh = async () => {
     const r = await fetch(`https://skills.sh/api/search?q=${encodeURIComponent(q)}`, {
       signal: AbortSignal.timeout(10_000),
     })
-    if (!r.ok) return { ok: false, code: 502, error: `市场返回 HTTP ${r.status}` }
+    if (!r.ok) throw new Error(`HTTP ${r.status}`)
     const d = await r.json()
-    const results = (Array.isArray(d?.skills) ? d.skills : []).slice(0, 12).map((s) => ({
+    return (Array.isArray(d?.skills) ? d.skills : []).slice(0, 10).map((s) => ({
+      hub: 'skills.sh',
       skillId: String(s.skillId || '').slice(0, 64),
-      name: String(s.name || s.skillId || '').slice(0, 64),
       source: String(s.source || '').slice(0, 128),
-      installs: Number(s.installs) || 0,
+      repoUrl: '',
+      summary: '',
+      metric: Number(s.installs) || 0,
+      metricLabel: '装',
     }))
-    return { ok: true, results }
-  } catch (err) {
-    log('skill-search error', String(err.message || err).slice(0, 120))
-    return { ok: false, code: 502, error: '市场搜索超时或不可达' }
   }
+
+  const fromClaudeSkills = async () => {
+    // 走 store 的带缓存 + content-length 上限的目录读取（每次搜索整包拉 = 放大面）
+    const list = await skillsStore.claudeSkillsCatalog()
+    return list
+      .filter((s) => {
+        const hay = `${s.slug || ''} ${s.name || ''} ${s.summary || ''} ${(s.categories || []).join(' ')} ${(s.tags || []).join(' ')}`.toLowerCase()
+        return hay.includes(lower)
+      })
+      .sort((a, b) => (Number(b.stars) || 0) - (Number(a.stars) || 0))
+      .slice(0, 10)
+      .map((s) => ({
+        hub: 'ClaudeSkills',
+        skillId: String(s.slug || '').slice(0, 64),
+        source: '',
+        repoUrl: String(s.repo_url || '').slice(0, 300),
+        summary: String(s.summary || '').slice(0, 160),
+        metric: Number(s.stars) || 0,
+        metricLabel: '★',
+      }))
+      .filter((s) => s.repoUrl)
+  }
+
+  const settled = await Promise.allSettled([fromSkillsSh(), fromClaudeSkills()])
+  const results = []
+  const failed = []
+  settled.forEach((s, i) => {
+    if (s.status === 'fulfilled') results.push(...s.value)
+    else {
+      failed.push(i === 0 ? 'skills.sh' : 'ClaudeSkills')
+      log('skill-search source fail', i === 0 ? 'skills.sh' : 'claudeskills', String(s.reason?.message || s.reason).slice(0, 80))
+    }
+  })
+  if (!results.length && failed.length === 2) {
+    return { ok: false, code: 502, error: '市场搜索超时或不可达，稍后再试' }
+  }
+  // 交替排列两源结果，避免一家刷屏
+  const sh = results.filter((r) => r.hub === 'skills.sh')
+  const cs = results.filter((r) => r.hub !== 'skills.sh')
+  const mixed = []
+  for (let i = 0; i < Math.max(sh.length, cs.length); i++) {
+    if (cs[i]) mixed.push(cs[i])
+    if (sh[i]) mixed.push(sh[i])
+  }
+  return { ok: true, results: mixed.slice(0, 14), partial: failed }
 }
 
 /**
@@ -145,18 +197,45 @@ async function handleSkillMutation(skillsStore, body, { layer, actor, uid = null
     return { ok: true, status: r.skill.status, name: r.skill.name, key: r.key }
   }
   if (action === 'add-from-market') {
+    // 两种市场结果：ClaudeSkills 直接给 repo_url（GitHub tree）；skills.sh 给
+    // source(owner/repo)+skillId 需候选路径解析。两条路最终都归一到 raw URL。
     const skillId = String(body.skillId || '').trim()
-    const source = String(body.source || '').trim()
-    const rs = await skillsStore.resolveMarketUrl(source, skillId)
-    if (!rs.ok) return { ok: false, error: rs.error }
-    const r = await skillsStore.add({
-      name: skillId,
-      url: rs.url,
+    const repoUrl = String(body.repoUrl || '').trim()
+    let rawUrl = ''
+    let origin = null
+    if (repoUrl) {
+      // **不信前端传的 repoUrl**：回 ClaudeSkills 目录按 skillId 复查其登记的
+      // repo_url。前端被改 / 中间人换包 → 这一步就挡掉（供应链身份校验）。
+      const v = await skillsStore.verifyClaudeSkill(skillId)
+      if (!v.ok) return { ok: false, error: v.error }
+      const rs = await skillsStore.resolveImportUrl(v.repoUrl)
+      if (!rs.ok) return { ok: false, error: rs.error }
+      rawUrl = rs.url
+      origin = { type: 'claudeskills', sourceUrl: v.repoUrl }
+    } else {
+      const source = String(body.source || '').trim()
+      const rs = await skillsStore.resolveMarketUrl(source, skillId)
+      if (!rs.ok) return { ok: false, error: rs.error }
+      rawUrl = rs.url
+      origin = { type: 'skills_sh', sourceUrl: `https://skills.sh/${source}/${skillId}` }
+    }
+    const r = await skillsStore.add({ name: skillId, url: rawUrl, layer, origin })
+    if (!r.ok) return { ok: false, error: r.error }
+    log(`${actor} skill add-from-market`, r.key, origin.type)
+    return { ok: true, status: r.skill.status, name: r.skill.name, key: r.key }
+  }
+  if (action === 'add-content') {
+    // 手动创建 / 本地文件导入：内容不经网络，同样过全部安全门（intake）
+    const kind = body.kind === 'file' ? 'file' : 'manual'
+    const r = await skillsStore.addContent({
+      name: String(body.name || '').trim(),
+      content: String(body.content || ''),
       layer,
-      origin: { type: 'skills_sh', sourceUrl: `https://skills.sh/${source}/${skillId}` },
+      origin: { type: kind, sourceUrl: String(body.filename || '').slice(0, 120) },
+      summaryZh: String(body.summaryZh || ''),
     })
     if (!r.ok) return { ok: false, error: r.error }
-    log(`${actor} skill add-from-market`, r.key)
+    log(`${actor} skill add-content`, r.key, kind)
     return { ok: true, status: r.skill.status, name: r.skill.name, key: r.key }
   }
   if (action === 'remove') {
@@ -533,11 +612,15 @@ async function main() {
           return json(res, 200, { ok: true, url: link.url })
         }
         if (req.method === 'GET' && p === '/admin/api/skill-search') {
-          const r = await marketSearch(url.searchParams.get('q'), log)
+          const r = await marketSearch(url.searchParams.get('q'), log, skillsStore)
           return json(res, r.ok ? 200 : r.code, r)
         }
         if (req.method === 'POST' && p === '/admin/api/skill') {
-          const body = await readBody(req)
+          const body = await readBody(req, 160 * 1024) // 手动创建/本地导入内容最大 100KB
+          if (body.action === 'summary') {
+            const r = await skillsStore.setSummary(String(body.key || ''), body.summaryZh)
+            return json(res, r.ok ? 200 : 404, r)
+          }
           const r = await handleSkillMutation(skillsStore, body, {
             layer: String(body.layer || 'platform'),
             actor: 'admin',
@@ -568,12 +651,20 @@ async function main() {
         if (!user) return json(res, 401, { ok: false, error: 'unknown user' })
 
         if (req.method === 'GET' && p === '/api/skill-search') {
-          const r = await marketSearch(url.searchParams.get('q'), log)
+          const r = await marketSearch(url.searchParams.get('q'), log, skillsStore)
           return json(res, r.ok ? 200 : r.code, r)
         }
         if (req.method === 'POST' && p === '/api/skill') {
           // 用户装卸自己的 L2：layer 强制 user:<uid>，approve 拒绝，remove 限本人
-          const body = await readBody(req)
+          const body = await readBody(req, 160 * 1024) // 手动创建/本地导入内容最大 100KB
+          if (body.action === 'summary') {
+            const k = String(body.key || '')
+            if (!k.startsWith(`user:${uid}/`)) {
+              return json(res, 403, { ok: false, error: '只能改自己 skill 的简介' })
+            }
+            const r = await skillsStore.setSummary(k, body.summaryZh)
+            return json(res, r.ok ? 200 : 404, r)
+          }
           if (body.action === 'fork') {
             // 复制共享 skill 到自己的个人层（附来源注释）。可见性校验：
             // 只能复制系统全局层，或本人所在部门的公司部门层。

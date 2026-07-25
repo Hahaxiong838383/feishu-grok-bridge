@@ -191,12 +191,14 @@ function bindDot(info) {
 function originLabel(origin) {
   const map = {
     skills_sh: 'Skills.sh',
+    claudeskills: 'ClaudeSkills',
     github: 'GitHub',
     raw: '直链',
-    market_search: 'Skills.sh',
     fork: '复制',
+    file: '本地文件',
+    manual: '手写',
   }
-  return origin?.type && map[origin.type] ? map[origin.type] : '手动'
+  return origin?.type && map[origin.type] ? map[origin.type] : '手写'
 }
 
 /** 层展示名（2026-07-25 川哥拍板：L0=系统全局层 / L1=公司部门层 / L2=个人层）。 */
@@ -235,45 +237,83 @@ document.getElementById('mkModal').addEventListener('click',function(e){if(e.tar
  */
 function marketWidget({ apiBase, layerPickerHtml = '', pickLayerJs = 'return undefined' }) {
   const html = `
-<div style="display:flex;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:3px;margin-bottom:10px">
-  <button class="mtab active" id="mtabSearch" onclick="mkTab('search')">搜索市场</button>
-  <button class="mtab" id="mtabUrl" onclick="mkTab('url')">链接导入</button>
+<div class="mtabs">
+  <button class="mtab active" id="mtab_search" onclick="mkTab('search')">搜索市场</button>
+  <button class="mtab" id="mtab_url" onclick="mkTab('url')">链接导入</button>
+  <button class="mtab" id="mtab_write" onclick="mkTab('write')">手动创建</button>
+  <button class="mtab" id="mtab_file" onclick="mkTab('file')">本地导入</button>
 </div>
 ${layerPickerHtml}
-<div id="mpaneSearch">
+<div id="mpane_search">
   <div style="display:flex;gap:6px">
-    <input id="skQ" placeholder="搜 skills.sh（37K+）…" style="flex:1;min-width:0" onkeydown="if(event.key==='Enter')searchSkills()">
+    <input id="skQ" placeholder="搜 ClaudeSkills + Skills.sh…" style="flex:1;min-width:0" onkeydown="if(event.key==='Enter')searchSkills()">
     <button class="btn sm" onclick="searchSkills()" style="padding:8px 11px">${I.search}</button>
   </div>
   <div id="skResults"></div>
 </div>
-<div id="mpaneUrl" style="display:none">
+<div id="mpane_url" style="display:none">
   <input id="impUrl" class="mono" placeholder="github.com/owner/repo 或 skills.sh/owner/repo/skill" style="width:100%;font-size:12.5px" oninput="impDetect()" onkeydown="if(event.key==='Enter')importUrl()">
-  <div class="tiny" style="margin:8px 0 6px">支持的来源（点卡片可去逛）：</div>
-  <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
-    <a class="srcCard" id="src_github" href="https://github.com" target="_blank" rel="noopener"><b>GitHub</b><span class="mono">github.com/owner/repo</span></a>
-    <a class="srcCard" id="src_skills_sh" href="https://skills.sh" target="_blank" rel="noopener"><b>Skills.sh</b><span class="mono">skills.sh/o/repo/skill</span></a>
-    <div class="srcCard" id="src_raw"><b>直链</b><span class="mono">raw.githubusercontent…</span></div>
-  </div>
   <div style="display:flex;gap:6px;align-items:center;margin-top:10px">
     <input id="impName" placeholder="名称（留空自动取）" style="width:150px;padding:6px 8px;font-size:12.5px">
     <button class="btn sm" id="impBtn" onclick="importUrl()">导入</button>
   </div>
   <div id="impErr" class="skerr" style="text-align:left;max-width:none;margin-top:6px"></div>
 </div>
+<div id="mpane_write" style="display:none">
+  <div style="display:flex;flex-direction:column;gap:6px">
+    <input id="wName" placeholder="名称（小写字母/数字/连字符，如 my-workflow）" style="width:100%">
+    <input id="wSummary" placeholder="中文简介（一句话说清作用，会显示在列表里）" style="width:100%">
+    <textarea id="wBody" rows="7" placeholder="直接写 SKILL.md 正文（Markdown）。不写 frontmatter 也行，系统会自动补上 name/description。&#10;&#10;例：&#10;# 周报助手&#10;当用户说「写周报」时，按 完成/进行中/风险 三段整理…" style="width:100%;font-family:ui-monospace,Menlo,monospace;font-size:12px;line-height:1.6;resize:vertical"></textarea>
+    <div style="display:flex;gap:6px;align-items:center">
+      <button class="btn sm" id="wBtn" onclick="createSkill()">创建</button>
+      <span class="tiny">同样会做安全扫描 · 上限 100KB</span>
+    </div>
+    <div id="wErr" class="skerr" style="text-align:left;max-width:none"></div>
+  </div>
+</div>
+<div id="mpane_file" style="display:none">
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <label class="dropzone" id="dropZone">
+      <input type="file" id="fInput" accept=".md,.markdown,.txt" style="display:none" onchange="onFilePick(this)">
+      <b style="font-size:13px">选择 SKILL.md 文件</b>
+      <span class="tiny">或把文件拖到这里 · 支持 .md / .txt · ≤100KB</span>
+      <span class="tiny mono" id="fName"></span>
+    </label>
+    <input id="fSkillName" placeholder="名称（能认出时自动填）" style="width:100%;font-size:12.5px">
+    <input id="fSummary" placeholder="中文简介（可留空）" style="width:100%;font-size:12.5px">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button class="btn sm" id="fBtn" onclick="uploadSkill()" style="flex:none">导入</button>
+      <span class="tiny" style="flex:1;min-width:150px">文件只在浏览器读取后提交内容，不上传原文件</span>
+    </div>
+    <div id="fErr" class="skerr" style="text-align:left;max-width:none"></div>
+  </div>
+</div>
+<div class="tiny" style="margin:12px 0 6px">可直接导入的来源（点卡片去逛，复制链接回「链接导入」）：</div>
+<div class="srcGrid">
+  <a class="srcCard" id="src_github" href="https://github.com" target="_blank" rel="noopener"><b>GitHub</b><span class="mono">github.com/owner/repo</span></a>
+  <a class="srcCard" id="src_skills_sh" href="https://skills.sh" target="_blank" rel="noopener"><b>Skills.sh</b><span class="mono">skills.sh/o/repo/skill</span></a>
+  <a class="srcCard" id="src_claudeskills" href="https://claudeskills.info" target="_blank" rel="noopener"><b>ClaudeSkills</b><span class="mono">精选榜 · 也可直接搜</span></a>
+  <div class="srcCard" id="src_raw"><b>直链</b><span class="mono">raw.githubusercontent…</span></div>
+</div>
+<div class="tiny" style="margin:10px 0 6px">仅供浏览找灵感（链接不能直接导入，找到后回 GitHub 取源码链接）：</div>
+<div class="srcGrid">
+  <a class="srcCard" href="https://clawhub.ai" target="_blank" rel="noopener"><b>ClawHub</b><span class="mono">clawhub.ai · 逛</span></a>
+  <a class="srcCard" href="https://lobehub.com/skills" target="_blank" rel="noopener"><b>LobeHub</b><span class="mono">lobehub.com · 逛</span></a>
+</div>
 <script>
 const MK_API=${JSON.stringify(apiBase)}
+const MK_PANES=['search','url','write','file']
 function pickLayer(){${pickLayerJs}}
 function mkTab(t){
-  document.getElementById('mpaneSearch').style.display=t==='search'?'':'none'
-  document.getElementById('mpaneUrl').style.display=t==='url'?'':'none'
-  document.getElementById('mtabSearch').classList.toggle('active',t==='search')
-  document.getElementById('mtabUrl').classList.toggle('active',t==='url')
+  MK_PANES.forEach(function(p){
+    document.getElementById('mpane_'+p).style.display=p===t?'':'none'
+    document.getElementById('mtab_'+p).classList.toggle('active',p===t)
+  })
 }
 function impDetect(){
   const v=(document.getElementById('impUrl').value||'').toLowerCase()
-  const m={github:v.includes('github.com'),skills_sh:v.includes('skills.sh'),raw:v.includes('raw.githubusercontent.com')}
-  for(const k of ['github','skills_sh','raw'])document.getElementById('src_'+k).classList.toggle('active',!!m[k])
+  const m={github:v.includes('github.com'),skills_sh:v.includes('skills.sh'),claudeskills:v.includes('claudeskills.info'),raw:v.includes('raw.githubusercontent.com')}
+  for(const k of ['github','skills_sh','claudeskills','raw'])document.getElementById('src_'+k).classList.toggle('active',!!m[k])
 }
 function fmtN(n){return n>=1000?(n/1000).toFixed(1).replace(/\\.0$/,'')+'k':n}
 async function mkApi(body){
@@ -294,27 +334,32 @@ async function searchSkills(){
     if(!r.ok)throw new Error(r.error||'搜索失败')
     box.textContent=''
     if(!r.results.length){box.appendChild(elp('div',{className:'tiny',style:'padding:10px 0'},'没搜到相关 skill'));return}
-    // 用 DOM API + textContent 构建，外部 skills.sh 数据绝不进 innerHTML/onclick（防 XSS）
+    if(r.partial&&r.partial.length)box.appendChild(elp('div',{className:'tiny',style:'padding:4px 0'},r.partial.join('、')+' 暂时不可达，只显示其余来源'))
+    // 用 DOM API + textContent 构建，外部市场数据绝不进 innerHTML/onclick（防 XSS）
     r.results.forEach(function(s){
       const row=elp('div',{className:'skr'})
       const left=elp('div',{style:'min-width:0'})
-      left.appendChild(elp('b',{style:'font-size:13px'},s.skillId))
-      left.appendChild(elp('div',{className:'tiny mono',style:'overflow:hidden;text-overflow:ellipsis'},s.source+' · '+fmtN(s.installs)+' 装'))
+      const t=elp('div',{style:'display:flex;align-items:center;gap:6px;min-width:0'})
+      t.appendChild(elp('b',{style:'font-size:13px'},s.skillId))
+      t.appendChild(elp('span',{className:'badge '+(s.hub==='ClaudeSkills'?'b-info':'b-mute'),style:'font-size:10px;padding:1px 6px'},s.hub))
+      left.appendChild(t)
+      if(s.summary)left.appendChild(elp('div',{className:'tiny',style:'overflow:hidden;text-overflow:ellipsis;white-space:nowrap'},s.summary))
+      left.appendChild(elp('div',{className:'tiny mono',style:'overflow:hidden;text-overflow:ellipsis'},(s.source||s.repoUrl.replace('https://github.com/',''))+' · '+fmtN(s.metric)+' '+s.metricLabel))
       const right=elp('div')
       const btn=elp('button',{className:'btn ghost sm'},'安装')
-      btn.dataset.skillId=s.skillId; btn.dataset.source=s.source
-      btn.addEventListener('click',function(){installMarket(this,this.dataset.skillId,this.dataset.source)})
+      btn.dataset.skillId=s.skillId; btn.dataset.source=s.source||''; btn.dataset.repoUrl=s.repoUrl||''
+      btn.addEventListener('click',function(){installMarket(this)})
       right.appendChild(btn); row.appendChild(left); row.appendChild(right); box.appendChild(row)
     })
   }catch(e){box.textContent='';box.appendChild(elp('div',{className:'warn',style:'font-size:12.5px;padding:8px 0'},e.message))}
 }
-async function installMarket(btn,skillId,source){
+async function installMarket(btn){
   const layer=pickLayer(); if(layer===null)return
   btn.disabled=true;btn.textContent='安装中…'
   const cell=btn.parentElement
   const old=cell.querySelector('.skerr'); if(old)old.remove()
   try{
-    const r=await mkApi({action:'add-from-market',skillId,source,layer})
+    const r=await mkApi({action:'add-from-market',skillId:btn.dataset.skillId,source:btn.dataset.source,repoUrl:btn.dataset.repoUrl,layer})
     if(!r.ok)throw new Error(r.error||'安装失败')
     btn.textContent=r.status==='pending'?'待批准':'已装'
     setTimeout(()=>location.reload(),700)
@@ -325,6 +370,69 @@ async function installMarket(btn,skillId,source){
     cell.appendChild(err)
   }
 }
+async function createSkill(){
+  const layer=pickLayer(); if(layer===null)return
+  const name=document.getElementById('wName').value.trim()
+  const content=document.getElementById('wBody').value
+  const summaryZh=document.getElementById('wSummary').value.trim()
+  const errEl=document.getElementById('wErr'); errEl.textContent=''
+  if(!name){errEl.textContent='填一个名称';return}
+  if(!content.trim()){errEl.textContent='正文不能为空';return}
+  if(new Blob([content]).size>100*1024){errEl.textContent='正文超过 100KB，精简一下再创建';return}
+  const btn=document.getElementById('wBtn'); btn.disabled=true; btn.textContent='创建中…'
+  try{
+    const r=await mkApi({action:'add-content',kind:'manual',name,content,summaryZh,layer})
+    if(!r.ok)throw new Error(r.error||'创建失败')
+    btn.textContent=r.status==='pending'?'待批准':'已创建'
+    setTimeout(()=>location.reload(),700)
+  }catch(e){btn.disabled=false;btn.textContent='创建';errEl.textContent=e.message}
+}
+let FILE_TEXT='',FILE_NAME=''
+function readLocalFile(file){
+  const errEl=document.getElementById('fErr'); errEl.textContent=''
+  if(!file)return
+  if(file.size>100*1024){errEl.textContent='文件超过 100KB';return}
+  const rd=new FileReader()
+  rd.onload=function(){
+    FILE_TEXT=String(rd.result||''); FILE_NAME=file.name
+    document.getElementById('fName').textContent=file.name+'（'+(file.size/1024).toFixed(1)+'KB）'
+    const el=document.getElementById('fSkillName')
+    if(!el.value.trim()){
+      let base=file.name.replace(/\\.[^.]+$/,'').toLowerCase()
+      // SKILL.md 这种通用文件名取不出信息 → 退回相对路径里的父目录名（选目录时有）
+      if(base==='skill'){
+        const segs=String(file.webkitRelativePath||'').split('/').filter(Boolean)
+        base=segs.length>1?segs[segs.length-2].toLowerCase():''
+      }
+      el.value=base.replace(/[^a-z0-9-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40)
+      if(!el.value)el.placeholder='请填名称（从文件名认不出）'
+    }
+  }
+  rd.onerror=function(){errEl.textContent='文件读取失败'}
+  rd.readAsText(file)
+}
+function onFilePick(input){readLocalFile(input.files&&input.files[0])}
+async function uploadSkill(){
+  const layer=pickLayer(); if(layer===null)return
+  const errEl=document.getElementById('fErr'); errEl.textContent=''
+  if(!FILE_TEXT){errEl.textContent='先选一个文件';return}
+  const name=document.getElementById('fSkillName').value.trim()
+  if(!name){errEl.textContent='填一个名称';return}
+  const btn=document.getElementById('fBtn'); btn.disabled=true; btn.textContent='导入中…'
+  try{
+    const r=await mkApi({action:'add-content',kind:'file',name,content:FILE_TEXT,filename:FILE_NAME,summaryZh:document.getElementById('fSummary').value.trim(),layer})
+    if(!r.ok)throw new Error(r.error||'导入失败')
+    btn.textContent=r.status==='pending'?'待批准':'已导入'
+    setTimeout(()=>location.reload(),700)
+  }catch(e){btn.disabled=false;btn.textContent='导入';errEl.textContent=e.message}
+}
+;(function(){
+  const dz=document.getElementById('dropZone')
+  if(!dz)return
+  ;['dragenter','dragover'].forEach(function(ev){dz.addEventListener(ev,function(e){e.preventDefault();dz.classList.add('over')})})
+  ;['dragleave','drop'].forEach(function(ev){dz.addEventListener(ev,function(e){e.preventDefault();dz.classList.remove('over')})})
+  dz.addEventListener('drop',function(e){readLocalFile(e.dataTransfer&&e.dataTransfer.files&&e.dataTransfer.files[0])})
+})()
 async function importUrl(){
   const layer=pickLayer(); if(layer===null)return
   const url=document.getElementById('impUrl').value.trim()
@@ -345,8 +453,16 @@ async function importUrl(){
 }
 
 const MARKET_CSS = `
-.mtab{flex:1;border:0;background:transparent;color:var(--text-2);font-family:inherit;font-size:12.5px;font-weight:600;padding:6px 0;border-radius:6px;cursor:pointer}
+.mtabs{display:flex;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:3px;margin-bottom:10px}
+.mtab{flex:1;border:0;background:transparent;color:var(--text-2);font-family:inherit;font-size:12.5px;font-weight:600;padding:6px 0;border-radius:6px;cursor:pointer;white-space:nowrap}
 .mtab.active{background:var(--surface);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.srcGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+@media (max-width:420px){.srcGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+textarea{font-family:inherit;font-size:13.5px;color:var(--text);background:var(--surface);border:1px solid var(--line-2);border-radius:7px;padding:8px 10px;outline:none;transition:border-color .15s}
+textarea:focus{border-color:var(--accent)}
+.dropzone{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+ border:1.5px dashed var(--line-2);border-radius:9px;padding:18px 12px;cursor:pointer;text-align:center;transition:border-color .15s,background .15s}
+.dropzone:hover,.dropzone.over{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 5%,transparent)}
 .srcCard{display:flex;flex-direction:column;gap:2px;border:1px solid var(--line);border-radius:8px;padding:8px 9px;text-decoration:none;color:var(--text);transition:border-color .15s,background .15s;min-width:0}
 .srcCard b{font-size:12px}
 .srcCard span{font-size:10px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -356,6 +472,18 @@ const MARKET_CSS = `
 .skerr{color:var(--warn-fg);font-size:11px;max-width:150px;text-align:right;line-height:1.4}
 .mkmodal{position:fixed;inset:0;background:rgba(20,20,20,.5);display:none;z-index:60;align-items:center;justify-content:center;padding:16px}
 `
+
+/**
+ * 中文功能简介：优先管理员写的 summaryZh，其次 frontmatter description（截断）。
+ * 都没有就给一句兜底，不留空行——列表里每条都该有「这玩意干嘛的」。
+ */
+function skillSummary(s) {
+  const zh = (s.summaryZh || '').trim()
+  if (zh) return zh
+  const d = (s.description || '').trim().replace(/\s+/g, ' ')
+  if (d) return d.length > 96 ? `${d.slice(0, 96)}…` : d
+  return '暂无简介'
+}
 
 function skillStatus(s) {
   if ((s.status || 'active') === 'pending') return '<span class="badge b-pend">待批准</span>'
@@ -410,20 +538,23 @@ export function adminPage(data) {
     )
     .join('')
 
-  // multica skills-page 列式布局：全宽表格，来源/层/状态各一列
+  // multica skills-page 列式布局：全宽表格，名称下带中文简介，来源/层/状态各一列
   const skillRows = skills
     .map((s) => {
       const keyj = escapeHtml(s.key)
       const isPending = (s.status || 'active') === 'pending'
       return `<tr>
-<td><b>${escapeHtml(s.name)}</b></td>
+<td style="white-space:normal;max-width:340px">
+  <b>${escapeHtml(s.name)}</b>
+  <div class="tiny skdesc" id="sd_${keyj.replace(/[^A-Za-z0-9_-]/g, '_')}" data-raw="${escapeHtml(s.summaryZh || '')}">${escapeHtml(skillSummary(s))}</div>
+</td>
 <td>${layerBadgeHtml(s.layer)}</td>
 <td class="muted" style="font-size:12.5px">${originLabel(s.origin)}</td>
 <td class="mono" style="font-size:12px">${(s.size / 1024).toFixed(1)}KB</td>
-<td class="mono" style="font-size:11px">${escapeHtml((s.sha256 || '').slice(0, 8))}</td>
 <td>${skillStatus(s)}</td>
 <td><div style="display:flex;gap:6px;align-items:center">
   ${isPending ? `<button class="btn sm" onclick="approveSkill('${keyj}')">批准</button>` : ''}
+  <button class="btn ghost sm" onclick="editSummary('${keyj}')" title="编辑简介">简介</button>
   <button class="btn danger sm" onclick="rmSkill('${keyj}')" title="移除">${I.x}</button>
 </div></td>
 </tr>`
@@ -476,10 +607,10 @@ export function adminPage(data) {
     <button class="btn sm" style="margin-left:auto" onclick="mkOpen()">${I.plus} 添加 Skill</button>
   </div>
   <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table style="margin-top:10px">
-  <thead><tr><th>名称</th><th>层</th><th>来源</th><th>大小</th><th>sha</th><th>状态</th><th></th></tr></thead>
-  <tbody>${skillRows || '<tr><td colspan="7" style="text-align:center;padding:28px 0"><div class="muted">还没有 skill</div><div class="tiny" style="margin-top:4px">点右上「添加 Skill」搜市场或贴链接安装</div></td></tr>'}</tbody>
+  <thead><tr><th>名称 / 功能简介</th><th>层</th><th>来源</th><th>大小</th><th>状态</th><th></th></tr></thead>
+  <tbody>${skillRows || '<tr><td colspan="6" style="text-align:center;padding:28px 0"><div class="muted">还没有 skill</div><div class="tiny" style="margin-top:4px">点右上「添加 Skill」：搜市场 / 贴链接 / 自己写 / 传本地文件</div></td></tr>'}</tbody>
   </table></div>
-  <div class="tiny" style="margin-top:10px">内容仅白名单域 · ≤100KB · 危险模式扫描 · 公司部门层需二次批准 · 执行面 ≤60s 同步</div>
+  <div class="tiny" style="margin-top:10px">内容仅来自可信域 · ≤100KB · 装前安全扫描 · 公司部门层需再确认一次 · 约 1 分钟内同步生效</div>
 </div>
 
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start" id="cols">
@@ -513,7 +644,7 @@ ${marketModal({
   return layer`,
   })}
 
-<footer>H 平台管理台 · 会话 12h · 操作即时同步执行面（用户 ≤18s / skills ≤60s）</footer>
+<footer>H 平台管理台 · 会话 12h · 操作自动同步（用户设置约 20 秒 / skills 约 1 分钟）</footer>
 
 <style>
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -524,6 +655,7 @@ tbody tr:hover{background:color-mix(in srgb,var(--line) 30%,transparent)}
 tbody tr:last-child td{border-bottom:0}
 th{color:var(--text-3);font-weight:600;font-size:11.5px;letter-spacing:.05em}
 select{padding:5px 7px;font-size:12.5px}
+.skdesc{white-space:normal;line-height:1.5;margin-top:1px;max-width:330px}
 ${MARKET_CSS}
 @media (max-width:900px){#cols{grid-template-columns:1fr}}
 </style>
@@ -556,13 +688,22 @@ async function genLink(){
   if(r.ok){document.getElementById('linkOut').innerHTML='发给用户（30 分钟有效）：<span class="mono" style="font-size:12px;user-select:all">'+r.url+'</span>'}
   else alert(r.error||'失败')
 }
+async function editSummary(key){
+  const id='sd_'+key.replace(/[^A-Za-z0-9_-]/g,'_')
+  const el=document.getElementById(id)
+  const cur=el.dataset.raw||''
+  const v=prompt('中文功能简介（一句话说清作用，显示给所有用户）：',cur)
+  if(v===null)return
+  const r=await api('/admin/api/skill',{action:'summary',key,summaryZh:v.trim()})
+  if(r.ok)location.reload();else alert(r.error||'保存失败')
+}
 async function approveSkill(key){
-  if(!confirm('批准「'+key+'」下发到公司部门层？部门成员沙箱将可见'))return
+  if(!confirm('批准「'+(key.split('/').pop())+'」发布到公司部门层？该部门成员都会看到'))return
   const r=await api('/admin/api/skill',{action:'approve',key})
   if(r.ok)location.reload();else alert(r.error||'失败')
 }
 async function rmSkill(key){
-  if(!confirm('移除 skill「'+key+'」？执行面 ≤60s 同步删除'))return
+  if(!confirm('移除「'+(key.split('/').pop())+'」？约 1 分钟内对所有使用者生效'))return
   const r=await api('/admin/api/skill',{action:'remove',key})
   if(r.ok)location.reload();else alert(r.error||'失败')
 }
@@ -651,21 +792,30 @@ export function dashboardPage(user, extras = {}) {
   const engine = user.engine === 'kimi' ? 'kimi' : 'grok'
   const mySkills = extras.mySkills || []
   const sharedSkills = extras.sharedSkills || []
+  // 与管理台同构的表格布局（川哥要求双端统一）
   const myItems = mySkills
     .map(
-      (s) => `<div class="row"><div style="min-width:0"><b style="font-size:13.5px">${escapeHtml(s.name)}</b>
-<div class="tiny mono">${originLabel(s.origin)} · ${(s.size / 1024).toFixed(1)}KB</div></div>
-<button class="btn danger sm" onclick="rmMySkill('${escapeHtml(s.key)}')">移除</button></div>`,
+      (s) => `<tr>
+<td style="white-space:normal"><b>${escapeHtml(s.name)}</b>
+<div class="tiny skdesc" id="md_${escapeHtml(s.key).replace(/[^A-Za-z0-9_-]/g, '_')}" data-raw="${escapeHtml(s.summaryZh || '')}">${escapeHtml(skillSummary(s))}</div></td>
+<td class="muted" style="font-size:12.5px">${originLabel(s.origin)}</td>
+<td class="mono" style="font-size:12px">${(s.size / 1024).toFixed(1)}KB</td>
+<td><div style="display:flex;gap:6px">
+<button class="btn ghost sm" onclick="editMySummary('${escapeHtml(s.key)}')">简介</button>
+<button class="btn danger sm" onclick="rmMySkill('${escapeHtml(s.key)}')">移除</button>
+</div></td>
+</tr>`,
     )
     .join('')
   const sharedItems = sharedSkills
     .map(
-      (s) => `<div class="row"><div style="min-width:0"><b style="font-size:13.5px">${escapeHtml(s.name)}</b>
-<div class="tiny">${(s.size / 1024).toFixed(1)}KB</div></div>
-<div style="display:flex;gap:8px;align-items:center;flex:none">
-${layerBadgeHtml(s.layer)}
-<button class="btn ghost sm" onclick="forkSkill('${escapeHtml(s.key)}','${escapeHtml(s.name)}')">复制到我的</button>
-</div></div>`,
+      (s) => `<tr>
+<td style="white-space:normal"><b>${escapeHtml(s.name)}</b>
+<div class="tiny skdesc">${escapeHtml(skillSummary(s))}</div></td>
+<td>${layerBadgeHtml(s.layer)}</td>
+<td class="mono" style="font-size:12px">${(s.size / 1024).toFixed(1)}KB</td>
+<td><button class="btn ghost sm" onclick="forkSkill('${escapeHtml(s.key)}','${escapeHtml(s.name)}')">复制到我的</button></td>
+</tr>`,
     )
     .join('')
   const body = `
@@ -675,7 +825,7 @@ ${layerBadgeHtml(s.layer)}
   <span class="badge b-info">${engine === 'kimi' ? 'Kimi 引擎' : 'Grok 引擎'}</span>
   ${user.org ? `<span class="badge b-mute">部门·${escapeHtml(user.org)}</span>` : ''}
 </header>
-<div class="tiny fade mono" style="margin:-8px 0 14px">uid ${escapeHtml(user.uid)}${user.appId ? ` · ${escapeHtml(user.appId)}` : ''}</div>
+<div class="tiny fade mono" style="margin:-8px 0 14px">账号 ${escapeHtml(user.uid)}${user.appId ? ` · Bot ${escapeHtml(user.appId)}` : ''}</div>
 
 <div class="panel fade" style="--i:1">
 <div class="ptitle">${I.key} 订阅绑定（BYOS）</div>
@@ -707,21 +857,31 @@ ${providerRow('kimi', 'Kimi Code', user.kimi, 'kimi 引擎使用 · 国内直连
 <div class="ptitle" style="margin-bottom:0">${I.box} 我的 Skills（${mySkills.length}）
   <button class="btn sm" style="margin-left:auto" onclick="mkOpen()">${I.plus} 添加</button>
 </div>
-<div style="margin-top:8px">
-${myItems || '<div class="tiny" style="padding:6px 0">还没装过 —— 点「添加」搜市场或贴链接；也可以在下方共享列表「复制到我的」再自行调整（只对你自己生效）</div>'}
-</div>
-<div class="tiny" style="margin-top:8px">个人层（grok 引擎生效）· 安全扫描后 ≤60s 同步 · 上限 50 个</div>
+<div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table style="margin-top:8px">
+<thead><tr><th>名称 / 功能简介</th><th>来源</th><th>大小</th><th></th></tr></thead>
+<tbody>${myItems || '<tr><td colspan="4" style="text-align:center;padding:22px 0"><div class="muted">还没装过 skill</div><div class="tiny" style="margin-top:4px">点右上「添加」：搜市场 / 贴链接 / 自己写 / 传本地文件；也可在下方共享列表「复制到我的」</div></td></tr>'}</tbody>
+</table></div>
+<div class="tiny" style="margin-top:8px">个人层 · grok 引擎生效 · 安全扫描后约 1 分钟同步 · 上限 50 个</div>
 </div>
 
 <div class="panel fade" style="--i:5">
 <div class="ptitle">${I.org} 共享 Skills（${sharedSkills.length}）</div>
 <div class="tiny" style="margin:-6px 0 4px">系统全局与部门共享给你的，自动可用；「复制到我的」会生成带来源注释的个人副本，可自行调整，同名时你的副本优先。</div>
-${sharedItems || '<div class="tiny">暂无 —— 系统全局/公司部门装载后这里会出现，自动可用</div>'}
+<div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
+<thead><tr><th>名称 / 功能简介</th><th>层</th><th>大小</th><th></th></tr></thead>
+<tbody>${sharedItems || '<tr><td colspan="4" class="tiny" style="text-align:center;padding:22px 0">暂无 —— 系统全局/公司部门装载后这里会出现，自动可用</td></tr>'}</tbody>
+</table></div>
 </div>
 
 <footer>H 平台 · 会话 24 小时有效 · 遇到问题回飞书 Bot 反馈</footer>
 ${marketModal({ title: '添加 Skill', apiBase: '/api' })}
-<style>${MARKET_CSS}</style>
+<style>
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
+tbody tr:last-child td{border-bottom:0}
+th{color:var(--text-3);font-weight:600;font-size:11.5px;letter-spacing:.05em}
+.skdesc{white-space:normal;line-height:1.5;margin-top:1px;max-width:260px}
+${MARKET_CSS}</style>
 
 <div id="modal"><div class="panel">
 <h1 id="mTitle" style="font-size:16px">绑定中…</h1>
@@ -799,6 +959,14 @@ async function rmMySkill(key) {
   const r = await api('/api/skill', { action: 'remove', key })
   if (r.ok) location.reload()
   else alert(r.error || '移除失败')
+}
+async function editMySummary(key) {
+  const el = document.getElementById('md_' + key.replace(/[^A-Za-z0-9_-]/g, '_'))
+  const v = prompt('给这个 skill 写一句中文简介（只你自己看得到）：', (el && el.dataset.raw) || '')
+  if (v === null) return
+  const r = await api('/api/skill', { action: 'summary', key, summaryZh: v.trim() })
+  if (r.ok) location.reload()
+  else alert(r.error || '保存失败')
 }
 async function forkSkill(key, name) {
   if (!confirm('复制「' + name + '」到我的 Skills？会附来源注释，之后可自行调整；同名时你的副本优先生效。')) return

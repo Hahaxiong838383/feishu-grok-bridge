@@ -20,6 +20,7 @@ import crypto from 'node:crypto'
 
 import {
   MAX_SKILL_BYTES,
+  parseFrontmatter,
   parseLayer,
   scanSkillContent,
   validateSkillName,
@@ -29,7 +30,10 @@ import {
 const MAX_USER_SKILLS = 50
 
 export function createSkillsStore(file, { log = () => {} } = {}) {
-  let data = { skills: {} }
+  // skills 用 null 原型：key 由外部可控，普通对象会把 '__proto__'/'constructor'
+  // 当成「已存在的 skill」（setSummary 写 __proto__ = 进程级原型污染，审查抓出）
+  let data = { skills: Object.create(null) }
+  const has = (k) => Object.prototype.hasOwnProperty.call(data.skills, k)
 
   function storeKey(name, layer) {
     return layer.startsWith('user:') ? `${layer}/${name}` : name
@@ -37,11 +41,18 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
 
   async function load() {
     try {
-      data = JSON.parse(await fs.readFile(file, 'utf8'))
-      if (!data.skills || typeof data.skills !== 'object') data = { skills: {} }
+      const raw = JSON.parse(await fs.readFile(file, 'utf8'))
+      const skills = Object.create(null)
+      if (raw?.skills && typeof raw.skills === 'object') {
+        for (const [k, v] of Object.entries(raw.skills)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+          skills[k] = v
+        }
+      }
+      data = { skills }
     } catch (err) {
       if (err.code !== 'ENOENT') throw err
-      data = { skills: {} }
+      data = { skills: Object.create(null) }
     }
   }
 
@@ -61,6 +72,8 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       sha256: s.sha256,
       size: s.size,
       status: s.status || 'active',
+      description: s.description || '',
+      summaryZh: s.summaryZh || '',
       origin: s.origin || null,
       addedAt: s.addedAt,
       installedAt: s.installedAt || null,
@@ -69,29 +82,82 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
   }
 
   function get(key) {
-    return data.skills[key] || null
+    return has(key) ? data.skills[key] : null
   }
 
   /**
-   * 安装入库：白名单校验 → 下载（禁重定向，15s 超时）→ 大小门 → 危险扫描 → 存。
-   * origin = { type: 'github'|'skills_sh'|'raw'|'market_search', sourceUrl }
-   * @returns {{ ok: true, skill, key }} 或 {{ ok: false, error }}
+   * 入库核心（URL 下载与本地内容共用）：名称/层/配额 → 大小门 → 危险扫描 →
+   * frontmatter 提简介 → 存。所有来源（URL / 手动创建 / 本地文件 / fork）都走
+   * 这一条路，安全门只有一处，不会漏。
    */
-  async function add({ name, url, layer, origin = null }) {
+  async function intake({ name, content, layer, url = '', origin = null, summaryZh = '' }) {
     if (!validateSkillName(name)) {
-      return { ok: false, error: 'name 须为小写字母数字连字符（≤40 字符）' }
+      return { ok: false, error: '名称须为小写字母、数字、连字符（≤40 字符）' }
     }
     const lay = parseLayer(layer)
     if (!lay.ok) return { ok: false, error: lay.error }
-    const src = validateSkillUrl(url)
-    if (!src.ok) return { ok: false, error: src.error }
     if (lay.kind === 'user') {
       const mine = Object.keys(data.skills).filter((k) => k.startsWith(`user:${lay.uid}/`))
       if (mine.length >= MAX_USER_SKILLS) {
         return { ok: false, error: `个人 skills 已达上限 ${MAX_USER_SKILLS} 个，先移除一些` }
       }
     }
+    const buf0 = Buffer.from(content, 'utf8')
+    if (buf0.length === 0) return { ok: false, error: '内容为空' }
+    if (buf0.length > MAX_SKILL_BYTES) {
+      return { ok: false, error: `超过大小上限 ${MAX_SKILL_BYTES / 1024}KB` }
+    }
+    const scan = scanSkillContent(content)
+    if (!scan.ok) return { ok: false, error: `安全扫描未通过：${scan.hits.join('、')}` }
 
+    const layerNorm =
+      lay.kind === 'org' ? `org:${lay.org}` : lay.kind === 'user' ? `user:${lay.uid}` : 'platform'
+    const key = storeKey(name, layerNorm)
+    if (has(key)) {
+      return { ok: false, error: `同名 skill「${name}」已存在（先移除再装）` }
+    }
+    let finalContent = content
+    const fm = parseFrontmatter(content)
+    // frontmatter 的 name 与存储/目录 name 必须一致：否则「校验的标识符 ≠ 引擎
+    // 读到的标识符」，两条 skill 可声明同名互相遮蔽（审查抓出）。不一致就改写。
+    if (fm.name && fm.name !== name) {
+      finalContent = content.replace(/^(---\r?\n[\s\S]*?)^name:[ \t]*.*$/m, `$1name: ${name}`)
+      log('frontmatter name 已对齐', `${fm.name} -> ${name}`)
+    }
+    // 双审批只对 org 层（影响一群人且非本人装）；platform 是 admin 本人=审批人，
+    // user 层只落进自己沙箱风险自担——都单步 active。
+    const status = lay.kind === 'org' ? 'pending' : 'active'
+    const buf = Buffer.from(finalContent, 'utf8')
+    const skill = {
+      name,
+      url,
+      layer: layerNorm,
+      content: finalContent,
+      sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+      size: buf.length,
+      status,
+      description: fm.description || '',
+      summaryZh: String(summaryZh || '').slice(0, 200),
+      origin: origin
+        ? { type: String(origin.type || ''), sourceUrl: String(origin.sourceUrl || '').slice(0, 300) }
+        : null,
+      addedAt: new Date().toISOString(),
+      installedAt: null,
+      installedSha: null,
+    }
+    data.skills[key] = skill
+    await save()
+    log('skill added', key, status, `${buf.length}B`, skill.sha256.slice(0, 8))
+    return { ok: true, skill, key }
+  }
+
+  /**
+   * 从白名单 URL 安装：白名单校验 → 下载（禁重定向，15s 超时）→ intake。
+   * origin = { type: 'github'|'skills_sh'|'raw'|'claudeskills'|..., sourceUrl }
+   */
+  async function add({ name, url, layer, origin = null, summaryZh = '' }) {
+    const src = validateSkillUrl(url)
+    if (!src.ok) return { ok: false, error: src.error }
     let res
     try {
       // redirect:'error'——白名单 URL 302 跳出白名单是经典绕过，直接拒。
@@ -110,42 +176,24 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     } catch (err) {
       return { ok: false, error: `读取失败：${String(err.message || err).slice(0, 120)}` }
     }
-    if (buf.length === 0) return { ok: false, error: '内容为空' }
     if (buf.length > MAX_SKILL_BYTES) {
       return { ok: false, error: `超过大小上限 ${MAX_SKILL_BYTES / 1024}KB` }
     }
-    const content = buf.toString('utf8')
-    const scan = scanSkillContent(content)
-    if (!scan.ok) {
-      return { ok: false, error: `安全扫描未通过：${scan.hits.join('、')}` }
+    return intake({ name, content: buf.toString('utf8'), layer, url: src.url, origin, summaryZh })
+  }
+
+  /**
+   * 手动创建 / 本地文件导入：内容由前端直接给（不经网络），同样过 intake 全部
+   * 安全门。无 frontmatter 时自动补一个最小 frontmatter（引擎按 name 识别）。
+   */
+  async function addContent({ name, content, layer, origin = null, summaryZh = '' }) {
+    let body = String(content || '').replace(/\r\n/g, '\n').trim()
+    if (!body) return { ok: false, error: '内容为空' }
+    if (!/^---\r?\n/.test(body)) {
+      const desc = String(summaryZh || '').slice(0, 200) || `${name} skill`
+      body = `---\nname: ${name}\ndescription: ${desc}\n---\n\n${body}\n`
     }
-    const sha256 = crypto.createHash('sha256').update(buf).digest('hex')
-    const layerNorm =
-      lay.kind === 'org' ? `org:${lay.org}` : lay.kind === 'user' ? `user:${lay.uid}` : 'platform'
-    const key = storeKey(name, layerNorm)
-    if (data.skills[key]) {
-      return { ok: false, error: `同名 skill「${name}」已存在（先移除再装）` }
-    }
-    // 双审批只对 org 层（影响一群人且非本人装）；platform 是 admin 本人=审批人，
-    // user 层只落进自己沙箱风险自担——都单步 active。
-    const status = lay.kind === 'org' ? 'pending' : 'active'
-    const skill = {
-      name,
-      url: src.url,
-      layer: layerNorm,
-      content,
-      sha256,
-      size: buf.length,
-      status,
-      origin: origin ? { type: String(origin.type || ''), sourceUrl: String(origin.sourceUrl || '').slice(0, 300) } : null,
-      addedAt: new Date().toISOString(),
-      installedAt: null,
-      installedSha: null,
-    }
-    data.skills[key] = skill
-    await save()
-    log('skill added', key, status, `${buf.length}B`, sha256.slice(0, 8))
-    return { ok: true, skill, key }
+    return intake({ name, content: body, layer, url: '', origin, summaryZh })
   }
 
   /**
@@ -172,7 +220,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
   }
 
   async function fork({ key, uid, layerLabel = '共享' }) {
-    const src = data.skills[key]
+    const src = has(key) ? data.skills[key] : null
     if (!src) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
     if ((src.status || 'active') !== 'active') return { ok: false, error: '该 skill 未生效' }
     const mine = Object.keys(data.skills).filter((k) => k.startsWith(`user:${uid}/`))
@@ -180,7 +228,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       return { ok: false, error: `个人 skills 已达上限 ${MAX_USER_SKILLS} 个，先移除一些` }
     }
     const newKey = `user:${uid}/${src.name}`
-    if (data.skills[newKey]) {
+    if (has(newKey)) {
       return { ok: false, error: `你已有同名副本「${src.name}」（先移除再复制）` }
     }
     const content = buildForkContent(src, layerLabel)
@@ -193,6 +241,8 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       sha256: crypto.createHash('sha256').update(buf).digest('hex'),
       size: buf.length,
       status: 'active',
+      description: src.description || '',
+      summaryZh: src.summaryZh || '',
       origin: { type: 'fork', sourceUrl: key },
       addedAt: new Date().toISOString(),
       installedAt: null,
@@ -205,7 +255,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
   }
 
   async function remove(key) {
-    if (!data.skills[key]) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
+    if (!has(key)) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
     delete data.skills[key]
     await save()
     log('skill removed', key)
@@ -214,7 +264,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
 
   /** org 层双审批第二步：批准后才对执行面可见。 */
   async function approve(key) {
-    const s = data.skills[key]
+    const s = has(key) ? data.skills[key] : null
     if (!s) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
     if ((s.status || 'active') === 'active') return { ok: true }
     s.status = 'active'
@@ -226,7 +276,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
 
   /** 执行面回报已下发（管理台显示状态用）。 */
   async function markInstalled(key, sha256) {
-    const s = data.skills[key]
+    const s = has(key) ? data.skills[key] : null
     if (!s) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
     s.installedAt = new Date().toISOString()
     s.installedSha = String(sha256 || '').slice(0, 64)
@@ -257,32 +307,83 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     }
   }
 
+  /** 读外部 JSON 的统一门：content-length 预检 + 实读字节上限（防单进程 OOM）。 */
+  async function fetchJsonCapped(url, { timeout = 12_000, maxBytes = 8 * 1024 * 1024, headers } = {}) {
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(timeout) })
+    if (!res.ok) return { ok: false, status: res.status }
+    const len = Number(res.headers.get('content-length') || 0)
+    if (len > maxBytes) return { ok: false, status: 0, error: 'response too large' }
+    const buf = Buffer.from(await res.arrayBuffer())
+    if (buf.length > maxBytes) return { ok: false, status: 0, error: 'response too large' }
+    try {
+      return { ok: true, data: JSON.parse(buf.toString('utf8')) }
+    } catch {
+      return { ok: false, status: 0, error: 'invalid json' }
+    }
+  }
+
   /** GitHub tree API 全仓找 SKILL.md。filter: (path)=>bool。返回全部命中（不挑深度
    * ——「最浅唯一」启发式在 monorepo 会选中 template/SKILL.md 之类骨架，真机踩坑）。 */
   async function githubTreeFind(source, branch, filter) {
-    const res = await fetch(
+    const r = await fetchJsonCapped(
       `https://api.github.com/repos/${source}/git/trees/${branch}?recursive=1`,
       {
         headers: { 'User-Agent': 'h-control', Accept: 'application/vnd.github+json' },
-        signal: AbortSignal.timeout(15_000),
+        timeout: 12_000,
       },
     )
-    if (!res.ok) return null
-    const d = await res.json()
-    return (d.tree || []).map((t) => t.path).filter(filter)
+    if (!r.ok) return null
+    return (r.data.tree || []).map((t) => t.path).filter(filter)
+  }
+
+  // ClaudeSkills.info 目录缓存（全量 100+ 条，5 分钟内复用；每次搜索都整包拉是
+  // 内存/带宽放大面）。导出给 server 的多源搜索共用。
+  let csCache = { at: 0, list: [] }
+  async function claudeSkillsCatalog({ maxAgeMs = 5 * 60 * 1000, now = Date.now() } = {}) {
+    if (csCache.list.length && now - csCache.at < maxAgeMs) return csCache.list
+    const r = await fetchJsonCapped('https://claudeskills.info/api/skills', { timeout: 12_000 })
+    if (!r.ok) {
+      if (csCache.list.length) return csCache.list // 拉失败用旧缓存兜底
+      throw new Error(r.error || `HTTP ${r.status}`)
+    }
+    const list = Array.isArray(r.data?.skills) ? r.data.skills : []
+    csCache = { at: now, list }
+    return list
+  }
+
+  /**
+   * 供应链身份校验：装 ClaudeSkills 结果时**不信前端传的 repoUrl**，回目录按
+   * slug 复查其登记的 repo_url。前端被篡改 / 中间人改包都会被这一步挡掉。
+   */
+  async function verifyClaudeSkill(slug) {
+    let list
+    try {
+      list = await claudeSkillsCatalog()
+    } catch (err) {
+      return { ok: false, error: `无法核对来源目录：${String(err.message || err).slice(0, 60)}` }
+    }
+    const hit = list.find((s) => String(s.slug || '') === slug)
+    if (!hit) return { ok: false, error: `目录里查无此 skill「${slug}」（可能已下架，刷新重搜）` }
+    const repoUrl = String(hit.repo_url || '')
+    if (!repoUrl) return { ok: false, error: '该条目未登记源码仓库地址，无法安装' }
+    return { ok: true, repoUrl, summary: String(hit.summary || '').slice(0, 200) }
   }
 
   async function resolveMarketUrl(source, skillId) {
     if (!/^[\w.-]{1,64}\/[\w.-]{1,64}$/.test(String(source || ''))) {
-      return { ok: false, error: 'source 须为 owner/repo' }
+      return { ok: false, error: '来源仓库格式须为 owner/repo' }
     }
-    if (!validateSkillName(skillId)) return { ok: false, error: 'skillId 不合法' }
+    if (!validateSkillName(skillId)) return { ok: false, error: 'skill 名称不合法' }
+    // 8 个候选并发探（串行最坏 8×8s=64s 占死连接，真机审查抓出）；按原优先级取首个命中
+    const candidates = []
     for (const branch of ['main', 'master']) {
       for (const mk of MARKET_PATH_CANDIDATES) {
-        const url = `https://raw.githubusercontent.com/${source}/${branch}/${mk(skillId)}`
-        if (await headOk(url)) return { ok: true, url }
+        candidates.push(`https://raw.githubusercontent.com/${source}/${branch}/${mk(skillId)}`)
       }
     }
+    const hits = await Promise.all(candidates.map((u) => headOk(u)))
+    const idx = hits.findIndex(Boolean)
+    if (idx !== -1) return { ok: true, url: candidates[idx] }
     // 非标准布局仓 fallback（真机踩坑 davila7/claude-code-templates 深层路径）
     const suffix = `/${skillId}/SKILL.md`
     for (const branch of ['main', 'master']) {
@@ -344,6 +445,17 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     if (host === 'raw.githubusercontent.com') {
       return mk(u.toString(), 'raw')
     }
+    if (host === 'claudeskills.info') {
+      // claudeskills.info/skills/<slug>（或任意含 slug 的路径末段）→ 回目录查
+      // 其登记的 repo_url → 递归解析成 raw。故来源卡高亮与实际可导入一致。
+      const slug = [...parts].reverse().find((p) => validateSkillName(p))
+      if (!slug) return { ok: false, error: '链接里认不出 skill 名，直接用搜索市场装更快' }
+      const v = await verifyClaudeSkill(slug)
+      if (!v.ok) return v
+      const inner = await resolveImportUrl(v.repoUrl)
+      if (!inner.ok) return inner
+      return { ...inner, origin: { type: 'claudeskills', sourceUrl: v.repoUrl } }
+    }
     if (host === 'skills.sh') {
       // skills.sh/<owner>/<repo>/<skillId>
       if (parts.length < 3) return { ok: false, error: 'skills.sh 链接格式：skills.sh/owner/repo/skill' }
@@ -400,9 +512,18 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     }
     return {
       ok: false,
-      error: '来源不支持。支持：github.com、skills.sh、raw.githubusercontent.com',
+      error: '这个来源暂不支持。可导入：GitHub、Skills.sh、ClaudeSkills、raw 直链',
     }
   }
 
-  return { load, list, get, add, fork, remove, markInstalled, approve, resolveMarketUrl, resolveImportUrl }
+    /** 管理员编辑中文简介（用户看到的说明文字）。 */
+  async function setSummary(key, summaryZh) {
+    const s = has(key) ? data.skills[key] : null
+    if (!s) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
+    s.summaryZh = String(summaryZh || '').slice(0, 200)
+    await save()
+    return { ok: true }
+  }
+
+  return { load, list, get, add, addContent, fork, remove, markInstalled, approve, setSummary, resolveMarketUrl, resolveImportUrl, claudeSkillsCatalog, verifyClaudeSkill }
 }

@@ -79,6 +79,35 @@ const DANGER_PATTERNS = [
  * 静态扫描 SKILL.md 文本。
  * @returns {{ ok: boolean, hits: string[] }} hits 为命中的危险模式标签
  */
+/**
+ * 从 SKILL.md frontmatter 提取 name/description（YAML 子集：标量、引号、
+ * `>` `|` 折叠块）。零依赖手写——控制面不引 YAML 库。
+ */
+export function parseFrontmatter(content) {
+  const m = String(content).match(/^---\r?\n([\s\S]*?)\r?\n---/)
+  if (!m) return { name: '', description: '' }
+  const fm = m[1]
+  const pick = (key) => {
+    const re = new RegExp(`^${key}:[ \\t]*(.*)$`, 'm')
+    const km = fm.match(re)
+    if (!km) return ''
+    let v = km[1].trim()
+    if (v === '>' || v === '>-' || v === '|' || v === '|-') {
+      // 折叠块：收后续缩进行
+      const rest = fm.slice(km.index + km[0].length).split(/\r?\n/)
+      const out = []
+      for (const ln of rest) {
+        if (/^[ \t]+\S/.test(ln)) out.push(ln.trim())
+        else if (ln.trim() === '') continue
+        else break
+      }
+      v = out.join(' ')
+    }
+    return v.replace(/^["']|["']$/g, '').trim()
+  }
+  return { name: pick('name'), description: pick('description').slice(0, 600) }
+}
+
 export function scanSkillContent(content) {
   const text = String(content)
   const hits = []
