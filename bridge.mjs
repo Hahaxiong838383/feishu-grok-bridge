@@ -80,6 +80,7 @@ import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
 import { DEFAULT_WORKSPACE_AGENTS } from './lib/profile-files.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
+import { buildCommandCard } from './lib/feishu-card.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
 import { stickyMapKey } from './lib/session-key.mjs'
@@ -299,7 +300,7 @@ async function startApp(cred, ctx, shared) {
     healthRef,
     controlClient,
   } = shared
-  const { sendText, sendCard, sendActionCard, sendReply } = sender
+  const { sendText, sendCard, sendActionCard, sendRawCard, sendReply } = sender
 
   // owner ctx.cwd = 现有 GROK_CWD 解析值；user ctx.cwd = /srv/h-platform/users/<uid>/workspace
   const defaultCwd = ctx.cwd
@@ -391,6 +392,7 @@ async function startApp(cred, ctx, shared) {
         '- `停` — 中止当前任务',
         '- `新话题` — 开新 session',
         '- `帮助` — 本说明',
+        '- `菜单` — 调出常用命令按钮面板（点按钮即可，不用打字）',
         '',
         '**兼容命令** `/stop` `/new` `/help`',
         '',
@@ -415,6 +417,7 @@ async function startApp(cred, ctx, shared) {
       '- `停` — 中止当前任务',
       '- `新话题` — 同身份新 session',
       '- `帮助` — 本说明',
+      '- `菜单` — 调出常用命令按钮面板（点按钮即可，不用打字）',
       '',
       '**兼容命令** `/stop` `/new` `/help` `/cwd`',
       '',
@@ -799,6 +802,113 @@ async function startApp(cred, ctx, shared) {
   }).register({
     // 已读回执 no-op：消掉 SDK 'no im.message.message_read_v1 handle' warn
     'im.message.message_read_v1': async () => 'ok',
+    /**
+     * H-P4 · 常用命令按钮（卡片回调）。
+     *
+     * 为什么不用飞书「机器人自定义菜单」：菜单无配置 OpenAPI（官方 SDK
+     * application/v6 全部端点 grep menu 零命中），且改一次要「建版本 → 管理员
+     * 审核 → 等 5 分钟」；卡片按钮由网关运行时下发，改按钮零发版。
+     *
+     * 返回值即回调响应：`toast` 给用户即时反馈（飞书要求 3 秒内响应），
+     * 重活（发卡片）异步做，不阻塞这个返回。
+     */
+    'card.action.trigger': async (data) => {
+      const cmd = String(
+        data?.action?.value?.cmd || data?.action?.form_value?.cmd || '',
+      )
+      const chatId = data?.context?.open_chat_id || data?.open_chat_id || ''
+      const openId = data?.operator?.open_id || data?.operator_id?.open_id || ''
+      log('card action', `cmd=${cmd}`, `chat=${String(chatId).slice(0, 12)}`, `by=${String(openId).slice(0, 12)}`)
+      if (!cmd || !chatId) return { toast: { type: 'error', content: '按钮参数缺失' } }
+
+      if (cmd === 'new_session') {
+        // 与文字命令 /new 同一套动作：停当前 → 换代 → 写新 sessionId
+        try {
+          // 首选卡片自带的 sessionKey（发卡片时算好的真值）。回退路径只在外部
+          // 脚本发的卡片上用到 —— 它复现不了 role/threadId，仅作尽力而为。
+          const sk = String(data?.action?.value?.sk || '')
+          // cwd 只用于 history 落盘目录，两条路径都要用 → 必须在块外声明
+          const cwd = ctx.roleEnabled
+            ? cwdForRole('leader', { root: ROOT, defaultCwd })
+            : ctx.cwd
+          let key = sk
+          if (!key) {
+            key = stickyMapKey({
+              // 回调事件体里没有 chat 类型字段；按单聊算（菜单类卡片只在单聊用）。
+              // 群里点到这条回退路径会算错 key —— 所以主路径必须带 sk。
+              chatType: 'p2p',
+              chatId,
+              openId,
+              cwd,
+              threadId: '',
+              role: 'leader',
+              groupSessionsPerUser: groupSessionsPerUser(),
+              groupSessionScope: groupSessionScope(),
+            })
+            log('card new_session fallback key', key.slice(0, 48))
+          }
+          sessionRuntime.stop(key)
+          sessionRuntime.bumpGeneration(key)
+          const nextId = randomUUID()
+          await mapStore.setEntry(key, {
+            sessionId: nextId,
+            rotatedAt: new Date().toISOString(),
+            reason: 'card_new',
+          })
+          await appendHistory(
+            historyRoot(cwd),
+            key,
+            { role: 'assistant', text: '(session reset by 新会话按钮)' },
+            { limit: 40 },
+          )
+          return { toast: { type: 'success', content: '🆕 已开启新会话，后续消息不再带旧上下文' } }
+        } catch (err) {
+          log('card new_session fail', String(err.message || err).slice(0, 140))
+          return { toast: { type: 'error', content: '重置失败，请改用 /new' } }
+        }
+      }
+
+      if (cmd === 'config' || cmd === 'memory') {
+        // 后台链接要跟控制面签，可能超 3 秒 → 先回 toast，卡片异步补发
+        const title = cmd === 'memory' ? '🧠 我的记忆' : '⚙️ 我的配置'
+        const body =
+          cmd === 'memory'
+            ? '在后台可以查看、编辑、删除助手记住的内容，也能改助手人格与行为约定。'
+            : '在后台可以管理订阅绑定、记忆、助手人格与 Skills。'
+        void (async () => {
+          try {
+            // owner 没有「用户后台」（dashboardUrl 对 owner 恒返回空，by design）
+            // → 给管理台。用户走免登链接。2026-07-25 真机点按钮才暴露这个疏漏。
+            let url = await dashboardUrl()
+            let hint = body
+            if (!url && ctx.kind === 'owner') {
+              const base = String(process.env.H_CONTROL_URL || '').replace(/^(https?:\/\/[^/]*).*$/, '$1')
+              if (base) {
+                url = `${base}/admin`
+                hint = `${body}\n\n（你是平台管理员，这里进的是**管理台**，需要管理员密码。）`
+              }
+            }
+            if (!url) {
+              await sendText(client, chatId, '暂时拿不到后台链接，请稍后再试或直接发「配置」。')
+              return
+            }
+            await sendActionCard(client, chatId, {
+              title,
+              template: 'blue',
+              body: hint,
+              buttons: [
+                { text: ctx.kind === 'owner' ? '打开管理台' : '打开我的后台', url, primary: true },
+              ],
+            })
+          } catch (err) {
+            log('card cmd fail', cmd, String(err.message || err).slice(0, 140))
+          }
+        })()
+        return { toast: { type: 'success', content: '正在为你打开…' } }
+      }
+
+      return { toast: { type: 'warning', content: `未知命令：${cmd}` } }
+    },
     'im.message.receive_v1': async (data) => {
       try {
         const message = data?.message || data
@@ -1094,6 +1204,23 @@ async function startApp(cred, ctx, shared) {
               killed ? '⏹ 已请求停止' : '⏹ 无运行中任务',
             ),
           )
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
+
+        // H-P4：常用命令面板。放在 sessionKey 之后 —— 卡片要把真实 sessionKey
+        // 带进按钮（回调里不重算，见 feishu-card.buildCommandCard 注释）。
+        const menuAsk = (resolved.body || roleSource || cleaned || '').trim()
+        if (/^(\/menu|菜单|命令|常用命令)([\s!！.。]*)$/i.test(menuAsk)) {
+          await sendRawCard(
+            client,
+            chatId,
+            buildCommandCard({
+              title: '🧰 常用命令',
+              body: '点按钮即可，无需打字。也可以随时发「菜单」调出这张卡片。',
+              sessionKey,
+            }),
+          ).catch(() => sendText(client, chatId, '发送命令面板失败，请直接发「配置」。'))
           await dedupe.commit(messageId)
           return 'ok'
         }
