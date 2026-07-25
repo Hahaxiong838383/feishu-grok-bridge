@@ -485,6 +485,178 @@ function skillSummary(s) {
   return '暂无简介'
 }
 
+/**
+ * Skills 表组件（管理台 / 用户页共用，multica skill-list-toolbar 模式）：
+ * 搜索 + 多维筛选（每维单选 chip，计数取自**未筛选全集**，故切一维不会让别维
+ * 选项消失）+ 「n / total」收窄提示 + 清空 + 10 条/页分页。
+ * 数据全在页面里，筛选/分页纯客户端 toggle display —— 零请求、零框架。
+ *
+ * @param {object} o
+ * @param {string} o.id       组件实例 id 前缀（两页可共存）
+ * @param {Array}  o.rows     [{cells:[html...], data:{dim:value}, search:'可搜文本'}]
+ * @param {Array}  o.headers  表头文案
+ * @param {Array}  o.dims     [{key,label,options:[{v,label}]}]
+ * @param {string} o.emptyHtml 无数据时的整表空态
+ */
+function skillsTable({ id, rows, headers, dims, emptyHtml }) {
+  const total = rows.length
+  const body = rows
+    .map(
+      (r) =>
+        `<tr class="skrow" data-search="${escapeHtml(r.search || '')}" ${Object.entries(r.data || {})
+          .map(([k, v]) => `data-${k}="${escapeHtml(v)}"`)
+          .join(' ')}>${r.cells.join('')}</tr>`,
+    )
+    .join('')
+  // 每维选项计数取自全集（multica：切一维不让别维选项消失）
+  const dimHtml = dims
+    .map((d) => {
+      const counts = new Map()
+      for (const r of rows) {
+        const v = String(r.data?.[d.key] ?? '')
+        counts.set(v, (counts.get(v) || 0) + 1)
+      }
+      const opts = [{ v: '', label: '全部', n: total }]
+        .concat(
+          d.options
+            .map((o) => ({ ...o, n: counts.get(o.v) || 0 }))
+            .filter((o) => o.n > 0), // 全集里没有的选项不占位
+        )
+        .map(
+          (o) =>
+            `<button class="fchip${o.v === '' ? ' active' : ''}" data-dim="${d.key}" data-v="${escapeHtml(o.v)}">${escapeHtml(o.label)}<i>${o.n}</i></button>`,
+        )
+        .join('')
+      return `<div class="fgroup"><span class="flabel">${escapeHtml(d.label)}</span>${opts}</div>`
+    })
+    .join('')
+
+  return `<div id="${id}" class="sktable">
+${total ? `<div class="sktool">
+  <div class="skbar">
+    <input class="skSearch" placeholder="搜索名称或简介…" oninput="skFilter('${id}')">
+    <span class="skcount tiny"></span>
+    <button class="btn ghost sm skclear" onclick="skClear('${id}')" style="display:none">清空筛选</button>
+  </div>
+  ${dimHtml}
+</div>` : ''}
+<div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
+<thead><tr>${headers
+  .map((h) => (typeof h === 'string' ? `<th>${h}</th>` : `<th class="${h.hide === 'sm' ? 'col-sm-hide' : ''}">${h.label}</th>`))
+  .join('')}</tr></thead>
+<tbody>${body || `<tr><td colspan="${headers.length}">${emptyHtml}</td></tr>`}</tbody>
+<tbody class="sknohit" style="display:none"><tr><td colspan="${headers.length}" class="tiny" style="text-align:center;padding:22px 0">没有匹配的 skill —— 换个词或清空筛选</td></tr></tbody>
+</table></div>
+${total > 10 ? `<div class="skpager">
+  <button class="btn ghost sm" onclick="skPage('${id}',-1)">上一页</button>
+  <span class="tiny skpageinfo"></span>
+  <button class="btn ghost sm" onclick="skPage('${id}',1)">下一页</button>
+</div>` : ''}
+</div>`
+}
+
+const STATBAR_CSS = `
+.statbar{display:flex;gap:0;background:var(--surface);border:1px solid var(--line);
+ border-radius:var(--r);margin-bottom:16px;overflow-x:auto}
+.statbar>div{flex:1;min-width:104px;padding:14px 18px}
+.statbar>div.sep{border-left:1px solid var(--line)}
+.statnum{font-size:21px;font-weight:650;letter-spacing:-.02em;margin-top:2px}
+`
+
+const SKILLS_TABLE_CSS = `
+.sktable{margin-top:8px}
+.sktool{display:flex;flex-direction:column;gap:7px;margin-bottom:10px}
+.skbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.skSearch{flex:1;min-width:170px;padding:7px 10px;font-size:13px}
+.fgroup{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.flabel{font-size:11.5px;color:var(--text-3);min-width:34px}
+.fchip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line);background:transparent;
+ color:var(--text-2);font-family:inherit;font-size:12px;padding:3px 9px;border-radius:999px;cursor:pointer;
+ transition:border-color .15s,background .15s,color .15s}
+.fchip:hover{border-color:var(--text-3)}
+.fchip i{font-style:normal;font-size:10.5px;color:var(--text-3);font-family:ui-monospace,Menlo,monospace}
+.fchip.active{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent);color:var(--accent);font-weight:600}
+.fchip.active i{color:var(--accent)}
+.skpager{display:flex;gap:10px;align-items:center;justify-content:center;margin-top:12px}
+.skcount{white-space:nowrap}
+.lbl-sm{display:none}
+@media (max-width:560px){.lbl-full{display:none}.lbl-sm{display:inline}}
+.sktable td:first-child{min-width:150px}
+@media (max-width:560px){
+  .col-sm-hide,.sktable td.col-sm-hide{display:none}
+  .sktable table{table-layout:fixed;width:100%}
+  /* fixed 布局要显式配比，否则各列平分把名称列挤成竖排 */
+  .sktable td:first-child,.sktable th:first-child{width:44%;min-width:0}
+  .sktable td:nth-child(2),.sktable th:nth-child(2){width:22%}
+  .sktable td:last-child,.sktable th:last-child{width:78px}
+  .sktable th{overflow:hidden;text-overflow:ellipsis}
+  .sktable td:last-child>div{flex-direction:column;gap:4px;align-items:stretch}
+  .sktable td:last-child .btn{justify-content:center;padding:4px 6px;font-size:11.5px;white-space:nowrap}
+  .sktable .skdesc{max-width:none}
+  .sktable td,.sktable th{padding:9px 4px}
+  .fgroup{gap:4px}
+  .flabel{min-width:28px}
+  .fchip{padding:3px 7px;font-size:11.5px}
+}
+`
+
+const SKILLS_TABLE_JS = `
+const SK_PAGE_SIZE=10
+const skState={}
+function skFilter(id,resetPage){
+  const root=document.getElementById(id)
+  if(!root)return
+  const st=skState[id]||(skState[id]={page:0,f:{}})
+  if(resetPage!==false)st.page=0
+  const q=(root.querySelector('.skSearch')?.value||'').trim().toLowerCase()
+  const rows=[...root.querySelectorAll('tr.skrow')]
+  const hits=rows.filter(function(tr){
+    if(q&&!(tr.dataset.search||'').toLowerCase().includes(q))return false
+    for(const k in st.f){if(st.f[k]&&tr.dataset[k]!==st.f[k])return false}
+    return true
+  })
+  const pages=Math.max(1,Math.ceil(hits.length/SK_PAGE_SIZE))
+  if(st.page>pages-1)st.page=pages-1
+  const from=st.page*SK_PAGE_SIZE
+  rows.forEach(function(tr){tr.style.display='none'})
+  hits.slice(from,from+SK_PAGE_SIZE).forEach(function(tr){tr.style.display=''})
+  const nohit=root.querySelector('.sknohit')
+  if(nohit)nohit.style.display=hits.length?'none':''
+  const cnt=root.querySelector('.skcount')
+  if(cnt)cnt.textContent=hits.length===rows.length?(rows.length+' 个'):(hits.length+' / '+rows.length+' 个')
+  const info=root.querySelector('.skpageinfo')
+  if(info)info.textContent='第 '+(st.page+1)+' / '+pages+' 页'
+  const pager=root.querySelector('.skpager')
+  if(pager)pager.style.display=hits.length>SK_PAGE_SIZE?'':'none'
+  const clr=root.querySelector('.skclear')
+  const dirty=q||Object.values(st.f).some(Boolean)
+  if(clr)clr.style.display=dirty?'':'none'
+}
+function skPage(id,delta){
+  const st=skState[id]||(skState[id]={page:0,f:{}})
+  st.page=Math.max(0,st.page+delta)
+  skFilter(id,false)
+}
+function skClear(id){
+  const root=document.getElementById(id)
+  const s=root.querySelector('.skSearch'); if(s)s.value=''
+  skState[id]={page:0,f:{}}
+  root.querySelectorAll('.fchip').forEach(function(c){c.classList.toggle('active',c.dataset.v==='')})
+  skFilter(id)
+}
+document.addEventListener('click',function(e){
+  const chip=e.target.closest?e.target.closest('.fchip'):null
+  if(!chip)return
+  const root=chip.closest('.sktable'); if(!root)return
+  const id=root.id, dim=chip.dataset.dim
+  const st=skState[id]||(skState[id]={page:0,f:{}})
+  st.f[dim]=chip.dataset.v||''
+  root.querySelectorAll('.fchip[data-dim="'+dim+'"]').forEach(function(c){c.classList.toggle('active',c===chip)})
+  skFilter(id)
+})
+document.querySelectorAll('.sktable').forEach(function(el){skFilter(el.id)})
+`
+
 function skillStatus(s) {
   if ((s.status || 'active') === 'pending') return '<span class="badge b-pend">待批准</span>'
   return s.installedSha === s.sha256
@@ -538,28 +710,82 @@ export function adminPage(data) {
     )
     .join('')
 
-  // multica skills-page 列式布局：全宽表格，名称下带中文简介，来源/层/状态各一列
-  const skillRows = skills
-    .map((s) => {
+  // multica skill-list 模式：搜索 + 多维筛选 + 分页（组件 skillsTable）
+  const layerKind = (l) => (l === 'platform' ? 'platform' : l.startsWith('org:') ? 'org' : 'user')
+  const statusKind = (s) =>
+    (s.status || 'active') === 'pending'
+      ? 'pending'
+      : s.installedSha === s.sha256
+        ? 'live'
+        : 'syncing'
+  const adminTable = skillsTable({
+    id: 'skAdmin',
+    headers: [
+      '<span class="lbl-full">名称 / 功能简介</span><span class="lbl-sm">名称</span>',
+      '层',
+      { label: '来源', hide: 'sm' },
+      { label: '大小', hide: 'sm' },
+      '状态',
+      '',
+    ],
+    dims: [
+      {
+        key: 'layer',
+        label: '层级',
+        options: [
+          { v: 'platform', label: '系统全局' },
+          { v: 'org', label: '公司部门' },
+          { v: 'user', label: '个人' },
+        ],
+      },
+      {
+        key: 'origin',
+        label: '来源',
+        options: [
+          { v: 'ClaudeSkills', label: 'ClaudeSkills' },
+          { v: 'Skills.sh', label: 'Skills.sh' },
+          { v: 'GitHub', label: 'GitHub' },
+          { v: '直链', label: '直链' },
+          { v: '本地文件', label: '本地文件' },
+          { v: '手写', label: '手写' },
+          { v: '复制', label: '复制' },
+        ],
+      },
+      {
+        key: 'status',
+        label: '状态',
+        options: [
+          { v: 'live', label: '使用中' },
+          { v: 'syncing', label: '同步中' },
+          { v: 'pending', label: '待批准' },
+        ],
+      },
+    ],
+    emptyHtml:
+      '<div style="text-align:center;padding:28px 0"><div class="muted">还没有 skill</div><div class="tiny" style="margin-top:4px">点右上「添加 Skill」：搜市场 / 贴链接 / 自己写 / 传本地文件</div></div>',
+    rows: skills.map((s) => {
       const keyj = escapeHtml(s.key)
       const isPending = (s.status || 'active') === 'pending'
-      return `<tr>
-<td style="white-space:normal;max-width:340px">
-  <b>${escapeHtml(s.name)}</b>
-  <div class="tiny skdesc" id="sd_${keyj.replace(/[^A-Za-z0-9_-]/g, '_')}" data-raw="${escapeHtml(s.summaryZh || '')}">${escapeHtml(skillSummary(s))}</div>
-</td>
-<td>${layerBadgeHtml(s.layer)}</td>
-<td class="muted" style="font-size:12.5px">${originLabel(s.origin)}</td>
-<td class="mono" style="font-size:12px">${(s.size / 1024).toFixed(1)}KB</td>
-<td>${skillStatus(s)}</td>
-<td><div style="display:flex;gap:6px;align-items:center">
+      const summary = skillSummary(s)
+      return {
+        data: { layer: layerKind(s.layer), origin: originLabel(s.origin), status: statusKind(s) },
+        search: `${s.name} ${summary}`,
+        cells: [
+          `<td style="white-space:normal;max-width:340px"><b>${escapeHtml(s.name)}</b>
+<div class="tiny skdesc" id="sd_${keyj.replace(/[^A-Za-z0-9_-]/g, '_')}" data-raw="${escapeHtml(s.summaryZh || '')}">${escapeHtml(summary)}</div></td>`,
+          `<td>${layerBadgeHtml(s.layer)}</td>`,
+          `<td class="muted col-sm-hide" style="font-size:12.5px">${originLabel(s.origin)}</td>`,
+          `<td class="mono col-sm-hide" style="font-size:12px">${(s.size / 1024).toFixed(1)}KB</td>`,
+          `<td>${skillStatus(s)}</td>`,
+          `<td><div style="display:flex;gap:6px;align-items:center">
   ${isPending ? `<button class="btn sm" onclick="approveSkill('${keyj}')">批准</button>` : ''}
   <button class="btn ghost sm" onclick="editSummary('${keyj}')" title="编辑简介">简介</button>
   <button class="btn danger sm" onclick="rmSkill('${keyj}')" title="移除">${I.x}</button>
-</div></td>
-</tr>`
-    })
-    .join('')
+</div></td>`,
+        ],
+      }
+    }),
+  })
 
   const orgRows = orgs
     .map(
@@ -579,7 +805,7 @@ export function adminPage(data) {
 </header>
 <div id="linkOut" class="muted fade" style="margin:-8px 0 12px;word-break:break-all"></div>
 
-<div class="fade" style="--i:1;display:flex;gap:0;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);margin-bottom:16px;overflow-x:auto">
+<div class="fade statbar" style="--i:1">
   ${[
     ['用户', users.length],
     ['在线', online],
@@ -587,9 +813,9 @@ export function adminPage(data) {
     ['累计用量', totalUsage],
   ]
     .map(
-      ([label, v], i) => `<div style="flex:1;min-width:110px;padding:14px 18px;${i ? 'border-left:1px solid var(--line)' : ''}">
+      ([label, v], i) => `<div${i ? ' class="sep"' : ''}>
   <div class="tiny" style="letter-spacing:.05em">${label}</div>
-  <div class="mono" style="font-size:21px;font-weight:650;letter-spacing:-.02em;margin-top:2px">${v}</div></div>`,
+  <div class="mono statnum">${v}</div></div>`,
     )
     .join('')}
 </div>
@@ -606,10 +832,7 @@ export function adminPage(data) {
   <div class="ptitle" style="margin-bottom:0">${I.box} Skills（${skills.length}）
     <button class="btn sm" style="margin-left:auto" onclick="mkOpen()">${I.plus} 添加 Skill</button>
   </div>
-  <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table style="margin-top:10px">
-  <thead><tr><th>名称 / 功能简介</th><th>层</th><th>来源</th><th>大小</th><th>状态</th><th></th></tr></thead>
-  <tbody>${skillRows || '<tr><td colspan="6" style="text-align:center;padding:28px 0"><div class="muted">还没有 skill</div><div class="tiny" style="margin-top:4px">点右上「添加 Skill」：搜市场 / 贴链接 / 自己写 / 传本地文件</div></td></tr>'}</tbody>
-  </table></div>
+  ${adminTable}
   <div class="tiny" style="margin-top:10px">内容仅来自可信域 · ≤100KB · 装前安全扫描 · 公司部门层需再确认一次 · 约 1 分钟内同步生效</div>
 </div>
 
@@ -656,6 +879,8 @@ tbody tr:last-child td{border-bottom:0}
 th{color:var(--text-3);font-weight:600;font-size:11.5px;letter-spacing:.05em}
 select{padding:5px 7px;font-size:12.5px}
 .skdesc{white-space:normal;line-height:1.5;margin-top:1px;max-width:330px}
+${STATBAR_CSS}
+${SKILLS_TABLE_CSS}
 ${MARKET_CSS}
 @media (max-width:900px){#cols{grid-template-columns:1fr}}
 </style>
@@ -707,6 +932,7 @@ async function rmSkill(key){
   const r=await api('/admin/api/skill',{action:'remove',key})
   if(r.ok)location.reload();else alert(r.error||'失败')
 }
+${SKILLS_TABLE_JS}
 </script>`
   return page('管理台 · H 平台', body, { wide: true })
 }
@@ -792,32 +1018,83 @@ export function dashboardPage(user, extras = {}) {
   const engine = user.engine === 'kimi' ? 'kimi' : 'grok'
   const mySkills = extras.mySkills || []
   const sharedSkills = extras.sharedSkills || []
-  // 与管理台同构的表格布局（川哥要求双端统一）
-  const myItems = mySkills
-    .map(
-      (s) => `<tr>
-<td style="white-space:normal"><b>${escapeHtml(s.name)}</b>
-<div class="tiny skdesc" id="md_${escapeHtml(s.key).replace(/[^A-Za-z0-9_-]/g, '_')}" data-raw="${escapeHtml(s.summaryZh || '')}">${escapeHtml(skillSummary(s))}</div></td>
-<td class="muted" style="font-size:12.5px">${originLabel(s.origin)}</td>
-<td class="mono" style="font-size:12px">${(s.size / 1024).toFixed(1)}KB</td>
-<td><div style="display:flex;gap:6px">
-<button class="btn ghost sm" onclick="editMySummary('${escapeHtml(s.key)}')">简介</button>
-<button class="btn danger sm" onclick="rmMySkill('${escapeHtml(s.key)}')">移除</button>
-</div></td>
-</tr>`,
-    )
-    .join('')
-  const sharedItems = sharedSkills
-    .map(
-      (s) => `<tr>
-<td style="white-space:normal"><b>${escapeHtml(s.name)}</b>
-<div class="tiny skdesc">${escapeHtml(skillSummary(s))}</div></td>
-<td>${layerBadgeHtml(s.layer)}</td>
-<td class="mono" style="font-size:12px">${(s.size / 1024).toFixed(1)}KB</td>
-<td><button class="btn ghost sm" onclick="forkSkill('${escapeHtml(s.key)}','${escapeHtml(s.name)}')">复制到我的</button></td>
-</tr>`,
-    )
-    .join('')
+  // 管理台同构：我的 + 共享合并成**一张** Skills 表，用「归属」列区分；
+  // 搜索 + 三维筛选（归属 / 层级 / 状态）+ 10 条一页（multica skill-list 模式）。
+  const myNames = new Set(mySkills.map((s) => s.name))
+  const allRows = [
+    ...mySkills.map((s) => ({ s, mine: true, shadowed: false })),
+    // 共享版被同名个人副本遮蔽 → 标「已被我的副本覆盖」（沙箱 L2 优先）
+    ...sharedSkills.map((s) => ({ s, mine: false, shadowed: myNames.has(s.name) })),
+  ]
+  const userTable = skillsTable({
+    id: 'skUser',
+    headers: [
+      '<span class="lbl-full">名称 / 功能简介</span><span class="lbl-sm">名称</span>',
+      '归属',
+      { label: '来源', hide: 'sm' },
+      '状态',
+      '',
+    ],
+    dims: [
+      {
+        key: 'own',
+        label: '归属',
+        options: [
+          { v: 'mine', label: '我创建的' },
+          { v: 'shared', label: '共享给我的' },
+        ],
+      },
+      {
+        key: 'layer',
+        label: '层级',
+        options: [
+          { v: 'user', label: '个人' },
+          { v: 'org', label: '公司部门' },
+          { v: 'platform', label: '系统全局' },
+        ],
+      },
+      {
+        key: 'state',
+        label: '状态',
+        options: [
+          { v: 'live', label: '使用中' },
+          { v: 'shadowed', label: '已被覆盖' },
+        ],
+      },
+    ],
+    emptyHtml:
+      '<div style="text-align:center;padding:26px 0"><div class="muted">还没有可用的 skill</div><div class="tiny" style="margin-top:4px">点右上「添加」：搜市场 / 贴链接 / 自己写 / 传本地文件</div></div>',
+    rows: allRows.map(({ s, mine, shadowed }) => {
+      const keyj = escapeHtml(s.key)
+      const summary = skillSummary(s)
+      const layerK = s.layer === 'platform' ? 'platform' : s.layer.startsWith('org:') ? 'org' : 'user'
+      return {
+        data: {
+          own: mine ? 'mine' : 'shared',
+          layer: layerK,
+          state: shadowed ? 'shadowed' : 'live',
+        },
+        search: `${s.name} ${summary}`,
+        cells: [
+          `<td style="white-space:normal"><b>${escapeHtml(s.name)}</b>
+<div class="tiny skdesc"${mine ? ` id="md_${keyj.replace(/[^A-Za-z0-9_-]/g, '_')}" data-raw="${escapeHtml(s.summaryZh || '')}"` : ''}>${escapeHtml(summary)}</div></td>`,
+          `<td>${mine ? '<span class="badge b-pend">我创建的</span>' : layerBadgeHtml(s.layer)}</td>`,
+          `<td class="muted col-sm-hide" style="font-size:12.5px">${originLabel(s.origin)}</td>`,
+          `<td>${
+            shadowed
+              ? '<span class="badge b-mute" title="你有同名个人副本，实际生效的是你的副本">已被覆盖</span>'
+              : '<span class="badge b-ok">使用中</span>'
+          }</td>`,
+          `<td><div style="display:flex;gap:6px">${
+            mine
+              ? `<button class="btn ghost sm" onclick="editMySummary('${keyj}')">简介</button>
+<button class="btn danger sm" onclick="rmMySkill('${keyj}')">移除</button>`
+              : `<button class="btn ghost sm" onclick="forkSkill('${keyj}','${escapeHtml(s.name)}')"${shadowed ? ' disabled title="你已有同名副本"' : ''}><span class="lbl-full">复制到我的</span><span class="lbl-sm">复制</span></button>`
+          }</div></td>`,
+        ],
+      }
+    }),
+  })
   const body = `
 <header class="fade" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 16px">
   <span style="color:var(--text-2)">${I.bot(22)}</span>
@@ -827,50 +1104,46 @@ export function dashboardPage(user, extras = {}) {
 </header>
 <div class="tiny fade mono" style="margin:-8px 0 14px">账号 ${escapeHtml(user.uid)}${user.appId ? ` · Bot ${escapeHtml(user.appId)}` : ''}</div>
 
-<div class="panel fade" style="--i:1">
+<div class="fade statbar" style="--i:1">
+  ${[
+    ['可用 Skills', allRows.length],
+    ['我创建的', mySkills.length],
+    ['累计任务', user.usageCount || 0],
+    ['最近活跃', user.lastActiveAt ? escapeHtml(user.lastActiveAt.slice(5, 16).replace('T', ' ')) : '—'],
+  ]
+    .map(
+      ([label, v], i) => `<div${i ? ' class="sep"' : ''}>
+  <div class="tiny" style="letter-spacing:.05em">${label}</div>
+  <div class="mono statnum">${v}</div></div>`,
+    )
+    .join('')}
+</div>
+
+<div id="uCols">
+<div class="panel fade" style="--i:1;margin:0">
 <div class="ptitle">${I.key} 订阅绑定（BYOS）</div>
 <p class="tiny" style="margin:-6px 0 4px">绑定你自己的订阅，Agent 用你的额度对话。平台不接触密码，令牌加密存储。</p>
 ${providerRow('xai', 'xAI SuperGrok', user.xai, 'grok 引擎使用')}
 ${providerRow('kimi', 'Kimi Code', user.kimi, 'kimi 引擎使用 · 国内直连')}
 </div>
 
-<div class="panel fade" style="--i:2">
+<div class="panel fade" style="--i:2;margin:0">
 <div class="ptitle">${I.bolt} 对话引擎</div>
 <div class="radio">
 <label><input type="radio" name="engine" value="grok" ${engine === 'grok' ? 'checked' : ''} onchange="setEngine('grok')"><span>Grok</span></label>
 <label><input type="radio" name="engine" value="kimi" ${engine === 'kimi' ? 'checked' : ''} onchange="setEngine('kimi')"><span>Kimi</span></label>
 </div>
-<div class="tiny" id="engineMsg" style="margin-top:8px">切换 ≤18s 生效，需已绑定对应订阅</div>
-</div>
-
-<div class="panel fade" style="--i:3">
-<div class="ptitle">${I.chart} 用量</div>
-<div style="display:flex;gap:0">
-  <div style="flex:1"><div class="tiny">累计任务</div>
-  <div class="mono" style="font-size:22px;font-weight:650">${user.usageCount || 0}</div></div>
-  <div style="flex:1;border-left:1px solid var(--line);padding-left:16px"><div class="tiny">最近活跃</div>
-  <div class="mono" style="font-size:14px;padding-top:7px">${user.lastActiveAt ? escapeHtml(user.lastActiveAt.slice(5, 16).replace('T', ' ')) : '—'}</div></div>
+<div class="tiny" id="engineMsg" style="margin-top:8px">切换约 20 秒生效，需已绑定对应订阅</div>
 </div>
 </div>
 
 <div class="panel fade" style="--i:4">
-<div class="ptitle" style="margin-bottom:0">${I.box} 我的 Skills（${mySkills.length}）
+<div class="ptitle" style="margin-bottom:0">${I.box} Skills（${allRows.length}）
   <button class="btn sm" style="margin-left:auto" onclick="mkOpen()">${I.plus} 添加</button>
 </div>
-<div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table style="margin-top:8px">
-<thead><tr><th>名称 / 功能简介</th><th>来源</th><th>大小</th><th></th></tr></thead>
-<tbody>${myItems || '<tr><td colspan="4" style="text-align:center;padding:22px 0"><div class="muted">还没装过 skill</div><div class="tiny" style="margin-top:4px">点右上「添加」：搜市场 / 贴链接 / 自己写 / 传本地文件；也可在下方共享列表「复制到我的」</div></td></tr>'}</tbody>
-</table></div>
-<div class="tiny" style="margin-top:8px">个人层 · grok 引擎生效 · 安全扫描后约 1 分钟同步 · 上限 50 个</div>
-</div>
-
-<div class="panel fade" style="--i:5">
-<div class="ptitle">${I.org} 共享 Skills（${sharedSkills.length}）</div>
-<div class="tiny" style="margin:-6px 0 4px">系统全局与部门共享给你的，自动可用；「复制到我的」会生成带来源注释的个人副本，可自行调整，同名时你的副本优先。</div>
-<div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
-<thead><tr><th>名称 / 功能简介</th><th>层</th><th>大小</th><th></th></tr></thead>
-<tbody>${sharedItems || '<tr><td colspan="4" class="tiny" style="text-align:center;padding:22px 0">暂无 —— 系统全局/公司部门装载后这里会出现，自动可用</td></tr>'}</tbody>
-</table></div>
+<div class="tiny" style="margin:6px 0 0">共享的自动可用；「复制到我的」生成带来源注释的个人副本，可自行调整，同名时你的副本优先生效。</div>
+${userTable}
+<div class="tiny" style="margin-top:10px">个人层 · grok 引擎生效 · 安全扫描后约 1 分钟同步 · 上限 50 个</div>
 </div>
 
 <footer>H 平台 · 会话 24 小时有效 · 遇到问题回飞书 Bot 反馈</footer>
@@ -880,7 +1153,11 @@ table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
 tbody tr:last-child td{border-bottom:0}
 th{color:var(--text-3);font-weight:600;font-size:11.5px;letter-spacing:.05em}
-.skdesc{white-space:normal;line-height:1.5;margin-top:1px;max-width:260px}
+.skdesc{white-space:normal;line-height:1.5;margin-top:1px;max-width:420px}
+#uCols{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start;margin-bottom:16px}
+@media (max-width:820px){#uCols{grid-template-columns:1fr}}
+${STATBAR_CSS}
+${SKILLS_TABLE_CSS}
 ${MARKET_CSS}</style>
 
 <div id="modal"><div class="panel">
@@ -974,6 +1251,7 @@ async function forkSkill(key, name) {
   if (r.ok) location.reload()
   else alert(r.error || '复制失败')
 }
+${SKILLS_TABLE_JS}
 </script>`
-  return page('我的 Agent · H 平台', body)
+  return page('我的 Agent · H 平台', body, { wide: true })
 }
