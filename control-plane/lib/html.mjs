@@ -1189,7 +1189,10 @@ export function dashboardPage(user, extras = {}) {
   ${
     user.org
       ? `<span class="badge b-mute">部门·${escapeHtml(user.orgLabel || user.org)}</span>`
-      : `<a class="badge b-pend" href="/feishu/authz/start" style="text-decoration:none" title="授权后自动读取你的飞书部门">部门待认领 · 去授权</a>`
+      : extras.authzEnabled
+        ? // 只有该 Bot 真配了回调白名单才给链接——否则点进去是飞书的报错页
+          `<a class="badge b-pend" href="/feishu/authz/start" style="text-decoration:none" title="授权后自动读取你的飞书部门">部门待认领 · 去授权</a>`
+        : `<span class="badge b-pend" title="平台会自动识别；识别不到可让管理员手填，不影响使用">部门待认领</span>`
   }
 </header>
 <div class="tiny fade mono" style="margin:-8px 0 14px">账号 ${escapeHtml(user.uid)}${user.appId ? ` · Bot ${escapeHtml(user.appId)}` : ''}</div>

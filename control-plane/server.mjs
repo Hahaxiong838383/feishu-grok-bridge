@@ -318,6 +318,13 @@ async function main() {
   // 注册流（公网自助建 Bot）。需 FEISHU_CREDENTIAL_SECRET（与 dev198 同值）加密
   // Bot 凭据，dev198 拉过去直接可解。未配置则注册流禁用（不影响其余功能）。
   const FEISHU_SECRET = process.env.FEISHU_CREDENTIAL_SECRET || ''
+  /**
+   * 飞书用户授权（OAuth 读部门，路 B）总开关。**默认关**：走这条路要求每个
+   * 用户的 Bot 都在开发者后台配了 `redirect_urls` 白名单，没配的话飞书在授权页
+   * 就报「redirect_uri 请求不合法」——把用户送进一个报错页比不给入口更糟。
+   * 主力是 union_id 接力（路 C，零配置），这条只是补充。
+   */
+  const FEISHU_AUTHZ_ENABLED = process.env.H_FEISHU_AUTHZ === '1'
   let botStore = null
   let registerFlows = null
   if (FEISHU_SECRET.length >= 32) {
@@ -543,6 +550,9 @@ async function main() {
 
       // ── 飞书用户授权（读姓名/部门）。需该 App 已配回调白名单 ─────────
       if (req.method === 'GET' && p === '/feishu/authz/start') {
+        if (!FEISHU_AUTHZ_ENABLED) {
+          return html(res, 503, errorPage('飞书用户授权未启用（该 Bot 尚未配置回调地址白名单）'))
+        }
         const who = sessions.verifyCookie(req.headers.cookie)
         const u = who ? store.get(who) : null
         if (!u) return html(res, 302, '', { Location: '/' })
@@ -1000,7 +1010,11 @@ async function main() {
           (s) => s.layer === 'platform' || (user.org && s.layer === `org:${user.org}`),
         )
         const authz = url.searchParams.get('authz') || ''
-        return html(res, 200, dashboardPage(user, { mySkills, sharedSkills, authz }))
+        return html(
+          res,
+          200,
+          dashboardPage(user, { mySkills, sharedSkills, authz, authzEnabled: FEISHU_AUTHZ_ENABLED }),
+        )
       }
       if (p.startsWith('/api/')) {
         if (!uid) return json(res, 401, { ok: false, error: 'unauthorized' })
