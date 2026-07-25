@@ -185,3 +185,40 @@ H 平台的隔离维度是**人**。建议映射：
 
 **不再需要的实验**：v1 列的「验证 grok memory embedding 能否指向自建端点」
 ——既然 ai-memory 这条腿已经通且更强，grok 原生 memory 可以保持关闭。
+
+---
+
+## 8. 阶段 0 门控结果（2026-07-25 实测）：**隔离不成立**
+
+建两个测试用户后，用 A 自己的 token：
+
+```
+GET /api/v1/projects  → HTTP 200，返回全部 5 个 project（与 root 完全相同）
+search「飞书」        → 命中 3 条 owner 私有内容
+search「记忆」        → 命中 5 条
+对照：伪造 token 401 ✓ / 无 token 401 ✓ / owner root 200 ✓
+```
+
+→ **ai-memory 的多用户是「归属标注」而非「隔离边界」**。配置注释原文
+「Without these, the bearer token authenticates the request but leaves it anonymous.
+Set them to label root-token writes in the audit log」已暗示，当时未当作否定证据。
+**任何持有有效 user token 的人可读全库。**
+
+### 结论：走预案分支「每用户一实例」
+
+| 维度 | 账 |
+|---|---|
+| 资源 | 单实例 RSS 48MB × 20 ≈ 1GB；dev198 30GB/16 核/load 0.00 → 充裕 |
+| 隔离 | **数据物理隔离**（独立 data-dir + DB），强于应用层 scope |
+| 运维 | systemd template unit `ai-memory@<uid>.service` + 端口按 uid 派生，可自动化 |
+| embedding | 共享同一 ollama（无状态），不复制模型 |
+
+**残留风险（不阻塞，列为加固项）**：沙箱 `--unshare-all --share-net` 共享宿主 loopback，
+用户 agent 可扫到他人实例端口；无对应 token 打不进（401 已验证）。彻底解决需沙箱网络隔离
+（`sandbox.mjs` 既有 P2 TODO：slirp4netns 或 proxy-only netns）。
+
+### 本次操作的副作用（已告知川哥）
+- users 表非空 → 多用户模式生效且不可逆（除非回滚备份 `/tmp/ai-memory-backup-07251539.tar.gz`）
+- owner root token 与 MCP `tools/list` 实测均正常，**owner Bot 不受影响**
+- 测试用户只能 `expire` 不能 delete（设计上保留行维持历史归属），现为 expired
+- `config.toml` 权限 664 → **600**（token_pepper 随多用户模式生效）
