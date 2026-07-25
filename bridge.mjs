@@ -78,6 +78,7 @@ import { ensureUserMemory } from './lib/memory-provision.mjs'
 import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
+import { DEFAULT_WORKSPACE_AGENTS } from './lib/profile-files.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
@@ -257,18 +258,8 @@ async function ensureWorkspaceScaffold(cwd) {
   try {
     await fs.access(agents)
   } catch {
-    await fs.writeFile(
-      agents,
-      `# AGENTS.md — 飞书 Grok 执行约定
-
-- 你是执行型 agent：用户从飞书下达任务，你必须自己跑命令、改文件、验证。
-- 默认中文简短汇报。
-- 不要泄露密钥。
-- 高危破坏性操作拒绝。
-- 任务完成后在 FEISHU_TASKLOG.md 追加一行摘要（时间 + 做了什么）。
-`,
-      'utf8',
-    )
+    // 模板与用户后台「恢复默认」共用同一真源（profile-files.mjs），防漂移
+    await fs.writeFile(agents, DEFAULT_WORKSPACE_AGENTS, 'utf8')
   }
 }
 

@@ -839,6 +839,15 @@ async function main() {
                 at: String(q?.at || '').slice(0, 32),
               })),
             soul: String(m.soul || '').slice(0, 16_000),
+            profiles: (Array.isArray(m.profiles) ? m.profiles : []).slice(0, 10).map((f) => ({
+              key: String(f?.key || '').slice(0, 32),
+              label: String(f?.label || '').slice(0, 64),
+              desc: String(f?.desc || '').slice(0, 300),
+              scope: String(f?.scope || '').slice(0, 64),
+              rel: String(f?.rel || '').slice(0, 120),
+              exists: Boolean(f?.exists),
+              content: String(f?.content || '').slice(0, 16_000),
+            })),
           }
           await memoryManage.saveMirror(who, clean)
           log('memory mirror', who, `pages=${clean.totals.pages}`, `q=${clean.quarantined.length}`)
@@ -1199,12 +1208,20 @@ async function main() {
           // 用户操作只入队；执行面轮询后在**该用户自己的实例**上执行。
           const body = await readBody(req, 128 * 1024)
           const kind = String(body.action || '')
-          if (!['edit', 'delete', 'soul'].includes(kind)) {
+          if (!['edit', 'delete', 'soul', 'profile', 'profile-reset'].includes(kind)) {
             return json(res, 400, { ok: false, error: 'bad action' })
           }
+          const PROFILE_KEYS = ['soul', 'agents-global', 'agents-workspace']
           const op = { kind }
           if (kind === 'soul') {
             op.content = String(body.content || '').slice(0, 16_000)
+          } else if (kind === 'profile' || kind === 'profile-reset') {
+            const pk = String(body.profileKey || '')
+            if (!PROFILE_KEYS.includes(pk)) {
+              return json(res, 400, { ok: false, error: 'bad profileKey' })
+            }
+            op.profileKey = pk
+            if (kind === 'profile') op.content = String(body.content || '').slice(0, 16_000)
           } else {
             const pth = String(body.path || '').trim()
             if (!pth || pth.includes('..') || pth.startsWith('/') || pth.length > 200) {

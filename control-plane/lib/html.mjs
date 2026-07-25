@@ -1164,10 +1164,18 @@ function memoryPanel() {
     </div>
   </div>
 </div>
-<div class="ptitle" style="margin-top:16px;margin-bottom:2px">🎭 助手人格（SOUL.md）</div>
-<p class="tiny" style="margin:4px 0 6px;line-height:1.8">定义助手怎么称呼你、说话风格与默认偏好。保存后下一轮对话生效。也可以直接对助手说「以后…」让它自己改。</p>
-<textarea id="soulBody" spellcheck="false" style="width:100%;height:140px;font:12px/1.6 ui-monospace,monospace;border-radius:8px;padding:8px;box-sizing:border-box"></textarea>
-<div style="margin-top:6px"><button class="btn sm" onclick="soulSave()">保存人格</button></div>
+<div class="ptitle" style="margin-top:18px;margin-bottom:2px">🎭 助手配置文件</div>
+<p class="tiny" style="margin:4px 0 8px;line-height:1.8">
+  这三份文件决定助手的人格与行为规矩，都可以直接改。保存后<b>下一轮对话生效</b>（约 1 分钟下发）。
+  改坏了点「恢复默认」即可还原；每次保存前系统也会自动留一份 <span class="mono">.bak</span>。</p>
+<div id="profTabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
+<div id="profDesc" class="tiny" style="margin:0 0 6px;line-height:1.7;opacity:.85"></div>
+<textarea id="profBody" spellcheck="false" style="width:100%;height:200px;font:12px/1.6 ui-monospace,monospace;border-radius:8px;padding:8px;box-sizing:border-box"></textarea>
+<div style="margin-top:6px;display:flex;gap:8px;align-items:center">
+  <button class="btn sm" onclick="profSave()">保存</button>
+  <button class="btn ghost sm" onclick="profReset()">恢复默认</button>
+  <span id="profPath" class="tiny mono" style="opacity:.6"></span>
+</div>
 <div id="memQuar"></div>
 </div>
 <script>
@@ -1200,8 +1208,7 @@ async function memLoad(){
   const dn = ((d.ops && d.ops.done) || []).filter(x=>!x.ok)
   if(po.length) pend.append(memEl('span','badge b-pend','⏳ '+po.length+' 个操作待执行（约 1 分钟）'))
   dn.slice(0,3).forEach(x=>pend.append(memEl('span','badge b-warn',(x.path||'')+' 失败：'+(x.error||''))))
-  const soul = document.getElementById('soulBody')
-  if(document.activeElement !== soul) soul.value = (MEM && MEM.soul) || ''
+  profRender()
   const q = document.getElementById('memQuar'); q.replaceChildren()
   const qs = (MEM && MEM.quarantined) || []
   if(qs.length){
@@ -1239,7 +1246,41 @@ function memDel(){
   document.getElementById('memBody').value=''; document.getElementById('memBody').disabled=true
   document.getElementById('memSaveBtn').disabled=true; document.getElementById('memDelBtn').disabled=true
 }
-function soulSave(){ memOp({action:'soul',content:document.getElementById('soulBody').value}) }
+// ── 助手配置文件（SOUL.md + 两个 AGENTS.md）────────────────────
+let PROF_SEL = 'soul'
+function profList(){ return (MEM && MEM.profiles) || [] }
+function profRender(){
+  const list = profList()
+  const tabs = document.getElementById('profTabs'); tabs.replaceChildren()
+  if(!list.length){
+    tabs.append(memEl('span','tiny','配置文件尚未就绪（首次与助手对话后自动创建）'))
+    return
+  }
+  if(!list.some(f=>f.key===PROF_SEL)) PROF_SEL = list[0].key
+  list.forEach(f=>{
+    const b = memEl('button','btn sm'+(f.key===PROF_SEL?'':' ghost'), f.label)
+    b.onclick = ()=>{ PROF_SEL = f.key; profRender() }
+    tabs.append(b)
+  })
+  const cur = list.find(f=>f.key===PROF_SEL)
+  if(!cur) return
+  const d = document.getElementById('profDesc'); d.replaceChildren()
+  d.append(memEl('span',null,cur.desc))
+  const sc = memEl('span','badge b-mute',cur.scope); sc.style.marginLeft='6px'
+  d.append(sc)
+  document.getElementById('profPath').textContent = '~/'+cur.rel + (cur.exists?'':'（尚未创建）')
+  const ta = document.getElementById('profBody')
+  if(document.activeElement !== ta) ta.value = cur.content || ''
+}
+function profSave(){
+  const cur = profList().find(f=>f.key===PROF_SEL); if(!cur) return
+  memOp({action:'profile',profileKey:cur.key,content:document.getElementById('profBody').value})
+}
+function profReset(){
+  const cur = profList().find(f=>f.key===PROF_SEL); if(!cur) return
+  if(!confirm('把「'+cur.label+'」恢复成默认模板？\\n当前内容会先备份成 '+cur.rel+'.bak')) return
+  memOp({action:'profile-reset',profileKey:cur.key})
+}
 memLoad(); setInterval(memLoad, 45000)
 </script>`
 }
