@@ -700,6 +700,11 @@ export function adminPage(data) {
             `<span class="badge b-info" title="${escapeHtml(u.org)}">${escapeHtml(u.orgLabel || u.org)}</span> <button class="btn danger sm" onclick="editOrg('${uidj}','${escapeHtml(u.org)}')" title="修改">改</button>`
           : `<span class="badge b-pend" title="${u.permHint?.applyUrl ? '飞书通讯录权限未开通，机器人已推授权卡片给用户' : '扫码时未读到部门'}">待认领</span> <button class="btn ghost sm" onclick="editOrg('${uidj}','')">手填</button>`
       }</td>
+<td><select onchange="op('${uidj}','role',this.value,'role')" title="负责人可发布并审批本部门的公司部门层">
+  <option value="member"${(u.role || 'member') === 'member' ? ' selected' : ''}>成员</option>
+  <option value="leader"${u.role === 'leader' ? ' selected' : ''}>部门负责人</option>
+  <option value="admin"${u.role === 'admin' ? ' selected' : ''}>管理员</option>
+</select></td>
 <td>${bindDot(u.xai)} ${bindDot(u.kimi)}</td>
 <td class="mono" style="font-size:12px">${u.usageCount || 0}${u.lastActiveAt ? `<div class="tiny">${escapeHtml(u.lastActiveAt.slice(5, 16).replace('T', ' '))}</div>` : ''}</td>
 <td>${active ? '<span class="badge b-ok">在线</span>' : '<span class="badge b-mute">停用</span>'}</td>
@@ -837,7 +842,7 @@ export function adminPage(data) {
 <div class="panel fade" style="--i:2">
   <div class="ptitle">${I.users} 用户（${users.length}）</div>
   <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
-  <thead><tr><th>用户（飞书名）</th><th>Bot appId</th><th>引擎</th><th>部门</th><th>绑定</th><th>用量</th><th>状态</th><th></th></tr></thead>
+  <thead><tr><th>用户（飞书名）</th><th>Bot appId</th><th>引擎</th><th>部门</th><th>角色</th><th>绑定</th><th>用量</th><th>状态</th><th></th></tr></thead>
   <tbody>${rows || '<tr><td colspan="8" style="text-align:center;padding:28px 0"><div class="muted">还没有用户</div><div class="tiny" style="margin-top:4px">点右上「开通用户」填个账号名生成链接，发给他扫码即自动上线</div></td></tr>'}</tbody>
   </table></div>
 </div>
@@ -967,8 +972,9 @@ async function op(uid,action,extra){
   const payload={uid,action}
   if(action==='engine')payload.engine=extra
   if(action==='org')payload.org=extra
+  if(action==='role')payload.role=extra
   const r=await api('/admin/api/user',payload)
-  if(r.ok){if(action!=='engine')location.reload()}else alert(r.error||'失败')
+  if(r.ok){if(action!=='engine'&&action!=='role')location.reload()}else alert(r.error||'失败')
 }
 function editOrg(uid,cur){
   const cell=document.getElementById('orgc_'+uid)
@@ -1144,6 +1150,8 @@ function memoryPanel(extras = {}) {
 }
 
 export function dashboardPage(user, extras = {}) {
+  // H-P3.3：本部门负责人可发布到公司部门层（服务端 canWriteLayer 复核）
+  const isLeader = Boolean(user.org) && (user.role === 'leader' || user.role === 'admin')
   const engine = user.engine === 'kimi' ? 'kimi' : 'grok'
   const mySkills = extras.mySkills || []
   const sharedSkills = extras.sharedSkills || []
@@ -1294,7 +1302,26 @@ ${userTable}
 </div>
 
 <footer>H 平台 · 会话 24 小时有效 · 遇到问题回飞书 Bot 反馈</footer>
-${marketModal({ title: '添加 Skill', apiBase: '/api' })}
+${marketModal({
+    title: '添加 Skill',
+    apiBase: '/api',
+    // H-P3.3：只有本部门负责人才看得到「发布到部门层」这一项。
+    // 前端隐藏只是 UI，服务端 canWriteLayer 才是真校验（永不信前端）。
+    layerPickerHtml:
+      isLeader
+        ? `<div style="display:flex;gap:6px;align-items:center;margin-bottom:10px">
+      <span class="tiny">装到</span>
+      <select id="skLayer" style="padding:5px 8px;font-size:12.5px">
+        <option value="user">我的个人层</option>
+        <option value="org">公司部门层·${escapeHtml(user.orgLabel || user.org || '')}（全部门可见）</option>
+      </select></div>`
+        : '',
+    pickLayerJs: isLeader
+      ? `
+  const sel=document.getElementById('skLayer')
+  return sel && sel.value==='org' ? ${JSON.stringify(`org:${user.org || ''}`)} : undefined`
+      : 'return undefined',
+  })}
 <style>
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}

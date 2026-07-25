@@ -283,6 +283,33 @@ function deriveUid(openId, appId) {
   return `u-${crypto.createHash('sha256').update(seed, 'utf8').digest('hex').slice(0, 10)}`
 }
 
+/**
+ * 角色模型（H-P3.3，川哥 2026-07-25 拍板）。
+ *
+ * 刻意只有三档、不做细粒度 ACL：底层隔离（bwrap `--ro-bind` 挂载 /org）本来
+ * 就只有「能看 / 不能看」两态，上层做得再细也落不到实处，20 人规模下维护成本
+ * 远超收益。leader 想放权就把人设成本部门 leader。
+ */
+const ROLES = new Set(['member', 'leader', 'admin'])
+function roleOf(user) {
+  const r = String(user?.role || 'member')
+  return ROLES.has(r) ? r : 'member'
+}
+
+/**
+ * 该用户能不能往这个层发布 / 审批。
+ * - member：只能动自己的个人层
+ * - leader：加上**本部门**的公司部门层（别的部门不行）
+ * - admin：全部
+ */
+function canWriteLayer(user, layer) {
+  const role = roleOf(user)
+  if (role === 'admin') return true
+  if (layer === `user:${user.uid}`) return true
+  if (role === 'leader' && user.org && layer === `org:${user.org}`) return true
+  return false
+}
+
 function bearerOk(req, token) {
   const h = String(req.headers.authorization || '')
   if (!h.startsWith('Bearer ')) return false
@@ -990,6 +1017,15 @@ async function main() {
           else if (body.action === 'deactivate') await store.upsert(uid, { active: false })
           else if (body.action === 'engine') {
             await store.upsert(uid, { engine: body.engine === 'kimi' ? 'kimi' : 'grok' })
+          } else if (body.action === 'role') {
+            // H-P3.3：三档角色。leader 可发布/审批**本部门**公司部门层。
+            const role = String(body.role || 'member')
+            if (!ROLES.has(role)) return json(res, 400, { ok: false, error: '角色不合法' })
+            const u = store.get(uid)
+            if (role === 'leader' && !u?.org) {
+              return json(res, 400, { ok: false, error: '先给该用户设部门，再设为负责人' })
+            }
+            await store.upsert(uid, { role })
           } else if (body.action === 'org') {
             // 空串=移出组织。org 变更经同步器下发，执行面热加载重启该 App 换挂载。
             const org = String(body.org || '').trim()
@@ -1108,9 +1144,48 @@ async function main() {
             })
             return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, name: r.skill.name } : r)
           }
+          // H-P3.3：leader 可发布到**本部门**的公司部门层；member 只能个人层。
+          // 目标层由前端传（默认个人层），服务端用 canWriteLayer 复核——**永不信前端**。
+          const wantLayer = String(body.layer || '').trim() || `user:${uid}`
+          if (!canWriteLayer(user, wantLayer)) {
+            return json(res, 403, {
+              ok: false,
+              error:
+                wantLayer.startsWith('org:')
+                  ? '只有本部门负责人可以发布到公司部门层'
+                  : '没有权限写入该层',
+            })
+          }
+          // approve：leader 可批本部门的待批项（member 一律拒）
+          if (body.action === 'approve') {
+            const k = String(body.key || body.name || '')
+            const s = skillsStore.get(k)
+            if (!s) return json(res, 404, { ok: false, error: 'unknown skill' })
+            if (!canWriteLayer(user, s.layer) || !s.layer.startsWith('org:')) {
+              return json(res, 403, { ok: false, error: '只能批准本部门待批项' })
+            }
+            const r = await skillsStore.approve(k)
+            log('leader approve', uid, k)
+            return json(res, r.ok ? 200 : 404, r)
+          }
+          // ⚠️ remove 必须按**目标 key 所属的层**校验，不能按请求里带的 layer——
+          // 否则 leader 传 layer=org:自己部门 + key=platform/xxx 就能删平台层（提权）。
+          if (body.action === 'remove') {
+            const k = String(body.key || body.name || '')
+            const s = skillsStore.get(k)
+            if (!s) return json(res, 404, { ok: false, error: 'unknown skill' })
+            if (!canWriteLayer(user, s.layer)) {
+              return json(res, 403, { ok: false, error: '没有权限移除该 skill' })
+            }
+            const r = await skillsStore.remove(k)
+            log('skill remove', uid, k, s.layer)
+            return json(res, r.ok ? 200 : 404, r)
+          }
           const r = await handleSkillMutation(skillsStore, body, {
-            layer: `user:${uid}`,
-            actor: 'user',
+            layer: wantLayer,
+            // 发部门层时按 admin 语义走（层已由 canWriteLayer 收窄，且 remove
+            // 已在上面单独按目标层校验过，不会漏进来）
+            actor: wantLayer.startsWith('org:') ? 'admin' : 'user',
             uid,
             log,
           })
