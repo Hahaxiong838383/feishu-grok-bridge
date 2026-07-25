@@ -882,9 +882,17 @@ async function startApp(cred, ctx, shared) {
      */
     'im.chat.access_event.bot_p2p_chat_entered_v1': async (data) => {
       try {
-        const chatId = data?.chat_id || ''
-        const openId = data?.operator_id?.open_id || ''
-        if (!chatId || !openId) return 'ok'
+        // 字段按官方事件体示例取（event.chat_id / event.operator_id.open_id）。
+        // 多写两条回退：这条路径**我无法自测**（事件只有真人打开会话才触发），
+        // 万一 SDK 传的是整个 body 或字段换了壳，不至于整条哑掉。
+        const ev = data?.event || data || {}
+        const chatId = ev.chat_id || data?.chat_id || ''
+        const openId =
+          ev.operator_id?.open_id || data?.operator_id?.open_id || data?.operator?.open_id || ''
+        if (!chatId || !openId) {
+          log('chat entered: 事件体字段不认识，已跳过', JSON.stringify(data || {}).slice(0, 200))
+          return 'ok'
+        }
         // 与消息路径同一套判据：allow 为空 = 不限制；非空则必须在名单里。
         // 不在名单的人打开会话不该被搭话（也不消耗冷却额度）。
         if (allow.size && !allow.has(openId)) return 'ok'
