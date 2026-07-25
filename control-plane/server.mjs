@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 
 import QRCode from 'qrcode'
 import { createBotStore } from './lib/bot-store.mjs'
+import { createDigestStore } from './lib/digest-store.mjs'
 import { createFlows } from './lib/flows.mjs'
 import {
   adminLoginPage,
@@ -413,6 +414,8 @@ async function main() {
     log('register disabled', 'FEISHU_CREDENTIAL_SECRET 未配置 — 注册流不可用')
   }
   // D2 skills 市场：管理台装/删，执行面同步器拉取（内容已在控制面过安全门）
+  // H-P3.2：执行面推来的记忆摘要（纯元数据，一 uid 一文件，600）
+  const memoryDigests = createDigestStore(path.join(DATA_DIR, 'memory-digests'), { log })
   const skillsStore = createSkillsStore(path.join(DATA_DIR, 'skills.json'), { log })
   await skillsStore.load()
   /**
@@ -732,6 +735,42 @@ async function main() {
           }
           return json(res, 200, { ok: true, applied: Object.keys(patch) })
         }
+        if (req.method === 'POST' && p === '/internal/memory-digest') {
+          // H-P3.2：执行面推来的记忆**摘要**（只有元数据，正文永远留在 dev198）。
+          // 控制面在公网 → 一律当不可信输入处理：体积、条数、字段全部封顶后再落盘。
+          const body = await readBody(req, 128 * 1024)
+          const who = String(body.uid || '').trim()
+          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          const d = body.digest
+          if (!d || typeof d !== 'object' || !Array.isArray(d.projects)) {
+            return json(res, 400, { ok: false, error: 'bad digest' })
+          }
+          const clean = {
+            uid: who,
+            generatedAt: new Date().toISOString(), // 用服务端时间，不信客户端时钟
+            receivedAt: Date.now(),
+            truncated: Boolean(d.truncated),
+            totals: {
+              projects: Math.max(0, Math.min(9999, Number(d.totals?.projects) || 0)),
+              pages: Math.max(0, Math.min(999999, Number(d.totals?.pages) || 0)),
+              bytes: Math.max(0, Math.min(2 ** 40, Number(d.totals?.bytes) || 0)),
+            },
+            projects: d.projects.slice(0, 50).map((pr) => ({
+              name: String(pr?.name || '').slice(0, 64),
+              pages: Math.max(0, Math.min(99999, Number(pr?.pages) || 0)),
+              lastUpdated: String(pr?.lastUpdated || '').slice(0, 32),
+              items: (Array.isArray(pr?.items) ? pr.items : []).slice(0, 50).map((it) => ({
+                title: String(it?.title || '').slice(0, 120),
+                path: String(it?.path || '').slice(0, 200),
+                bytes: Math.max(0, Math.min(2 ** 32, Number(it?.bytes) || 0)),
+                updatedAt: String(it?.updatedAt || '').slice(0, 32),
+              })),
+            })),
+          }
+          await memoryDigests.put(who, clean)
+          log('memory digest', who, `pages=${clean.totals.pages}`, `projects=${clean.totals.projects}`)
+          return json(res, 200, { ok: true })
+        }
         if (req.method === 'POST' && p === '/internal/autologin') {
           // 飞书卡片按钮用的免登链接（7 天、可重复点）。只给已存在的账号签。
           const body = await readBody(req)
@@ -1018,10 +1057,19 @@ async function main() {
           (s) => s.layer === 'platform' || (user.org && s.layer === `org:${user.org}`),
         )
         const authz = url.searchParams.get('authz') || ''
+        // H-P3.2：记忆摘要只服务给本人（管理员另有入口），且只有元数据
+        const digest = await memoryDigests.get(uid)
         return html(
           res,
           200,
-          dashboardPage(user, { mySkills, sharedSkills, authz, authzEnabled: FEISHU_AUTHZ_ENABLED }),
+          dashboardPage(user, {
+            mySkills,
+            sharedSkills,
+            authz,
+            authzEnabled: FEISHU_AUTHZ_ENABLED,
+            memory: digest,
+            memoryStale: digest ? memoryDigests.isStale(digest) : false,
+          }),
         )
       }
       if (p.startsWith('/api/')) {

@@ -111,6 +111,7 @@ const I = {
   key: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4.2"/><path d="m11.2 12 8.3-8.3M17 6.5l3 3M14 9.5l2.2 2.2"/></svg>`,
   chart: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V9M10 20V4M16 20v-7M21 20H3.5"/></svg>`,
   lock: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>`,
+  brain: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5.5a3 3 0 0 0-5.9-.7A2.8 2.8 0 0 0 4 9.4a2.9 2.9 0 0 0 .5 4.5A2.8 2.8 0 0 0 7 18.5a2.9 2.9 0 0 0 5 .8z"/><path d="M12 5.5a3 3 0 0 1 5.9-.7A2.8 2.8 0 0 1 20 9.4a2.9 2.9 0 0 1-.5 4.5A2.8 2.8 0 0 1 17 18.5a2.9 2.9 0 0 1-5 .8z"/><path d="M12 5.5v13.8"/></svg>`,
   bot: (s = 15) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4.5M9 4.5h6"/><circle cx="9" cy="13" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="13" r="1" fill="currentColor" stroke="none"/><path d="M9.5 16.2h5"/></svg>`,
 }
 
@@ -1100,6 +1101,48 @@ function providerRow(key, label, info, extra = '') {
   }</div></div><div style="display:flex;gap:8px;align-items:center;flex:none">${state}${btn}</div></div>`
 }
 
+/**
+ * H-P3.2 · 「我的记忆」面板。
+ *
+ * 展示的**全部是元数据**（标题 / 归属 / 时间 / 体积）——正文永远留在执行面，
+ * 不经公网。这一屏的价值是消除黑盒：让用户看见 agent 到底记了哪些主题。
+ */
+function memoryPanel(extras = {}) {
+  const m = extras.memory
+  if (!m) {
+    return `<div class="panel fade" style="--i:3">
+<div class="ptitle">${I.brain} 我的记忆</div>
+<p class="tiny" style="margin:-4px 0 0;line-height:1.8">还没有记忆内容。跟你的 Bot 多聊几轮，它会自动把值得记的东西沉淀下来，这里就会出现。</p>
+</div>`
+  }
+  const rows = m.projects
+    .flatMap((p) => p.items.map((it) => ({ ...it, proj: p.name })))
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
+    .slice(0, 40)
+    .map(
+      (it) => `<tr>
+<td><b>${escapeHtml(it.title)}</b><div class="tiny mono">${escapeHtml(it.path)}</div></td>
+<td><span class="badge b-mute">${escapeHtml(it.proj)}</span></td>
+<td class="mono tiny">${escapeHtml(String(it.updatedAt).slice(5, 16).replace('T', ' '))}</td>
+<td class="mono tiny col-sm-hide">${(it.bytes / 1024).toFixed(1)}K</td>
+</tr>`,
+    )
+    .join('')
+  return `<div class="panel fade" style="--i:3">
+<div class="ptitle" style="margin-bottom:0">${I.brain} 我的记忆（${m.totals.pages}）
+  ${extras.memoryStale ? '<span class="badge b-pend" style="margin-left:8px">数据可能已过期</span>' : ''}
+</div>
+<p class="tiny" style="margin:6px 0 10px;line-height:1.8">
+  这里只显示<b>标题与归属</b>——记忆正文始终留在执行机，不经公网传输。
+  共 ${m.totals.projects} 个工作区 · ${(m.totals.bytes / 1024).toFixed(0)}KB${m.truncated ? ' · 条目过多已截断显示' : ''}
+</p>
+<div style="overflow-x:auto"><table style="width:100%;table-layout:fixed">
+<colgroup><col style="width:52%"><col style="width:20%"><col style="width:18%"><col style="width:10%"></colgroup>
+<thead><tr><th>标题</th><th>归属</th><th>更新</th><th class="col-sm-hide">大小</th></tr></thead>
+<tbody>${rows}</tbody></table></div>
+</div>`
+}
+
 export function dashboardPage(user, extras = {}) {
   const engine = user.engine === 'kimi' ? 'kimi' : 'grok'
   const mySkills = extras.mySkills || []
@@ -1209,6 +1252,7 @@ ${
   ${[
     ['可用 Skills', allRows.length],
     ['我创建的', mySkills.length],
+    ['记忆条目', extras.memory?.totals?.pages ?? '—'],
     ['累计任务', user.usageCount || 0],
     ['最近活跃', user.lastActiveAt ? escapeHtml(user.lastActiveAt.slice(5, 16).replace('T', ' ')) : '—'],
   ]
@@ -1237,6 +1281,8 @@ ${providerRow('kimi', 'Kimi Code', user.kimi, 'kimi 引擎使用 · 国内直连
 <div class="tiny" id="engineMsg" style="margin-top:8px">切换约 20 秒生效，需已绑定对应订阅</div>
 </div>
 </div>
+
+${memoryPanel(extras)}
 
 <div class="panel fade" style="--i:4">
 <div class="ptitle" style="margin-bottom:0">${I.box} Skills（${allRows.length}）

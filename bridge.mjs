@@ -72,6 +72,7 @@ import {
   parseInboundContent,
 } from './lib/message-parse.mjs'
 import { createDirectoryLookup } from './lib/directory-lookup.mjs'
+import { buildDigest, digestHash } from './lib/memory-digest.mjs'
 import { ensureUserMemory } from './lib/memory-provision.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
@@ -2015,6 +2016,41 @@ async function main() {
       )
     }, Number(process.env.IDENTITY_SYNC_INTERVAL_MS || 30 * 60 * 1000))
     idTimer.unref?.()
+  }
+
+  /**
+   * H-P3.2：把每个用户的记忆**摘要**推给控制面，供其在用户后台展示。
+   * 只推元数据（标题/路径/字节/时间），**正文永不出 dev198**；标题过 secret 洗刷；
+   * 摘要 hash 没变就不发。控制面在公网，能少给一个字节就少给一个字节。
+   */
+  const digestSent = new Map() // uid -> hash
+  async function pushMemoryDigests() {
+    if (!controlClient?.enabled) return
+    for (const h of handles) {
+      const uid = h.ctx?.uid
+      if (h.ctx?.kind !== 'user' || !uid) continue
+      try {
+        const d = await buildDigest(uid)
+        if (!d) continue
+        const hash = digestHash(d)
+        if (digestSent.get(uid) === hash) continue
+        await controlClient.pushMemoryDigest(uid, d)
+        digestSent.set(uid, hash)
+        log('memory digest pushed', uid, `pages=${d.totals.pages}`, `projects=${d.totals.projects}`)
+      } catch (e) {
+        log('memory digest fail', uid, String(e.message || e).slice(0, 120))
+      }
+    }
+  }
+
+  if (controlClient?.enabled && process.env.H_MEMORY_DIGEST !== '0') {
+    void pushMemoryDigests().catch(() => {})
+    const dgTimer = setInterval(() => {
+      pushMemoryDigests().catch((e) =>
+        log('memory-digest error', String(e.message || e).slice(0, 100)),
+      )
+    }, Number(process.env.MEMORY_DIGEST_INTERVAL_MS || 10 * 60 * 1000))
+    dgTimer.unref?.()
   }
 
   if (controlClient?.enabled && process.env.H_PERM_PUSH !== '0') {
