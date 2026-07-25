@@ -586,13 +586,21 @@ async function startApp(cred, ctx, shared) {
       ...(ok ? [] : [{ text: '去确认授权', url: st.upgradeUrl, primary: true }]),
       { text: '打开我的后台', url: st.dashboardUrl },
     ]
-    await sendActionCard(client, chatId, {
-      title: ok ? '授权状态：正常' : '授权状态：待确认',
-      template: ok ? 'green' : 'orange',
-      buttons,
-      body: lines.join('\n'),
-    }).catch(() => {})
-    log('auth status answered', `uid=${ctx.uid}`, ok ? 'up-to-date' : 'stale')
+    // ⚠️ 不要写成 `.catch(() => {})` 后面无条件打「answered」——那条日志是我
+    // 事后判断"用户到底收没收到"的唯一依据，发失败了还报 answered 就是骗自己。
+    // （sendActionCard 内部发卡失败会自己降级发纯文本并记一行，两条合起来才
+    //   还原得出真实结果。）
+    try {
+      await sendActionCard(client, chatId, {
+        title: ok ? '授权状态：正常' : '授权状态：待确认',
+        template: ok ? 'green' : 'orange',
+        buttons,
+        body: lines.join('\n'),
+      })
+      log('auth status answered', `uid=${ctx.uid}`, ok ? 'up-to-date' : 'stale')
+    } catch (err) {
+      log('auth status send fail', `uid=${ctx.uid}`, String(err.message || err).slice(0, 140))
+    }
   }
 
   /** 免登后台链接（7 天可重复点）。缓存住，别每张卡片都去控制面签一次。 */
