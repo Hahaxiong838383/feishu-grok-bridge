@@ -1,0 +1,151 @@
+/**
+ * 页面外壳单测（v1.10.0 起，左栏 tab + 右侧内容）。
+ *
+ * 为什么值得写死：
+ *  1. **每个 `<script>` 块都必须能被解析**。整页是模板字符串拼出来的，一处意外
+ *     的换行/反引号就会让某个 script 块变成语法错误——浏览器里**静默不执行**，
+ *     console 也不报，只表现为「按钮点了没反应」。这条以前是靠手工跑一行 node
+ *     命令查，现在固化成测试。
+ *  2. **飞书卡片深链依赖面板 id**：`/go/<token>?to=memory` → `/dashboard#memory`
+ *     必须能落到记忆面板。面板 id 改名 = 线上按钮点了没反应，这里锁住。
+ *  3. 归属筛选（「我创建的」）两个页面都要在。
+ *
+ * 跑：node --test test/pages.test.mjs
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  adminLoginPage,
+  adminPage,
+  dashboardPage,
+  errorPage,
+  landingPage,
+  registerPage,
+} from '../lib/html.mjs'
+
+const skill = (name, layer, createdBy) => ({
+  key: layer.startsWith('user:') ? `${layer}/${name}` : name,
+  name,
+  layer,
+  size: 2048,
+  sha256: 'a'.repeat(64),
+  installedSha: 'a'.repeat(64),
+  status: 'active',
+  description: '',
+  summaryZh: `${name} 的简介`,
+  origin: { type: 'manual', sourceUrl: '' },
+  createdBy,
+  addedAt: '2026-07-25T10:00:00Z',
+})
+
+const ADMIN = adminPage({
+  users: [
+    { uid: 'u1', name: '甲', appId: 'cli_1', engine: 'grok', active: true, usageCount: 5, xai: {}, kimi: {} },
+  ],
+  unlinkedBots: [],
+  skills: [skill('a', 'platform', 'admin'), skill('b', 'user:u1', 'u1')],
+  orgs: [{ name: 'growth', label: '增长组', members: 1, skills: 0 }],
+})
+
+const DASH = dashboardPage(
+  { uid: 'u1', engine: 'grok', appId: 'cli_1', xai: {}, kimi: {} },
+  {
+    mySkills: [skill('mine', 'user:u1', 'u1')],
+    sharedSkills: [skill('shared', 'platform', 'admin')],
+    memory: { totals: { pages: 7 } },
+  },
+)
+
+const ALL = [
+  ['adminPage', ADMIN],
+  ['dashboardPage', DASH],
+  ['registerPage', registerPage('tok', {})],
+  ['adminLoginPage', adminLoginPage()],
+  ['landingPage', landingPage()],
+  ['errorPage', errorPage('链接无效')],
+]
+
+test('每个页面的每个 <script> 块都能解析（模板字符串拼装最容易在这里静默炸）', () => {
+  for (const [name, html] of ALL) {
+    let n = 0
+    for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      n += 1
+      assert.doesNotThrow(() => new Function(m[1]), `${name} 第 ${n} 个 script 块语法错误`)
+    }
+  }
+})
+
+test('管理台四个面板齐全，且 tab 与面板一一对应', () => {
+  for (const t of ['overview', 'users', 'skills', 'orgs']) {
+    assert.ok(ADMIN.includes(`id="pane-${t}"`), `缺面板 ${t}`)
+    assert.ok(ADMIN.includes(`data-tab="${t}"`), `缺导航项 ${t}`)
+  }
+})
+
+test('用户后台四个面板齐全；memory / skills 是飞书卡片深链的落点，不能改名', () => {
+  for (const t of ['overview', 'memory', 'profile', 'skills']) {
+    assert.ok(DASH.includes(`id="pane-${t}"`), `缺面板 ${t}`)
+    assert.ok(DASH.includes(`data-tab="${t}"`), `缺导航项 ${t}`)
+  }
+  // server.mjs 的 GO_SECTIONS 白名单值就是这两个 —— 改名等于线上按钮失效
+  assert.ok(DASH.includes('id="pane-memory"'))
+  assert.ok(DASH.includes('id="pane-skills"'))
+})
+
+test('两个页面的 Skills 表都有「我创建的」归属筛选', () => {
+  for (const [name, html] of [
+    ['adminPage', ADMIN],
+    ['dashboardPage', DASH],
+  ]) {
+    assert.match(html, /data-dim="own" data-v="[a-z]+">我创建的/, `${name} 缺「我创建的」筛选`)
+  }
+})
+
+test('「归属」筛选在计数为 0 时也要在（置灰），不能整个消失', () => {
+  // 线上实证：川哥个人 skill 为 0，零计数选项被隐藏 → 整行只剩「共享给我的」，
+  // 看起来就像根本没有「我创建的」这个筛选。二元维度必须常驻。
+  const onlyShared = dashboardPage(
+    { uid: 'u1', engine: 'grok', xai: {}, kimi: {} },
+    { mySkills: [], sharedSkills: [skill('s', 'platform', 'admin')] },
+  )
+  assert.match(onlyShared, /data-v="mine" disabled>我创建的<i>0<\/i>/)
+
+  const onlyAdmin = adminPage({
+    users: [],
+    unlinkedBots: [],
+    skills: [skill('s', 'platform', 'admin')],
+    orgs: [],
+  })
+  assert.match(onlyAdmin, /data-v="user" disabled>用户创建的<i>0<\/i>/)
+})
+
+test('管理台按 createdBy 区分归属，不是按层瞎猜', () => {
+  // platform 层是管理员装的、user 层是用户装的 —— 两行分别落到两个归属值
+  assert.match(ADMIN, /data-own="admin"/)
+  assert.match(ADMIN, /data-own="user"/)
+})
+
+test('存量记录（没有 createdBy）按层兜底，不报错也不留空', () => {
+  const legacy = skill('old', 'platform', undefined)
+  delete legacy.createdBy
+  const legacyUser = skill('oldu', 'user:u1', undefined)
+  delete legacyUser.createdBy
+  const html = adminPage({ users: [], unlinkedBots: [], skills: [legacy, legacyUser], orgs: [] })
+  assert.match(html, /data-own="admin"/)
+  assert.match(html, /data-own="user"/)
+})
+
+test('对外页面不出现 emoji（图标一律内联 SVG）', () => {
+  for (const [name, html] of ALL) {
+    assert.doesNotMatch(html, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u, `${name} 混进了 emoji`)
+  }
+})
+
+test('版本号在两个页面顶栏都渲染出来了', () => {
+  for (const [name, html] of [
+    ['adminPage', ADMIN],
+    ['dashboardPage', DASH],
+  ]) {
+    assert.match(html, /badge b-mute mono[^>]*>v\d+\.\d+\.\d+</, `${name} 顶栏缺版本号`)
+  }
+})

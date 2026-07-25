@@ -113,6 +113,10 @@ const I = {
   lock: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>`,
   brain: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5.5a3 3 0 0 0-5.9-.7A2.8 2.8 0 0 0 4 9.4a2.9 2.9 0 0 0 .5 4.5A2.8 2.8 0 0 0 7 18.5a2.9 2.9 0 0 0 5 .8z"/><path d="M12 5.5a3 3 0 0 1 5.9-.7A2.8 2.8 0 0 1 20 9.4a2.9 2.9 0 0 1-.5 4.5A2.8 2.8 0 0 1 17 18.5a2.9 2.9 0 0 1-5 .8z"/><path d="M12 5.5v13.8"/></svg>`,
   bot: (s = 15) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V4.5M9 4.5h6"/><circle cx="9" cy="13" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="13" r="1" fill="currentColor" stroke="none"/><path d="M9.5 16.2h5"/></svg>`,
+  grid: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="13" y="3.5" width="7.5" height="4.5" rx="2"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="2"/><rect x="13" y="10" width="7.5" height="10.5" rx="2"/></svg>`,
+  sliders: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M5 4v6M5 14v6M12 4v3M12 11v9M19 4v10M19 18v2"/><circle cx="5" cy="12" r="2"/><circle cx="12" cy="9" r="2"/><circle cx="19" cy="16" r="2"/></svg>`,
+  shield: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M12 3.2 5 6v6c0 4 2.9 7.2 7 8.8 4.1-1.6 7-4.8 7-8.8V6l-7-2.8Z"/></svg>`,
+  pin: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15.5 3.5 20.5 8.5M14 5 9.5 8 5 9.5l9.5 9.5L16 14.5 19 10M8 16l-4 4"/></svg>`,
 }
 
 /**
@@ -123,12 +127,158 @@ function verBadge() {
   return `<span class="badge b-mute mono" style="margin-right:auto;letter-spacing:.2px" title="H 平台 ${escapeHtml(H_VERSION)} · 发布于 ${escapeHtml(H_RELEASED_AT)}">${escapeHtml(H_VERSION)}</span>`
 }
 
-export function page(title, body, { wide = false } = {}) {
+export function page(title, body, { wide = false, shell = false } = {}) {
+  // shell=true：应用外壳（左导航 + 右内容），自己管容器宽度，不套 .wrap
+  const inner = shell
+    ? `<div class="shell">${body}</div>`
+    : `<div class="wrap"${wide ? ' style="max-width:1180px"' : ''}>${body}</div>`
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
-<title>${escapeHtml(title)}</title><style>${BASE_CSS}</style></head>
-<body><div class="wrap"${wide ? ' style="max-width:1180px"' : ''}>${body}</div></body></html>`
+<title>${escapeHtml(title)}</title><style>${BASE_CSS}${shell ? SHELL_CSS : ''}</style></head>
+<body>${inner}</body></html>`
+}
+
+/**
+ * 应用外壳：左侧竖排导航 + 右侧对应内容（川哥 2026-07-26 指定，参照 multica
+ * `/[workspaceSlug]/(dashboard)` 的 AppSidebar 布局）。
+ *
+ * 度量直接对齐 multica 开源实现（packages/ui/components/ui/sidebar.tsx）：
+ * 侧栏 256px（我们收到 236px，因内容区列更少）、菜单项 h-8 / radius 6-7px /
+ * 13.5px 文字 / 16px 图标 / gap 8px；选中态是**淡底 + 中等字重**，不是彩色竖条
+ * ——竖条那种是 AI 生成 UI 的老套路，multica 自己也没用。右侧计数用等宽数字。
+ *
+ * 关键约束：tab 用 `location.hash` 路由。
+ *  1. 飞书卡片深链 `/go/<token>?to=memory` → `/dashboard#memory` 必须直接落到
+ *     记忆 tab（GO_SECTIONS 是封闭白名单，值就是这里的 tab id）。
+ *  2. 页面里大量操作走 `location.reload()`，hash 在 URL 上 → 刷新后还在原 tab。
+ * 因此面板 id 用 `pane-<tab>` 而不是 `<tab>`：避免浏览器再按锚点滚一次。
+ */
+const SHELL_CSS = `
+.shell{max-width:1320px;margin:0 auto;padding:0 22px 64px}
+.topbar{position:sticky;top:0;z-index:30;display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+ padding:14px 0 12px;background:var(--bg);border-bottom:1px solid var(--line)}
+.topbar .brand{display:flex;align-items:center;gap:9px;color:var(--text)}
+.topbar .brand svg{color:var(--text-2)}
+.cols{display:grid;grid-template-columns:236px minmax(0,1fr);gap:26px;align-items:start;padding-top:20px}
+/* 内容列必须能收缩：grid item 默认 min-width:auto，宽表格会把整页顶出横向滚动 */
+.panes{min-width:0}
+.rail{position:sticky;top:66px;display:flex;flex-direction:column}
+.railtabs{display:flex;flex-direction:column;gap:1px}
+.railcap{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--text-3);
+ padding:6px 10px;margin-top:14px}
+.railcap:first-child{margin-top:0}
+.navi{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 9px;
+ border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text-2);
+ font-family:inherit;font-size:13.5px;line-height:1;cursor:pointer;text-align:left;
+ transition:background .15s,color .15s,border-color .15s}
+.navi:hover{color:var(--text);background:color-mix(in srgb,var(--line) 45%,transparent)}
+.navi .ico{display:flex;flex:none;opacity:.65;transition:opacity .15s}
+.navi .lb{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.navi .n{flex:none;font-style:normal;font-size:11.5px;color:var(--text-3);
+ font-family:ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.navi.on{background:var(--surface);border-color:var(--line);color:var(--text);font-weight:650}
+.navi.on .ico{opacity:1}
+.navi.on .n{color:var(--text-2)}
+.navi .dot{flex:none;width:6px;height:6px;border-radius:50%;background:var(--pend-fg)}
+.railfoot{margin-top:18px;padding-top:12px;border-top:1px solid var(--line);
+ display:flex;flex-direction:column;gap:1px}
+/* 次要列的两档收窄：md 用于表格拥挤的笔记本宽度，sm 见 SKILLS_TABLE_CSS */
+@media (max-width:1180px){.col-md-hide,td.col-md-hide,th.col-md-hide{display:none}}
+.pane{display:none}
+.pane.on{display:block;animation:paneIn .34s cubic-bezier(.16,1,.3,1) both}
+@keyframes paneIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.pane.on{animation:none}}
+.phead{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin:0 0 16px}
+.phead h2{font-size:17px;font-weight:650;letter-spacing:-.015em;margin:0}
+.phead .ph-d{margin:5px 0 0;max-width:64ch;line-height:1.7}
+.phead .ph-a{margin-left:auto;display:flex;gap:7px;align-items:center;flex-wrap:wrap;flex:none}
+/* 面板内不再套二级卡片：分区用 1px 细线切，避免"什么都装白盒子"的观感 */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:20px}
+.card+.card{margin-top:14px}
+.sect{padding:18px 0;border-top:1px solid var(--line)}
+.sect:first-child{padding-top:0;border-top:0}
+.sect-t{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:650;
+ letter-spacing:.02em;color:var(--text);margin:0 0 3px}
+.sect-t svg{flex:none;opacity:.7;color:var(--text-2)}
+.sect-d{margin:0 0 12px;line-height:1.7}
+@media (max-width:880px){
+  .shell{padding:0 16px 56px}
+  .cols{grid-template-columns:minmax(0,1fr);gap:16px;padding-top:0}
+  .rail{position:sticky;top:53px;z-index:20;overflow-x:auto;
+   background:var(--bg);border-bottom:1px solid var(--line);
+   margin:0 -16px;padding:9px 16px;scrollbar-width:none}
+  .rail::-webkit-scrollbar{display:none}
+  .railtabs{flex-direction:row;gap:6px}
+  .railcap,.railfoot{display:none}
+  .navi{width:auto;flex:none;padding:0 12px;border-radius:999px;border-color:var(--line)}
+  .navi .lb{flex:none}
+}
+`
+
+/** 顶栏：品牌 + 标题 + 版本 + 主操作。次要操作放左栏底部，别挤顶栏。 */
+function shellTop(icon, title, actions = '') {
+  return `<header class="topbar">
+  <span class="brand">${icon}<h1>${escapeHtml(title)}</h1></span>
+  ${verBadge()}
+  ${actions}
+</header>`
+}
+
+/**
+ * 左栏。items: {id,label,icon,n?,dot?} —— `caption` 项渲染成分组小标题。
+ * @param {Array} items
+ * @param {string} footer 底部次要操作区 HTML
+ */
+function shellRail(items, footer = '') {
+  const body = items
+    .map((it) => {
+      if (it.caption) return `<div class="railcap">${escapeHtml(it.caption)}</div>`
+      const n = it.n == null || it.n === '' ? '' : `<i class="n">${escapeHtml(String(it.n))}</i>`
+      const dot = it.dot ? '<span class="dot" title="有待处理项"></span>' : ''
+      return `<button class="navi" role="tab" id="tab-${it.id}" aria-controls="pane-${it.id}" aria-selected="false" data-tab="${it.id}" onclick="hTab('${it.id}',1)">
+  <span class="ico">${it.icon}</span><span class="lb">${escapeHtml(it.label)}</span>${dot}${n}</button>`
+    })
+    .join('')
+  // role=tablist 只能包 tab 本身：底部的「退出登录」是普通链接，放进去会让
+  // 读屏软件把它念成一个 tab
+  return `<nav class="rail" aria-label="面板导航"><div class="railtabs" role="tablist">${body}</div>${
+    footer ? `<div class="railfoot">${footer}</div>` : ''
+  }</nav>`
+}
+
+/** 单个内容面板。默认隐藏，由 hTab 按 hash 点亮。 */
+function shellPane(id, { title, desc = '', actions = '', body }) {
+  return `<section class="pane" id="pane-${id}" role="tabpanel" aria-labelledby="tab-${id}">
+<div class="phead"><div><h2>${title}</h2>${desc ? `<p class="tiny ph-d">${desc}</p>` : ''}</div>${
+    actions ? `<div class="ph-a">${actions}</div>` : ''
+  }</div>
+${body}</section>`
+}
+
+/** hash ↔ tab 路由。写在每页 <script> 里（tabs 顺序即默认 tab）。 */
+function shellTabJs(tabs) {
+  return `
+const H_TABS=${JSON.stringify(tabs)}
+function hTab(id,fromClick){
+  if(H_TABS.indexOf(id)<0)id=H_TABS[0]
+  H_TABS.forEach(function(t){
+    var p=document.getElementById('pane-'+t)
+    if(p)p.classList.toggle('on',t===id)
+    document.querySelectorAll('.navi[data-tab="'+t+'"]').forEach(function(b){
+      b.classList.toggle('on',t===id)
+      b.setAttribute('aria-selected',t===id?'true':'false')
+    })
+  })
+  // hash 留在 URL 上：页面里的 location.reload() 刷新后仍回到当前 tab
+  if('#'+id!==location.hash)history.replaceState(null,'','#'+id)
+  if(fromClick)window.scrollTo({top:0,behavior:'instant'})
+  var on=document.querySelector('.navi.on')
+  if(on&&on.scrollIntoView)on.scrollIntoView({block:'nearest',inline:'nearest'})
+}
+window.addEventListener('hashchange',function(){hTab(location.hash.slice(1))})
+hTab(location.hash.slice(1))
+`
 }
 
 export function escapeHtml(s) {
@@ -505,7 +655,10 @@ function skillSummary(s) {
  * @param {string} o.id       组件实例 id 前缀（两页可共存）
  * @param {Array}  o.rows     [{cells:[html...], data:{dim:value}, search:'可搜文本'}]
  * @param {Array}  o.headers  表头文案
- * @param {Array}  o.dims     [{key,label,options:[{v,label}]}]
+ * @param {Array}  o.dims     [{key,label,keepEmpty?,options:[{v,label}]}]
+ *   keepEmpty：计数为 0 的选项也保留（置灰不可点）。默认隐藏零计数是为了不让
+ *   「来源」这类枚举很多的维度堆一排空选项；但**二元维度必须常驻**——川哥在
+ *   自己后台只看到「共享给我的」，就以为压根没有「我创建的」这个筛选（2026-07-26 实证）。
  * @param {string} o.emptyHtml 无数据时的整表空态
  */
 function skillsTable({ id, rows, headers, dims, emptyHtml }) {
@@ -530,11 +683,11 @@ function skillsTable({ id, rows, headers, dims, emptyHtml }) {
         .concat(
           d.options
             .map((o) => ({ ...o, n: counts.get(o.v) || 0 }))
-            .filter((o) => o.n > 0), // 全集里没有的选项不占位
+            .filter((o) => o.n > 0 || d.keepEmpty),
         )
         .map(
           (o) =>
-            `<button class="fchip${o.v === '' ? ' active' : ''}" data-dim="${d.key}" data-v="${escapeHtml(o.v)}">${escapeHtml(o.label)}<i>${o.n}</i></button>`,
+            `<button class="fchip${o.v === '' ? ' active' : ''}" data-dim="${d.key}" data-v="${escapeHtml(o.v)}"${o.n ? '' : ' disabled'}>${escapeHtml(o.label)}<i>${o.n}</i></button>`,
         )
         .join('')
       return `<div class="fgroup"><span class="flabel">${escapeHtml(d.label)}</span>${opts}</div>`
@@ -552,7 +705,11 @@ ${total ? `<div class="sktool">
 </div>` : ''}
 <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
 <thead><tr>${headers
-  .map((h) => (typeof h === 'string' ? `<th>${h}</th>` : `<th class="${h.hide === 'sm' ? 'col-sm-hide' : ''}">${h.label}</th>`))
+  .map((h) =>
+    typeof h === 'string'
+      ? `<th>${h}</th>`
+      : `<th class="col-${h.hide}-hide">${h.label}</th>`,
+  )
   .join('')}</tr></thead>
 <tbody>${body || `<tr><td colspan="${headers.length}">${emptyHtml}</td></tr>`}</tbody>
 <tbody class="sknohit" style="display:none"><tr><td colspan="${headers.length}" class="tiny" style="text-align:center;padding:22px 0">没有匹配的 skill —— 换个词或清空筛选</td></tr></tbody>
@@ -571,10 +728,12 @@ const STATBAR_CSS = `
 .statbar>div{flex:1;min-width:104px;padding:14px 18px}
 .statbar>div.sep{border-left:1px solid var(--line)}
 .statnum{font-size:21px;font-weight:650;letter-spacing:-.02em;margin-top:2px}
+/* 时间戳这类非数字值走小字号：21px 等宽在 104px 格子里必折成两行 */
+.statnum.txt{font-size:14px;font-weight:600;letter-spacing:0;white-space:nowrap;padding-top:5px}
 `
 
 const SKILLS_TABLE_CSS = `
-.sktable{margin-top:8px}
+.sktable{margin-top:2px}
 .sktool{display:flex;flex-direction:column;gap:7px;margin-bottom:10px}
 .skbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .skSearch{flex:1;min-width:170px;padding:7px 10px;font-size:13px}
@@ -584,6 +743,8 @@ const SKILLS_TABLE_CSS = `
  color:var(--text-2);font-family:inherit;font-size:12px;padding:3px 9px;border-radius:999px;cursor:pointer;
  transition:border-color .15s,background .15s,color .15s}
 .fchip:hover{border-color:var(--text-3)}
+.fchip[disabled]{opacity:.42;cursor:default}
+.fchip[disabled]:hover{border-color:var(--line)}
 .fchip i{font-style:normal;font-size:10.5px;color:var(--text-3);font-family:ui-monospace,Menlo,monospace}
 .fchip.active{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent);color:var(--accent);font-weight:600}
 .fchip.active i{color:var(--accent)}
@@ -595,10 +756,13 @@ const SKILLS_TABLE_CSS = `
 @media (max-width:560px){
   .col-sm-hide,.sktable td.col-sm-hide{display:none}
   .sktable table{table-layout:fixed;width:100%}
-  /* fixed 布局要显式配比，否则各列平分把名称列挤成竖排 */
-  .sktable td:first-child,.sktable th:first-child{width:44%;min-width:0}
-  .sktable td:nth-child(2),.sktable th:nth-child(2){width:22%}
-  .sktable td:last-child,.sktable th:last-child{width:78px}
+  /* fixed 布局要给名称列和操作列显式配比，否则各列平分把名称挤成竖排。
+     中间列按 col-sm-hide 隐藏后剩几列就平分几列——**别按 nth-child 定宽**，
+     加一列就会错位（归属列 v1.10.0 插在第 2 位时踩过）。 */
+  .sktable td:first-child,.sktable th:first-child{width:40%;min-width:0}
+  .sktable td:last-child,.sktable th:last-child{width:72px}
+  /* 兜底：真放不下时用省略号，别硬裁半个字 */
+  .sktable td .badge{max-width:100%;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
   .sktable th{overflow:hidden;text-overflow:ellipsis}
   .sktable td:last-child>div{flex-direction:column;gap:4px;align-items:stretch}
   .sktable td:last-child .btn{justify-content:center;padding:4px 6px;font-size:11.5px;white-space:nowrap}
@@ -706,7 +870,7 @@ export function adminPage(data) {
   <option value="admin"${u.role === 'admin' ? ' selected' : ''}>管理员</option>
 </select></td>
 <td>${bindDot(u.xai)} ${bindDot(u.kimi)}</td>
-<td class="mono" style="font-size:12px">${u.usageCount || 0}${u.lastActiveAt ? `<div class="tiny">${escapeHtml(u.lastActiveAt.slice(5, 16).replace('T', ' '))}</div>` : ''}</td>
+<td class="mono col-md-hide" style="font-size:12px">${u.usageCount || 0}${u.lastActiveAt ? `<div class="tiny">${escapeHtml(u.lastActiveAt.slice(5, 16).replace('T', ' '))}</div>` : ''}</td>
 <td>${active ? '<span class="badge b-ok">在线</span>' : '<span class="badge b-mute">停用</span>'}</td>
 <td>${u.appId ? (active
         ? `<button class="btn danger sm" onclick="op('${uidj}','deactivate')">停用</button>`
@@ -735,6 +899,20 @@ export function adminPage(data) {
 
   // multica skill-list 模式：搜索 + 多维筛选 + 分页（组件 skillsTable）
   const layerKind = (l) => (l === 'platform' ? 'platform' : l.startsWith('org:') ? 'org' : 'user')
+  /**
+   * 归属：管理员自己装的 vs 用户自建。**优先认 createdBy**（v1.10.0 起写入）；
+   * 存量记录没有该字段，只能按层兜底推断——user: 层必定是用户自己装的，其余
+   * 归到管理员。⚠️ 兜底会把「存量的、部门负责人发布的 org 层」错算成管理员，
+   * 这是无法从历史数据里还原的信息，不硬编成"已知"。新装的一律准确。
+   */
+  const ownerKind = (s) =>
+    s.createdBy ? (s.createdBy === 'admin' ? 'admin' : 'user') : s.layer.startsWith('user:') ? 'user' : 'admin'
+  const ownerWho = (s) =>
+    s.createdBy && s.createdBy !== 'admin'
+      ? s.createdBy
+      : s.layer.startsWith('user:')
+        ? s.layer.slice(5)
+        : ''
   const statusKind = (s) =>
     (s.status || 'active') === 'pending'
       ? 'pending'
@@ -745,13 +923,23 @@ export function adminPage(data) {
     id: 'skAdmin',
     headers: [
       '<span class="lbl-full">名称 / 功能简介</span><span class="lbl-sm">名称</span>',
+      { label: '归属', hide: 'sm' },
       '层',
       { label: '来源', hide: 'sm' },
-      { label: '大小', hide: 'sm' },
-      '状态',
+      { label: '大小', hide: 'md' },
+      { label: '状态', hide: 'sm' },
       '',
     ],
     dims: [
+      {
+        key: 'own',
+        label: '归属',
+        keepEmpty: true, // 二元维度常驻：0 个也要让人看见有这个筛选
+        options: [
+          { v: 'admin', label: '我创建的' },
+          { v: 'user', label: '用户创建的' },
+        ],
+      },
       {
         key: 'layer',
         label: '层级',
@@ -790,16 +978,27 @@ export function adminPage(data) {
       const keyj = escapeHtml(s.key)
       const isPending = (s.status || 'active') === 'pending'
       const summary = skillSummary(s)
+      const who = ownerWho(s)
       return {
-        data: { layer: layerKind(s.layer), origin: originLabel(s.origin), status: statusKind(s) },
-        search: `${s.name} ${summary}`,
+        data: {
+          own: ownerKind(s),
+          layer: layerKind(s.layer),
+          origin: originLabel(s.origin),
+          status: statusKind(s),
+        },
+        search: `${s.name} ${summary} ${who}`,
         cells: [
-          `<td style="white-space:normal;max-width:340px"><b>${escapeHtml(s.name)}</b>
+          `<td style="white-space:normal;max-width:300px"><b>${escapeHtml(s.name)}</b>
 <div class="tiny skdesc" id="sd_${keyj.replace(/[^A-Za-z0-9_-]/g, '_')}" data-raw="${escapeHtml(s.summaryZh || '')}">${escapeHtml(summary)}</div></td>`,
+          `<td class="col-sm-hide">${
+            ownerKind(s) === 'admin'
+              ? '<span class="badge b-mute">我创建的</span>'
+              : `<span class="badge b-info" title="由用户 ${escapeHtml(who)} 自行添加">${escapeHtml(who || '用户')}</span>`
+          }</td>`,
           `<td>${layerBadgeHtml(s.layer)}</td>`,
           `<td class="muted col-sm-hide" style="font-size:12.5px">${originLabel(s.origin)}</td>`,
-          `<td class="mono col-sm-hide" style="font-size:12px">${(s.size / 1024).toFixed(1)}KB</td>`,
-          `<td>${skillStatus(s)}</td>`,
+          `<td class="mono col-md-hide" style="font-size:12px">${(s.size / 1024).toFixed(1)}KB</td>`,
+          `<td class="col-sm-hide">${skillStatus(s)}</td>`,
           `<td><div style="display:flex;gap:6px;align-items:center">
   ${isPending ? `<button class="btn sm" onclick="approveSkill('${keyj}')">批准</button>` : ''}
   <button class="btn ghost sm" onclick="editSummary('${keyj}')" title="编辑简介">简介</button>
@@ -820,17 +1019,24 @@ export function adminPage(data) {
     .join('')
 
   const body = `
-<header class="fade" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 18px">
-  <span style="color:var(--text-2)">${I.mark(22)}</span>
-  <h1>H 平台 · 控制台</h1>
-  ${verBadge()}
-  <button class="btn sm" onclick="ivOpen()">${I.plus} 开通用户</button>
-  <button class="btn ghost sm" onclick="location.reload()">${I.refresh} 刷新</button>
-  <a class="btn ghost sm" href="/admin/logout">${I.out} 登出</a>
-</header>
-<div id="linkOut" class="muted fade" style="margin:-8px 0 12px;word-break:break-all"></div>
+${shellTop(I.mark(22), 'H 平台 · 控制台', `<button class="btn sm" onclick="ivOpen()">${I.plus} 开通用户</button>`)}
+<div class="cols">
+${shellRail(
+    [
+      { id: 'overview', label: '总览', icon: I.grid },
+      { id: 'users', label: '用户', icon: I.users, n: users.length },
+      { id: 'skills', label: 'Skills', icon: I.box, n: skills.length, dot: pendingSkills > 0 },
+      { id: 'orgs', label: '部门', icon: I.org, n: orgs.length },
+    ],
+    `<button class="navi" onclick="location.reload()"><span class="ico">${I.refresh}</span><span class="lb">刷新数据</span></button>
+<a class="navi" href="/admin/logout"><span class="ico">${I.out}</span><span class="lb">退出登录</span></a>`,
+  )}
+<div class="panes">
 
-<div class="fade statbar" style="--i:1">
+${shellPane('overview', {
+    title: '总览',
+    desc: '平台整体状态。用户设置改动约 20 秒下发，skills 约 1 分钟同步到执行面。',
+    body: `<div class="statbar">
   ${[
     ['用户', users.length],
     ['在线', online],
@@ -844,33 +1050,40 @@ export function adminPage(data) {
     )
     .join('')}
 </div>
+${(data.unlinkedBots || []).length ? `<div class="card">
+  <div class="sect-t">${I.bot()} 待关联 Bot（${data.unlinkedBots.length}）</div>
+  <p class="tiny sect-d">这些 Bot 已扫码注册但还没有账号。分配一个 uid 即可激活。</p>
+  ${unlinked}
+</div>` : `<div class="card"><div class="sect-t">${I.bot()} 待关联 Bot</div>
+  <p class="tiny sect-d" style="margin:0">没有待关联的 Bot——扫码开通的用户会自动成号并出现在「用户」里。</p></div>`}`,
+  })}
 
-<div class="panel fade" style="--i:2">
-  <div class="ptitle">${I.users} 用户（${users.length}）</div>
+${shellPane('users', {
+    title: `用户（${users.length}）`,
+    desc: '引擎、部门、角色改完即时生效；停用后该用户的 Bot 不再响应消息。',
+    body: `<div class="card" style="padding:14px 20px">
   <div style="overflow-x:auto;margin:0 -20px;padding:0 20px"><table>
-  <thead><tr><th>用户（飞书名）</th><th>Bot appId</th><th>引擎</th><th>部门</th><th>角色</th><th>绑定</th><th>用量</th><th>状态</th><th></th></tr></thead>
-  <tbody>${rows || '<tr><td colspan="8" style="text-align:center;padding:28px 0"><div class="muted">还没有用户</div><div class="tiny" style="margin-top:4px">点右上「开通用户」填个账号名生成链接，发给他扫码即自动上线</div></td></tr>'}</tbody>
+  <thead><tr><th>用户（飞书名）</th><th>Bot appId</th><th>引擎</th><th>部门</th><th>角色</th><th>绑定</th><th class="col-md-hide">用量</th><th>状态</th><th></th></tr></thead>
+  <tbody>${rows || '<tr><td colspan="9" style="text-align:center;padding:28px 0"><div class="muted">还没有用户</div><div class="tiny" style="margin-top:4px">点右上「开通用户」生成通用链接，发给谁都能扫码自助上线</div></td></tr>'}</tbody>
   </table></div>
-</div>
+  <div id="memAdminSlot"></div>
+</div>`,
+  })}
 
-<div class="panel fade" style="--i:3">
-  <div class="ptitle" style="margin-bottom:0">${I.box} Skills（${skills.length}）
-    <button class="btn sm" style="margin-left:auto" onclick="mkOpen()">${I.plus} 添加 Skill</button>
-  </div>
-  ${adminTable}
-  <div class="tiny" style="margin-top:10px">内容仅来自可信域 · ≤100KB · 装前安全扫描 · 公司部门层需再确认一次 · 约 1 分钟内同步生效</div>
-</div>
+${shellPane('skills', {
+    title: `Skills（${skills.length}）`,
+    desc: '内容仅来自可信域 · ≤100KB · 装前安全扫描 · 公司部门层需再确认一次 · 约 1 分钟内同步生效。',
+    actions: `<button class="btn sm" onclick="mkOpen()">${I.plus} 添加 Skill</button>`,
+    body: `<div class="card" style="padding:16px 20px">${adminTable}</div>`,
+  })}
 
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start" id="cols">
-  <div class="panel fade" style="--i:4;margin:0">
-    <div class="ptitle">${I.org} 部门（${orgs.length}）</div>
-    ${orgRows || '<div class="tiny">暂无部门 —— 在用户表点「设部门」即自动创建；skill 装到公司部门层后部门成员沙箱可见</div>'}
-  </div>
-  ${(data.unlinkedBots || []).length ? `<div class="panel fade" style="--i:4;margin:0">
-    <div class="ptitle">${I.bot()} 待关联 Bot（${data.unlinkedBots.length}）—— 已扫码注册，分配 uid 后激活</div>
-    ${unlinked}
-  </div>` : ''}
-</div>
+${shellPane('orgs', {
+    title: `部门（${orgs.length}）`,
+    desc: '部门在「用户」里给某人设部门时自动创建。skill 装到公司部门层后，本部门成员的沙箱里都能看到。',
+    body: `<div class="card">${orgRows || '<div class="tiny" style="margin:0">暂无部门。到「用户」页给任意用户设一个部门即可创建。</div>'}</div>`,
+  })}
+
+</div></div>
 
 <div id="ivModal" class="mkmodal">
 <div class="panel" style="max-width:440px;width:100%;margin:0">
@@ -953,8 +1166,8 @@ async function upgGen(){
       try{
         const s=await (await fetch('/register/api/status?id='+encodeURIComponent(r.flowId))).json()
         const el=document.getElementById('upgStatus')
-        if(s.status==='done'){el.textContent='✅ 已完成，新权限已生效';clearInterval(upgTimer);upgTimer=null}
-        else if(s.status==='error'){el.textContent='❌ '+(s.error||'失败');clearInterval(upgTimer);upgTimer=null}
+        if(s.status==='done'){el.textContent='已完成，新权限已生效';el.className='tiny ok';clearInterval(upgTimer);upgTimer=null}
+        else if(s.status==='error'){el.textContent=(s.error||'失败');el.className='tiny warn';clearInterval(upgTimer);upgTimer=null}
         else if(s.status==='denied'){el.textContent='用户拒绝了授权';clearInterval(upgTimer);upgTimer=null}
         else if(s.status==='expired'){el.textContent='二维码已过期，请重新生成';clearInterval(upgTimer);upgTimer=null}
       }catch(e){}
@@ -1015,7 +1228,7 @@ ${marketModal({
   return layer`,
   })}
 
-<footer>H 平台管理台 · 会话 12h · 操作自动同步（用户设置约 20 秒 / skills 约 1 分钟）</footer>
+<footer>H 平台管理台 · 会话 12 小时</footer>
 
 <style>
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -1026,11 +1239,11 @@ tbody tr:hover{background:color-mix(in srgb,var(--line) 30%,transparent)}
 tbody tr:last-child td{border-bottom:0}
 th{color:var(--text-3);font-weight:600;font-size:11.5px;letter-spacing:.05em}
 select{padding:5px 7px;font-size:12.5px}
-.skdesc{white-space:normal;line-height:1.5;margin-top:1px;max-width:330px}
+.skdesc{white-space:normal;line-height:1.5;margin-top:1px;max-width:300px}
+.statbar{margin-bottom:14px}
 ${STATBAR_CSS}
 ${SKILLS_TABLE_CSS}
 ${MARKET_CSS}
-@media (max-width:900px){#cols{grid-template-columns:1fr}}
 </style>
 <script>
 async function api(path,body){
@@ -1055,8 +1268,10 @@ async function memView(uid){
   if(!box){
     box=document.createElement('pre')
     box.id='memAdminBox'
-    box.style.cssText='margin:12px 0;padding:12px;border:1px solid #8886;border-radius:8px;font:12px/1.7 ui-monospace,monospace;white-space:pre-wrap;max-height:320px;overflow:auto'
-    document.querySelector('table').parentElement.appendChild(box)
+    box.style.cssText='margin:12px 0 2px;padding:12px;border:1px solid #8886;border-radius:8px;font:12px/1.7 ui-monospace,monospace;white-space:pre-wrap;max-height:320px;overflow:auto'
+    // 固定挂到用户面板里的槽位——别用 querySelector('table') 找宿主，
+    // 分 tab 后"第一个 table"可能在别的面板里，结果贴到看不见的地方去了
+    document.getElementById('memAdminSlot').appendChild(box)
   }
   const m=d.mirror
   const lines=['【'+uid+' 记忆概览】']
@@ -1066,7 +1281,7 @@ async function memView(uid){
     ;(m.pages||[]).slice(0,30).forEach(p=>lines.push('· ['+p.project+'] '+p.title+'  ('+p.path+')'))
     const qs=m.quarantined||[]
     if(qs.length){lines.push('','【隐私卡口拦截 '+qs.length+' 件（内容未入库，留在执行机）】')
-      qs.forEach(q=>lines.push('⛔ '+q.path+'  命中: '+(q.hit||[]).join('、')))}
+      qs.forEach(q=>lines.push('[拦截] '+q.path+'  命中: '+(q.hit||[]).join('、')))}
     lines.push('','SOUL.md: '+(m.soul?m.soul.length+' 字符':'（未设置）'))
   }
   const po=(d.ops&&d.ops.pending)||[]
@@ -1105,8 +1320,9 @@ async function rmSkill(key){
   if(r.ok)location.reload();else alert(r.error||'失败')
 }
 ${SKILLS_TABLE_JS}
+${shellTabJs(['overview', 'users', 'skills', 'orgs'])}
 </script>`
-  return page('管理台 · H 平台', body, { wide: true })
+  return page('管理台 · H 平台', body, { shell: true })
 }
 
 export function registerPage(token, intent = {}) {
@@ -1206,50 +1422,67 @@ function providerRow(key, label, info, extra = '') {
 }
 
 /**
- * H-P3.2 · 「我的记忆」面板。
+ * H-P3.2 · 「我的记忆」与「人格与规则」两个面板的正文。
  *
- * 展示的**全部是元数据**（标题 / 归属 / 时间 / 体积）——正文永远留在执行面，
- * 不经公网。这一屏的价值是消除黑盒：让用户看见 agent 到底记了哪些主题。
+ * 展示的**全部是元数据 + 正文**，但正文只在本人会话里取；执行面的原始记录不经
+ * 公网。这两屏的价值是消除黑盒：让用户看见 agent 到底记了什么、按什么规矩说话。
+ *
+ * 拆成两个函数是因为 v1.10.0 起左栏把它们分成了两个 tab；共用的脚本仍只有一份
+ * （MEMORY_JS），`memLoad()` 一次拉取同时喂给两屏——两份数据源自同一个
+ * `/api/memory`，分开请求纯属浪费。
  */
-function memoryPanel() {
-  // H-P1（v1.7.0）：从「摘要只读」升级为完整管理器——列表/查看/编辑/删除 +
-  // SOUL.md 人格编辑 + 隔离清单。数据来自 /api/memory（仅本人），操作经
-  // /api/memory-op 排队 → 执行机轮询执行（约 1 分钟生效）。
-  // 记忆正文一律走 DOM textContent/value 注入，绝不 innerHTML（防存储型 XSS）。
-  // id="memory"：飞书卡片「我的记忆」按钮直达此处（/go/<token>?to=memory →
-  // /dashboard#memory）。scroll-margin-top 留出吸顶栏高度，否则锚点会被盖住。
-  return `<div class="panel fade" id="memory" style="--i:3;scroll-margin-top:72px">
-<div class="ptitle" style="margin-bottom:2px">${I.brain} 我的记忆 <span id="memCnt" class="badge b-mute">加载中…</span>
-  <button class="btn sm" style="margin-left:auto" onclick="memLoad()">刷新</button></div>
-<p class="tiny" style="margin:4px 0 8px;line-height:1.8">
-  助手会自动沉淀记忆（按会话节奏，非即时）。这里可查看、编辑、删除；改动排队下发到执行机，<b>约 1 分钟生效</b>。内容仅你本人与平台管理员可见。</p>
-<div id="memPend" class="tiny" style="margin:0 0 8px"></div>
-<div style="display:flex;gap:12px;flex-wrap:wrap">
-  <div id="memList" style="flex:1;min-width:240px;max-height:360px;overflow:auto;border:1px solid var(--line,#3333);border-radius:8px;padding:4px"></div>
-  <div style="flex:1.6;min-width:280px">
-    <div class="tiny mono" id="memPath" style="margin-bottom:4px">← 点左侧条目查看</div>
-    <textarea id="memBody" spellcheck="false" style="width:100%;height:280px;font:12px/1.6 ui-monospace,monospace;border-radius:8px;padding:8px;box-sizing:border-box" disabled></textarea>
-    <div style="margin-top:6px;display:flex;gap:8px">
+function memoryPaneBody() {
+  return `<div class="card" style="padding:15px 20px 18px">
+<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+  <span id="memCnt" class="badge b-mute">加载中…</span>
+  <span id="memPend" style="display:flex;gap:6px;flex-wrap:wrap"></span>
+  <button class="btn ghost sm" style="margin-left:auto" onclick="memLoad()">刷新</button>
+</div>
+<div class="memgrid">
+  <div id="memList" class="memlist"></div>
+  <div style="min-width:0">
+    <div class="tiny mono" id="memPath" style="margin-bottom:5px;color:var(--text-3)">选左侧任一条目查看内容</div>
+    <textarea id="memBody" spellcheck="false" class="code" style="width:100%;height:296px" disabled></textarea>
+    <div style="margin-top:8px;display:flex;gap:8px">
       <button class="btn sm" id="memSaveBtn" onclick="memSave()" disabled>保存修改</button>
       <button class="btn danger sm" id="memDelBtn" onclick="memDel()" disabled>删除此条</button>
     </div>
   </div>
 </div>
-<div class="ptitle" style="margin-top:18px;margin-bottom:2px">🎭 助手配置文件</div>
-<p class="tiny" style="margin:4px 0 8px;line-height:1.8">
-  这三份文件决定助手的人格与行为规矩，都可以直接改。保存后<b>下一轮对话生效</b>（约 1 分钟下发）。
-  改坏了点「恢复默认」即可还原；每次保存前系统也会自动留一份 <span class="mono">.bak</span>。</p>
-<div id="profTabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px"></div>
-<div id="profDesc" class="tiny" style="margin:0 0 6px;line-height:1.7;opacity:.85"></div>
-<textarea id="profBody" spellcheck="false" style="width:100%;height:200px;font:12px/1.6 ui-monospace,monospace;border-radius:8px;padding:8px;box-sizing:border-box"></textarea>
-<div style="margin-top:6px;display:flex;gap:8px;align-items:center">
+<div id="memQuar"></div>
+</div>`
+}
+
+function profilePaneBody() {
+  return `<div class="card" style="padding:15px 20px 18px">
+<div id="profTabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
+<div id="profDesc" class="tiny" style="margin:0 0 8px;line-height:1.7"></div>
+<textarea id="profBody" spellcheck="false" class="code" style="width:100%;height:300px"></textarea>
+<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
   <button class="btn sm" onclick="profSave()">保存</button>
   <button class="btn ghost sm" onclick="profReset()">恢复默认</button>
-  <span id="profPath" class="tiny mono" style="opacity:.6"></span>
+  <span id="profPath" class="tiny mono" style="color:var(--text-3)"></span>
 </div>
-<div id="memQuar"></div>
-</div>
-<script>
+</div>`
+}
+
+const MEMORY_CSS = `
+.memgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:16px;align-items:start}
+@media (max-width:760px){.memgrid{grid-template-columns:1fr}}
+.memlist{height:352px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px;
+ display:flex;flex-direction:column;gap:1px}
+.memlist>.tiny:only-child{margin:auto;text-align:center;max-width:24ch;line-height:1.8;padding:0 12px}
+.memitem{padding:7px 9px;border-radius:6px;cursor:pointer;transition:background .12s}
+.memitem:hover{background:color-mix(in srgb,var(--line) 40%,transparent)}
+.memitem.on{background:color-mix(in srgb,var(--accent) 9%,transparent)}
+.memitem .mt{display:flex;align-items:center;gap:5px;font-weight:600;font-size:12.5px}
+.memitem .mt svg{flex:none;color:var(--text-3)}
+textarea.code{font:12px/1.65 ui-monospace,"SF Mono",Menlo,monospace;border-radius:8px;padding:10px;
+ box-sizing:border-box;resize:vertical}
+`
+
+/** 记忆 / 人格两屏共用脚本（memLoad 一次拉取喂两屏）。 */
+const MEMORY_JS = `
 let MEM = null, MEM_SEL = -1
 function memEl(tag, cls, text){ const e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e }
 async function memLoad(){
@@ -1261,31 +1494,33 @@ async function memLoad(){
   const pages = (MEM && MEM.pages) || []
   cnt.textContent = pages.length ? (pages.length + ' 条') : '暂无内容'
   if(!pages.length){
-    list.append(memEl('div','tiny','还没有记忆。跟你的助手多聊几轮，或直接说「记住：…」。'))
+    list.append(memEl('div','tiny','还没有记忆。跟你的助手多聊几轮，或者直接说「记住：…」。'))
   }
   pages.forEach((p,i)=>{
     const it = memEl('div','memitem')
-    it.style.cssText='padding:6px 8px;border-radius:6px;cursor:pointer'
-    const t = memEl('div',null,(p.pinned?'📌 ':'')+p.title); t.style.fontWeight='600'; t.style.fontSize='12.5px'
+    const t = memEl('div','mt')
+    if(p.pinned) t.innerHTML = ${JSON.stringify(I.pin)}
+    t.append(memEl('span',null,p.title))
     it.append(t)
-    if(p.note){ const n=memEl('div','tiny',p.note); n.style.cssText='opacity:.75;line-height:1.5;margin:2px 0'; it.append(n) }
-    const s = memEl('div','tiny mono', p.project+'/'+p.path+' · '+String(p.updatedAt).slice(5,16).replace('T',' '))
-    it.append(s)
+    if(p.note){ const n=memEl('div','tiny',p.note); n.style.cssText='opacity:.8;line-height:1.5;margin:2px 0'; it.append(n) }
+    it.append(memEl('div','tiny mono', p.project+'/'+p.path+' · '+String(p.updatedAt).slice(5,16).replace('T',' ')))
     it.onclick = ()=>memPick(i)
     list.append(it)
   })
   const pend = document.getElementById('memPend'); pend.replaceChildren()
   const po = (d.ops && d.ops.pending) || []
   const dn = ((d.ops && d.ops.done) || []).filter(x=>!x.ok)
-  if(po.length) pend.append(memEl('span','badge b-pend','⏳ '+po.length+' 个操作待执行（约 1 分钟）'))
+  if(po.length) pend.append(memEl('span','badge b-pend', po.length+' 个改动待下发（约 1 分钟）'))
   dn.slice(0,3).forEach(x=>pend.append(memEl('span','badge b-warn',(x.path||'')+' 失败：'+(x.error||''))))
   profRender()
   const q = document.getElementById('memQuar'); q.replaceChildren()
   const qs = (MEM && MEM.quarantined) || []
   if(qs.length){
-    q.append(memEl('div','ptitle','🛡 隐私卡口拦截（未同步进记忆）'))
-    const p2 = memEl('p','tiny','以下来自助手原始记录的内容命中敏感词被拦下，未进入记忆库。如属误拦请联系管理员。')
-    q.append(p2)
+    const h = memEl('div','sect-t'); h.innerHTML = ${JSON.stringify(I.shield)}
+    h.append(memEl('span',null,'隐私卡口拦截（未进入记忆库）'))
+    h.style.marginTop='16px'
+    q.append(h)
+    q.append(memEl('p','tiny sect-d','以下内容命中敏感词被拦在执行机，没有同步进记忆。如属误拦请联系管理员。'))
     qs.forEach(x=>{ q.append(memEl('div','tiny mono','· '+x.path+'（命中：'+(x.hit||[]).join('、')+'）')) })
   }
   if(MEM_SEL>=0 && MEM_SEL<pages.length) memPick(MEM_SEL)
@@ -1297,7 +1532,7 @@ function memPick(i){
   const ta = document.getElementById('memBody'); ta.value = p.content; ta.disabled = false
   document.getElementById('memSaveBtn').disabled = false
   document.getElementById('memDelBtn').disabled = false
-  document.querySelectorAll('#memList .memitem').forEach((e,j)=>{ e.style.background = j===i?'rgba(120,120,255,.12)':'' })
+  document.querySelectorAll('#memList .memitem').forEach((e,j)=>{ e.classList.toggle('on', j===i) })
 }
 async function memOp(body){
   const r = await fetch('/api/memory-op',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -1353,8 +1588,7 @@ function profReset(){
   memOp({action:'profile-reset',profileKey:cur.key})
 }
 memLoad(); setInterval(memLoad, 45000)
-</script>`
-}
+`
 
 export function dashboardPage(user, extras = {}) {
   // H-P3.3：本部门负责人可发布到公司部门层（服务端 canWriteLayer 复核）
@@ -1376,13 +1610,14 @@ export function dashboardPage(user, extras = {}) {
       '<span class="lbl-full">名称 / 功能简介</span><span class="lbl-sm">名称</span>',
       '归属',
       { label: '来源', hide: 'sm' },
-      '状态',
+      { label: '状态', hide: 'sm' },
       '',
     ],
     dims: [
       {
         key: 'own',
         label: '归属',
+        keepEmpty: true, // 同管理台：个人 skill 为 0 时也要看得见这个筛选
         options: [
           { v: 'mine', label: '我创建的' },
           { v: 'shared', label: '共享给我的' },
@@ -1424,7 +1659,7 @@ export function dashboardPage(user, extras = {}) {
 <div class="tiny skdesc"${mine ? ` id="md_${keyj.replace(/[^A-Za-z0-9_-]/g, '_')}" data-raw="${escapeHtml(s.summaryZh || '')}"` : ''}>${escapeHtml(summary)}</div></td>`,
           `<td>${mine ? '<span class="badge b-pend">我创建的</span>' : layerBadgeHtml(s.layer)}</td>`,
           `<td class="muted col-sm-hide" style="font-size:12.5px">${originLabel(s.origin)}</td>`,
-          `<td>${
+          `<td class="col-sm-hide">${
             shadowed
               ? '<span class="badge b-mute" title="你有同名个人副本，实际生效的是你的副本">已被覆盖</span>'
               : '<span class="badge b-ok">使用中</span>'
@@ -1439,12 +1674,12 @@ export function dashboardPage(user, extras = {}) {
       }
     }),
   })
+  const memCount = extras.memory?.totals?.pages ?? ''
   const body = `
-<header class="fade" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 16px">
-  <span style="color:var(--text-2)">${I.bot(22)}</span>
-  <h1>我的 Agent</h1>
-  ${verBadge()}
-  <span class="badge b-info">${engine === 'kimi' ? 'Kimi 引擎' : 'Grok 引擎'}</span>
+${shellTop(
+    I.bot(22),
+    '我的 Agent',
+    `<span class="badge b-info">${engine === 'kimi' ? 'Kimi 引擎' : 'Grok 引擎'}</span>
   ${
     user.org
       ? `<span class="badge b-mute">部门·${escapeHtml(user.orgLabel || user.org)}</span>`
@@ -1452,61 +1687,84 @@ export function dashboardPage(user, extras = {}) {
         ? // 只有该 Bot 真配了回调白名单才给链接——否则点进去是飞书的报错页
           `<a class="badge b-pend" href="/feishu/authz/start" style="text-decoration:none" title="授权后自动读取你的飞书部门">部门待认领 · 去授权</a>`
         : `<span class="badge b-pend" title="平台会自动识别；识别不到可让管理员手填，不影响使用">部门待认领</span>`
-  }
-</header>
-<div class="tiny fade mono" style="margin:-8px 0 14px">账号 ${escapeHtml(user.uid)}${user.appId ? ` · Bot ${escapeHtml(user.appId)}` : ''}</div>
-${
-  extras.authz === 'nodept'
-    ? `<div class="panel fade" style="--i:1;border-color:var(--warn-line,var(--line));margin-bottom:12px"><b>授权成功，但没读到部门</b><div class="tiny" style="margin-top:6px;line-height:1.8">飞书返回的资料里没有部门信息——多半是这个机器人的<b>通讯录数据范围</b>还没开通。可以让管理员在控制台手填，不影响使用。</div></div>`
-    : extras.authz === 'ok'
-      ? `<div class="panel fade" style="--i:1;margin-bottom:12px"><b class="ok">部门已自动填好</b><div class="tiny" style="margin-top:6px">之后你就能看到本部门共享的 skills 了。</div></div>`
-      : ''
-}
+  }`,
+  )}
+<div class="cols">
+${shellRail(
+    [
+      { id: 'overview', label: '总览', icon: I.grid },
+      { id: 'memory', label: '我的记忆', icon: I.brain, n: memCount },
+      { id: 'profile', label: '人格与规则', icon: I.sliders },
+      { id: 'skills', label: 'Skills', icon: I.box, n: allRows.length },
+    ],
+    `<div class="tiny mono" style="padding:4px 10px;line-height:1.7;color:var(--text-3);word-break:break-all">账号 ${escapeHtml(user.uid)}${user.appId ? `<br>Bot ${escapeHtml(user.appId)}` : ''}</div>`,
+  )}
+<div class="panes">
 
-<div class="fade statbar" style="--i:1">
+${shellPane('overview', {
+    title: '总览',
+    desc: '绑定你自己的订阅，Agent 用你的额度对话。平台不接触密码，令牌加密存储。',
+    body: `${
+      extras.authz === 'nodept'
+        ? `<div class="card" style="margin-bottom:14px"><b>授权成功，但没读到部门</b><div class="tiny" style="margin-top:6px;line-height:1.8">飞书返回的资料里没有部门信息——多半是这个机器人的<b>通讯录数据范围</b>还没开通。可以让管理员在控制台手填，不影响使用。</div></div>`
+        : extras.authz === 'ok'
+          ? `<div class="card" style="margin-bottom:14px"><b class="ok">部门已自动填好</b><div class="tiny" style="margin-top:6px">之后你就能看到本部门共享的 skills 了。</div></div>`
+          : ''
+    }
+<div class="statbar">
   ${[
     ['可用 Skills', allRows.length],
     ['我创建的', mySkills.length],
     ['记忆条目', extras.memory?.totals?.pages ?? '—'],
     ['累计任务', user.usageCount || 0],
-    ['最近活跃', user.lastActiveAt ? escapeHtml(user.lastActiveAt.slice(5, 16).replace('T', ' ')) : '—'],
+    ['最近活跃', user.lastActiveAt ? escapeHtml(user.lastActiveAt.slice(5, 16).replace('T', ' ')) : '—', true],
   ]
     .map(
-      ([label, v], i) => `<div${i ? ' class="sep"' : ''}>
+      ([label, v, txt], i) => `<div${i ? ' class="sep"' : ''}>
   <div class="tiny" style="letter-spacing:.05em">${label}</div>
-  <div class="mono statnum">${v}</div></div>`,
+  <div class="mono statnum${txt ? ' txt' : ''}">${v}</div></div>`,
     )
     .join('')}
 </div>
+<div class="card">
+  <div class="sect">
+    <div class="sect-t">${I.key} 订阅绑定</div>
+    <p class="tiny sect-d">授权走各家官方页面完成，平台只保存加密后的令牌。</p>
+    ${providerRow('xai', 'xAI SuperGrok', user.xai, 'grok 引擎使用')}
+    ${providerRow('kimi', 'Kimi Code', user.kimi, 'kimi 引擎使用 · 国内直连')}
+  </div>
+  <div class="sect">
+    <div class="sect-t">${I.bolt} 对话引擎</div>
+    <p class="tiny sect-d">切换约 20 秒生效，需要已绑定对应订阅。</p>
+    <div class="radio" style="margin-top:0;max-width:320px">
+      <label><input type="radio" name="engine" value="grok" ${engine === 'grok' ? 'checked' : ''} onchange="setEngine('grok')"><span>Grok</span></label>
+      <label><input type="radio" name="engine" value="kimi" ${engine === 'kimi' ? 'checked' : ''} onchange="setEngine('kimi')"><span>Kimi</span></label>
+    </div>
+    <div class="tiny" id="engineMsg" style="margin-top:9px"></div>
+  </div>
+</div>`,
+  })}
 
-<div id="uCols">
-<div class="panel fade" style="--i:1;margin:0">
-<div class="ptitle">${I.key} 订阅绑定（BYOS）</div>
-<p class="tiny" style="margin:-6px 0 4px">绑定你自己的订阅，Agent 用你的额度对话。平台不接触密码，令牌加密存储。</p>
-${providerRow('xai', 'xAI SuperGrok', user.xai, 'grok 引擎使用')}
-${providerRow('kimi', 'Kimi Code', user.kimi, 'kimi 引擎使用 · 国内直连')}
-</div>
+${shellPane('memory', {
+    title: '我的记忆',
+    desc: '助手会按会话节奏自动沉淀记忆，不是即时的。这里可以查看、修改、删除；改完排队下发到执行机，约 1 分钟生效。内容仅你本人与平台管理员可见。',
+    body: memoryPaneBody(),
+  })}
 
-<div class="panel fade" style="--i:2;margin:0">
-<div class="ptitle">${I.bolt} 对话引擎</div>
-<div class="radio">
-<label><input type="radio" name="engine" value="grok" ${engine === 'grok' ? 'checked' : ''} onchange="setEngine('grok')"><span>Grok</span></label>
-<label><input type="radio" name="engine" value="kimi" ${engine === 'kimi' ? 'checked' : ''} onchange="setEngine('kimi')"><span>Kimi</span></label>
-</div>
-<div class="tiny" id="engineMsg" style="margin-top:8px">切换约 20 秒生效，需已绑定对应订阅</div>
-</div>
-</div>
+${shellPane('profile', {
+    title: '人格与规则',
+    desc: '这几份文件决定助手的说话方式和行为规矩，可以直接改。保存后下一轮对话生效（约 1 分钟下发）。改坏了点「恢复默认」还原，每次保存前系统也会自动留一份 .bak。',
+    body: profilePaneBody(),
+  })}
 
-${memoryPanel(extras)}
+${shellPane('skills', {
+    title: `Skills（${allRows.length}）`,
+    desc: '共享的自动可用；「复制到我的」会生成带来源注释的个人副本，可自行调整，同名时你的副本优先生效。安全扫描后约 1 分钟同步，个人层上限 50 个。',
+    actions: `<button class="btn sm" onclick="mkOpen()">${I.plus} 添加</button>`,
+    body: `<div class="card" style="padding:16px 20px">${userTable}</div>`,
+  })}
 
-<div class="panel fade" id="skills" style="--i:4;scroll-margin-top:72px">
-<div class="ptitle" style="margin-bottom:0">${I.box} Skills（${allRows.length}）
-  <button class="btn sm" style="margin-left:auto" onclick="mkOpen()">${I.plus} 添加</button>
-</div>
-<div class="tiny" style="margin:6px 0 0">共享的自动可用；「复制到我的」生成带来源注释的个人副本，可自行调整，同名时你的副本优先生效。</div>
-${userTable}
-<div class="tiny" style="margin-top:10px">个人层 · grok 引擎生效 · 安全扫描后约 1 分钟同步 · 上限 50 个</div>
-</div>
+</div></div>
 
 <footer>H 平台 · 会话 24 小时有效 · 遇到问题回飞书 Bot 反馈</footer>
 ${marketModal({
@@ -1532,13 +1790,15 @@ ${marketModal({
 <style>
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
+tbody tr{transition:background .12s}
+tbody tr:hover{background:color-mix(in srgb,var(--line) 30%,transparent)}
 tbody tr:last-child td{border-bottom:0}
 th{color:var(--text-3);font-weight:600;font-size:11.5px;letter-spacing:.05em}
 .skdesc{white-space:normal;line-height:1.5;margin-top:1px;max-width:420px}
-#uCols{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start;margin-bottom:16px}
-@media (max-width:820px){#uCols{grid-template-columns:1fr}}
+.statbar{margin-bottom:14px}
 ${STATBAR_CSS}
 ${SKILLS_TABLE_CSS}
+${MEMORY_CSS}
 ${MARKET_CSS}</style>
 
 <div id="modal"><div class="panel">
@@ -1633,6 +1893,8 @@ async function forkSkill(key, name) {
   else alert(r.error || '复制失败')
 }
 ${SKILLS_TABLE_JS}
+${MEMORY_JS}
+${shellTabJs(['overview', 'memory', 'profile', 'skills'])}
 </script>`
-  return page('我的 Agent · H 平台', body, { wide: true })
+  return page('我的 Agent · H 平台', body, { shell: true })
 }

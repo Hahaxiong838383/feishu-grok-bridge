@@ -75,6 +75,9 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       description: s.description || '',
       summaryZh: s.summaryZh || '',
       origin: s.origin || null,
+      // 谁装的：'admin' | '<uid>'。存量记录没有这个字段，由界面按层兜底推断
+      // （见 html.mjs ownerKind）——**不在这里瞎填**，null 就是"不知道"。
+      createdBy: s.createdBy || null,
       addedAt: s.addedAt,
       installedAt: s.installedAt || null,
       installedSha: s.installedSha || null,
@@ -90,7 +93,15 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
    * frontmatter 提简介 → 存。所有来源（URL / 手动创建 / 本地文件 / fork）都走
    * 这一条路，安全门只有一处，不会漏。
    */
-  async function intake({ name, content, layer, url = '', origin = null, summaryZh = '' }) {
+  async function intake({
+    name,
+    content,
+    layer,
+    url = '',
+    origin = null,
+    summaryZh = '',
+    createdBy = null,
+  }) {
     if (!validateSkillName(name)) {
       return { ok: false, error: '名称须为小写字母、数字、连字符（≤40 字符）' }
     }
@@ -141,6 +152,9 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       origin: origin
         ? { type: String(origin.type || ''), sourceUrl: String(origin.sourceUrl || '').slice(0, 300) }
         : null,
+      // 归属：管理台装的记 'admin'，用户自己装的记 uid。管理台「归属」筛选靠它，
+      // 层级推不出来——部门负责人也能往 org 层发布，org 层 ≠ 管理员装的。
+      createdBy: createdBy ? String(createdBy).slice(0, 64) : null,
       addedAt: new Date().toISOString(),
       installedAt: null,
       installedSha: null,
@@ -155,7 +169,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
    * 从白名单 URL 安装：白名单校验 → 下载（禁重定向，15s 超时）→ intake。
    * origin = { type: 'github'|'skills_sh'|'raw'|'claudeskills'|..., sourceUrl }
    */
-  async function add({ name, url, layer, origin = null, summaryZh = '' }) {
+  async function add({ name, url, layer, origin = null, summaryZh = '', createdBy = null }) {
     const src = validateSkillUrl(url)
     if (!src.ok) return { ok: false, error: src.error }
     let res
@@ -179,21 +193,36 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     if (buf.length > MAX_SKILL_BYTES) {
       return { ok: false, error: `超过大小上限 ${MAX_SKILL_BYTES / 1024}KB` }
     }
-    return intake({ name, content: buf.toString('utf8'), layer, url: src.url, origin, summaryZh })
+    return intake({
+      name,
+      content: buf.toString('utf8'),
+      layer,
+      url: src.url,
+      origin,
+      summaryZh,
+      createdBy,
+    })
   }
 
   /**
    * 手动创建 / 本地文件导入：内容由前端直接给（不经网络），同样过 intake 全部
    * 安全门。无 frontmatter 时自动补一个最小 frontmatter（引擎按 name 识别）。
    */
-  async function addContent({ name, content, layer, origin = null, summaryZh = '' }) {
+  async function addContent({
+    name,
+    content,
+    layer,
+    origin = null,
+    summaryZh = '',
+    createdBy = null,
+  }) {
     let body = String(content || '').replace(/\r\n/g, '\n').trim()
     if (!body) return { ok: false, error: '内容为空' }
     if (!/^---\r?\n/.test(body)) {
       const desc = String(summaryZh || '').slice(0, 200) || `${name} skill`
       body = `---\nname: ${name}\ndescription: ${desc}\n---\n\n${body}\n`
     }
-    return intake({ name, content: body, layer, url: '', origin, summaryZh })
+    return intake({ name, content: body, layer, url: '', origin, summaryZh, createdBy })
   }
 
   /**
@@ -244,6 +273,7 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       description: src.description || '',
       summaryZh: src.summaryZh || '',
       origin: { type: 'fork', sourceUrl: key },
+      createdBy: String(uid).slice(0, 64), // 复制出来的副本归复制人
       addedAt: new Date().toISOString(),
       installedAt: null,
       installedSha: null,

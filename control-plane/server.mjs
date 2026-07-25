@@ -198,13 +198,16 @@ async function marketSearch(qRaw, log, skillsStore) {
  */
 async function handleSkillMutation(skillsStore, body, { layer, actor, uid = null, log }) {
   const action = body.action
+  // 归属：管理台装的记 'admin'，用户装的记 uid。管理台「归属」筛选靠它区分
+  // 「我创建的」与「用户自建」——不能拿层级代替（部门负责人也能发 org 层）。
+  const createdBy = actor === 'admin' ? 'admin' : uid || null
   if (action === 'add-url') {
     // multica 式：贴任意来源家族 URL → 解析 raw + 建议名 → 安全门入库
     const rs = await skillsStore.resolveImportUrl(String(body.url || ''))
     if (!rs.ok) return { ok: false, error: rs.error }
     const name = String(body.name || '').trim() || rs.suggestedName || ''
     if (!name) return { ok: false, error: '无法从链接推断名称，请在「名称」里手动填一个' }
-    const r = await skillsStore.add({ name, url: rs.url, layer, origin: rs.origin })
+    const r = await skillsStore.add({ name, url: rs.url, layer, origin: rs.origin, createdBy })
     if (!r.ok) return { ok: false, error: r.error }
     log(`${actor} skill add-url`, r.key, rs.origin.type)
     return { ok: true, status: r.skill.status, name: r.skill.name, key: r.key }
@@ -232,7 +235,7 @@ async function handleSkillMutation(skillsStore, body, { layer, actor, uid = null
       rawUrl = rs.url
       origin = { type: 'skills_sh', sourceUrl: `https://skills.sh/${source}/${skillId}` }
     }
-    const r = await skillsStore.add({ name: skillId, url: rawUrl, layer, origin })
+    const r = await skillsStore.add({ name: skillId, url: rawUrl, layer, origin, createdBy })
     if (!r.ok) return { ok: false, error: r.error }
     log(`${actor} skill add-from-market`, r.key, origin.type)
     return { ok: true, status: r.skill.status, name: r.skill.name, key: r.key }
@@ -246,6 +249,7 @@ async function handleSkillMutation(skillsStore, body, { layer, actor, uid = null
       layer,
       origin: { type: kind, sourceUrl: String(body.filename || '').slice(0, 120) },
       summaryZh: String(body.summaryZh || ''),
+      createdBy,
     })
     if (!r.ok) return { ok: false, error: r.error }
     log(`${actor} skill add-content`, r.key, kind)
