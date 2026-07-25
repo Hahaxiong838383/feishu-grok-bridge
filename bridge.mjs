@@ -99,6 +99,7 @@ import {
 } from './lib/evolve-advisor.mjs'
 import { spawn } from 'node:child_process'
 import { matchCommand } from './lib/command-probe.mjs'
+import { GreetingState } from './lib/greeting-state.mjs'
 import {
   createRoleStickyStore,
   cwdForRole,
@@ -232,6 +233,21 @@ function dedupePath() {
   )
 }
 
+function greetingStatePath() {
+  return (
+    process.env.H_GREETING_STATE ||
+    path.join(ROOT, 'workspace', '.greeting-state.json')
+  )
+}
+
+/** 开场白冷却：默认 7 天。设 0 可关闭开场白（每次都不打）。 */
+function greetingCooldownMs() {
+  const raw = process.env.H_GREETING_COOLDOWN_MS
+  if (raw === undefined || raw === '') return 7 * 24 * 60 * 60 * 1000
+  const n = Number(raw)
+  return Number.isFinite(n) && n >= 0 ? n : 7 * 24 * 60 * 60 * 1000
+}
+
 function historyRoot(cwd) {
   return path.join(cwd, '.chat-history')
 }
@@ -288,6 +304,7 @@ async function fetchBotOpenId(client) {
 async function startApp(cred, ctx, shared) {
   const {
     dedupe,
+    greetingState,
     sender,
     sessionRuntime,
     inboundDebounce,
@@ -841,6 +858,49 @@ async function startApp(cred, ctx, shared) {
   }).register({
     // 已读回执 no-op：消掉 SDK 'no im.message.message_read_v1 handle' warn
     'im.message.message_read_v1': async () => 'ok',
+    /**
+     * H-P5 · 用户进入与机器人的会话 → 推开场白 + 常用命令卡片。
+     *
+     * ⚠️ 这个事件**每次打开会话都触发**（不是"首次进入"），所以必须过冷却，
+     * 否则用户每点一下会话就吃一张卡。冷却状态落盘（GreetingState），
+     * 读盘失败时 fail-closed 不打招呼 —— 少一张卡 < 刷屏。
+     *
+     * 事件体（官方示例实录）：
+     *   event.chat_id / event.operator_id.{union_id,user_id,open_id}
+     *   event.last_message_id / event.last_message_create_time
+     * 客户端需 v7.18+；订阅需在 App 配置里加该事件（新用户走 addons 自动带，
+     * 存量用户走管理台「补授权」重扫）—— 没订阅就收不到，静默无害。
+     */
+    'im.chat.access_event.bot_p2p_chat_entered_v1': async (data) => {
+      try {
+        const chatId = data?.chat_id || ''
+        const openId = data?.operator_id?.open_id || ''
+        if (!chatId || !openId) return 'ok'
+        // 与消息路径同一套判据：allow 为空 = 不限制；非空则必须在名单里。
+        // 不在名单的人打开会话不该被搭话（也不消耗冷却额度）。
+        if (allow.size && !allow.has(openId)) return 'ok'
+        const first = await greetingState.isFirstTime(cred.appId, openId)
+        if (!(await greetingState.claim(cred.appId, openId))) return 'ok'
+        log('chat entered', `chat=${chatId.slice(0, 12)}`, `by=${openId.slice(0, 12)}`, first ? 'first' : 'return')
+        await sendRawCard(
+          client,
+          chatId,
+          buildCommandCard({
+            title: first ? '👋 欢迎，我是你的助手' : '👋 回来了',
+            body: first
+              ? [
+                  '直接把要办的事发给我就行，不用打招呼、不用加前缀。',
+                  '',
+                  '下面三个按钮是常用操作，随时也可以发两个字 **菜单** 调出来。',
+                ].join('\n')
+              : '有事直接说。下面是常用操作，也可以随时发两个字 **菜单** 调出来。',
+          }),
+        ).catch(() => {})
+      } catch (err) {
+        log('chat entered fail', String(err.message || err).slice(0, 140))
+      }
+      return 'ok'
+    },
     /**
      * H-P4 · 常用命令按钮（卡片回调）。
      *
@@ -1755,6 +1815,12 @@ async function main() {
   const liveTracker = createLiveSessionTracker()
   const { archiveSessionDir } = createArchiveHelpers({ root: ROOT, log })
   const dedupe = new MessageDedupe(dedupePath(), { log })
+  // 单实例：多个 App 共享同一份落盘状态（key 已含 appId 区分），
+  // 两个实例写同一个文件会互相覆盖条目 → 必须只建一个。
+  const greetingState = new GreetingState(greetingStatePath(), {
+    cooldownMs: greetingCooldownMs(),
+    log,
+  })
 
   // H-P1.4：控制面客户端（BYOS 凭据 + magic link）。dev198 直连 ai.kidshub.cn，
   // 不走 xray。未配置 H_CONTROL_URL/H_CONTROL_TOKEN 时 enabled=false，user app
@@ -1785,6 +1851,7 @@ async function main() {
   const healthPort = Number(process.env.HEALTH_PORT ?? 18765)
   const shared = {
     dedupe,
+    greetingState,
     sender,
     sessionRuntime,
     inboundDebounce,
