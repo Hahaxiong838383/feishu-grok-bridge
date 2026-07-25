@@ -572,16 +572,22 @@ async function main() {
         })
       }
       // 飞书卡片「打开我的后台」按钮的落点：可重复点、7 天有效（卡片会长期躺在
-      // 聊天记录里，一次性链接点开就是已失效）。固定落 /dashboard，不接 next
-      // 参数——省掉开放重定向这一整类问题。
+      // 聊天记录里，一次性链接点开就是已失效）。**不接 next 参数**——省掉开放
+      // 重定向这一整类问题。
+      //
+      // H-P5：需要「我的记忆」直达记忆面板，但不能因此开个 next 口子。做法是
+      // **封闭白名单**：?to= 只认下面这张写死的表，取到的是常量片段，用户输入
+      // 永远不进 Location。表外的值一律忽略（落默认 /dashboard），不报错。
       if (req.method === 'GET' && p.startsWith('/go/')) {
         const goUid = sessions.verifyAutoLogin(p.slice('/go/'.length))
         if (!goUid || !store.get(goUid)) {
           return html(res, 400, errorPage('链接已过期，回飞书发一句「配置」重新获取'))
         }
+        const GO_SECTIONS = { memory: '#memory', skills: '#skills' }
+        const frag = GO_SECTIONS[url.searchParams.get('to') || ''] || ''
         return html(res, 302, '', {
           'Set-Cookie': sessions.issueCookie(goUid),
-          Location: '/dashboard',
+          Location: `/dashboard${frag}`,
         })
       }
 

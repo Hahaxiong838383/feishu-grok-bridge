@@ -1216,7 +1216,9 @@ function memoryPanel() {
   // SOUL.md 人格编辑 + 隔离清单。数据来自 /api/memory（仅本人），操作经
   // /api/memory-op 排队 → 执行机轮询执行（约 1 分钟生效）。
   // 记忆正文一律走 DOM textContent/value 注入，绝不 innerHTML（防存储型 XSS）。
-  return `<div class="panel fade" style="--i:3">
+  // id="memory"：飞书卡片「我的记忆」按钮直达此处（/go/<token>?to=memory →
+  // /dashboard#memory）。scroll-margin-top 留出吸顶栏高度，否则锚点会被盖住。
+  return `<div class="panel fade" id="memory" style="--i:3;scroll-margin-top:72px">
 <div class="ptitle" style="margin-bottom:2px">${I.brain} 我的记忆 <span id="memCnt" class="badge b-mute">加载中…</span>
   <button class="btn sm" style="margin-left:auto" onclick="memLoad()">刷新</button></div>
 <p class="tiny" style="margin:4px 0 8px;line-height:1.8">
@@ -1497,7 +1499,7 @@ ${providerRow('kimi', 'Kimi Code', user.kimi, 'kimi 引擎使用 · 国内直连
 
 ${memoryPanel(extras)}
 
-<div class="panel fade" style="--i:4">
+<div class="panel fade" id="skills" style="--i:4;scroll-margin-top:72px">
 <div class="ptitle" style="margin-bottom:0">${I.box} Skills（${allRows.length}）
   <button class="btn sm" style="margin-left:auto" onclick="mkOpen()">${I.plus} 添加</button>
 </div>

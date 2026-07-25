@@ -537,18 +537,27 @@ async function startApp(cred, ctx, shared) {
 
   /** 免登后台链接（7 天可重复点）。缓存住，别每张卡片都去控制面签一次。 */
   let dashCache = { url: '', at: 0 }
-  async function dashboardUrl() {
+  /**
+   * @param {''|'memory'|'skills'} [to] 直达后台的哪一块。控制面 /go 只认这张
+   *   写死的白名单（GO_SECTIONS），表外的值它会忽略 —— 故意不做成通用 next
+   *   参数，省掉开放重定向这一整类问题。
+   */
+  async function dashboardUrl(to = '') {
     if (!controlClient?.enabled || ctx.kind !== 'user') return ''
     const age = Date.now() - dashCache.at
-    if (dashCache.url && age < 6 * 24 * 3600 * 1000) return dashCache.url
-    try {
-      const r = await controlClient.issueAutoLogin(ctx.uid)
-      dashCache = { url: r.url, at: Date.now() }
-      return r.url
-    } catch (err) {
-      log('autologin link fail', String(err.message || err).slice(0, 120))
-      return ''
+    let base = dashCache.url
+    if (!base || age >= 6 * 24 * 3600 * 1000) {
+      try {
+        const r = await controlClient.issueAutoLogin(ctx.uid)
+        dashCache = { url: r.url, at: Date.now() }
+        base = r.url
+      } catch (err) {
+        log('autologin link fail', String(err.message || err).slice(0, 120))
+        return ''
+      }
     }
+    if (!to) return base
+    return `${base}${base.includes('?') ? '&' : '?'}to=${encodeURIComponent(to)}`
   }
 
   /**
@@ -1607,12 +1616,25 @@ async function startApp(cred, ctx, shared) {
                   // 宁可多一张卡，也不能把回复弄丢。
                   let delivered = false
                   if (streaming) {
+                    // 按钮里直接嵌免登链接 → 一次点击直达后台（否则"点按钮→
+                    // 机器人回一张卡→再点链接"两跳，且配置/记忆两个按钮弹出的
+                    // 卡长得一模一样）。「我的记忆」深链到记忆面板锚点。
+                    // 拿不到链接（控制面不可达）就退回 callback 两跳路径。
+                    const [cfgUrl, memUrl] = await Promise.all([
+                      dashboardUrl().catch(() => ''),
+                      dashboardUrl('memory').catch(() => ''),
+                    ])
                     delivered = await streamCard.finish({
                       heading: bt(taskBadge, `✅ 完成 · ${sec}s`),
                       body: reply,
                       // 常用命令按钮直接放进卡片、横向一排 —— 跟随气泡的 API
                       // 没有任何布局参数，客户端固定竖排（川哥 2026-07-25 反馈）
-                      extraElements: [buildCommandButtonsV2(sessionKey)],
+                      extraElements: [
+                        buildCommandButtonsV2(sessionKey, { configUrl: cfgUrl, memoryUrl: memUrl }),
+                      ],
+                      // 免登链接等价于登录凭据：嵌了链接的卡一律禁转发，
+                      // 否则转发一张回复卡 = 把自己的后台登录态送人。
+                      enableForward: !(cfgUrl || memUrl),
                     })
                     streaming = false
                   }

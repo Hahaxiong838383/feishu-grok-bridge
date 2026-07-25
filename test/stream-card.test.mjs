@@ -187,3 +187,36 @@ test('不传 extraElements 时卡片只有正文（不凭空多出组件）', as
   const sent = JSON.parse(c.calls.update[0].data.card.data)
   assert.equal(sent.body.elements.length, 1)
 })
+
+test('给了链接 → 按钮走 open_url 一次点击直达；未给 → 退回 callback', async () => {
+  const { buildCommandButtonsV2 } = await import('../lib/feishu-card.mjs')
+  const withUrl = buildCommandButtonsV2('SK', {
+    configUrl: 'https://ai.kidshub.cn/go/tok',
+    memoryUrl: 'https://ai.kidshub.cn/go/tok?to=memory',
+  })
+  const [cfg, ns, mem] = withUrl.columns[0].elements
+  assert.equal(cfg.behaviors[0].type, 'open_url')
+  assert.equal(mem.behaviors[0].type, 'open_url')
+  assert.match(mem.behaviors[0].default_url, /to=memory$/, '记忆按钮要深链到记忆面板')
+  assert.equal(ns.behaviors[0].type, 'callback', '新会话没有链接可开，必须留 callback')
+  // 两种 behavior 不能同时挂：同时挂会开链接的同时再多发一张卡
+  assert.equal(cfg.behaviors.length, 1)
+
+  const noUrl = buildCommandButtonsV2('SK')
+  assert.ok(noUrl.columns[0].elements.every((b) => b.behaviors[0].type === 'callback'))
+})
+
+test('不可信域名的链接一律丢弃，退回 callback（防伪造报文导去钓鱼站）', async () => {
+  const { buildCommandButtonsV2 } = await import('../lib/feishu-card.mjs')
+  const evil = buildCommandButtonsV2('SK', { configUrl: 'https://evil.example.com/go/tok' })
+  assert.equal(evil.columns[0].elements[0].behaviors[0].type, 'callback')
+})
+
+test('enableForward=false 时卡片禁转发（嵌了免登链接就不能让人转走）', async () => {
+  const c = stub()
+  const s = mk(c)
+  await s.start('a')
+  await s.finish({ heading: 'h', body: 'b', enableForward: false })
+  const sent = JSON.parse(c.calls.update[0].data.card.data)
+  assert.equal(sent.config.enable_forward, false)
+})
