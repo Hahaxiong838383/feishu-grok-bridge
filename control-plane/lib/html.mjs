@@ -391,6 +391,68 @@ document.getElementById('mkModal').addEventListener('click',function(e){if(e.tar
 }
 
 /**
+ * H-P4.1 · skill 正文查看器（只读），管理台与用户后台共用。
+ *
+ * 为什么要有：在此之前列表只给「名字 + 简介」，用户看得见装了什么，看不见它
+ * 让助手怎么做事。记忆和人格规则早就是白盒（能读能改），skills 是最后一块黑盒
+ * ——方法论落到 L0 层之后，这块不补，白盒就只做了一半。
+ *
+ * 只读没有编辑：platform / org 层本来就不归用户管，个人层要改走「移除后重装」，
+ * 在这里塞个编辑器等于开第二条写入路径，绕过 addContent 的安全扫描。
+ */
+function skillViewModal(apiBase) {
+  return `<div id="svModal" class="mkmodal">
+<div class="panel sv-panel">
+<div class="sv-head">
+  <div style="min-width:0">
+    <b id="svName" style="font-size:15px"></b>
+    <div class="tiny mono" id="svMeta" style="color:var(--text-3);margin-top:2px"></div>
+  </div>
+  <button class="btn ghost sm" onclick="svClose()" style="padding:4px 8px;flex:none">${I.x}</button>
+</div>
+<div id="svBody" class="sv-body"></div>
+</div></div>
+<script>
+function svClose(){document.getElementById('svModal').style.display='none'}
+async function svOpen(key,name){
+  document.getElementById('svName').textContent = name || key
+  document.getElementById('svMeta').textContent = '加载中…'
+  document.getElementById('svBody').textContent = ''
+  document.getElementById('svModal').style.display='flex'
+  try{
+    const r = await fetch(${JSON.stringify(apiBase)}+'/skill-content?key='+encodeURIComponent(key))
+    const d = await r.json().catch(function(){return null})
+    if(!d || !d.ok){
+      document.getElementById('svMeta').textContent = ''
+      document.getElementById('svBody').textContent = (d && d.error) || '读取失败'
+      return
+    }
+    const layer = d.layer==='platform' ? '系统全局 · 平台维护，只读'
+      : (String(d.layer||'').indexOf('org:')===0 ? '公司部门层 · 部门负责人维护' : '我的个人层')
+    document.getElementById('svMeta').textContent = layer + ' · ' + (d.size/1024).toFixed(1) + 'KB'
+    // textContent 而非 innerHTML：正文是任意 markdown，可能含 <script>
+    document.getElementById('svBody').textContent = d.content || ''
+  }catch(e){
+    document.getElementById('svMeta').textContent = ''
+    document.getElementById('svBody').textContent = '读取失败：' + (e.message||e)
+  }
+}
+document.getElementById('svModal').addEventListener('click',function(e){if(e.target===this)svClose()})
+document.addEventListener('keydown',function(e){if(e.key==='Escape')svClose()})
+</script>`
+}
+
+const SKILL_VIEW_CSS = `
+.sv-panel{max-width:760px;width:100%;margin:0;max-height:85svh;display:flex;flex-direction:column;padding:0}
+.sv-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;
+ padding:14px 18px;border-bottom:1px solid var(--line)}
+.sv-body{flex:1;min-height:0;overflow:auto;padding:14px 18px 18px;margin:0;
+ font:12px/1.7 ui-monospace,"SF Mono",Menlo,monospace;color:var(--text-2);
+ white-space:pre-wrap;word-break:break-word;-webkit-overflow-scrolling:touch}
+@media (max-width:600px){.sv-head{padding:12px 14px}.sv-body{padding:12px 14px 16px;font-size:11.5px}}
+`
+
+/**
  * 共享「市场」组件：搜索 skills.sh + multica 式链接导入（来源卡实时高亮）。
  * 管理台与用户 dashboard 复用同一份 HTML+JS；差异只在 apiBase 与层选择器。
  * pickLayerJs：返回 layer 的 JS 表达式体；用户侧返回 undefined（服务端强制）。
@@ -1014,6 +1076,7 @@ export function adminPage(data) {
           `<td class="col-sm-hide">${skillStatus(s)}</td>`,
           `<td><div style="display:flex;gap:6px;align-items:center">
   ${isPending ? `<button class="btn sm" onclick="approveSkill('${keyj}')">批准</button>` : ''}
+  <button class="btn ghost sm" onclick="svOpen('${keyj}','${escapeHtml(s.name)}')" title="查看正文">查看</button>
   <button class="btn ghost sm" onclick="editSummary('${keyj}')" title="编辑简介">简介</button>
   <button class="btn danger sm" onclick="rmSkill('${keyj}')" title="移除">${I.x}</button>
 </div></td>`,
@@ -1244,6 +1307,7 @@ ${marketModal({
   }
   return layer`,
   })}
+${skillViewModal('/admin/api')}
 
 <footer>H 平台管理台 · 会话 12 小时</footer>
 
@@ -1261,6 +1325,7 @@ select{padding:5px 7px;font-size:12.5px}
 ${STATBAR_CSS}
 ${SKILLS_TABLE_CSS}
 ${MARKET_CSS}
+${SKILL_VIEW_CSS}
 </style>
 <script>
 async function api(path,body){
@@ -1470,8 +1535,39 @@ function memoryPaneBody() {
 </div>`
 }
 
+/**
+ * 「默认工作方法」只读卡（v1.13.0）。
+ *
+ * 方法论正文是 L0 skill `agent-method`（平台单点维护、可升级），但用户不会想到
+ * 去 Skills 列表里翻「方法论」——所以在"规则"这一屏置顶给一个符合直觉的入口。
+ * 这里只摘不可让渡的那几条，全文点按钮看；摘要与 bridge 侧
+ * `memory-routing.mjs` 的 h-method 托管块**是同一套话**，改一边要改另一边。
+ */
+function methodCard() {
+  const rules = [
+    ['开工前先对齐目标', '做成什么、为什么、边界在哪。不清楚就问你，不自己猜着往下做。'],
+    ['多步任务先给计划', '主责、步骤、时间、交付物、验收标准——五行讲清再动手。'],
+    ['写完回读再报完成', '接口返回「成功」不算数，要把内容读回来核对。核不过就先修。'],
+    ['不编造', '人员 ID、记录号、原始材料里没有的数据一律不生造，查不到就说查不到。'],
+    ['卡住就换路，不死磕', '同类失败连着 2–3 次就停下换思路，不反复重试同一个失败调用。'],
+    ['被你纠正就记下来', '可复现的纠正当轮写进规则文件，下次不再犯。'],
+  ]
+  return `<div class="card" style="padding:15px 20px 16px;margin-bottom:14px">
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
+  <div style="min-width:0">
+    <div class="sect-t">${I.shield} 默认工作方法</div>
+    <p class="tiny sect-d" style="margin-bottom:0">助手默认就按这套做事，不用你开口要求。由平台维护、不可编辑——<b>你在下面三份文件里写的规则优先级更高，能覆盖它。</b></p>
+  </div>
+  <button class="btn ghost sm" style="flex:none" onclick="svOpen('agent-method','agent-method')">查看完整方法</button>
+</div>
+<div class="mrules">${rules
+    .map(([t, d]) => `<div><b>${t}</b><span>${d}</span></div>`)
+    .join('')}</div>
+</div>`
+}
+
 function profilePaneBody() {
-  return `<div class="card" style="padding:15px 20px 18px">
+  return `${methodCard()}<div class="card" style="padding:15px 20px 18px">
 <div id="profTabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
 <div id="profDesc" class="tiny" style="margin:0 0 8px;line-height:1.7"></div>
 <textarea id="profBody" spellcheck="false" class="code" style="width:100%;height:300px"></textarea>
@@ -1484,6 +1580,12 @@ function profilePaneBody() {
 }
 
 const MEMORY_CSS = `
+.mrules{margin-top:11px;border-top:1px solid var(--line);padding-top:2px}
+.mrules>div{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line)}
+.mrules>div:last-child{border-bottom:0;padding-bottom:0}
+.mrules b{flex:none;width:8.5em;font-size:12.5px;font-weight:650}
+.mrules span{font-size:12.5px;line-height:1.6;color:var(--text-2)}
+@media (max-width:560px){.mrules>div{flex-direction:column;gap:2px}.mrules b{width:auto}}
 .memgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:16px;align-items:start}
 @media (max-width:760px){.memgrid{grid-template-columns:1fr}}
 .memlist{height:352px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px;
@@ -1681,7 +1783,8 @@ export function dashboardPage(user, extras = {}) {
               ? '<span class="badge b-mute" title="你有同名个人副本，实际生效的是你的副本">已被覆盖</span>'
               : '<span class="badge b-ok">使用中</span>'
           }</td>`,
-          `<td><div style="display:flex;gap:6px">${
+          `<td><div style="display:flex;gap:6px">
+<button class="btn ghost sm" onclick="svOpen('${keyj}','${escapeHtml(s.name)}')" title="看看它让助手怎么做事">查看</button>${
             mine
               ? `<button class="btn ghost sm" onclick="editMySummary('${keyj}')">简介</button>
 <button class="btn danger sm" onclick="rmMySkill('${keyj}')">移除</button>`
@@ -1804,6 +1907,7 @@ ${marketModal({
   return sel && sel.value==='org' ? ${JSON.stringify(`org:${user.org || ''}`)} : undefined`
       : 'return undefined',
   })}
+${skillViewModal('/api')}
 <style>
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
@@ -1816,7 +1920,8 @@ th{color:var(--text-3);font-weight:600;font-size:11.5px;letter-spacing:.05em}
 ${STATBAR_CSS}
 ${SKILLS_TABLE_CSS}
 ${MEMORY_CSS}
-${MARKET_CSS}</style>
+${MARKET_CSS}
+${SKILL_VIEW_CSS}</style>
 
 <div id="modal"><div class="panel">
 <h1 id="mTitle" style="font-size:16px">绑定中…</h1>

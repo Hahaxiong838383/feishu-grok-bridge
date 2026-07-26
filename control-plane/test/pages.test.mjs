@@ -183,3 +183,34 @@ test('没传 addonsRev 时一个都不标（控制面没开这功能就别吓管
   })
   assert.doesNotMatch(html, /待补授权/)
 })
+
+// ── v1.13.0 · 方法论白盒 ───────────────────────────────────────────────
+
+test('两个页面的每一行 skill 都能「查看」正文（白盒的最后一块）', () => {
+  for (const [name, html] of [
+    ['adminPage', ADMIN],
+    ['dashboardPage', DASH],
+  ]) {
+    assert.ok(html.includes('id="svModal"'), `${name} 缺正文查看弹层`)
+    assert.match(html, /onclick="svOpen\('/, `${name} 缺「查看」按钮`)
+  }
+  // 用户侧共享的和自己的都要有——共享层（含方法论）看不了就等于没白盒
+  assert.match(DASH, /onclick="svOpen\('shared','shared'\)"/)
+  assert.match(DASH, /onclick="svOpen\('user:u1\/mine','mine'\)"/)
+})
+
+test('查看器用 textContent 渲染正文，不能用 innerHTML（skill 正文是任意 markdown）', () => {
+  const block = DASH.match(/function svOpen[\s\S]*?\n}/)[0]
+  assert.ok(block.includes('.textContent ='), '正文必须走 textContent')
+  assert.ok(!block.includes('.innerHTML'), 'svOpen 里出现了 innerHTML')
+})
+
+test('「人格与规则」页置顶有默认工作方法卡，且能点开全文', () => {
+  assert.ok(DASH.includes('默认工作方法'), '缺方法卡')
+  assert.match(DASH, /svOpen\('agent-method','agent-method'\)/, '方法卡缺「查看完整方法」入口')
+  // 卡片必须说清"用户写的优先"——否则用户以为平台规则压着他
+  assert.ok(DASH.includes('优先级更高'), '方法卡没讲清覆盖关系')
+  // 方法卡在 profile 面板里，不能漂到别的 tab
+  const pane = DASH.slice(DASH.indexOf('id="pane-profile"'), DASH.indexOf('id="pane-skills"'))
+  assert.ok(pane.includes('默认工作方法'), '方法卡不在 pane-profile 内')
+})

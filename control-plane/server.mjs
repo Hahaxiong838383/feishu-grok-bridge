@@ -1325,6 +1325,18 @@ async function main() {
           const r = await marketSearch(url.searchParams.get('q'), log, skillsStore)
           return json(res, r.ok ? 200 : r.code, r)
         }
+        // 管理员可读任意层正文（他本来就能装/删/改，读是更弱的权限）
+        if (req.method === 'GET' && p === '/admin/api/skill-content') {
+          const s = skillsStore.get(String(url.searchParams.get('key') || ''))
+          if (!s) return json(res, 404, { ok: false, error: '该 skill 不存在（可能已被移除）' })
+          return json(res, 200, {
+            ok: true,
+            name: s.name,
+            layer: s.layer,
+            size: s.size,
+            content: s.content || '',
+          })
+        }
         if (req.method === 'POST' && p === '/admin/api/skill') {
           const body = await readBody(req, 160 * 1024) // 手动创建/本地导入内容最大 100KB
           if (body.action === 'summary') {
@@ -1385,6 +1397,35 @@ async function main() {
         if (req.method === 'GET' && p === '/api/skill-search') {
           const r = await marketSearch(url.searchParams.get('q'), log, skillsStore)
           return json(res, r.ok ? 200 : r.code, r)
+        }
+        /**
+         * H-P4.1 · skill 正文只读。
+         *
+         * 在此之前用户只看得到 skill 的名字和简介——「装了什么」可见，「它让助手
+         * 怎么做事」不可见。方法论落在 L0 层之后这块就成了白盒的唯一缺口。
+         *
+         * 可见性必须服务端判，不能信前端传什么就读什么：只放行**该用户实际挂载
+         * 得到的三层**（平台 / 本部门 / 自己），越界一律 403 —— 否则任意用户
+         * 猜个 `user:<别人uid>/<名字>` 就能读到别人的私有 skill。
+         */
+        if (req.method === 'GET' && p === '/api/skill-content') {
+          const key = String(url.searchParams.get('key') || '')
+          const s = skillsStore.get(key)
+          if (!s) return json(res, 404, { ok: false, error: '该 skill 不存在（可能已被移除）' })
+          const visible =
+            s.layer === 'platform' ||
+            s.layer === `user:${uid}` ||
+            (Boolean(user.org) && s.layer === `org:${user.org}`)
+          if (!visible) return json(res, 403, { ok: false, error: '无权查看该 skill' })
+          return json(res, 200, {
+            ok: true,
+            name: s.name,
+            layer: s.layer,
+            size: s.size,
+            // platform / org 层是平台或部门负责人维护的，用户只读；自己的可以改
+            editable: s.layer === `user:${uid}`,
+            content: s.content || '',
+          })
         }
         if (req.method === 'GET' && p === '/api/memory') {
           // H-P1：只回**本人**的镜像与队列——uid 恒取会话，接口无 uid 参数

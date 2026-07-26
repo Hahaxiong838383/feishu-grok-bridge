@@ -1,0 +1,21 @@
+{
+  "_comment": "把这份复制成 scrub-terms.local.json 再填。local 版含真实姓名/域名，已 gitignore。",
+  "drop": {
+    "<skill-name>": "为什么从平台层下架"
+  },
+  "scrub": {
+    "<skill-name>": [
+      [
+        "<正则>",
+        "<替换成什么>"
+      ]
+    ]
+  },
+  "leakPatterns": [
+    [
+      "<正则>",
+      "gi",
+      "<这类东西叫什么>"
+    ]
+  ]
+}

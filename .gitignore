@@ -39,3 +39,6 @@ workspace/leader/images/
 workspace/leader/output.png
 workspace/leader/_h2_*
 control-plane/node_modules/
+
+# 脱敏词表本身就是敏感数据（真名/内部域名），只留 example
+control-plane/scripts/scrub-terms.local.json
