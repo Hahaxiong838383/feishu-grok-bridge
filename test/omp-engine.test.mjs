@@ -131,3 +131,14 @@ test('engine 规范化不许再写三元硬编码——全仓扫描（app-regist
   }
   assert.deepEqual(bad, [], `这些位置仍在用三元硬编码吞掉新引擎值，改用 sanitizeEngine：${bad.join(' ')}`)
 })
+
+test('F2 三引擎 skills 接线不变量：omp 走 overlay、kimi 三层、无人再挂 --no-skills', async () => {
+  const omp = await readFile(new URL('../lib/omp-runner.mjs', import.meta.url), 'utf8')
+  assert.ok(!omp.includes("'--no-skills'"), 'omp 仍在关 skills')
+  assert.ok(/'--config',\s*\n?\s*OMP_SKILLS_OVERLAY/.test(omp), 'omp 缺 --config overlay')
+  assert.ok(/ensureOmpSkillsConfig\(sandbox/.test(omp), 'omp 每任务前没 ensure overlay')
+  const kimi = await readFile(new URL('../lib/kimi-runner.mjs', import.meta.url), 'utf8')
+  for (const dir of ['SANDBOX_GROK_HOME}/skills', 'SANDBOX_ORG}/skills', 'SANDBOX_SHARED}/skills']) {
+    assert.ok(kimi.includes(dir), `kimi 缺 skills 层：${dir}`)
+  }
+})

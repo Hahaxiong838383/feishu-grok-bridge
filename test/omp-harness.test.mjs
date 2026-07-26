@@ -13,7 +13,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { ensureAgentsBlocks, ensureOmpMemoryMcp } from '../lib/omp-harness.mjs'
+import {
+  OMP_SKILLS_OVERLAY,
+  ensureAgentsBlocks,
+  ensureOmpMemoryMcp,
+  ensureOmpSkillsConfig,
+} from '../lib/omp-harness.mjs'
 
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-ompharness-'))
 after(() => fs.rm(tmp, { recursive: true, force: true }))
@@ -85,4 +90,22 @@ test('无 SOUL 无 workspace/AGENTS.md：从零建文件，只含方法论块', 
   const out = await fs.readFile(path.join(spec.userRootHost, 'workspace', 'AGENTS.md'), 'utf8')
   assert.ok(out.includes('平台默认工作方法'))
   assert.ok(!out.includes('h-soul:begin'), '无 SOUL 不该有 soul 块')
+})
+
+test('F2 skills overlay：三层路径齐全、L2 在前、幂等、沙箱路径常量对齐', async () => {
+  const spec = mkSpec('u-skills')
+  const first = await ensureOmpSkillsConfig(spec)
+  assert.equal(first, true, '首次应写入')
+  const file = path.join(spec.userRootHost, '.omp', 'h-skills.yml')
+  const text = await fs.readFile(file, 'utf8')
+  assert.ok(text.includes('customDirectories'), '缺 customDirectories 键')
+  const l2 = text.indexOf('/home/agent/.grok/skills')
+  const l1 = text.indexOf('/org/skills')
+  const l0 = text.indexOf('/shared/skills')
+  assert.ok(l2 > 0 && l1 > 0 && l0 > 0, `三层路径不齐：L2=${l2} L1=${l1} L0=${l0}`)
+  assert.ok(l2 < l1 && l1 < l0, '顺序必须 L2 > L1 > L0（个人覆盖共享的意图位）')
+  // 幂等：内容未变不重写
+  assert.equal(await ensureOmpSkillsConfig(spec), false, '二次 ensure 应为 no-op')
+  // 沙箱内 overlay 路径与宿主落盘位置同名（.omp/h-skills.yml）
+  assert.ok(OMP_SKILLS_OVERLAY.endsWith('/.omp/h-skills.yml'), 'overlay 沙箱路径漂了')
 })
