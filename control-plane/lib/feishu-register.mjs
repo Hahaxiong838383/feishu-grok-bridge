@@ -82,7 +82,26 @@ export async function registerInit(brand = 'feishu') {
  */
 export const H_ADDON_EVENTS = ['im.chat.access_event.bot_p2p_chat_entered_v1']
 
+/**
+ * 扫码时就一并申请的**权限**（此前 addons 只有 events，一个权限都不要）。
+ *
+ * 不要就得事后补：新 App 默认读不到通讯录，于是开通那刻拿不到用户姓名与部门，
+ * 只能先用 Bot 名占位，再等执行面目录机器人回填（真机实测约 16 分钟），中间
+ * 那段用户在后台看到的是错的。放进 addons 后，用户扫码确认那一下就把权限给了。
+ *
+ * ⚠️ 只放**已被飞书官方报文验证过**的 scope 串。`contact:user.base:readonly`
+ * 是飞书自己在权限错误里给出的（见 feishu-identity.mjs 的 buildApplyUrl），
+ * 姓名与部门字段都在这条里。没验证过的串不要往里加 —— 落地页若拒掉整个
+ * addons blob，坏的是整条开通流程，代价远大于少要一个权限。
+ *
+ * ⚠️ 部门还需要「**通讯录数据范围**」（数据权限，不是 API scope，改的是应用能
+ * 看见哪些部门），那个不在 addons 覆盖范围内，仍可能要去开发者后台放开。
+ * 见 feishu-identity.mjs 文件头 2026-07-25 的真机探测结论。
+ */
+export const H_ADDON_SCOPES = ['contact:user.base:readonly']
+
 export const H_ADDONS = {
+  scopes: { tenant: H_ADDON_SCOPES, user: H_ADDON_SCOPES },
   events: { items: { tenant: H_ADDON_EVENTS } },
 }
 

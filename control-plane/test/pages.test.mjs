@@ -214,3 +214,34 @@ test('「人格与规则」页置顶有默认工作方法卡，且能点开全�
   const pane = DASH.slice(DASH.indexOf('id="pane-profile"'), DASH.indexOf('id="pane-skills"'))
   assert.ok(pane.includes('默认工作方法'), '方法卡不在 pane-profile 内')
 })
+
+// ── v1.13.3 · 用户后台要显示"我是谁" ──────────────────────────────────
+
+test('用户后台侧栏显示真人姓名，不是只有一串 uid', () => {
+  const withName = dashboardPage(
+    { uid: 'u-aca292be3f', name: '陈川Rayman', realName: '陈川Rayman', engine: 'grok', appId: 'cli_1', xai: {}, kimi: {} },
+    { mySkills: [], sharedSkills: [] },
+  )
+  assert.ok(withName.includes('陈川Rayman'), '侧栏没显示用户姓名')
+  assert.ok(!withName.includes('识别中'), '已有真名却标了「识别中」')
+})
+
+test('姓名还没识别出来时说清楚会自动更新，别让用户以为坏了', () => {
+  const pending = dashboardPage(
+    { uid: 'u-new', name: 'AI 专家', nameSource: 'bot', engine: 'grok', appId: 'cli_2', xai: {}, kimi: {} },
+    { mySkills: [], sharedSkills: [] },
+  )
+  assert.ok(pending.includes('识别中'), '中间态没有任何提示')
+  assert.ok(pending.includes('自动更新'), '没告诉用户它会自己变')
+})
+
+test('扫码时就申请通讯录权限（否则开通那刻读不到姓名与部门）', async () => {
+  const { H_ADDONS, H_ADDONS_REV } = await import('../lib/feishu-register.mjs')
+  assert.ok(H_ADDONS.scopes, 'addons 里没有 scopes —— 又退回「只订事件不要权限」了')
+  assert.ok(
+    H_ADDONS.scopes.tenant.includes('contact:user.base:readonly'),
+    '缺姓名/部门权限：这条是飞书官方错误报文给出的串，别换成没验证过的',
+  )
+  // 指纹跟着内容走 —— 变了才会触发存量用户补授权
+  assert.match(H_ADDONS_REV, /^[0-9a-f]{12}$/)
+})

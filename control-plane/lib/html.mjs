@@ -900,6 +900,19 @@ function skillStatus(s) {
     : '<span class="badge b-info">同步中</span>'
 }
 
+/**
+ * 显示名是真人姓名，还是 Bot 名兜底？
+ *
+ * 开通那刻通讯录常读不到（新 App 还没这个权限，v1.13.3 起 addons 会在扫码时
+ * 一并申请），先用 Bot 名占位，执行面的目录机器人靠 union_id 查到真名后写回
+ * ——真机实测约 16 分钟。中间这段要能一眼看出来，否则用户/管理员会把 Bot 名
+ * 当成本人姓名。realName 是老字段、nameSource 是 v1.13.2 加的，认任一个。
+ * 与 server.mjs backfillDisplayNames 的判定同源，改一处要改三处。
+ */
+function nameIsReal(u) {
+  return u.nameSource === 'directory' || Boolean(u.realName)
+}
+
 export function adminPage(data) {
   const users = data.users || []
   const skills = data.skills || []
@@ -910,12 +923,6 @@ export function adminPage(data) {
   const curRev = data.addonsRev || ''
   const needUpgrade = (u) => Boolean(curRev && u.appId && u.addonsRev !== curRev)
   const staleCount = users.filter(needUpgrade).length
-  // 显示名是真人姓名，还是 Bot 名兜底？开通那刻通讯录常读不到（新 App 没这个
-  // 权限），先用 Bot 名占位，执行面的目录机器人靠 union_id 查到真名后写回
-  // （真机实测约 16 分钟）。中间这段要能一眼看出来，否则管理员会把 Bot 名
-  // 当成用户姓名。realName 是老字段、nameSource 是 v1.13.2 加的，认任一个。
-  // 与 server.mjs backfillDisplayNames 的 nameIsReal 同源，改一处要改三处。
-  const nameIsReal = (u) => u.nameSource === 'directory' || Boolean(u.realName)
   const pendingSkills = skills.filter((s) => (s.status || 'active') === 'pending').length
   const totalUsage = users.reduce((n, u) => n + (u.usageCount || 0), 0)
 
@@ -1841,7 +1848,17 @@ ${shellRail(
       { id: 'profile', label: '人格与规则', icon: I.sliders },
       { id: 'skills', label: 'Skills', icon: I.box, n: allRows.length },
     ],
-    `<div class="tiny mono" style="padding:4px 10px;line-height:1.7;color:var(--text-3);word-break:break-all">账号 ${escapeHtml(user.uid)}${user.appId ? `<br>Bot ${escapeHtml(user.appId)}` : ''}</div>`,
+    `<div style="padding:4px 10px;line-height:1.6">
+    ${
+      // 之前这里只有 uid + appId 两串哈希，用户看不到"我是谁"。姓名放第一行，
+      // 技术标识降成灰色小字——它们是排障用的，不该是用户看到的主要信息。
+      nameIsReal(user)
+        ? `<div style="font-size:13px;font-weight:600">${escapeHtml(user.name || '')}</div>`
+        : `<div style="font-size:13px;font-weight:600">${escapeHtml(user.name || user.uid)}<span class="tiny" style="font-weight:400;color:var(--text-3)"> · 识别中</span></div>
+           <div class="tiny" style="color:var(--text-3);margin-top:1px">正在读取你的飞书姓名，通常十几分钟内自动更新</div>`
+    }
+    <div class="tiny mono" style="color:var(--text-3);word-break:break-all;margin-top:4px">账号 ${escapeHtml(user.uid)}${user.appId ? `<br>Bot ${escapeHtml(user.appId)}` : ''}</div>
+  </div>`,
   )}
 <div class="panes">
 
