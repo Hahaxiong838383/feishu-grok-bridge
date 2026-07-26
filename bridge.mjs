@@ -168,8 +168,11 @@ async function runMemorySync(uid, org) {
   } catch (e) {
     log('memory sync fail', uid, String(e.message || e).slice(0, 140))
   }
-  // org 要一路带下来：漏了它，这条路径推出去的报告里「部门共享 skills」恒为
-  // null，而定时器那条路径带了 org —— 同一个用户的报告会随哪条路先推而反复横跳。
+  // org 要一路带下来：漏了它，这条路径推出去的报告里「部门共享 skills」（l1）恒为
+  // null —— 同一个用户的报告会随哪条路先推而反复横跳。
+  // ⚠️ 2026-07-26 复盘：这段注释原先写「定时器那条路径带了 org」，是反的。
+  // 真相是 bootPush 带、30 分钟兜底定时器和 memory-ops 那两条都漏了。
+  // 教训已固化成 test/context-org-passing.test.mjs —— 注释不算数，测试才算。
   await pushMirror(uid, org)
 }
 
@@ -2774,7 +2777,7 @@ async function main() {
             const results = await applyMemoryOps(uid, ops, mem, { log })
             await controlClient.reportMemoryOpResults(uid, results)
             mirrorSent.delete(uid) // 操作后强制重推镜像（含 soul 变化）
-            await pushMirror(uid)
+            await pushMirror(uid, h.ctx.org)
           } catch (e) {
             log('memory ops fail', uid, String(e.message || e).slice(0, 120))
           }
@@ -2791,7 +2794,7 @@ async function main() {
     const msTimer = setInterval(
       () => {
         for (const h of handles) {
-          if (h.ctx?.kind === 'user' && h.ctx.uid) void runMemorySync(h.ctx.uid)
+          if (h.ctx?.kind === 'user' && h.ctx.uid) void runMemorySync(h.ctx.uid, h.ctx.org)
         }
       },
       Number(process.env.MEMORY_SYNC_INTERVAL_MS || 30 * 60 * 1000),
