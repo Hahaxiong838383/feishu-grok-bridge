@@ -192,6 +192,27 @@ export function createStore(file, { log = () => {} } = {}) {
     return Object.values(state.persons)
   }
 
+  function getPerson(personId) {
+    assertLoaded()
+    return state.persons[personId] || null
+  }
+
+  /**
+   * Phase C1：person 级订阅状态（真源）。`persons[pid].subs[provider]`
+   * = { bound, boundAt, needRebind, email? }。凭据本体在 vault 的 person 条目，
+   * 这里只是给 UI/creds 判定用的非密状态。
+   */
+  async function updatePersonSub(personId, provider, fields) {
+    assertLoaded()
+    const p = state.persons[personId]
+    if (!p) return null
+    if (!p.subs) p.subs = {}
+    p.subs[provider] = { ...(p.subs[provider] || {}), ...fields }
+    p.updatedAt = new Date().toISOString()
+    await save()
+    return p.subs[provider]
+  }
+
   /**
    * 切换门：两个 uid 是否同一个人。**双方都必须有非空 personId** ——
    * 「都是 undefined 所以相等」绝不能放行，否则任何人都能切进任何账号。
@@ -213,6 +234,8 @@ export function createStore(file, { log = () => {} } = {}) {
     personOf,
     agentsOfPerson,
     listPersons,
+    getPerson,
+    updatePersonSub,
     samePerson,
   }
 }

@@ -918,6 +918,18 @@ export function adminPage(data) {
   const users = data.users || []
   const skills = data.skills || []
   const orgs = data.orgs || []
+  // Phase C：person 视角。绑定状态真源在 persons[pid].subs（孤账号回退 user 级）；
+  // 同一人的多个 Bot 在表里聚簇排到一起并标「归属」。
+  const personById = new Map((data.persons || []).map((p) => [p.personId, p]))
+  const personMembers = new Map()
+  for (const u of users) {
+    if (!u.personId) continue
+    personMembers.set(u.personId, (personMembers.get(u.personId) || 0) + 1)
+  }
+  const subOf = (u, id) => {
+    const p = u.personId ? personById.get(u.personId) : null
+    return p?.subs && id in p.subs ? p.subs[id] : u[id]
+  }
   const online = users.filter((u) => u.active && u.appId).length
   // 谁还没补授权：授权当时记下的 addons 指纹 ≠ 当前要求的那一版。
   // 存量记录没有 addonsRev（v1.11.0 前开通的）→ 一律算待补，正是要找的那批人。
@@ -927,16 +939,27 @@ export function adminPage(data) {
   const pendingSkills = skills.filter((s) => (s.status || 'active') === 'pending').length
   const totalUsage = users.reduce((n, u) => n + (u.usageCount || 0), 0)
 
-  const rows = users
+  const rows = [...users]
+    // 同 person 的 Bot 聚到一起（无 person 的排后面，按 uid 稳定）
+    .sort((a, b) =>
+      (a.personId || `~${a.uid}`).localeCompare(b.personId || `~${b.uid}`) ||
+      a.uid.localeCompare(b.uid),
+    )
     .map((u) => {
       const active = u.active && u.appId
       const uidj = escapeHtml(u.uid)
+      const pMembers = u.personId ? personMembers.get(u.personId) || 0 : 0
       return `<tr>
 <td><b${!nameIsReal(u) ? ' title="这还是机器人的名字，不是本人姓名。执行面的目录机器人通常十几分钟内自动换成飞书姓名；一直不变就是通讯录权限没开。"' : ''}>${escapeHtml(u.name || u.uid)}</b>${
             // 显示名还停在 Bot 名时打个记号：否则管理员会以为这就是用户的名字，
             // 而实际上它还在等目录回填（真机实测约 16 分钟）
             !nameIsReal(u) ? '<span class="tiny" style="color:var(--text-3)"> · 待识别</span>' : ''
-          }${u.name && u.name !== u.uid ? `<div class="tiny mono">${uidj}</div>` : ''}</td>
+          }${u.name && u.name !== u.uid ? `<div class="tiny mono">${uidj}</div>` : ''}${
+            // 一人多 Bot 时标归属（单 Bot 没信息量不标）；订阅在人不在 Bot
+            pMembers > 1
+              ? `<div class="tiny" style="color:var(--text-3)">同一人 · ${escapeHtml(personById.get(u.personId)?.name || u.personId)}（${pMembers} 个助手）</div>`
+              : ''
+          }</td>
 <td class="mono" style="font-size:11px">${u.appId ? escapeHtml(u.appId) : '<span class="tiny">未关联</span>'}</td>
 <td><select onchange="op('${uidj}','engine',this.value)">
   ${Object.keys(PROVIDERS)
@@ -962,7 +985,9 @@ export function adminPage(data) {
   <option value="leader"${u.role === 'leader' ? ' selected' : ''}>部门负责人</option>
   <option value="admin"${u.role === 'admin' ? ' selected' : ''}>管理员</option>
 </select></td>
-<td>${bindDot(u.xai)} ${bindDot(u.kimi)}</td>
+<td>${Object.keys(PROVIDERS)
+        .map((id) => `<span title="${escapeHtml(PROVIDERS[id].label)}">${bindDot(subOf(u, id))}</span>`)
+        .join(' ')}</td>
 <td class="mono col-md-hide" style="font-size:12px">${u.usageCount || 0}${u.lastActiveAt ? `<div class="tiny">${escapeHtml(u.lastActiveAt.slice(5, 16).replace('T', ' '))}</div>` : ''}</td>
 <td>${active ? '<span class="badge b-ok">在线</span>' : '<span class="badge b-mute">停用</span>'}${
         needUpgrade(u)
@@ -2241,9 +2266,9 @@ ${shellPane('overview', {
 <div class="card">
   <div class="sect">
     <div class="sect-t">${I.key} 订阅绑定</div>
-    <p class="tiny sect-d">授权走各家官方页面完成，平台只保存加密后的令牌。</p>
+    <p class="tiny sect-d"><b>订阅归你个人：绑一次，你的所有助手都能用</b>；对话引擎按助手各选。授权走各家官方页面完成，平台只保存加密后的令牌。</p>
     ${Object.values(PROVIDERS)
-      .map((p) => providerRow(p.id, p.label, user[p.id], p.desc))
+      .map((p) => providerRow(p.id, p.label, (extras.subs && extras.subs[p.id]) || user[p.id], p.desc))
       .join('\n    ')}
   </div>
   <div class="sect">

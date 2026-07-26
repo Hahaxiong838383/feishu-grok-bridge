@@ -11,6 +11,7 @@ import {
   xaiDevicePoll,
   xaiDeviceStart,
 } from './oauth.mjs'
+import { landSubState, vaultKeyFor } from './person-subs.mjs'
 
 export function createFlows({ vault, store, log = () => {} }) {
   const flows = new Map() // id -> flow
@@ -39,7 +40,8 @@ export function createFlows({ vault, store, log = () => {} }) {
     if (provider === 'xai') {
       device = await xaiDeviceStart()
     } else if (provider === 'kimi') {
-      const cred = await vault.read(uid)
+      // Phase C1：凭据在 person 条目（有 personId 时），device_id 也在那
+      const cred = await vault.read(vaultKeyFor(store.get(uid)) || uid)
       deviceId = cred?.kimi?.device_id || newKimiDeviceId()
       device = await kimiDeviceStart(deviceId)
     } else {
@@ -93,20 +95,23 @@ export function createFlows({ vault, store, log = () => {} }) {
       if (tick.state === 'pending') continue
       if (tick.state === 'done') {
         try {
+          // Phase C1：凭据落 person 条目、状态落 person.subs（孤账号回退 uid）
+          // ——绑一次，同一个人的所有助手共用；同订阅永远只存一份 refresh。
+          const vkey = vaultKeyFor(store.get(flow.uid)) || flow.uid
           if (flow.provider === 'xai') {
-            await vault.merge(flow.uid, { xai: tick.tokens })
-            await store.upsert(flow.uid, {
-              xai: {
-                bound: true,
-                email: tick.tokens.email || '',
-                boundAt: new Date().toISOString(),
-                needRebind: false,
-              },
+            await vault.merge(vkey, { xai: tick.tokens })
+            await landSubState({ store }, flow.uid, 'xai', {
+              bound: true,
+              email: tick.tokens.email || '',
+              boundAt: new Date().toISOString(),
+              needRebind: false,
             })
           } else {
-            await vault.merge(flow.uid, { kimi: tick.tokens })
-            await store.upsert(flow.uid, {
-              kimi: { bound: true, boundAt: new Date().toISOString(), needRebind: false },
+            await vault.merge(vkey, { kimi: tick.tokens })
+            await landSubState({ store }, flow.uid, 'kimi', {
+              bound: true,
+              boundAt: new Date().toISOString(),
+              needRebind: false,
             })
           }
           flow.status = 'done'

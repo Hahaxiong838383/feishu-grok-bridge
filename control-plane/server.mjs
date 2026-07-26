@@ -32,6 +32,14 @@ import {
 import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
 import { ENGINES, PROVIDERS, sanitizeEngine, validateProviderKey } from './lib/providers.mjs'
 import {
+  landSubState,
+  markNeedRebind,
+  migrateVaultToPersons,
+  readMergedCreds,
+  subStateFor,
+  vaultKeyFor,
+} from './lib/person-subs.mjs'
+import {
   buildApplyUrl,
   buildAuthorizeUrl,
   deptNameToOrgSlug,
@@ -348,6 +356,14 @@ async function main() {
   const vault = createVault(path.join(DATA_DIR, 'vault'), vaultKey)
   const store = createStore(path.join(DATA_DIR, 'users.json'), { log })
   await store.load()
+  // Phase C1：存量 uid 级订阅凭据搬 person 条目（幂等；同 provider 多份合一，
+  // 消 rotation war——同一个订阅在两个 Bot 各绑一次=两个 refresh 互相吊销）。
+  try {
+    const mig = await migrateVaultToPersons({ vault, store, providers: ENGINES, log })
+    if (mig.moved || mig.dropped) log('person-subs migration', `moved=${mig.moved}`, `cleared=${mig.dropped}`)
+  } catch (err) {
+    log('person-subs migration error', String(err.message || err).slice(0, 160))
+  }
   const sessions = createSessions({ secret: SESSION_SECRET, baseUrl: BASE_URL })
   const flows = createFlows({ vault, store, log })
 
@@ -1312,10 +1328,12 @@ async function main() {
               current: H_ADDONS_REV,
               everGranted: Boolean(u.addonsRev),
             },
-            xai: { bound: Boolean(u.xai?.bound), needRebind: Boolean(u.xai?.needRebind) },
-            kimi: { bound: Boolean(u.kimi?.bound), needRebind: Boolean(u.kimi?.needRebind) },
-            zhipu: { bound: Boolean(u.zhipu?.bound), needRebind: Boolean(u.zhipu?.needRebind) },
-            minimax: { bound: Boolean(u.minimax?.bound), needRebind: Boolean(u.minimax?.needRebind) },
+            ...Object.fromEntries(
+              ENGINES.map((id) => {
+                const st = subStateFor(store, u, id)
+                return [id, { bound: Boolean(st?.bound), needRebind: Boolean(st?.needRebind) }]
+              }),
+            ),
             engine: sanitizeEngine(u.engine),
             dashboardUrl: link.url,
             upgradeUrl: `${BASE_URL}/au/${link.token}`,
@@ -1326,25 +1344,33 @@ async function main() {
           const now = Date.now()
           const cooldown = Number(process.env.REBIND_COOLDOWN_MS || 6 * 3600 * 1000)
           const pending = []
+          // Phase C1：person 视角 + 同人去重——订阅是人的，别给一个人的每个
+          // Bot 各推一张重绑卡（骚扰翻倍，信息量为零）。
+          const seenPerson = new Set()
           for (const u of store.list()) {
             if (!u.active || !u.appId || !u.openId) continue
-            for (const prov of ['xai', 'kimi']) {
-              if (u[prov]?.needRebind) {
-                const last = u[prov]?.rebindNotifiedAt ? Date.parse(u[prov].rebindNotifiedAt) : 0
+            if (u.personId && seenPerson.has(u.personId)) continue
+            let hit = false
+            for (const prov of ENGINES) {
+              const st = subStateFor(store, u, prov)
+              if (st?.needRebind) {
+                const last = st?.rebindNotifiedAt ? Date.parse(st.rebindNotifiedAt) : 0
                 if (now - last > cooldown) {
                   pending.push({ uid: u.uid, appId: u.appId, openId: u.openId, provider: prov })
+                  hit = true
                 }
               }
             }
+            if (hit && u.personId) seenPerson.add(u.personId)
           }
           return json(res, 200, { ok: true, pending })
         }
         if (req.method === 'POST' && p === '/internal/rebind-notified') {
           const body = await readBody(req)
           const uid = String(body.uid || '')
-          const prov = body.provider === 'kimi' ? 'kimi' : 'xai'
+          const prov = PROVIDERS[body.provider]?.id || 'xai'
           if (store.get(uid)) {
-            await store.upsert(uid, { [prov]: { rebindNotifiedAt: new Date().toISOString() } })
+            await landSubState({ store }, uid, prov, { rebindNotifiedAt: new Date().toISOString() })
           }
           return json(res, 200, { ok: true })
         }
@@ -1401,7 +1427,9 @@ async function main() {
           if (!user) return json(res, 404, { ok: false, error: 'unknown uid' })
           let cred = null
           try {
-            cred = await vault.read(uid)
+            // Phase C1：person 条目优先、uid 条目兜底的合并读——同一个人的
+            // 任何一个 Bot 拉凭据，拿到的都是同一份订阅。
+            cred = await readMergedCreds(vault, user)
           } catch (err) {
             log('vault read error', uid, String(err.message || err).slice(0, 120))
             return json(res, 500, { ok: false, error: 'vault error' })
@@ -1417,7 +1445,7 @@ async function main() {
             subs[prov.id] = c
               ? { api_key: c, envVar: prov.envVar, model: prov.ompModel }
               : null
-            subs[`${prov.id}NeedRebind`] = Boolean(user[prov.id]?.needRebind)
+            subs[`${prov.id}NeedRebind`] = Boolean(subStateFor(store, user, prov.id)?.needRebind)
           }
           return json(res, 200, {
             ok: true,
@@ -1438,8 +1466,8 @@ async function main() {
                   expires_in: cred.kimi.expires_in,
                 }
               : null,
-            xaiNeedRebind: Boolean(user.xai?.needRebind),
-            kimiNeedRebind: Boolean(user.kimi?.needRebind),
+            xaiNeedRebind: Boolean(subStateFor(store, user, 'xai')?.needRebind),
+            kimiNeedRebind: Boolean(subStateFor(store, user, 'kimi')?.needRebind),
             ...subs,
           })
         }
@@ -1501,6 +1529,8 @@ async function main() {
             orgs: [...orgMap.values()].sort((a, b) => a.name.localeCompare(b.name)),
             // 当前 addons 指纹：用户表据此标出谁还没补授权
             addonsRev: H_ADDONS_REV,
+            // Phase C：person 视角（绑定状态真源 + 一人多 Bot 聚簇/归属标注）
+            persons: store.listPersons(),
           }))
         }
         if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })
@@ -1657,6 +1687,8 @@ async function main() {
         // 单账号）时给空数组——页面只在 ≥2 个时渲染切换器，单助手体验不变。
         const person = store.personOf(uid)
         const agents = person ? store.agentsOfPerson(person.personId) : []
+        // Phase C1：绑定状态 person 真源（孤账号回退 user 级），UI 只认这份
+        const subs = Object.fromEntries(ENGINES.map((id) => [id, subStateFor(store, user, id)]))
         return html(
           res,
           200,
@@ -1668,6 +1700,7 @@ async function main() {
             memory: digest,
             memoryStale: digest ? memoryDigests.isStale(digest) : false,
             agents,
+            subs,
           }),
         )
       }
@@ -1889,9 +1922,12 @@ async function main() {
           }
           const v = await validateProviderKey(prov.id, key)
           if (!v.ok) return json(res, 400, { ok: false, error: v.error })
-          await vault.merge(uid, { [prov.id]: { api_key: key } })
-          await store.upsert(uid, {
-            [prov.id]: { bound: true, boundAt: new Date().toISOString(), needRebind: false },
+          // Phase C1：凭据落 person 条目（有 personId 时）——绑一次全部助手共用
+          await vault.merge(vaultKeyFor(user), { [prov.id]: { api_key: key } })
+          await landSubState({ store }, uid, prov.id, {
+            bound: true,
+            boundAt: new Date().toISOString(),
+            needRebind: false,
           })
           log('apikey bound', `uid=${uid}`, prov.id, v.warn ? '(unverified)' : '(verified)')
           return json(res, 200, { ok: true, warn: v.warn || '' })
@@ -1925,8 +1961,8 @@ async function main() {
           // 解绑对 device / apikey 两型一视同仁：vault 清凭据 + store 清状态
           const provider = PROVIDERS[body.provider]?.id || null
           if (!provider) return json(res, 400, { ok: false, error: '未知的订阅' })
-          await vault.merge(uid, { [provider]: null })
-          await store.upsert(uid, { [provider]: { bound: false, needRebind: false, email: '' } })
+          await vault.merge(vaultKeyFor(user), { [provider]: null })
+          await landSubState({ store }, uid, provider, { bound: false, needRebind: false, email: '' })
           log('unbound', `uid=${uid}`, provider)
           return json(res, 200, { ok: true })
         }

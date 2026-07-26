@@ -7,6 +7,7 @@
  * Owner credentials are NOT in this vault and are never touched here.
  */
 import { kimiRefresh, xaiRefresh } from './oauth.mjs'
+import { markNeedRebind } from './person-subs.mjs'
 
 const XAI_MARGIN_MS = 4 * 60 * 60 * 1000 // refresh when <4h left (~6h lifetime)
 
@@ -61,7 +62,9 @@ export function createTokenManager({ vault, store, log = () => {} }) {
             } catch (err) {
               if (err.revoked) {
                 s.revoked += 1
-                await store.upsert(uid, { xai: { needRebind: true } })
+                // Phase C1：vault.list() 的键可能是 personId——直接 upsert 会
+                // 造出 uid=personId 的幽灵用户，走分派函数落对地方。
+                await markNeedRebind({ store, log }, uid, 'xai')
                 log('token-manager xai revoked -> needRebind', uid)
               } else {
                 s.errors += 1
@@ -82,7 +85,7 @@ export function createTokenManager({ vault, store, log = () => {} }) {
             } catch (err) {
               if (err.revoked) {
                 s.revoked += 1
-                await store.upsert(uid, { kimi: { needRebind: true } })
+                await markNeedRebind({ store, log }, uid, 'kimi')
                 log('token-manager kimi revoked -> needRebind', uid)
               } else {
                 s.errors += 1
