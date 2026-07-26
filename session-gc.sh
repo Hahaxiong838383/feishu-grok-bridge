@@ -59,5 +59,17 @@ record_memory() {
     done < <(find "$SESSIONS" -mindepth 2 -maxdepth 2 -type d -mtime "+${ORPHAN_DAYS}" -print0 2>/dev/null)
   fi
 
+  # 3) H-F1: user task traces retention (unified trace layer, per-user tree).
+  #    Traces hold full prompts/replies for troubleshooting + accounting; after
+  #    TRACE_KEEP_DAYS they have served their purpose - delete files, then prune
+  #    empty date dirs. Users root lives outside this repo; guard if absent.
+  TRACE_KEEP_DAYS="${H_TRACE_KEEP_DAYS:-30}"
+  USERS_ROOT="${H_USERS_ROOT:-/srv/h-platform/users}"
+  if [[ -d "$USERS_ROOT" && "$TRACE_KEEP_DAYS" -gt 0 ]]; then
+    find "$USERS_ROOT"/*/traces -type f -name "*.jsonl" -mtime "+${TRACE_KEEP_DAYS}" -delete 2>/dev/null || true
+    find "$USERS_ROOT"/*/traces -mindepth 1 -type d -empty -delete 2>/dev/null || true
+    echo "[$(ts)] trace-gc done keep_days=${TRACE_KEEP_DAYS}"
+  fi
+
   echo "[$(ts)] session-gc done"
 } >>"$LOG" 2>&1
