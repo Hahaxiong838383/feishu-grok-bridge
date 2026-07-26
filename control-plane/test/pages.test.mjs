@@ -478,9 +478,10 @@ const DASH_MULTI = dashboardPage(
   {
     mySkills: [],
     sharedSkills: [],
+    // 同一个人的两个 Bot：人名（name）两行完全相同，行标签必须用 botName
     agents: [
-      { uid: 'u1', name: '陈川Rayman', engine: 'grok' },
-      { uid: 'u2', name: 'AI 专家', engine: 'kimi' },
+      { uid: 'u1', name: '陈川Rayman', botName: '智能助手_产品专家', engine: 'grok' },
+      { uid: 'u2', name: '陈川Rayman', botName: 'AI 专家', engine: 'kimi' },
     ],
   },
 )
@@ -490,6 +491,25 @@ test('多助手时侧栏渲染切换器，且该变体的每个 script 块都能
   assert.ok(DASH_MULTI.includes('function swAgent'), '缺切换函数')
   assert.match(DASH_MULTI, /swAgent\(this,'u2'\)/, '另一个助手不可点')
   assert.ok(DASH_MULTI.includes('>当前<'), '当前助手没标出来')
+})
+
+test('切换器行标签是 Bot 名，不是人名（人名每行一样，标了等于没标）', () => {
+  // 川哥真机反馈（v1.16.1）：两行都显示「陈川Rayman」根本分不出哪个是哪个
+  assert.ok(DASH_MULTI.includes('智能助手_产品专家'), '当前行没显示 Bot 名')
+  assert.match(DASH_MULTI, /swAgent\(this,'u2'\)[^>]*>AI 专家</, '可点行没显示 Bot 名')
+  // 没有 botName 的存量记录退回人名，不能显示成空
+  const fallback = dashboardPage(
+    { uid: 'u1', engine: 'grok', appId: 'cli_1', xai: {}, kimi: {} },
+    {
+      mySkills: [],
+      sharedSkills: [],
+      agents: [
+        { uid: 'u1', name: '甲', engine: 'grok' },
+        { uid: 'u2', name: '乙', engine: 'grok' },
+      ],
+    },
+  )
+  assert.match(fallback, /swAgent\(this,'u2'\)[^>]*>乙</, '无 botName 时没退回人名')
   let n = 0
   for (const m of DASH_MULTI.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
     n += 1

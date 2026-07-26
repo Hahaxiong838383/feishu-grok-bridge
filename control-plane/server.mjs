@@ -479,6 +479,9 @@ async function main() {
           // 也就永远不会再去补（这正是 AI 专家那条一直显示 Bot 名的原因）。
           name: realName || (hadRealName ? undefined : name) || undefined,
           nameSource: realName ? 'directory' : hadRealName ? undefined : 'bot',
+          // Bot 名独立落字段（name 是「人」的显示名，botName 是「这个 Bot」的名字，
+          // 多助手切换器靠后者区分）。空值给 undefined 别抹掉已有的。
+          botName: name || undefined,
           openId: openId || undefined,
           unionId: unionId || undefined,
           engine,
@@ -529,8 +532,24 @@ async function main() {
       const needDept = !u.org && Boolean(u.openId)
       // union_id 补齐：本次改造前开通的老账号没有它，补上才能进目录查询工单
       const needUnion = !u.unionId && Boolean(u.openId)
-      if (!needName && !needDept && !needUnion) continue
+      // Bot 名单独存（v1.16.1）：user.name 被通讯录真名占了之后，Bot 名此前
+      // 没落任何字段——而「我的助手」切换器要靠它区分同一个人的多个 Bot
+      //（人名两行一模一样，等于没标）。存量记录在这里补抓一次。
+      const needBotName = !u.botName && Boolean(u.appId)
+      if (!needName && !needDept && !needUnion && !needBotName) continue
       try {
+        if (needBotName) {
+          cred = cred || (await botStore.getDecrypted(u.appId))
+          if (cred) {
+            const prof = await fetchBotProfile(cred.appId, cred.appSecret, cred.brand, { retries: 0 })
+            // 只认非空且不等于 uid 的名字；拿不到就留空，下轮再试（无计数上限：
+            // bot/v3/info 只花 tenant_token，不占通讯录权限门与重试额度）
+            if (prof.ok && prof.name && prof.name !== u.uid) {
+              await store.upsert(u.uid, { botName: prof.name })
+              log('bot name backfilled', u.uid, prof.name)
+            }
+          }
+        }
         if (needUnion) {
           cred = cred || (await botStore.getDecrypted(u.appId))
           if (cred) {

@@ -2058,7 +2058,9 @@ export function dashboardPage(user, extras = {}) {
   <div class="tiny" style="letter-spacing:.05em;color:var(--text-3);margin-bottom:4px">我的助手 · ${agents.length}</div>
   ${agents
     .map((a) => {
-      const label = escapeHtml(a.name || a.uid)
+      // 行标签用 **Bot 名**：这里列的是同一个人的多个 Bot，人名（a.name）
+      // 每行都一样，区分它们的只有 Bot 自己的名字（川哥真机反馈，v1.16.1）
+      const label = escapeHtml(a.botName || a.name || a.uid)
       const eng = a.engine === 'kimi' ? 'Kimi' : 'Grok'
       return a.uid === user.uid
         ? `<div style="display:flex;align-items:center;gap:6px;padding:3px 0"><b style="font-size:13px">${label}</b><span class="badge b-ok" style="font-size:10.5px">当前</span></div>`
