@@ -77,6 +77,14 @@ test('bridge 分发与 scaffold：omp 引擎有自己的分支，不落 grok 管
   assert.ok(/else if \(isOmpEngine\(sandbox\.engine\)\)/.test(src), 'scaffold 缺 omp 分支')
 })
 
+test('omp runner 注入引擎身份声明（历史自我强化防线，v1.7.1 同款）', async () => {
+  // 真机实锤：M2.1 真在跑，却照着 grok 时代的注入历史自称 xai。
+  const src = await readFile(new URL('../lib/omp-runner.mjs', import.meta.url), 'utf8')
+  assert.ok(src.includes("'--append-system-prompt'"), '缺身份声明注入')
+  assert.ok(src.includes('身份自称不适用于你'), '声明没讲清历史自称不作数')
+  assert.ok(/identityNote[\s\S]*ompArgs/.test(src), '声明必须进 ompArgs')
+})
+
 test('control-client：omp 引擎凭据不落盘（返回内存态，不出现写文件）', async () => {
   const src = await readFile(new URL('../lib/control-client.mjs', import.meta.url), 'utf8')
   const ep = src.match(/engine === 'zhipu' \|\| engine === 'minimax'[\s\S]*?\n      \}/)[0]
