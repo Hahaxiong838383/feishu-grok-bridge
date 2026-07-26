@@ -40,7 +40,9 @@ export const PROVIDERS = {
     validateBaseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
     validateModel: 'glm-4.7',
     envVar: 'ZHIPU_API_KEY',
-    ompModel: 'zhipu-coding-plan/glm-4.7',
+    // v1.19.0 起模型动态发现（GET /models），这两个字段是"跑得起来"的兜底
+    ompProvider: 'zhipu-coding-plan',
+    fallbackModel: 'glm-4.7',
   },
   minimax: {
     id: 'minimax',
@@ -52,8 +54,50 @@ export const PROVIDERS = {
     validateBaseUrl: 'https://api.minimaxi.com/v1',
     validateModel: 'MiniMax-M2.1',
     envVar: 'MINIMAX_CODE_CN_API_KEY',
-    ompModel: 'minimax-code-cn/MiniMax-M2.1',
+    ompProvider: 'minimax-code-cn',
+    fallbackModel: 'MiniMax-M2.1',
   },
+}
+
+/**
+ * v1.19.0 · 动态模型发现（川哥拍板：钉死旧模型不可接受——M3 都出了还在跑
+ * M2.1。apikey 型订阅一律动态读厂商模型列表，默认用最新）。
+ *
+ * `GET <validateBaseUrl>/models` 一石二鸟：**它本身就是验活**（401/403=key
+ * 坏，且不花推理配额），200 时顺带拿到该订阅实际可用的模型（比 omp catalog
+ * 更真——列表来自厂商按订阅返回）。实测：MiniMax 返回标准 OpenAI 格式
+ * `{data:[{id,created}]}`，M3 在列；智谱同端点 401 探通（格式同源假设，
+ * 解析失败自动退回 chat/completions 验活 + fallbackModel）。
+ *
+ * 返回按 created 降序（最新在前）。执行面还会与 omp catalog 求交集——
+ * 厂商刚发布、omp 尚未收录的模型 omp 会拒跑（实测报"找不到该模型"）。
+ */
+export async function discoverModels(provider, key, { timeoutMs = 8000 } = {}) {
+  const p = PROVIDERS[provider]
+  if (!p || p.authType !== 'apikey') return { ok: false, kind: 'bad_provider' }
+  const ctl = new AbortController()
+  const t = setTimeout(() => ctl.abort(), timeoutMs)
+  try {
+    const res = await fetch(`${p.validateBaseUrl}/models`, {
+      headers: { Authorization: `Bearer ${key}` },
+      signal: ctl.signal,
+    })
+    if (res.status === 401 || res.status === 403) {
+      return { ok: false, kind: 'unauthorized', error: `厂商返回 ${res.status}：key 无效或已过期` }
+    }
+    if (!res.ok) return { ok: false, kind: 'http', error: `models 端点返回 ${res.status}` }
+    const body = await res.json()
+    const models = (Array.isArray(body?.data) ? body.data : [])
+      .filter((m) => m && typeof m.id === 'string' && m.id.length <= 80)
+      .map((m) => ({ id: m.id, created: Number(m.created) || 0 }))
+      .sort((a, b) => b.created - a.created)
+    if (!models.length) return { ok: false, kind: 'empty', error: 'models 列表为空' }
+    return { ok: true, models }
+  } catch (err) {
+    return { ok: false, kind: 'network', error: String(err.message || err).slice(0, 80) }
+  } finally {
+    clearTimeout(t)
+  }
 }
 
 /** 引擎值白名单 = provider id 集合（engine 与订阅一一对应，兜底 grok）。 */

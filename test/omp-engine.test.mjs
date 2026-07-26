@@ -77,6 +77,27 @@ test('bridge 分发与 scaffold：omp 引擎有自己的分支，不落 grok 管
   assert.ok(/else if \(isOmpEngine\(sandbox\.engine\)\)/.test(src), 'scaffold 缺 omp 分支')
 })
 
+test('pickModel：厂商候选 ∩ omp catalog 取最新，逐级降级', async () => {
+  const { pickModel } = await import('../lib/omp-runner.mjs')
+  const catalog = new Map([['minimax-code-cn', new Set(['MiniMax-M3', 'MiniMax-M2.1'])]])
+  const base = {
+    ompProvider: 'minimax-code-cn',
+    fallbackModel: 'MiniMax-M2.1',
+    candidates: ['MiniMax-M4-new', 'MiniMax-M3', 'MiniMax-M2.1'],
+  }
+  // 首选在 catalog → 原样用
+  assert.equal(pickModel({ ...base, model: 'minimax-code-cn/MiniMax-M3' }, catalog), 'minimax-code-cn/MiniMax-M3')
+  // 首选是厂商刚发、omp 未收录的 → 降到候选里第一个 catalog 有的
+  assert.equal(pickModel({ ...base, model: 'minimax-code-cn/MiniMax-M4-new' }, catalog), 'minimax-code-cn/MiniMax-M3')
+  // 候选全不在 → fallback
+  assert.equal(
+    pickModel({ ...base, model: 'minimax-code-cn/X', candidates: ['X', 'Y'] }, catalog),
+    'minimax-code-cn/MiniMax-M2.1',
+  )
+  // 拿不到 catalog → 信控制面首选（别把不知道当不存在）
+  assert.equal(pickModel({ ...base, model: 'minimax-code-cn/MiniMax-M4-new' }, null), 'minimax-code-cn/MiniMax-M4-new')
+})
+
 test('omp runner 注入引擎身份声明（历史自我强化防线，v1.7.1 同款）', async () => {
   // 真机实锤：M2.1 真在跑，却照着 grok 时代的注入历史自称 xai。
   const src = await readFile(new URL('../lib/omp-runner.mjs', import.meta.url), 'utf8')

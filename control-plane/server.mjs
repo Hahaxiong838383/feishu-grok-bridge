@@ -30,7 +30,7 @@ import {
   registerPage,
 } from './lib/html.mjs'
 import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
-import { ENGINES, PROVIDERS, sanitizeEngine, validateProviderKey } from './lib/providers.mjs'
+import { ENGINES, PROVIDERS, discoverModels, sanitizeEngine, validateProviderKey } from './lib/providers.mjs'
 import {
   landSubState,
   markNeedRebind,
@@ -1442,10 +1442,52 @@ async function main() {
           for (const prov of Object.values(PROVIDERS)) {
             if (prov.authType !== 'apikey') continue
             const c = cred?.[prov.id]?.api_key
-            subs[prov.id] = c
-              ? { api_key: c, envVar: prov.envVar, model: prov.ompModel }
-              : null
             subs[`${prov.id}NeedRebind`] = Boolean(subStateFor(store, user, prov.id)?.needRebind)
+            if (!c) {
+              subs[prov.id] = null
+              continue
+            }
+            // v1.19.0 模型动态化：存量绑定没有列表 → 现场补一次（同步，
+            // 国内直连数百 ms）；超 24h 旧 → 后台刷不阻塞本次
+            let st = subStateFor(store, user, prov.id) || {}
+            const ageMs = st.modelsAt ? Date.now() - Date.parse(st.modelsAt) : Infinity
+            if (!st.models?.length) {
+              const d = await discoverModels(prov.id, c)
+              if (d.ok) {
+                await landSubState({ store }, uid, prov.id, {
+                  models: d.models,
+                  modelsAt: new Date().toISOString(),
+                })
+                st = subStateFor(store, user, prov.id) || {}
+              }
+            } else if (ageMs > 24 * 3600 * 1000) {
+              void discoverModels(prov.id, c)
+                .then(
+                  (d) =>
+                    d.ok &&
+                    landSubState({ store }, uid, prov.id, {
+                      models: d.models,
+                      modelsAt: new Date().toISOString(),
+                    }),
+                )
+                .catch(() => {})
+            }
+            const list = (st.models || []).map((m) => m.id)
+            // 首选：用户显式选的（仍在列表内才认）> 厂商列表最新 > 兜底
+            const picked =
+              user.engineModels?.[prov.id] && list.includes(user.engineModels[prov.id])
+                ? user.engineModels[prov.id]
+                : list[0] || prov.fallbackModel
+            subs[prov.id] = {
+              api_key: c,
+              envVar: prov.envVar,
+              model: `${prov.ompProvider}/${picked}`,
+              // 执行面还要与 omp catalog 求交集（omp 拒跑 catalog 外模型），
+              // 候选按新→旧下发，runner 挑第一个 omp 认识的
+              candidates: list,
+              ompProvider: prov.ompProvider,
+              fallbackModel: prov.fallbackModel,
+            }
           }
           return json(res, 200, {
             ok: true,
@@ -1920,17 +1962,50 @@ async function main() {
           if (!key || key.length < 8 || key.length > 512) {
             return json(res, 400, { ok: false, error: 'key 为空或长度不合理' })
           }
-          const v = await validateProviderKey(prov.id, key)
-          if (!v.ok) return json(res, 400, { ok: false, error: v.error })
+          // v1.19.0：GET /models 一石二鸟——验活（401=key 坏，零推理配额）+
+          // 拿该订阅实际可用的模型列表（动态发现，默认用最新，不再钉死旧模型）
+          const d = await discoverModels(prov.id, key)
+          if (!d.ok && d.kind === 'unauthorized') {
+            return json(res, 400, { ok: false, error: d.error })
+          }
+          let warn = ''
+          if (!d.ok) {
+            // models 端点不可用（厂商没实现/网络抖）→ 退回一次推理验活
+            const v = await validateProviderKey(prov.id, key)
+            if (!v.ok) return json(res, 400, { ok: false, error: v.error })
+            warn = v.warn || '模型列表暂不可用，将使用默认模型'
+          }
           // Phase C1：凭据落 person 条目（有 personId 时）——绑一次全部助手共用
           await vault.merge(vaultKeyFor(user), { [prov.id]: { api_key: key } })
           await landSubState({ store }, uid, prov.id, {
             bound: true,
             boundAt: new Date().toISOString(),
             needRebind: false,
+            ...(d.ok ? { models: d.models, modelsAt: new Date().toISOString() } : {}),
           })
-          log('apikey bound', `uid=${uid}`, prov.id, v.warn ? '(unverified)' : '(verified)')
-          return json(res, 200, { ok: true, warn: v.warn || '' })
+          log('apikey bound', `uid=${uid}`, prov.id, d.ok ? `models=${d.models.length}` : '(no-list)')
+          return json(res, 200, { ok: true, warn })
+        }
+        /**
+         * v1.19.0 · 模型选择（apikey 型引擎）。空 model = 恢复"自动·最新"。
+         * 只认动态发现列表里的值——防前端塞任意串直通沙箱命令行。
+         */
+        if (req.method === 'POST' && p === '/api/engine-model') {
+          const body = await readBody(req)
+          const prov = PROVIDERS[body.provider]
+          if (!prov || prov.authType !== 'apikey') {
+            return json(res, 400, { ok: false, error: '该引擎不支持选模型' })
+          }
+          const model = String(body.model || '')
+          if (model) {
+            const list = (subStateFor(store, user, prov.id)?.models || []).map((m) => m.id)
+            if (!list.includes(model)) return json(res, 400, { ok: false, error: '模型不在可用列表里' })
+          }
+          await store.upsert(uid, {
+            engineModels: { ...(user.engineModels || {}), [prov.id]: model || undefined },
+          })
+          log('engine model set', `uid=${uid}`, prov.id, model || '(auto)')
+          return json(res, 200, { ok: true })
         }
         if (req.method === 'POST' && p === '/api/oauth/start') {
           const body = await readBody(req)

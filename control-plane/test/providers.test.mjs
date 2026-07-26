@@ -27,13 +27,16 @@ test('apikey 型 provider 的执行面契约字段齐全（spike 实测值）', 
   const aps = apikeyProviders()
   assert.equal(aps.length, 2)
   for (const p of aps) {
-    for (const f of ['keyUrl', 'validateBaseUrl', 'validateModel', 'envVar', 'ompModel']) {
+    // v1.19.0：模型动态发现，注册表只留 ompProvider（omp 侧 provider id）
+    // 与 fallbackModel（厂商 models 端点不可用时的兜底）
+    for (const f of ['keyUrl', 'validateBaseUrl', 'validateModel', 'envVar', 'ompProvider', 'fallbackModel']) {
       assert.ok(p[f], `${p.id} 缺 ${f}`)
     }
     assert.match(p.keyUrl, /^https:\/\//)
     assert.match(p.validateBaseUrl, /^https:\/\//)
-    // ompModel 必须是 provider/model 完整路径——短名会被 omp 模糊匹配到别家
-    assert.match(p.ompModel, /^[a-z-]+\/.+/, `${p.id} 的 ompModel 不是完整路径`)
+    // ompProvider 是裸 provider id（拼接时才组全路径），不该带斜杠
+    assert.ok(!p.ompProvider.includes('/'), `${p.id} 的 ompProvider 不该是全路径`)
+    assert.ok(!p.fallbackModel.includes('/'), `${p.id} 的 fallbackModel 不该是全路径`)
   }
   // env var 名来自 omp stream.ts 的映射表，改错=沙箱里 provider 静默不激活
   assert.equal(PROVIDERS.zhipu.envVar, 'ZHIPU_API_KEY')
@@ -62,6 +65,39 @@ test('dashboard 绑定卡按注册表渲染四家 + apikey 行带粘贴框与官
   // 引擎 radio 四值 + 顶栏 badge 按当前引擎显示
   assert.ok(html.includes(`onchange="setEngine('minimax')"`), '引擎选项缺 minimax')
   assert.ok(html.includes('GLM（智谱） 引擎'), '顶栏 badge 没显示当前引擎')
+})
+
+test('模型下拉：动态列表渲染、默认自动最新、无列表时说明来源', async () => {
+  const { dashboardPage } = await import('../lib/html.mjs')
+  const withModels = dashboardPage(
+    { uid: 'u1', engine: 'minimax', appId: 'cli_1', xai: {}, kimi: {} },
+    {
+      mySkills: [],
+      sharedSkills: [],
+      subs: {
+        minimax: {
+          bound: true,
+          models: [{ id: 'MiniMax-M3', created: 3 }, { id: 'MiniMax-M2.1', created: 1 }],
+        },
+      },
+    },
+  )
+  assert.ok(withModels.includes('自动 · 最新（MiniMax-M3）'), '默认项没标出当前最新')
+  assert.match(withModels, /setEngineModel\('minimax'/, '缺模型保存调用')
+  assert.ok(withModels.includes('function setEngineModel'), '缺保存函数')
+  // 无列表（还没绑定/发现失败）→ 给来源说明，不渲染空下拉
+  const noList = dashboardPage(
+    { uid: 'u1', engine: 'zhipu', appId: 'cli_1', xai: {}, kimi: {} },
+    { mySkills: [], sharedSkills: [], subs: {} },
+  )
+  assert.ok(noList.includes('绑定订阅后读取厂商最新列表'), '无列表时缺说明')
+  // device 型引擎不渲染模型下拉（模型由各家 CLI 自管）
+  const grok = dashboardPage(
+    { uid: 'u1', engine: 'grok', appId: 'cli_1', xai: {}, kimi: {} },
+    { mySkills: [], sharedSkills: [], subs: {} },
+  )
+  // 函数定义无条件在主 script 里，断 UI 调用点（onchange）才准
+  assert.ok(!grok.includes(`onchange="setEngineModel`), 'device 型不该有模型下拉')
 })
 
 test('subscribe-key 端点：验活失败才拒、key 永不回显、engine 端点走白名单', async () => {

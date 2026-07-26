@@ -2282,6 +2282,22 @@ ${shellPane('overview', {
         )
         .join('\n      ')}
     </div>
+    ${(() => {
+      // v1.19.0 · apikey 型引擎的模型选择：列表来自厂商 /models 动态发现，
+      // 默认「自动·最新」——钉死旧模型的教训（M3 出了还在跑 M2.1）
+      const pv = PROVIDERS[engine]
+      if (pv?.authType !== 'apikey') return ''
+      const st = (extras.subs && extras.subs[engine]) || {}
+      const list = (st.models || []).map((m) => m.id)
+      if (!list.length)
+        return '<div class="tiny" style="margin-top:9px">模型：自动（绑定订阅后读取厂商最新列表）</div>'
+      const chosen = (user.engineModels && user.engineModels[engine]) || ''
+      return `<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
+      <select onchange="setEngineModel('${engine}',this.value)">
+        <option value=""${chosen ? '' : ' selected'}>自动 · 最新（${escapeHtml(list[0])}）</option>
+        ${list.map((id) => `<option value="${escapeHtml(id)}"${chosen === id ? ' selected' : ''}>${escapeHtml(id)}</option>`).join('')}
+      </select><span class="tiny" id="emMsg"></span></div>`
+    })()}
     <div class="tiny" id="engineMsg" style="margin-top:9px"></div>
   </div>
 </div>`,
@@ -2384,6 +2400,14 @@ async function setEngine(engine) {
   try {
     const r = await api('/api/engine', { engine })
     el.textContent = r.ok ? '已切换为 ' + (names[engine] || engine) + '，≤18s 生效' : (r.error || '失败')
+    if (r.ok) setTimeout(() => location.reload(), 900)
+  } catch (e) { el.textContent = '网络错误：' + e.message }
+}
+async function setEngineModel(p, m) {
+  const el = document.getElementById('emMsg')
+  try {
+    const r = await api('/api/engine-model', { provider: p, model: m })
+    el.textContent = r.ok ? (m ? '已固定为 ' + m : '已恢复自动最新') + '，≤18s 生效' : (r.error || '失败')
   } catch (e) { el.textContent = '网络错误：' + e.message }
 }
 function keyOpen(p) {
