@@ -50,6 +50,12 @@ workspace/archive/product-docs/
 # evolve 运行时挖掘产物(含原始对话摩擦文本,会带同事姓名)
 workspace/evolve/friction.jsonl
 workspace/evolve/mine-*.json
+# BYOS 租户用户摩擦(v1.15.1 新增)。虽然刻意不记正文,但「谁在什么时候用了多久、
+# 问题多长」本身就是他人行为数据,不该进公开仓。落盘设计时只想了写哪些字段,
+# 漏了想这文件最后会去哪 —— 新建落盘目录必须同步过一遍 .gitignore。
+workspace/evolve/users/
+# 隧道告警去重状态(纯运行时,换机器不该带过去)
+workspace/evolve/tunnel-alert.json
 # leader agent 运行记忆/任务日志(含人员花名册)
 workspace/leader/MEMORY.md
 workspace/leader/FEISHU_TASKLOG.md
