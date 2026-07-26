@@ -1425,6 +1425,20 @@ async function ctxView(uid){
     L.push('  引擎原生记忆已开    '+(mm.memoryEnabled===null?'读不到':(mm.memoryEnabled?'是':'否 <- 不会产出记忆')))
     const v=mm.vectors
     L.push('  语义索引覆盖        '+(v?(v.withVector+'/'+v.total+(v.missing?('   <- 有 '+v.missing+' 条检索不到'):'')):'读不到'))
+    const tr=c.trace
+    L.push('')
+    L.push('-- 最近任务（只读自引擎日志）--')
+    if(!tr){ L.push('  （无）') }
+    else if(!tr.ok){ L.push('  读不到：'+(tr.reason||'')) }
+    else if(!(tr.tasks||[]).length){ L.push('  还没有记录') }
+    else tr.tasks.forEach(function(t){
+      const bad=(t.tools||[]).filter(x=>!x.ok).length
+      L.push('  ['+String(t.startedAt||'').slice(5,19)+'] '+(t.turns||0)+'轮 墙钟'+((t.wallMs||0)/1000).toFixed(1)+'s 模型'+((t.totalMs||0)/1000).toFixed(1)+'s 首字'+(t.ttftMs==null?'-':t.ttftMs+'ms')
+        +' tok='+JSON.stringify(t.tokens||{}))
+      L.push('      工具 '+(t.tools||[]).length+' 次'+(bad?('，失败 '+bad):'')+'：'
+        +(t.tools||[]).map(x=>x.name+(x.ms!=null?'('+x.ms+'ms)':'')+(x.ok?'':'[失败]')).join(' -> '))
+      ;(t.errors||[]).slice(0,3).forEach(e=>L.push('      ['+e.kind+'] '+e.detail))
+    })
   }
   box.textContent=L.join('\\n')
 }
@@ -1757,6 +1771,30 @@ async function rtLoad(){
     v.missing?(v.withVector+'/'+v.total+' 条可用'):('全部 '+v.total+' 条可用'),
     Boolean(v.missing), v.missing?('有 '+v.missing+' 条还没建索引，助手按意思回忆时找不到它们——内容没丢，通常下次同步会补上。'):''))
 
+  // A 档：最近几次任务怎么跑的。放在最后 —— 前面几节回答「配置对不对」，
+  // 这一节回答「实际跑起来什么样」，出问题时两边对照着看。
+  const tr=c.trace
+  if(tr){
+    box.append(sect('最近几次任务'))
+    if(!tr.ok){ box.append(row('读取','没拿到',true,tr.reason||'')) }
+    else if(!(tr.tasks||[]).length){ box.append(row('记录','还没有',false,'跑一次任务后就会出现。')) }
+    else tr.tasks.forEach(function(t){
+      const bad=(t.tools||[]).filter(x=>!x.ok).length
+      const slow=(t.tools||[]).filter(x=>x.ms>10000)
+      const names=(t.tools||[]).map(x=>x.name+(x.ok?'':'(失败)')).join(' → ')
+      const when=String(t.startedAt||'').slice(5,16).replace('T',' ')
+      // 墙钟远大于模型耗时 = 时间花在工具或等待上，这是最常见的「怎么这么慢」
+      const waitMs=Math.max(0,(t.wallMs||0)-(t.totalMs||0))
+      let hint=''
+      if(slow.length) hint='慢在：'+slow.map(x=>x.name+' '+(x.ms/1000).toFixed(0)+'秒').join('、')
+      else if(waitMs>10000) hint='大部分时间不在模型上，花在工具执行或等待。'
+      box.append(row(when,
+        (t.turns||0)+' 轮 · 共 '+((t.wallMs||0)/1000).toFixed(1)+'秒（模型 '+((t.totalMs||0)/1000).toFixed(1)+'秒）'
+          + (bad?(' · '+bad+' 次工具失败'):''),
+        Boolean(bad||slow.length),
+        (names?('用了：'+names+'。 '):'')+hint))
+    })
+  }
   box.append(sect('引擎'))
   box.append(row('版本', (c.engine&&c.engine.version)||'读不到', false, '出问题时报给管理员用得上。'))
 }

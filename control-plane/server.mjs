@@ -879,6 +879,33 @@ async function main() {
                 : [],
             },
             memory: r.memory || null,
+            // A 档轨迹。执行面已按白名单取字段，这里再封一层条数/长度
+            // ——不可信输入姿态：上游改了什么我们不控制。
+            trace: r.trace && typeof r.trace === 'object'
+              ? {
+                  ok: Boolean(r.trace.ok),
+                  reason: cap(r.trace.reason, 120),
+                  tasks: (Array.isArray(r.trace.tasks) ? r.trace.tasks : []).slice(0, 8).map((t) => ({
+                    startedAt: cap(t?.startedAt, 24),
+                    endedAt: cap(t?.endedAt, 24),
+                    turns: Math.max(0, Math.min(999, Number(t?.turns) || 0)),
+                    wallMs: Math.max(0, Math.min(2 ** 31, Number(t?.wallMs) || 0)),
+                    totalMs: Math.max(0, Math.min(2 ** 31, Number(t?.totalMs) || 0)),
+                    ttftMs: t?.ttftMs == null ? null : Math.max(0, Math.min(2 ** 31, Number(t.ttftMs) || 0)),
+                    model: cap(t?.model, 48),
+                    tokens: t?.tokens && typeof t.tokens === 'object' ? t.tokens : {},
+                    tools: (Array.isArray(t?.tools) ? t.tools : []).slice(0, 60).map((x) => ({
+                      name: cap(x?.name, 48),
+                      ms: x?.ms == null ? null : Math.max(0, Math.min(2 ** 31, Number(x.ms) || 0)),
+                      ok: x?.ok !== false,
+                    })),
+                    errors: (Array.isArray(t?.errors) ? t.errors : []).slice(0, 20).map((e) => ({
+                      kind: cap(e?.kind, 16),
+                      detail: cap(e?.detail, 160),
+                    })),
+                  })),
+                }
+              : null,
           })
           log('context report', who, `engine=${cap(r.engine?.version, 40)}`)
           return json(res, 200, { ok: true })
