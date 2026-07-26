@@ -1,0 +1,88 @@
+/**
+ * omp 平台 harness 注入（SOUL/方法论/记忆 → workspace/AGENTS.md 托管块 +
+ * ai-memory MCP → .omp/agent/mcp.json）。
+ *
+ * 锁：①托管块幂等且**用户自写内容永远保留**；②SOUL 编辑后下一次 ensure
+ * 即更新；③mcp.json 合并写不覆盖用户自配 server；④无 SOUL/无 MCP 时对应
+ * 块不出现（不注入空壳）。
+ *
+ * 跑：node --test test/omp-harness.test.mjs
+ */
+import test, { after } from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { ensureAgentsBlocks, ensureOmpMemoryMcp } from '../lib/omp-harness.mjs'
+
+const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-ompharness-'))
+after(() => fs.rm(tmp, { recursive: true, force: true }))
+
+function mkSpec(name) {
+  const root = path.join(tmp, name)
+  return { uid: name, userRootHost: root }
+}
+
+test('首次注入：SOUL+方法论块就位，用户内容保留；无 mcp.json 不出记忆块', async () => {
+  const spec = mkSpec('u1')
+  await fs.mkdir(path.join(spec.userRootHost, 'workspace'), { recursive: true })
+  await fs.writeFile(path.join(spec.userRootHost, 'SOUL.md'), '# 人格\n称呼：老板\n')
+  await fs.writeFile(
+    path.join(spec.userRootHost, 'workspace', 'AGENTS.md'),
+    '# 约定\n- 用户自己写的规矩\n',
+  )
+  const changed = await ensureAgentsBlocks(spec)
+  assert.equal(changed, true)
+  const out = await fs.readFile(path.join(spec.userRootHost, 'workspace', 'AGENTS.md'), 'utf8')
+  assert.ok(out.includes('- 用户自己写的规矩'), '用户内容被吃了')
+  assert.ok(out.includes('称呼：老板'), 'SOUL 正文没进托管块')
+  assert.ok(out.includes('平台默认工作方法'), '方法论块缺失')
+  assert.ok(out.includes('用户自写规则优先'), '没讲清覆盖关系')
+  assert.ok(!out.includes('ai-memory MCP'), '没有 mcp.json 却注入了记忆指引')
+  // 幂等：立刻再跑无写入
+  assert.equal(await ensureAgentsBlocks(spec), false)
+})
+
+test('SOUL 改动后下一次 ensure 即更新（块替换，不叠加）', async () => {
+  const spec = mkSpec('u2')
+  await fs.mkdir(path.join(spec.userRootHost, 'workspace'), { recursive: true })
+  await fs.writeFile(path.join(spec.userRootHost, 'SOUL.md'), '旧人格 v1\n')
+  await ensureAgentsBlocks(spec)
+  await fs.writeFile(path.join(spec.userRootHost, 'SOUL.md'), '新人格 v2\n')
+  assert.equal(await ensureAgentsBlocks(spec), true)
+  const out = await fs.readFile(path.join(spec.userRootHost, 'workspace', 'AGENTS.md'), 'utf8')
+  assert.ok(out.includes('新人格 v2'))
+  assert.ok(!out.includes('旧人格 v1'), '旧块没被替换而是叠加了')
+  assert.equal(out.match(/h-soul:begin/g).length, 1, 'soul 块重复注入')
+})
+
+test('mcp.json：注入 ai-memory、保留用户自配 server、幂等；注入后记忆指引块出现', async () => {
+  const spec = mkSpec('u3')
+  const dir = path.join(spec.userRootHost, '.omp', 'agent')
+  await fs.mkdir(dir, { recursive: true })
+  await fs.mkdir(path.join(spec.userRootHost, 'workspace'), { recursive: true })
+  await fs.writeFile(
+    path.join(dir, 'mcp.json'),
+    JSON.stringify({ mcpServers: { mytool: { url: 'http://x/mcp' } } }),
+  )
+  assert.equal(await ensureOmpMemoryMcp(spec, { port: 4321, token: 'tok-abc' }), true)
+  const cfg = JSON.parse(await fs.readFile(path.join(dir, 'mcp.json'), 'utf8'))
+  assert.equal(cfg.mcpServers['ai-memory'].url, 'http://127.0.0.1:4321/mcp')
+  assert.equal(cfg.mcpServers['ai-memory'].headers.Authorization, 'Bearer tok-abc')
+  assert.ok(cfg.mcpServers.mytool, '用户自配 server 被覆盖了')
+  assert.equal(await ensureOmpMemoryMcp(spec, { port: 4321, token: 'tok-abc' }), false)
+  // 有 mcp.json 后，AGENTS.md 出现记忆指引块
+  await ensureAgentsBlocks(spec)
+  const out = await fs.readFile(path.join(spec.userRootHost, 'workspace', 'AGENTS.md'), 'utf8')
+  assert.ok(out.includes('memory_query'), '记忆指引块缺失')
+  assert.ok(out.includes('default/main'), '没钉 scope')
+})
+
+test('无 SOUL 无 workspace/AGENTS.md：从零建文件，只含方法论块', async () => {
+  const spec = mkSpec('u4')
+  await fs.mkdir(path.join(spec.userRootHost, 'workspace'), { recursive: true })
+  await ensureAgentsBlocks(spec)
+  const out = await fs.readFile(path.join(spec.userRootHost, 'workspace', 'AGENTS.md'), 'utf8')
+  assert.ok(out.includes('平台默认工作方法'))
+  assert.ok(!out.includes('h-soul:begin'), '无 SOUL 不该有 soul 块')
+})

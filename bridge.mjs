@@ -77,6 +77,7 @@ import {
 import { createDirectoryLookup } from './lib/directory-lookup.mjs'
 import { buildDigest, digestHash } from './lib/memory-digest.mjs'
 import { ensureUserMemory } from './lib/memory-provision.mjs'
+import { ensureAgentsBlocks, ensureOmpMemoryMcp } from './lib/omp-harness.mjs'
 import { ensureMemorySeed } from './lib/memory-seed.mjs'
 import { captureExchange } from './lib/memory-capture.mjs'
 import { ensureMemoryRouting } from './lib/memory-routing.mjs'
@@ -916,9 +917,19 @@ async function startApp(cred, ctx, shared) {
     if (sandbox.engine === 'kimi') {
       await ensureUserKimiScaffold(sandbox, { log })
     } else if (isOmpEngine(sandbox.engine)) {
-      // omp（智谱/MiniMax）引擎零 scaffold：首跑自建 ~/.omp（落用户可写树内）。
-      // 刻意跳过 grok 的 memory 管线（ai-memory MCP / AGENTS.md 托管块都是
-      // grok 的机制，omp 不读）——记忆能力后续按需接，先保持最小可用面。
+      // omp（智谱/MiniMax）平台 harness（2026-07-26 川哥真机抓出欠账后补齐）：
+      // SOUL 人格/方法论/记忆指引 → workspace/AGENTS.md 托管块（引擎无关层，
+      // omp 实测在读）；记忆检索 → ai-memory MCP 注入 ~/.omp/agent/mcp.json
+      //（写入侧本就走网关层 captureExchange，引擎无关）。失败不阻断连接。
+      try {
+        if (process.env.H_USER_MEMORY !== '0') {
+          const mem = await ensureUserMemory(ctx.uid, { root: ROOT, log })
+          if (mem) await ensureOmpMemoryMcp(sandbox, { ...mem, log })
+        }
+        await ensureAgentsBlocks(sandbox, { log })
+      } catch (err) {
+        log('omp harness fail', String(err.message || err).slice(0, 140))
+      }
     } else {
       await ensureUserGrokScaffold(sandbox, { log })
       // H-P3.5：存量用户 config 的 [memory] enabled=false → true（写侧管线）。
