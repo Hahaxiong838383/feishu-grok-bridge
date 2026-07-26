@@ -910,6 +910,12 @@ export function adminPage(data) {
   const curRev = data.addonsRev || ''
   const needUpgrade = (u) => Boolean(curRev && u.appId && u.addonsRev !== curRev)
   const staleCount = users.filter(needUpgrade).length
+  // 显示名是真人姓名，还是 Bot 名兜底？开通那刻通讯录常读不到（新 App 没这个
+  // 权限），先用 Bot 名占位，执行面的目录机器人靠 union_id 查到真名后写回
+  // （真机实测约 16 分钟）。中间这段要能一眼看出来，否则管理员会把 Bot 名
+  // 当成用户姓名。realName 是老字段、nameSource 是 v1.13.2 加的，认任一个。
+  // 与 server.mjs backfillDisplayNames 的 nameIsReal 同源，改一处要改三处。
+  const nameIsReal = (u) => u.nameSource === 'directory' || Boolean(u.realName)
   const pendingSkills = skills.filter((s) => (s.status || 'active') === 'pending').length
   const totalUsage = users.reduce((n, u) => n + (u.usageCount || 0), 0)
 
@@ -918,7 +924,11 @@ export function adminPage(data) {
       const active = u.active && u.appId
       const uidj = escapeHtml(u.uid)
       return `<tr>
-<td><b>${escapeHtml(u.name || u.uid)}</b>${u.name && u.name !== u.uid ? `<div class="tiny mono">${uidj}</div>` : ''}</td>
+<td><b${!nameIsReal(u) ? ' title="这还是机器人的名字，不是本人姓名。执行面的目录机器人通常十几分钟内自动换成飞书姓名；一直不变就是通讯录权限没开。"' : ''}>${escapeHtml(u.name || u.uid)}</b>${
+            // 显示名还停在 Bot 名时打个记号：否则管理员会以为这就是用户的名字，
+            // 而实际上它还在等目录回填（真机实测约 16 分钟）
+            !nameIsReal(u) ? '<span class="tiny" style="color:var(--text-3)"> · 待识别</span>' : ''
+          }${u.name && u.name !== u.uid ? `<div class="tiny mono">${uidj}</div>` : ''}</td>
 <td class="mono" style="font-size:11px">${u.appId ? escapeHtml(u.appId) : '<span class="tiny">未关联</span>'}</td>
 <td><select onchange="op('${uidj}','engine',this.value)">
   <option value="grok"${u.engine !== 'kimi' ? ' selected' : ''}>grok</option>
@@ -929,7 +939,14 @@ export function adminPage(data) {
           ? // 中文部门名无法当 skills 层名（层名限小写 ASCII），所以 org 存 slug、
             // orgLabel 存飞书原名；这里显示原名，鼠标悬停看 slug。
             `<span class="badge b-info" title="${escapeHtml(u.org)}">${escapeHtml(u.orgLabel || u.org)}</span> <button class="btn danger sm" onclick="editOrg('${uidj}','${escapeHtml(u.org)}')" title="修改">改</button>`
-          : `<span class="badge b-pend" title="${u.permHint?.applyUrl ? '飞书通讯录权限未开通，机器人已推授权卡片给用户' : '扫码时未读到部门'}">待认领</span> <button class="btn ghost sm" onclick="editOrg('${uidj}','')">手填</button>`
+          : `${
+              // 有 applyUrl 就把它做成可点的 —— 之前只塞在 title 里，管理员看到
+              // 「待认领」只剩「手填」一条路，而真正的修法（开通讯录权限，之后
+              // 姓名和部门都会自动补上）反而藏着点不到。
+              u.permHint?.applyUrl
+                ? `<a class="badge b-pend" href="${escapeHtml(u.permHint.applyUrl)}" target="_blank" rel="noopener" style="text-decoration:none" title="通讯录权限没开，所以读不到真实姓名与部门。点开去开通，之后会自动补齐">待认领 · 去开权限</a>`
+                : `<span class="badge b-pend" title="扫码时未读到部门">待认领</span>`
+            } <button class="btn ghost sm" onclick="editOrg('${uidj}','')">手填</button>`
       }</td>
 <td><select onchange="op('${uidj}','role',this.value,'role')" title="负责人可发布并审批本部门的公司部门层">
   <option value="member"${(u.role || 'member') === 'member' ? ' selected' : ''}>成员</option>

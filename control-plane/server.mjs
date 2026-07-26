@@ -400,6 +400,7 @@ async function main() {
         let orgLabel
         let permHint
         let unionId = ''
+        let realName = ''
         if (openId) {
           const cred = await botStore.getDecrypted(appId).catch(() => null)
           if (cred) {
@@ -423,6 +424,14 @@ async function main() {
               brand: cred.brand,
               openId,
             })
+            // 通讯录里的**真人姓名**。此前这里只取了 deptName，把 id.name 扔了
+            // ——于是 name 永远停在下面那个「Bot 名兜底」上。用户新建 Bot 时飞书
+            // 恰好按用户名命名，所以看着是对的；一旦接入的是**已有 Bot**（它有
+            // 自己的名字），显示的就是 Bot 名而不是人名。
+            if (id.ok && id.name) {
+              realName = id.name
+              log('real name resolved', finalUid, id.name)
+            }
             if (id.ok && id.deptName) {
               orgSlug = deptNameToOrgSlug(id.deptName)
               orgLabel = id.deptName
@@ -441,7 +450,11 @@ async function main() {
         }
         await store.upsert(finalUid, {
           appId,
-          name: name || undefined, // 先用 Bot 名兜底，目录查到真名后覆盖
+          // 通讯录真名优先；拿不到（权限没开）才退回 Bot 名。nameSource 记下这次
+          // 用的是哪一种 —— 没有它，backfill 无法区分「Bot 名兜底」和「已是真名」，
+          // 也就永远不会再去补（这正是 AI 专家那条一直显示 Bot 名的原因）。
+          name: realName || name || undefined,
+          nameSource: realName ? 'directory' : 'bot',
           openId: openId || undefined,
           unionId: unionId || undefined,
           engine,
@@ -475,14 +488,19 @@ async function main() {
    * 这里对「name 仍等于账号名」的已关联用户补抓一次，最终一致。
    * 管理台每次加载触发（fire-and-forget，不阻塞渲染），每个 uid 至多试 3 次。
    */
-  const nameFixTried = new Map()
-  const deptFixTried = new Map()
+  const idFixTried = new Map()
   async function backfillDisplayNames() {
     if (!botStore) return
     for (const u of store.list()) {
       if (!u.appId) continue
       let cred = null
-      const needName = !u.name || u.name === u.uid
+      // 「还是 Bot 名兜底」也算需要补：用户新建 Bot 时飞书按用户名命名，Bot 名
+      // 恰好等于人名，看不出问题；接入**已有 Bot** 时它有自己的名字，就会一直
+      // 显示成 Bot 名。只判空或等于 uid 的旧条件在这种情况下恒为 false。
+      // realName 是执行面目录 Bot 写回的（/internal/identity），存量记录只有它、
+      // 没有 nameSource —— 漏判会把已经正确的名字重新标成「机器人名」。
+      const nameIsReal = u.nameSource === 'directory' || Boolean(u.realName)
+      const needName = !u.name || u.name === u.uid || !nameIsReal
       // 部门也补：开通那刻若缺权限（用户还没点授权卡片），授权后这里自动补上。
       const needDept = !u.org && Boolean(u.openId)
       // union_id 补齐：本次改造前开通的老账号没有它，补上才能进目录查询工单
@@ -504,24 +522,15 @@ async function main() {
             }
           }
         }
-        if (needName) {
-          const tried = nameFixTried.get(u.uid) || 0
-          if (tried < 3) {
-            nameFixTried.set(u.uid, tried + 1)
-            cred = await botStore.getDecrypted(u.appId)
-            if (cred) {
-              const prof = await fetchBotProfile(cred.appId, cred.appSecret, cred.brand, { retries: 0 })
-              if (prof.ok && prof.name && prof.name !== u.uid) {
-                await store.upsert(u.uid, { name: prof.name })
-                log('display name backfilled', u.uid, prof.name)
-              }
-            }
-          }
-        }
-        if (needDept) {
-          const tried = deptFixTried.get(u.uid) || 0
-          if (tried >= 6) continue // 权限没开就一直读不到，别每次加载都空转
-          deptFixTried.set(u.uid, tried + 1)
+        // 真名与部门来自**同一个**通讯录接口，合并成一次调用：分开查等于同样的
+        // 权限门走两遍、配额花两份，而且两个重试计数各算各的，状态会不一致。
+        if (needName || needDept) {
+          const tried = idFixTried.get(u.uid) || 0
+          // 权限没开就一直读不到，别每次加载都空转。但**授权成功会清掉 permHint**
+          // （见 /internal/perm-granted 与 onGranted），那时把计数清零重新试
+          // —— 否则用户点了授权，名字和部门却因为额度早已耗尽而永远补不上。
+          if (tried >= 6) continue
+          idFixTried.set(u.uid, tried + 1)
           cred = cred || (await botStore.getDecrypted(u.appId))
           if (!cred) continue
           const id = await readIdentityViaTenant({
@@ -530,13 +539,24 @@ async function main() {
             brand: cred.brand,
             openId: u.openId,
           })
-          if (id.ok && id.deptName) {
-            await store.upsert(u.uid, {
-              org: deptNameToOrgSlug(id.deptName),
-              orgLabel: id.deptName,
-              permHint: null,
-            })
-            log('dept backfilled', u.uid, id.deptName)
+          const patch = {}
+          if (needName && id.ok && id.name) {
+            patch.name = id.name
+            patch.nameSource = 'directory'
+          }
+          if (needDept && id.ok && id.deptName) {
+            patch.org = deptNameToOrgSlug(id.deptName)
+            patch.orgLabel = id.deptName
+            patch.permHint = null
+          }
+          if (Object.keys(patch).length) {
+            await store.upsert(u.uid, patch)
+            log(
+              'identity backfilled',
+              u.uid,
+              patch.name ? `name=${patch.name}` : '',
+              patch.orgLabel ? `dept=${patch.orgLabel}` : '',
+            )
           } else if (id.needAuth && !u.permHint?.applyUrl) {
             await store.upsert(u.uid, {
               permHint: {
@@ -547,6 +567,14 @@ async function main() {
                 notifiedAt: '',
               },
             })
+          }
+          // 通讯录读不到真名时（权限未开）退回 Bot 名，至少别显示成账号 ID
+          if (needName && !patch.name && (!u.name || u.name === u.uid)) {
+            const prof = await fetchBotProfile(cred.appId, cred.appSecret, cred.brand, { retries: 0 })
+            if (prof.ok && prof.name && prof.name !== u.uid) {
+              await store.upsert(u.uid, { name: prof.name, nameSource: 'bot' })
+              log('display name fallback to bot name', u.uid, prof.name)
+            }
           }
         }
       } catch (err) {
@@ -690,13 +718,18 @@ async function main() {
         }
         const id = await readIdentityViaUserToken({ accessToken: ex.accessToken, brand: cred.brand })
         const patch = {}
-        if (id.name) patch.name = id.name
+        if (id.name) {
+          patch.name = id.name
+          patch.nameSource = 'directory' // 用户本人 token 读到的真名，等级同通讯录
+        }
         if (id.deptName) {
           patch.org = deptNameToOrgSlug(id.deptName)
           patch.orgLabel = id.deptName
           patch.permHint = null
         }
         if (Object.keys(patch).length) await store.upsert(st.uid, patch)
+        // 权限刚放开 → 清掉重试额度，让 backfill 能重新补（否则之前 6 次已耗尽）
+        idFixTried.delete(st.uid)
         log('authz done', st.uid, `name=${id.name || '-'}`, `dept=${id.deptName || '-'}`, id.reason)
         return html(res, 302, '', {
           'Set-Cookie': sessions.issueCookie(st.uid),
@@ -823,6 +856,7 @@ async function main() {
             // 真实飞书姓名优先于 Bot 名当显示名（川哥要「直接显示飞书账号」）
             patch.realName = realName
             patch.name = realName
+            patch.nameSource = 'directory'
           }
           const deptName = String(body.deptName || '').trim().slice(0, 64)
           if (deptName) {
@@ -832,6 +866,7 @@ async function main() {
           }
           if (Object.keys(patch).length) {
             await store.upsert(who, patch)
+            idFixTried.delete(who) // 同上：拿到真身份就重置重试额度
             log('identity resolved', who, realName || '-', deptName || '(无部门)')
           }
           return json(res, 200, { ok: true, applied: Object.keys(patch) })
