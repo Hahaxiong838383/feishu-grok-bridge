@@ -103,3 +103,15 @@ test('精确命令词优先级不被授权规则抢走', () => {
   assert.equal(matchCommand('我的记忆'), 'memory')
   assert.equal(matchCommand('菜单'), 'menu')
 })
+
+test('F4 快照命令词全组识别（含包裹符/语气标点）', () => {
+  for (const s of ['快照', '配置快照', '备份配置', '配置备份', '快照列表', '/snapshot', '「快照」', '快照！']) {
+    assert.equal(matchCommand(s), 'snapshot', s)
+  }
+})
+
+test('快照相关长句不拦——那是任务', () => {
+  for (const s of ['帮我给数据库做个快照方案', '快照功能怎么实现的，读下源码']) {
+    assert.equal(matchCommand(s), '', s)
+  }
+})

@@ -86,7 +86,14 @@ import { buildContextReport } from './lib/context-report.mjs'
 import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
 import { DEFAULT_WORKSPACE_AGENTS } from './lib/profile-files.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
-import { buildCommandCard, buildCommandButtonsV2, FOLLOW_UP_CONTENTS } from './lib/feishu-card.mjs'
+import {
+  buildCommandCard,
+  buildCommandButtonsV2,
+  buildSnapshotListCard,
+  buildSnapshotConfirmCard,
+  FOLLOW_UP_CONTENTS,
+} from './lib/feishu-card.mjs'
+import { maybeSnapshot, listSnapshots, restoreSnapshot } from './lib/config-snapshot.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
 import { stickyMapKey } from './lib/session-key.mjs'
@@ -466,6 +473,7 @@ async function startApp(cred, ctx, shared) {
         '**口语控制**',
         '- `停` — 中止当前任务',
         '- `新话题` — 开新 session',
+        ...(ctx.kind === 'user' ? ['- `快照` — 配置版本备份 / 一键恢复（人格、托管块、技能）'] : []),
         '- `帮助` — 本说明',
         '- 发两个字 菜单 — 调出常用命令按钮面板（点按钮即可，不用打字）',
         '',
@@ -913,6 +921,13 @@ async function startApp(cred, ctx, shared) {
             : null,
         })
       : null
+  // F4：装配即归档——ensure* 马上要改写托管块，先把「上一次会话结束时」的
+  // 配置面存档（内容没变是 no-op，一次 hash 而已）。改坏了用户随时「快照」回退。
+  if (sandbox) {
+    await maybeSnapshot(sandbox.userRootHost, { trigger: 'auto', log }).catch((err) =>
+      log('auto snapshot fail', String(err?.message || err).slice(0, 140)),
+    )
+  }
   // H-P1.4：user app 的 BYOS 凭据同步闭包（每次跑前从控制面拉 access 写入沙箱）。
   let syncCredentials = null
   if (sandbox) {
@@ -1143,6 +1158,82 @@ async function startApp(cred, ctx, shared) {
         }
       }
 
+      // F4：快照恢复三跳——列表卡按钮(snap_restore) → 确认卡(snap_confirm/取消)。
+      // 版本号全程钉在按钮 value 里，不经用户打字。
+      //
+      // 授权 **fail-closed**（与消息路径的 fail-open 判据刻意不同）：这是破坏性
+      // 操作，拿不到操作者身份就拒。再比对发卡时钉进 value 的发起者 —— 卡片一旦
+      // 落在多人可见的会话里，按钮就是「谁点谁生效」，光有 allow 名单不够。
+      if (cmd === 'snap_restore' || cmd === 'snap_confirm' || cmd === 'snap_cancel') {
+        const wantOpenId = String(data?.action?.value?.uid || '')
+        if (!openId || (allow.size && !allow.has(openId)) || (wantOpenId && openId !== wantOpenId)) {
+          log('card action deny', cmd, `by=${String(openId).slice(0, 12) || '(none)'}`)
+          return { toast: { type: 'error', content: '只有发起快照的本人可以恢复配置' } }
+        }
+        if (cmd === 'snap_cancel') return { toast: { type: 'info', content: '已取消，配置未变' } }
+        const v = Number(data?.action?.value?.v)
+        if (!sandbox) return { toast: { type: 'error', content: '快照只对平台用户开放' } }
+        if (!Number.isInteger(v) || v < 1) return { toast: { type: 'error', content: '版本参数缺失' } }
+        if (cmd === 'snap_restore') {
+          void sendRawCard(client, chatId, buildSnapshotConfirmCard(v, openId)).catch((e) =>
+            log('snap confirm card fail', String(e?.message || e).slice(0, 120)),
+          )
+          return { toast: { type: 'info', content: `恢复 v${v} 需要确认` } }
+        }
+        // snap_confirm：真恢复。恢复本身秒级但回调要 3s 内返回 → 异步干，结果发卡。
+        // 有任务在跑时拒绝：引擎正读写这批配置文件，swap 撞上去会让回滚也失败。
+        // user app = 一个用户一个 app，该 app 任一 session 在跑即视为忙
+        // （回调路径拿不到消息路径那套 sessionKey 的全部来源，宁可粗一点）
+        if (sessionRuntime.listKeys().some((k) => sessionRuntime.isBusy(k))) {
+          return { toast: { type: 'warning', content: '有任务在跑，等它结束再恢复' } }
+        }
+        void (async () => {
+          try {
+            const r = await restoreSnapshot(sandbox.userRootHost, v, { log })
+            await sendCard(client, chatId, {
+              title: `📦 已恢复到 v${v}`,
+              template: 'green',
+              body: [
+                `恢复 ${r.restored.length} 项${r.removed.length ? `，移除 ${r.removed.length} 项（v${v} 时还没有的配置）` : ''}${r.kept.length ? `，另有 ${r.kept.length} 项未收录文件原样保留` : ''}。`,
+                r.undoVersion
+                  ? `想撤销？恢复前的配置在 **v${r.undoVersion}**，发「快照」再恢复它即可。`
+                  : '（没有可撤销的历史版本）',
+                '',
+                '下条消息起生效（引擎按最新配置装配）。',
+              ].join('\n'),
+            })
+          } catch (e) {
+            // 用户文案按 code 映射，绝不回显原始异常（含宿主绝对路径/包内条目名）。
+            // 关键分叉：回滚本身失败过 → 现场可能半新半旧，绝不能宣称「配置未动」。
+            log('snap restore fail', `v=${v}`, `code=${e?.code || '?'}`, String(e?.message || e).slice(0, 160))
+            const half = Array.isArray(e?.rollbackFailed) && e.rollbackFailed.length > 0
+            const REASON = {
+              BUSY: '已有一个恢复正在进行，请稍后再试。',
+              NOT_FOUND: `找不到 v${v} 的快照文件。`,
+              BAD_VERSION: '版本参数不合法。',
+              EXTRACT: '快照包解开失败（文件可能已损坏）。',
+              VERIFY: '快照包内容未通过安全校验，已拒绝使用。',
+              SWAP: '配置替换过程中失败。',
+            }
+            await sendCard(client, chatId, {
+              title: `📦 恢复 v${v} 失败`,
+              template: 'red',
+              body: half
+                ? [
+                    '⚠️ **配置可能处于不一致状态**：替换中途失败，且自动回滚未能全部完成。',
+                    '',
+                    e.preVersion
+                      ? `原配置已备份为 **v${e.preVersion}**，请立刻发「快照」并恢复它。`
+                      : '请立刻发「快照」查看可恢复的版本。',
+                    '在此之前请先别派任务。',
+                  ].join('\n')
+                : `${REASON[e?.code] || '恢复失败。'}\n配置没有改动（恢复是原子的，失败即回滚）。`,
+            }).catch(() => {})
+          }
+        })()
+        return { toast: { type: 'success', content: `开始恢复 v${v}…` } }
+      }
+
       if (cmd === 'config' || cmd === 'memory') {
         // 后台链接要跟控制面签，可能超 3 秒 → 先回 toast，卡片异步补发
         const title = cmd === 'memory' ? '🧠 我的记忆' : '⚙️ 我的配置'
@@ -1326,6 +1417,36 @@ async function startApp(cred, ctx, shared) {
           }
           if (hit === 'auth') {
             await handleAuthCommand(client, chatId)
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
+          // F4：发「快照」= 手动存一版 + 看列表。恢复走卡片按钮两跳确认。
+          //
+          // 两个 gate 都是**不消费**（fall-through），不是回一句拒绝：
+          //  - owner 无用户树（sandbox=null）：owner 说「快照」多半是在派任务，
+          //    吞掉它就违反 owner 零影响铁律（2026-07-27 对抗 review 抓出）；
+          //  - 群聊：列表卡带恢复按钮，发进群等于把「回滚属主配置」的按钮
+          //    交给全群；配置面操作一律留在单聊。
+          if (hit === 'snapshot' && sandbox && (chatType || 'p2p') === 'p2p') {
+            try {
+              const made = await maybeSnapshot(sandbox.userRootHost, { trigger: 'manual', log })
+              const meta = await listSnapshots(sandbox.userRootHost)
+              const headline = made
+                ? `已把当前配置存为 **v${made.version}**（${made.files} 个文件）。`
+                : '当前配置与最新快照一致，无需新建。'
+              await sendRawCard(
+                client,
+                chatId,
+                buildSnapshotListCard({
+                  headline,
+                  snapshots: meta.snapshots,
+                  owner: senderOpenId,
+                }),
+              )
+            } catch (e) {
+              log('snapshot cmd fail', String(e?.message || e).slice(0, 140))
+              await sendText(client, chatId, '快照操作失败，请稍后再试。')
+            }
             await dedupe.commit(messageId)
             return 'ok'
           }
