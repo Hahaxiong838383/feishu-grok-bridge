@@ -958,8 +958,49 @@ async function main() {
               pinned: Boolean(pg?.pinned),
               updatedAt: String(pg?.updatedAt || '').slice(0, 32),
               bytes: Math.max(0, Math.min(2 ** 32, Number(pg?.bytes) || 0)),
+              // 三态：true 能语义检索 / false 在库里但搜不到 / null 向量状态读不到。
+              // 不能用 Boolean() 压成两态——「读不到」和「没有」在界面上必须能分开说。
+              hasVector: typeof pg?.hasVector === 'boolean' ? pg.hasVector : null,
               content: String(pg?.content || '').slice(0, 64_000),
             })),
+            vectors:
+              m.vectors && typeof m.vectors === 'object'
+                ? {
+                    total: Math.max(0, Math.min(9999, Number(m.vectors.total) || 0)),
+                    withVector: Math.max(0, Math.min(9999, Number(m.vectors.withVector) || 0)),
+                    missing: Math.max(0, Math.min(9999, Number(m.vectors.missing) || 0)),
+                    source: m.vectors.source
+                      ? {
+                          model: String(m.vectors.source.model || '').slice(0, 64),
+                          dim: Math.max(0, Math.min(65536, Number(m.vectors.source.dim) || 0)),
+                          mixed: Array.isArray(m.vectors.source.mixed)
+                            ? m.vectors.source.mixed.slice(0, 5).map((x) => ({
+                                model: String(x?.model || '').slice(0, 64),
+                                dim: Math.max(0, Math.min(65536, Number(x?.dim) || 0)),
+                                n: Math.max(0, Math.min(99999, Number(x?.n) || 0)),
+                              }))
+                            : null,
+                        }
+                      : null,
+                  }
+                : null,
+            syncLedger:
+              m.syncLedger && typeof m.syncLedger === 'object'
+                ? {
+                    tracked: Math.max(0, Math.min(9999, Number(m.syncLedger.tracked) || 0)),
+                    synced: Math.max(0, Math.min(9999, Number(m.syncLedger.synced) || 0)),
+                    quarantined: Math.max(0, Math.min(9999, Number(m.syncLedger.quarantined) || 0)),
+                    lastSyncAt: m.syncLedger.lastSyncAt
+                      ? String(m.syncLedger.lastSyncAt).slice(0, 32)
+                      : null,
+                    recent: (Array.isArray(m.syncLedger.recent) ? m.syncLedger.recent : [])
+                      .slice(0, 20)
+                      .map((r) => ({
+                        path: String(r?.path || '').slice(0, 200),
+                        at: r?.at ? String(r.at).slice(0, 32) : null,
+                      })),
+                  }
+                : null,
             quarantined: (Array.isArray(m.quarantined) ? m.quarantined : [])
               .slice(0, 100)
               .map((q) => ({

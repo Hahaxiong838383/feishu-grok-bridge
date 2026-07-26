@@ -245,3 +245,44 @@ test('扫码时就申请通讯录权限（否则开通那刻读不到姓名与�
   // 指纹跟着内容走 —— 变了才会触发存量用户补授权
   assert.match(H_ADDONS_REV, /^[0-9a-f]{12}$/)
 })
+
+/* ── 记忆检索状态与同步账本（v1.13.5）──────────────────────────────
+ * 起因是一次真实故障：两个生产实例里「全局记忆 / 项目记忆」的向量覆盖率
+ * 是 1/3 和 0/2 —— 内容在库里、界面上看得见，但**语义检索搜不到**，界面
+ * 完全不提示。中文 FTS 走 unicode61 会把整段中文压成一个 token，向量是
+ * 唯一可靠的检索腿，所以「有没有向量」等价于「这条记忆还算不算数」。
+ * 下面锁的是「这个状态必须说出来」，不是某种样式。
+ */
+test('缺向量时头部要报检索索引不全，且给出分子分母', () => {
+  const block = DASH.match(/const vecBox[\s\S]*?const pend =/)[0]
+  assert.ok(block.includes('检索索引'), '没有检索索引徽标')
+  assert.ok(block.includes('V.withVector') && block.includes('V.total'), '没把分子分母显示出来')
+  assert.ok(block.includes('b-warn'), '缺向量时必须是告警色，不能和正常态同色')
+})
+
+test('三态不许被压成两态：hasVector 为 null（读不到）不能显示成「搜不到」', () => {
+  const block = DASH.match(/if\(p\.hasVector===false\)[\s\S]{0,400}/)[0]
+  assert.ok(block.includes('搜不到'), '缺少单条目的搜不到标记')
+  // 必须严格等于 false。写成 !p.hasVector 会把 null（向量库读不到）也标成搜不到，
+  // 那是把「不知道」谎报成「确定没有」。
+  assert.ok(
+    !/if\(\s*!p\.hasVector\s*\)/.test(DASH),
+    'hasVector 判定退化成了 falsy 检查，会把 null 误报成搜不到',
+  )
+})
+
+test('同步账本要说清上次同步时间与被拦份数', () => {
+  const block = DASH.match(/function memSyncRender[\s\S]*?\n}/)[0]
+  assert.ok(block.includes('上次同步'), '没告诉用户上次什么时候同步的')
+  assert.ok(block.includes('L.quarantined'), '没说被隐私卡口拦了多少份')
+  assert.ok(block.includes('L.synced'), '没说同步了多少份')
+  // 没账本时整块不渲染，不能显示成「同步了 0 份」——那是把「不知道」说成「没有」
+  assert.ok(/if\(!L\)\s*return/.test(block), '缺少无账本时的早退')
+})
+
+test('账本与检索徽标都用 DOM API 渲染，不拼 innerHTML（路径来自用户记忆内容）', () => {
+  const sync = DASH.match(/function memSyncRender[\s\S]*?\n}/)[0]
+  assert.ok(!sync.includes('.innerHTML'), 'memSyncRender 里出现了 innerHTML')
+  const vec = DASH.match(/const vecBox[\s\S]*?const pend =/)[0]
+  assert.ok(!vec.includes('.innerHTML'), '检索徽标用了 innerHTML')
+})

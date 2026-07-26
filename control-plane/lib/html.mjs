@@ -1548,6 +1548,7 @@ function memoryPaneBody() {
   return `<div class="card" style="padding:15px 20px 18px">
 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
   <span id="memCnt" class="badge b-mute">加载中…</span>
+  <span id="memVec"></span>
   <span id="memPend" style="display:flex;gap:6px;flex-wrap:wrap"></span>
   <button class="btn ghost sm" style="margin-left:auto" onclick="memLoad()">刷新</button>
 </div>
@@ -1563,6 +1564,7 @@ function memoryPaneBody() {
   </div>
 </div>
 <div id="memQuar"></div>
+<div id="memSync"></div>
 </div>`
 }
 
@@ -1653,10 +1655,26 @@ async function memLoad(){
     t.append(memEl('span',null,p.title))
     it.append(t)
     if(p.note){ const n=memEl('div','tiny',p.note); n.style.cssText='opacity:.8;line-height:1.5;margin:2px 0'; it.append(n) }
+    if(p.hasVector===false){
+      const w = memEl('span','badge b-warn','搜不到')
+      w.title = '这条已存进记忆库，但还没生成语义索引，助手按意思检索时找不到它。'
+      const wrap = memEl('div',null); wrap.style.margin='3px 0'; wrap.append(w); it.append(wrap)
+    }
     it.append(memEl('div','tiny mono', p.project+'/'+p.path+' · '+String(p.updatedAt).slice(5,16).replace('T',' ')))
     it.onclick = ()=>memPick(i)
     list.append(it)
   })
+  const vecBox = document.getElementById('memVec'); vecBox.replaceChildren()
+  const V = MEM && MEM.vectors
+  if(V && V.total){
+    const bad = V.missing > 0
+    const b = memEl('span', bad ? 'badge b-warn' : 'badge b-ok',
+      bad ? ('检索索引 '+V.withVector+'/'+V.total) : ('检索索引齐全 '+V.total+'/'+V.total))
+    b.title = bad
+      ? ('有 '+V.missing+' 条记忆还没生成语义索引，助手按意思找的时候搜不到它们。内容本身没丢，界面上照常能看能改。')
+      : '全部记忆都能被语义检索到。'
+    vecBox.append(b)
+  }
   const pend = document.getElementById('memPend'); pend.replaceChildren()
   const po = (d.ops && d.ops.pending) || []
   const dn = ((d.ops && d.ops.done) || []).filter(x=>!x.ok)
@@ -1673,7 +1691,35 @@ async function memLoad(){
     q.append(memEl('p','tiny sect-d','以下内容命中敏感词被拦在执行机，没有同步进记忆。如属误拦请联系管理员。'))
     qs.forEach(x=>{ q.append(memEl('div','tiny mono','· '+x.path+'（命中：'+(x.hit||[]).join('、')+'）')) })
   }
+  memSyncRender()
   if(MEM_SEL>=0 && MEM_SEL<pages.length) memPick(MEM_SEL)
+}
+// 同步账本：助手自己攒的记忆是怎么进到这个库里来的。
+// 没有这块时，用户看到「它没记住我说的话」完全无从判断是没同步、被卡口拦了，
+// 还是同步了但没索引到（后者看上面的「检索索引」徽标）。
+function memSyncRender(){
+  const box = document.getElementById('memSync'); if(!box) return
+  box.replaceChildren()
+  const L = MEM && MEM.syncLedger
+  if(!L) return
+  const h = memEl('div','sect-t'); h.append(memEl('span',null,'同步记录')); h.style.marginTop='16px'
+  box.append(h)
+  const when = L.lastSyncAt ? String(L.lastSyncAt).slice(0,16).replace('T',' ') : '还没同步过'
+  box.append(memEl('p','tiny sect-d',
+    '助手在对话里攒下的记忆会定期同步进这个库。上次同步：'+when+
+    '；已同步 '+L.synced+' 份，被隐私卡口拦下 '+L.quarantined+' 份。'))
+  const rec = L.recent || []
+  if(rec.length){
+    const d = document.createElement('details'); d.style.marginTop='6px'
+    const s = document.createElement('summary')
+    s.className='tiny'; s.style.cursor='pointer'
+    s.textContent = '看最近同步的 '+rec.length+' 份'
+    d.append(s)
+    rec.forEach(x=>{
+      d.append(memEl('div','tiny mono','· '+x.path+(x.at ? '  '+String(x.at).slice(5,16).replace('T',' ') : '')))
+    })
+    box.append(d)
+  }
 }
 function memPick(i){
   MEM_SEL = i

@@ -3,10 +3,14 @@
  * v1.13.0 · 默认工作方法的两个落点。
  *
  * 为什么值得写死：
- *  1. **AGENTS.md 有 10000 字符硬上限，超了是静默截断**（grok README 原话
- *     "truncated with a warning"）。被截掉的是**排在后面**的内容——也就是用户
- *     自己写在托管块之外的规则。方法论摘要长胖一点点，代价是悄悄吃掉用户的配置，
- *     没有任何报错。所以预算必须有测试盯着。
+ *  1. **托管块要小，给用户自己的规则留地方**。
+ *     ⚠️ 2026-07-26 校正：这条当初的依据是「AGENTS.md 有 10000 字符硬上限、
+ *     超出静默截断」（grok README 原话）。但开源 harness 源码里**找不到这个
+ *     截断**——AGENTS.md 收集路径上没有任何截断逻辑，反倒有一条回归测试断言
+ *     正文不得被截断；全仓唯一的 10_000 常量是 git status 的上限。
+ *     线上跑的二进制 rev 与开源仓不同，**没在真实二进制上实测过**，所以这个
+ *     阈值保留、但降级为「自我约束的体积纪律」，不再当作平台硬约束引用。
+ *     纪律本身仍然值：托管块每胖一点，用户规则在上下文里的占比就低一点。
  *  2. **托管块要幂等**：每轮跑 agent 都会调 ensureMemoryRouting，不幂等就是每次
  *     append 一份，几轮之后自己把自己撑爆。
  *  3. **「恢复默认」不能弄丢方法论**：h-method 必须在 MANAGED_MARKERS 里。
@@ -33,7 +37,8 @@ function ok(name) {
   console.log('  ✓', name)
 }
 
-const AGENTS_MAX = 10_000
+// 自我约束的体积纪律阈值，不是平台硬约束（见文件头校正说明）
+const AGENTS_BUDGET = 10_000
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-method-'))
 const grokHomeHost = path.join(tmp, '.grok')
 const spec = { uid: 'u-test', grokHomeHost }
@@ -88,15 +93,15 @@ const read = () => fs.readFile(path.join(grokHomeHost, 'AGENTS.md'), 'utf8')
 {
   const txt = await read()
   assert.ok(
-    txt.length <= AGENTS_MAX,
-    `AGENTS.md ${txt.length} 字符已超 ${AGENTS_MAX} 上限——超出部分会被静默截断`,
+    txt.length <= AGENTS_BUDGET,
+    `AGENTS.md ${txt.length} 字符已超自定预算 ${AGENTS_BUDGET}——托管块该瘦身了`,
   )
   // 光"没超"不够：得给用户留出写自己规则的地方。托管块占掉一半就太肥了。
   assert.ok(
-    txt.length < AGENTS_MAX * 0.55,
-    `托管块加起来 ${txt.length} 字符，留给用户的空间不足一半（上限 ${AGENTS_MAX}）`,
+    txt.length < AGENTS_BUDGET * 0.55,
+    `托管块加起来 ${txt.length} 字符，留给用户的空间不足一半（预算 ${AGENTS_BUDGET}）`,
   )
-  console.log(`      AGENTS.md 预算：${txt.length}/${AGENTS_MAX} 字符`)
+  console.log(`      AGENTS.md 托管块体积：${txt.length}/${AGENTS_BUDGET} 字符（自定预算）`)
   ok('托管块总量远低于上限，给用户自己的规则留足空间')
 }
 
