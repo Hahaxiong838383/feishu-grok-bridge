@@ -906,6 +906,32 @@ async function main() {
                   })),
                 }
               : null,
+            // 两周成败统计。执行面那边**设计上就不产生正文字段**，这里仍然
+            // 逐字段挑一遍：上游多写了什么我们不控制，白名单是唯一守得住的姿态。
+            friction: r.friction && typeof r.friction === 'object'
+              ? {
+                  total: Math.max(0, Math.min(1e6, Number(r.friction.total) || 0)),
+                  ok: Math.max(0, Math.min(1e6, Number(r.friction.ok) || 0)),
+                  failed: Math.max(0, Math.min(1e6, Number(r.friction.failed) || 0)),
+                  okRate: r.friction.okRate == null ? null : Math.max(0, Math.min(100, Number(r.friction.okRate) || 0)),
+                  p50Sec: r.friction.p50Sec == null ? null : Math.max(0, Math.min(1e6, Number(r.friction.p50Sec) || 0)),
+                  p90Sec: r.friction.p90Sec == null ? null : Math.max(0, Math.min(1e6, Number(r.friction.p90Sec) || 0)),
+                  lastAt: cap(r.friction.lastAt, 24),
+                  byKind: Object.fromEntries(
+                    Object.entries(r.friction.byKind || {})
+                      .slice(0, 12)
+                      .map(([k, v]) => [String(k).slice(0, 24), Math.max(0, Math.min(1e6, Number(v) || 0))]),
+                  ),
+                  recent: (Array.isArray(r.friction.recent) ? r.friction.recent : []).slice(0, 8).map((x) => ({
+                    ts: cap(x?.ts, 24),
+                    kind: cap(x?.kind, 24),
+                    ok: x?.ok === true,
+                    sec: x?.sec == null ? null : Math.max(0, Math.min(1e6, Number(x.sec) || 0)),
+                    promptChars: x?.promptChars == null ? null : Math.max(0, Math.min(1e7, Number(x.promptChars) || 0)),
+                    replyChars: x?.replyChars == null ? null : Math.max(0, Math.min(1e7, Number(x.replyChars) || 0)),
+                  })),
+                }
+              : null,
           })
           log('context report', who, `engine=${cap(r.engine?.version, 40)}`)
           return json(res, 200, { ok: true })
@@ -933,6 +959,24 @@ async function main() {
           const uid = String(body.uid || '')
           if (store.get(uid)) await store.recordUsage(uid, { ok: body.ok !== false })
           return json(res, 200, { ok: true })
+        }
+        if (req.method === 'POST' && p === '/internal/tenant-key') {
+          // 用户记录原本**没有租户维度**：两条现网记录 appId 不同、union_id 相同，
+          // 说明的是"同一个人开了两个 App"，而不是"跨租户"——库里根本区分不了。
+          // union_id 只在**同一开发者**下跨 App 通用，不同租户的值不可比，
+          // 所以将来做身份合并，主键必须是 (tenantKey, unionId) 复合。
+          // 这个端点先把 tenantKey 收下来。写入只在变化时发生（避免每条消息一次写盘）。
+          const body = await readBody(req)
+          const uid = String(body.uid || '')
+          const tk = String(body.tenantKey || '').slice(0, 64)
+          const u = store.get(uid)
+          if (!u) return json(res, 404, { ok: false, error: 'unknown uid' })
+          if (!tk) return json(res, 400, { ok: false, error: 'no tenantKey' })
+          if (u.tenantKey !== tk) {
+            await store.upsert(uid, { tenantKey: tk })
+            log('tenant key recorded', uid, u.tenantKey ? '(changed)' : '(new)')
+          }
+          return json(res, 200, { ok: true, changed: u.tenantKey !== tk })
         }
         if (req.method === 'GET' && p === '/internal/identity-pending') {
           // union_id 接力第 2 棒的工单：执行面持 owner 凭据来认领。

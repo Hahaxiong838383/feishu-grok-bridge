@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node bridge.mjs",
     "check": "node bridge.mjs --check",
-    "test": "node test/p0-p1.test.mjs && node test/p2.test.mjs && node test/p3.test.mjs && node test/role-l.test.mjs && node test/evolve.test.mjs && node test/evolve-advisor.test.mjs && node test/app-registry.test.mjs && node test/sandbox.test.mjs && node test/method-defaults.test.mjs && node test/task-trace.test.mjs",
+    "test": "node test/p0-p1.test.mjs && node test/p2.test.mjs && node test/p3.test.mjs && node test/role-l.test.mjs && node test/evolve.test.mjs && node test/evolve-advisor.test.mjs && node test/app-registry.test.mjs && node test/sandbox.test.mjs && node test/method-defaults.test.mjs && node test/task-trace.test.mjs && node test/user-friction.test.mjs && node test/tunnel-alert.test.mjs && node test/alert-target.test.mjs",
     "test:accept": "node test/accept-p0-p1.mjs",
     "test:accept:p3": "node test/accept-p3.mjs",
     "test:all": "node test/p0-p1.test.mjs && node test/p2.test.mjs && node test/p3.test.mjs && node test/accept-p0-p1.mjs && node test/accept-p3.mjs",

@@ -352,3 +352,66 @@ test('缺件要说「这对我意味着什么」，不能只报字段状态', ()
   assert.ok(block.includes('.replaceChildren') || block.includes('memEl'), '必须走 DOM API')
   assert.ok(!block.includes('.innerHTML'), 'rtLoad 里出现了 innerHTML')
 })
+
+/* ── 摩擦统计（v1.15.0）────────────────────────────────────────────
+ * BYOS 用户任务的成败统计。**这一节的红线是"无正文"** ——
+ * 界面上出现任何取自对话内容的字段，都意味着执行面那边先写下来了。
+ */
+test('两边都渲染摩擦统计，且用词是用户能懂的话', () => {
+  const rt = DASH.match(/async function rtLoad[\s\S]*?\n\}/)[0]
+  assert.ok(rt.includes('c.friction'), '用户后台没渲染摩擦统计')
+  assert.ok(rt.includes('最近两周'), '用户侧缺时间范围说明')
+  // 用户看不懂 max_turns / task_error 这种内部枚举，必须翻译
+  assert.ok(rt.includes('步骤太多被中止'), 'kind 枚举没翻译成人话')
+  assert.ok(!/\bp50\b/.test(rt), '用户侧不该直接甩 p50 这种术语')
+
+  const cv = ADMIN.match(/async function ctxView[\s\S]*?\n\}/)[0]
+  assert.ok(cv.includes('c.friction'), '管理台没渲染摩擦统计')
+  assert.ok(cv.includes('p50'), '管理台该给分位数')
+})
+
+test('摩擦统计里不许出现任何对话正文字段', () => {
+  for (const [name, block] of [
+    ['rtLoad', DASH.match(/async function rtLoad[\s\S]*?\n\}/)[0]],
+    ['ctxView', ADMIN.match(/async function ctxView[\s\S]*?\n\}/)[0]],
+  ]) {
+    // 取自对话内容的字段名——出现即说明上游存了正文
+    for (const banned of ['summary', 'detail', '.text', 'prompt)', 'reply)']) {
+      assert.ok(!block.includes(`friction.${banned}`), `${name} 渲染了正文字段 ${banned}`)
+      assert.ok(!block.includes(`x.${banned}`), `${name} 渲染了正文字段 ${banned}`)
+    }
+  }
+})
+
+test('用户侧要说清这份统计不保存对话内容（不说等于让人猜）', () => {
+  const rt = DASH.match(/async function rtLoad[\s\S]*?\n\}/)[0]
+  assert.ok(rt.includes('不保存'), '没告诉用户这份统计不含对话内容')
+})
+
+test('零样本不能显示成 0%（「没数据」不是「全失败」）', () => {
+  const rt = DASH.match(/async function rtLoad[\s\S]*?\n\}/)[0]
+  // fr.total 为 0 时整节不渲染；okRate 显示前必须判 null
+  assert.ok(/fr&&fr\.total/.test(rt), '没样本时应整节跳过')
+  assert.ok(/okRate!=null/.test(rt), 'okRate 没判 null 就直接显示')
+})
+
+test('服务端按白名单收摩擦统计（上游多写字段不会漏出去）', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const src = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
+  const ep = src.match(/p === '\/internal\/context-report'[\s\S]*?log\('context report'/)[0]
+  assert.ok(ep.includes('friction:'), '没收 friction')
+  // 逐字段挑，而不是整个对象透传
+  assert.ok(!/friction: r\.friction \|\|/.test(ep), 'friction 被整体透传了——必须逐字段白名单')
+  for (const f of ['total', 'okRate', 'p50Sec', 'byKind', 'recent']) {
+    assert.ok(ep.includes(f), `friction 白名单缺 ${f}`)
+  }
+})
+
+test('租户标识端点：只在变化时写，未知 uid 拒绝', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const src = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
+  const ep = src.match(/p === '\/internal\/tenant-key'[\s\S]*?\n        \}/)[0]
+  assert.ok(/unknown uid/.test(ep), '未知 uid 没拒绝')
+  assert.ok(/u\.tenantKey !== tk/.test(ep), '没做变化判定——每条消息写一次盘')
+  assert.ok(/slice\(0, 64\)/.test(ep), 'tenantKey 没截断')
+})

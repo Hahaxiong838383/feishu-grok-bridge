@@ -91,6 +91,9 @@ import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
+import { appendUserFriction, classifyFailure } from './lib/user-friction.mjs'
+import { recordAlertTarget, loadAlertTarget } from './lib/alert-target.mjs'
+import { createTunnelAlert } from './lib/tunnel-alert.mjs'
 import {
   parseEvolveDecision,
   scoreEvolveReadiness,
@@ -201,7 +204,7 @@ async function pushContext(uid, org) {
     // org 由调用方从 handle 的 ctx 传入（userCtx 带 org 字段）。
     // 刻意不去读模块外的 registry —— 它是某个函数内的 const，引用它只会在
     // 运行时 ReferenceError，而 node --check 抓不到这种错。
-    const r = await buildContextReport(uid, { org })
+    const r = await buildContextReport(uid, { org, root: ROOT })
     await memCtl.pushContextReport(uid, r)
     log('context report pushed', uid, `engine=${r.engine.version || '?'}`)
   } catch (e) {
@@ -1178,6 +1181,22 @@ async function startApp(cred, ctx, shared) {
           return 'ok'
         }
 
+        // 平台告警的送达目标：记下最近一次 owner 单聊。没有任何配置写着
+        // "管理员是谁"（ALLOW_OPEN_IDS 现网为空），只能这样观察出来。
+        // 旁路，fire-and-forget，内部吞异常。
+        if (ctx.kind === 'owner' && chatType === 'p2p' && chatId) {
+          void recordAlertTarget(ROOT, { chatId, openId: senderOpenId })
+        }
+
+        // 租户标识：飞书 v2 事件的 header 带 tenant_key，SDK 把 header 展开进
+        // data（见 control-client.reportTenant 的注释）。用户库原本没有租户维度，
+        // 跨租户的身份合并无从谈起 —— 先零成本收下来。控制面只在变化时才写。
+        if (ctx.kind === 'user' && ctx.uid && data?.tenant_key && controlClient?.enabled) {
+          void controlClient
+            .reportTenant(ctx.uid, String(data.tenant_key))
+            .catch(() => {})
+        }
+
         const parsed = parseInboundContent(message)
         let text = parsed.text
         const resources = parsed.resources
@@ -1788,6 +1807,16 @@ async function startApp(cred, ctx, shared) {
                     sec,
                     tags: ['bridge'],
                   }).catch(() => {})
+                  // BYOS 用户走另一条：**只记形状，一个字正文都不落**。
+                  // 上面那份记原话是因为那是管理员本人的数据；同样写法用在
+                  // 租户身上就是隐私事故（详见 lib/user-friction.mjs 开头）。
+                  if (ctx.kind === 'user' && ctx.uid) void appendUserFriction(ROOT, ctx.uid, {
+                    kind: 'task_ok',
+                    ok: true,
+                    sec,
+                    promptChars: String(mergedBody || '').length,
+                    replyChars: String(reply || '').length,
+                  })
 
                   // 任务完成后主动评估是否提醒进化（冷却内静默；owner 专属）
                   if (ctx.kind === 'owner') void maybeProactiveEvolveAdvise(client, taskChatId, {
@@ -1820,15 +1849,12 @@ async function startApp(cred, ctx, shared) {
                   const msg = String(err.message || err).slice(0, 800)
                   health.lastError = msg
                   log('handle error', msg)
+                  // 失败归类的梯子提到 lib/user-friction.mjs 两边共用：
+                  // 原来这里内联一份、用户那条再抄一份，早晚改歪一边。
+                  const failKind = classifyFailure(msg)
                   if (ctx.kind === 'owner') void appendFriction(ROOT, {
                     role: taskRole,
-                    kind: /max\s*turns/i.test(msg)
-                      ? 'max_turns'
-                      : /timeout/i.test(msg)
-                        ? 'timeout'
-                        : /stopped by user/i.test(msg)
-                          ? 'stopped'
-                          : 'task_error',
+                    kind: failKind,
                     summary: msg.slice(0, 240),
                     detail: String(mergedBody).slice(0, 400),
                     sessionKey,
@@ -1836,6 +1862,13 @@ async function startApp(cred, ctx, shared) {
                     ok: false,
                     tags: ['bridge'],
                   }).catch(() => {})
+                  // 用户侧：连错误文本都不留 —— 引擎报错里可能回显提示词片段。
+                  // 只留归类结果，够回答「是不是一直在超时」。
+                  if (ctx.kind === 'user' && ctx.uid) void appendUserFriction(ROOT, ctx.uid, {
+                    kind: failKind,
+                    ok: false,
+                    promptChars: String(mergedBody || '').length,
+                  })
                   const stopped = /stopped by user/i.test(msg)
                   const failTitle = stopped
                     ? bt(taskBadge, '⏹ 已停止')
@@ -2760,6 +2793,41 @@ async function main() {
       )
     }, Number(process.env.PERM_PUSH_INTERVAL_MS || 30 * 60 * 1000))
     permTimer.unref?.()
+  }
+
+  // ── 运维通道告警：探针在控制面，喊人在这边 ────────────────────────
+  // 分工的理由：控制面能探（frps 与它同机）但没有飞书身份；执行面有身份
+  // （owner Bot）但探不了自己那条入站隧道。所以判定在那边、投递在这边。
+  // 隧道断的时候这条路依然通 —— 两跳都是出站 HTTPS。
+  if (controlClient?.enabled && process.env.H_TUNNEL_ALERT !== '0') {
+    const tunnelAlert = createTunnelAlert({
+      controlClient,
+      root: ROOT,
+      log,
+      send: async (card) => {
+        const owner = handles.find((h) => h.ctx?.kind === 'owner')
+        if (!owner?.client) throw new Error('no owner app')
+        const target = await loadAlertTarget(ROOT)
+        if (!target?.chatId) {
+          // 如实报"发不出去"，不静默 —— 告警系统自己哑掉是最坏的一种失败
+          throw new Error('no alert target (管理员还没跟 owner Bot 单聊过)')
+        }
+        return sender.sendCard(owner.client, target.chatId, card)
+      },
+    })
+    const tunnelTimer = setInterval(() => {
+      tunnelAlert.runOnce().catch((e) =>
+        log('tunnel-alert error', String(e.message || e).slice(0, 120)),
+      )
+    }, Number(process.env.TUNNEL_ALERT_INTERVAL_MS || 5 * 60 * 1000))
+    tunnelTimer.unref?.()
+    // 开机后先跑一次，但要等 App 连上（没有 owner handle 就发不出去）
+    const tKick = setTimeout(() => {
+      tunnelAlert.runOnce().catch((e) =>
+        log('tunnel-alert error', String(e.message || e).slice(0, 120)),
+      )
+    }, 45_000)
+    tKick.unref?.()
   }
 
   // ── D2 skills 市场同步：控制面已审内容 → L0 shared / L1 org 落盘（沙箱 ro

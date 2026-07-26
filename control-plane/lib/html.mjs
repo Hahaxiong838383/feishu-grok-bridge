@@ -1439,6 +1439,22 @@ async function ctxView(uid){
         +(t.tools||[]).map(x=>x.name+(x.ms!=null?'('+x.ms+'ms)':'')+(x.ok?'':'[失败]')).join(' -> '))
       ;(t.errors||[]).slice(0,3).forEach(e=>L.push('      ['+e.kind+'] '+e.detail))
     })
+    // 两周成败统计。**设计上不含任何对话正文** —— 上面 trace 的 errors 是引擎
+    // 自己报的错（已脱敏，但可能夹带任务片段），这一节连那个都没有。
+    const fr=c.friction
+    L.push('')
+    L.push('-- 近 14 天成败（无正文）--')
+    if(!fr||!fr.total){ L.push('  还没有记录') }
+    else{
+      L.push('  '+fr.total+' 次，成功 '+fr.ok+' / 失败 '+fr.failed
+        +(fr.okRate!=null?('   成功率 '+fr.okRate+'%'):''))
+      L.push('  耗时 p50 '+(fr.p50Sec==null?'-':fr.p50Sec+'s')+'  p90 '+(fr.p90Sec==null?'-':fr.p90Sec+'s'))
+      L.push('  分类  '+Object.keys(fr.byKind||{}).map(k=>k+'='+fr.byKind[k]).join('  '))
+      ;(fr.recent||[]).forEach(x=>L.push('  ['+String(x.ts||'').slice(5,19)+'] '+x.kind
+        +(x.sec!=null?(' '+x.sec+'s'):'')
+        +' 提问'+(x.promptChars==null?'-':x.promptChars)+'字'
+        +' 回复'+(x.replyChars==null?'-':x.replyChars)+'字'))
+    }
   }
   box.textContent=L.join('\\n')
 }
@@ -1795,6 +1811,28 @@ async function rtLoad(){
         (names?('用了：'+names+'。 '):'')+hint))
     })
   }
+  // 两周趋势。与上一节的分工：上面是「最近几次的细节」，这里是「一直以来怎么样」。
+  // 「昨天开始就一直超时」这种只有拉长时间窗才看得出来。
+  // 这里**不存也不显示任何对话正文** —— 只有成败、耗时、字数。
+  const fr=c.friction
+  if(fr&&fr.total){
+    box.append(sect('最近两周'))
+    box.append(row('完成情况',
+      fr.total+' 次任务'+(fr.okRate!=null?('，'+fr.okRate+'% 顺利完成'):''),
+      fr.okRate!=null&&fr.okRate<80,
+      fr.failed?('有 '+fr.failed+' 次没跑完。'):'没有失败。'))
+    if(fr.p50Sec!=null) box.append(row('通常多久',
+      '一半在 '+fr.p50Sec+' 秒内'+(fr.p90Sec!=null?('，九成在 '+fr.p90Sec+' 秒内'):''),
+      false,'复杂任务本来就慢，这里只是给你一个基准。'))
+    const KN={task_ok:'顺利完成',timeout:'超时',max_turns:'步骤太多被中止',stopped:'你手动停掉',task_error:'出错'}
+    const bad=Object.keys(fr.byKind||{}).filter(k=>k!=='task_ok')
+    if(bad.length) box.append(row('没跑完的原因',
+      bad.map(k=>(KN[k]||k)+' '+fr.byKind[k]+' 次').join('、'),true,
+      '超时多半是任务太重或网络慢；反复出错请联系管理员。'))
+    box.append(row('统计口径','只记成败与耗时',false,
+      '这份统计不保存你的提问和助手的回复，只有次数、秒数和字数。'))
+  }
+
   box.append(sect('引擎'))
   box.append(row('版本', (c.engine&&c.engine.version)||'读不到', false, '出问题时报给管理员用得上。'))
 }
