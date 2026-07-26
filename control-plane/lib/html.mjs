@@ -1180,6 +1180,11 @@ ${shellPane('orgs', {
       <div class="tiny" style="margin-bottom:4px">默认引擎（用户之后可在自己后台改）</div>
       <select id="ivEngine" style="width:100%"><option value="grok">Grok</option><option value="kimi">Kimi</option></select>
     </div>
+    <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;padding:8px 10px;border:1px solid var(--line);border-radius:7px">
+      <input type="checkbox" id="ivExisting" style="margin-top:2px;flex:none">
+      <span class="tiny" style="line-height:1.75">允许选择<b>已有的</b>飞书应用<br>
+      <span style="color:var(--text-3)">默认只能新建机器人。勾上后扫码页会多出「选择已有应用」——用来把一个<b>已经存在、平台还不认识</b>的机器人接进来。<b>注意：被选中的那个应用，权限与事件订阅会被本平台的配置覆盖</b>，别选到你在用的其它应用上。</span></span>
+    </label>
     <button class="btn" id="ivBtn" onclick="ivGen()" style="justify-content:center;margin-top:2px">生成开通链接</button>
     <div id="ivErr" class="skerr" style="text-align:left;max-width:none"></div>
     <div id="ivOut" style="display:none">
@@ -1266,13 +1271,15 @@ async function ivGen(){
   const errEl=document.getElementById('ivErr'); errEl.textContent=''
   const btn=document.getElementById('ivBtn'); btn.disabled=true; btn.textContent='生成中…'
   try{
-    const r=await api('/admin/api/register-link',{engine:document.getElementById('ivEngine').value})
+    const useExisting=document.getElementById('ivExisting').checked
+    const r=await api('/admin/api/register-link',{engine:document.getElementById('ivEngine').value,existing:useExisting})
     if(!r.ok)throw new Error(r.error||'生成失败')
     document.getElementById('ivUrl').textContent=r.url
     const eng=document.getElementById('ivEngine').selectedOptions[0].textContent
     document.getElementById('ivMsg').textContent=
       '给你开通一个专属 AI 助手（飞书机器人），两步搞定：\\n\\n'+
-      '1) 手机打开这个链接，用你自己的飞书扫码授权（30 分钟内有效）：\\n'+r.url+'\\n\\n'+
+      '1) 手机打开这个链接，用你自己的飞书扫码授权（30 分钟内有效）：\\n'+r.url+'\\n'+
+      (useExisting?'   扫码页可以「新建」，也可以「选择已有应用」接入已有机器人。\\n':'')+'\\n'+
       '2) 授权完成后，回飞书搜到你刚创建的机器人，发一句「配置」，\\n'+
       '   按提示绑定你自己的 '+eng+' 订阅，就能开始用了。\\n\\n'+
       '说明：机器人归你的飞书账号所有；平台不接触你的密码，只用你自己的订阅额度。\\n'+

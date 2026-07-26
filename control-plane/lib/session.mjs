@@ -87,7 +87,13 @@ export function createSessions({ secret, baseUrl }) {
    * 链接泄露的风险边界：只能占用这一个预分配 uid 并建自己的 Bot，拿不到任何
    * 他人数据；uid 已被占用时注册流会拒绝落号。
    */
-  function issueRegisterLink({ uid = '', engine = 'grok', org = '', ttlMs = REGISTER_TTL_MS } = {}) {
+  function issueRegisterLink({
+    uid = '',
+    engine = 'grok',
+    org = '',
+    existing = false,
+    ttlMs = REGISTER_TTL_MS,
+  } = {}) {
     const exp = Date.now() + ttlMs
     const body = {
       t: 'reg',
@@ -96,6 +102,9 @@ export function createSessions({ secret, baseUrl }) {
       uid: String(uid || ''),
       engine: engine === 'kimi' ? 'kimi' : 'grok',
       org: String(org || ''),
+      // x=1 → 落地页允许「选择已有应用」（关掉 createOnly）。签进 token 而不是
+      // 让前端传：否则任何人改个请求参数就能绕过这道防护。缺省不带 = 只能新建。
+      ...(existing ? { x: 1 } : {}),
     }
     const payload = Buffer.from(JSON.stringify(body)).toString('base64url')
     const token = `${payload}.${sign(payload)}`
@@ -132,12 +141,13 @@ export function createSessions({ secret, baseUrl }) {
         uid: String(body.uid || ''),
         engine: body.engine === 'kimi' ? 'kimi' : 'grok',
         org: String(body.org || ''),
+        existing: body.x === 1,
       }
     }
     if (!raw.startsWith('reg.')) return false
     const exp = Number(raw.split('.')[1])
     if (!Number.isFinite(exp) || exp <= Date.now()) return false
-    return { uid: '', engine: 'grok', org: '' }
+    return { uid: '', engine: 'grok', org: '', existing: false }
   }
 
   /**

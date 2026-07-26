@@ -727,7 +727,13 @@ async function main() {
           return json(res, 401, { ok: false, error: '注册链接无效或已过期' })
         }
         try {
-          const flow = await registerFlows.start('feishu', intent)
+          // createOnly=true 会让飞书落地页**隐藏「选择已有应用」**（v1.9.0 加的
+          // 防护：防用户误选自己别的 App 被本流程的 addons 覆盖）。要把一个平台
+          // 还不认识的存量 App 接进来时，必须关掉它 —— 开关签在 token 里，
+          // 管理台生成链接时决定，前端改不了。
+          const flow = await registerFlows.start('feishu', intent, {
+            createOnly: !intent.existing,
+          })
           const qrDataUri = await QRCode.toDataURL(flow.qrUrl, { margin: 1, width: 240 })
           return json(res, 200, { ok: true, flowId: flow.id, qrUrl: flow.qrUrl, qrDataUri })
         } catch (err) {
@@ -1284,9 +1290,10 @@ async function main() {
           // 身份派生、显示名取 Bot 名、部门扫码后自动读（读不到标待认领）。
           // 同一条链接可以发给多个人，各自扫各自成号。
           const body = await readBody(req)
-          const link = sessions.issueRegisterLink({ engine: body.engine })
-          log('admin register-link', '(通用链接)', link.engine)
-          return json(res, 200, { ok: true, url: link.url, engine: link.engine })
+          const existing = body.existing === true
+          const link = sessions.issueRegisterLink({ engine: body.engine, existing })
+          log('admin register-link', '(通用链接)', link.engine, existing ? '允许选已有App' : '')
+          return json(res, 200, { ok: true, url: link.url, engine: link.engine, existing })
         }
         if (req.method === 'POST' && p === '/admin/api/register-upgrade') {
           // H-P5 增量授权：给**已存在**的用户 Bot 补权限/事件订阅。
