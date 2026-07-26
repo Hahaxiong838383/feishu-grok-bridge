@@ -109,6 +109,8 @@ import {
 import { spawn } from 'node:child_process'
 import { matchCommand } from './lib/command-probe.mjs'
 import { GreetingState } from './lib/greeting-state.mjs'
+import { createScheduler } from './lib/schedule-runner.mjs'
+import { evolveRoot } from './lib/evolve-log.mjs'
 import { createStreamCard } from './lib/stream-card.mjs'
 import {
   createRoleStickyStore,
@@ -1988,6 +1990,9 @@ async function startApp(cred, ctx, shared) {
     cred,
     ctx,
     health,
+    // F3 · 调度器触发入口：绑定本 App 的 mapStore/cwd，走与用户消息完全
+    // 相同的任务链路（runner 级——轨迹/harness/凭据同步全套生效）。
+    runScheduledTask: (prompt, opts = {}) => runTask(prompt, { mapStore, cwd: ctx.cwd, ...opts }),
     lockPath,
     lockRelease,
     client,
@@ -2648,6 +2653,22 @@ async function main() {
       )
     }, Number(process.env.REBIND_PUSH_INTERVAL_MS || 30 * 60 * 1000))
     rebindTimer.unref?.()
+  }
+
+  // F3 · 用户定时任务调度器（语义见 lib/schedule-runner.mjs 文件头）。
+  // 定义在控制面（dashboard 配置），触发与送达在这——runScheduledTask 走
+  // 真任务链路，结果卡片 open_id 直发（alert-target 实证不需要 chat_id）。
+  if (controlClient?.enabled && process.env.H_SCHEDULES !== '0') {
+    const scheduler = createScheduler({
+      fetchDefs: () => controlClient.fetchSchedules(),
+      getHandle: (appId) => handles.find((x) => x.appId === appId),
+      sendCard: (client, openId, card) => sender.sendCard(client, openId, card, 'open_id'),
+      stateFile: path.join(evolveRoot(ROOT), 'schedule-state.json'),
+      log,
+      tickMs: Number(process.env.H_SCHEDULE_TICK_MS || 60_000),
+    })
+    scheduler.start()
+    log('scheduler started', 'tick=60s')
   }
 
   /**

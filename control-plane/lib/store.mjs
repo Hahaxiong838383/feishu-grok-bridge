@@ -224,6 +224,37 @@ export function createStore(file, { log = () => {} } = {}) {
     return Boolean(a?.personId && b?.personId && a.personId === b.personId)
   }
 
+  // ── F3 · 用户定时任务（挂 user.schedules 数组，name 唯一；校验在 server 层）──
+
+  function listSchedules(uid) {
+    assertLoaded()
+    return state.users[uid]?.schedules || []
+  }
+
+  /** upsert by name：只覆盖给到的字段（toggle 只传 enabled 也不丢 prompt）。 */
+  async function saveSchedule(uid, def) {
+    assertLoaded()
+    const u = state.users[uid]
+    if (!u) throw new Error(`unknown uid: ${uid}`)
+    const list = u.schedules || []
+    const cur = list.find((s) => s.name === def.name)
+    const merged = { createdAt: new Date().toISOString(), ...cur, ...def }
+    u.schedules = [...list.filter((s) => s.name !== def.name), merged]
+    await save()
+    return merged
+  }
+
+  async function deleteSchedule(uid, name) {
+    assertLoaded()
+    const u = state.users[uid]
+    if (!u) return false
+    const before = (u.schedules || []).length
+    u.schedules = (u.schedules || []).filter((s) => s.name !== name)
+    if (u.schedules.length === before) return false
+    await save()
+    return true
+  }
+
   return {
     load,
     get,
@@ -237,5 +268,8 @@ export function createStore(file, { log = () => {} } = {}) {
     getPerson,
     updatePersonSub,
     samePerson,
+    listSchedules,
+    saveSchedule,
+    deleteSchedule,
   }
 }

@@ -2121,6 +2121,7 @@ export function dashboardPage(user, extras = {}) {
       : ''
   const mySkills = extras.mySkills || []
   const sharedSkills = extras.sharedSkills || []
+  const schedules = extras.schedules || []
   // 管理台同构：我的 + 共享合并成**一张** Skills 表，用「归属」列区分；
   // 搜索 + 三维筛选（归属 / 层级 / 状态）+ 10 条一页（multica skill-list 模式）。
   const myNames = new Set(mySkills.map((s) => s.name))
@@ -2222,6 +2223,7 @@ ${shellRail(
       { id: 'memory', label: '我的记忆', icon: I.brain, n: memCount },
       { id: 'profile', label: '人格与规则', icon: I.sliders },
       { id: 'skills', label: 'Skills', icon: I.box, n: allRows.length },
+      { id: 'schedule', label: '定时任务', icon: I.bolt, n: schedules.filter((x) => x.enabled !== false).length },
       { id: 'runtime', label: '它怎么工作', icon: I.sliders },
     ],
     `${agentSwitcher}<div style="padding:4px 10px;line-height:1.6">
@@ -2324,6 +2326,47 @@ ${shellPane('skills', {
     body: `<div class="card" style="padding:16px 20px">${userTable}</div>`,
   })}
 
+${shellPane('schedule', {
+    title: '定时任务',
+    desc: '到点让助手自动干活，结果直接发到你的飞书。适合每日晨报、定时提醒、例行检查。',
+    body: `<div class="card" style="padding:15px 20px 18px">
+<div class="sect-t">${I.bolt} 我的定时任务 · ${schedules.length}/5</div>
+${
+  schedules.length
+    ? schedules
+        .map((x) => {
+          const on = x.enabled !== false
+          const nj = escapeHtml(x.name)
+          return `<div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)">
+  <div style="min-width:0;flex:1">
+    <div><b>${nj}</b> <span class="tiny mono" style="color:var(--text-3)">每天 ${escapeHtml(x.hhmm || '')}</span>
+      ${on ? '<span class="badge b-ok" style="font-size:10.5px">启用</span>' : '<span class="badge b-mute" style="font-size:10.5px">已停</span>'}</div>
+    <div class="tiny" style="margin-top:3px;color:var(--text-2);word-break:break-all">${escapeHtml(String(x.prompt || '').slice(0, 120))}${String(x.prompt || '').length > 120 ? '…' : ''}</div>
+  </div>
+  <div style="display:flex;gap:6px;flex:none">
+    <button class="btn ghost sm" onclick="schedToggle('${nj}',${on ? 'false' : 'true'})">${on ? '停用' : '启用'}</button>
+    <button class="btn danger sm" onclick="schedDel('${nj}')">删除</button>
+  </div>
+</div>`
+        })
+        .join('')
+    : '<div class="tiny" style="padding:14px 0;color:var(--text-3)">还没有定时任务。下面新建一个试试——比如每天 09:00 的晨报。</div>'
+}
+<div style="margin-top:14px">
+  <div class="sect-t" style="font-size:13px">新建 / 修改</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+    <input id="schName" placeholder="任务名（如：晨报）" maxlength="20" style="flex:1;min-width:140px">
+    <input id="schTime" type="time" value="09:00" style="flex:none;width:110px">
+  </div>
+  <textarea id="schPrompt" placeholder="到点让助手做什么？例：汇总我记忆里进行中的项目，给出今天建议关注的三件事。" maxlength="2000" style="width:100%;height:76px;margin-top:8px"></textarea>
+  <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <button class="btn sm" onclick="schedSave()">保存</button>
+    <span class="tiny" id="schedMsg"></span>
+  </div>
+  <p class="tiny" style="margin-top:8px;color:var(--text-3)">同名保存会覆盖旧配置；到点后助手用你当前选的引擎执行，结果发到你与它的单聊。改动约 1 分钟内生效。</p>
+</div>
+</div>`,
+  })}
 ${shellPane('runtime', {
     title: '它怎么工作',
     desc: '你的助手每次干活前会读到哪些东西、记忆通道通不通、技能装了几个 —— 这一屏是执行机上实测的真值，不是说明书。哪一项塌了会直接标出来。',
@@ -2411,6 +2454,25 @@ async function setEngineModel(p, m) {
     const r = await api('/api/engine-model', { provider: p, model: m })
     el.textContent = r.ok ? (m ? '已固定为 ' + m : '已恢复自动最新') + '，≤18s 生效' : (r.error || '失败')
   } catch (e) { el.textContent = '网络错误：' + e.message }
+}
+async function schedSave() {
+  const el = document.getElementById('schedMsg')
+  const name = document.getElementById('schName').value.trim()
+  const hhmm = document.getElementById('schTime').value
+  const prompt = document.getElementById('schPrompt').value.trim()
+  if (!name || !prompt) { el.textContent = '任务名和内容都要填'; return }
+  try {
+    const r = await api('/api/schedule-save', { name, hhmm, prompt, enabled: true })
+    el.textContent = r.ok ? '已保存' : (r.error || '失败')
+    if (r.ok) setTimeout(() => location.reload(), 600)
+  } catch (e) { el.textContent = '网络错误：' + e.message }
+}
+async function schedToggle(name, enabled) {
+  try { const r = await api('/api/schedule-save', { name, enabled: enabled === true || enabled === 'true' }); if (r.ok) location.reload() } catch (e) {}
+}
+async function schedDel(name) {
+  if (!confirm('删除定时任务「' + name + '」？')) return
+  try { const r = await api('/api/schedule-delete', { name }); if (r.ok) location.reload() } catch (e) {}
 }
 function keyOpen(p) {
   const box = document.getElementById('keybox_' + p)

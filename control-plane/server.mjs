@@ -977,6 +977,33 @@ async function main() {
           // 放在控制面探测是因为 frps 与它同机；放 bridge 探则测不到自己那一段。
           return json(res, 200, { ok: true, tunnel: tunnelProbe.snapshot() })
         }
+        if (req.method === 'GET' && p === '/internal/schedules') {
+          // F3 · 执行面调度器拉取：全量激活用户的定时任务定义（声明式意图，
+          // 运行状态归执行面记账——penguin「意图与状态分离」语义）。
+          // defHash 覆盖全部行为字段：任一变化 = 新任务实例，执行面据此
+          // 重置 no-backfill 基线。
+          const schedules = []
+          for (const u of store.list()) {
+            if (!u.appId) continue // Bot 未激活的不下发（无处触发也无处送达）
+            for (const sch of u.schedules || []) {
+              const enabled = sch.enabled !== false
+              schedules.push({
+                uid: u.uid,
+                appId: u.appId,
+                openId: u.openId || '',
+                name: sch.name,
+                hhmm: sch.hhmm,
+                prompt: sch.prompt,
+                enabled,
+                defHash: crypto
+                  .createHash('sha1')
+                  .update(`${sch.name}|${sch.hhmm}|${sch.prompt}|${enabled}`, 'utf8')
+                  .digest('hex'),
+              })
+            }
+          }
+          return json(res, 200, { ok: true, schedules })
+        }
         if (req.method === 'GET' && p === '/internal/users') {
           // dev198 同步器拉取：返回全部 user + active 标志（同步器据此合并，
           // 保留控制面没有的本地独有 user，避免误删）。
@@ -1746,6 +1773,7 @@ async function main() {
             memoryStale: digest ? memoryDigests.isStale(digest) : false,
             agents,
             subs,
+            schedules: store.listSchedules(uid),
           }),
         )
       }
@@ -1993,6 +2021,36 @@ async function main() {
          * v1.19.0 · 模型选择（apikey 型引擎）。空 model = 恢复"自动·最新"。
          * 只认动态发现列表里的值——防前端塞任意串直通沙箱命令行。
          */
+        if (req.method === 'POST' && p === '/api/schedule-save') {
+          // F3 · 定时任务 upsert（按 name；toggle 只传 name+enabled 也不丢字段）。
+          const body = await readBody(req)
+          const name = String(body.name || '').trim()
+          if (!/^[\u4e00-\u9fa5A-Za-z0-9_-]{1,20}$/.test(name)) {
+            return json(res, 400, { ok: false, error: '任务名 1-20 字（中英文/数字/-_）' })
+          }
+          const cur = store.listSchedules(uid).find((x) => x.name === name)
+          const hhmm = body.hhmm !== undefined ? String(body.hhmm) : cur?.hhmm
+          if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hhmm || '')) {
+            return json(res, 400, { ok: false, error: '时间格式须为 HH:MM（24 小时制）' })
+          }
+          const prompt = body.prompt !== undefined ? String(body.prompt).trim() : cur?.prompt
+          if (!prompt || prompt.length > 2000) {
+            return json(res, 400, { ok: false, error: '任务内容 1-2000 字' })
+          }
+          const enabled = body.enabled !== undefined ? body.enabled !== false : (cur ? cur.enabled !== false : true)
+          if (!cur && store.listSchedules(uid).length >= 5) {
+            return json(res, 400, { ok: false, error: '每人最多 5 个定时任务' })
+          }
+          await store.saveSchedule(uid, { name, hhmm, prompt, enabled })
+          log('schedule saved', `uid=${uid}`, name, hhmm, enabled ? 'on' : 'off')
+          return json(res, 200, { ok: true })
+        }
+        if (req.method === 'POST' && p === '/api/schedule-delete') {
+          const body = await readBody(req)
+          const okDel = await store.deleteSchedule(uid, String(body.name || ''))
+          if (okDel) log('schedule deleted', `uid=${uid}`, String(body.name || ''))
+          return json(res, 200, { ok: okDel })
+        }
         if (req.method === 'POST' && p === '/api/engine-model') {
           const body = await readBody(req)
           const prov = PROVIDERS[body.provider]
