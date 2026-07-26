@@ -197,9 +197,14 @@ export async function readIdentityViaTenant({ appId, appSecret, brand = 'feishu'
  *
  * 为什么必须接力（2026-07-25 实证）：
  *   open_id 是**按 App 隔离**的。拿用户 Bot 发的 open_id 去问 owner Bot，直接
- *   报 `99992361 open_id cross app`。而 union_id 在同一开发者下**跨 App 通用**，
- *   且用户 Bot 仅凭 contact:contact.base:readonly 就能拿到（实测 code=0 返回
- *   open_id + union_id 两个字段）。
+ *   报 `99992361 open_id cross app`。而 union_id 在同一开发者下**跨 App 通用**
+ *  （2026-07-26 现网复核：两条用户记录 appId 不同、union_id 相同 —— 那是同一个
+ *   人开了两个 App，正好是这条性质的实证）。
+ *   ⚠️ 这里原先写着"仅凭 contact:contact.base:readonly 就能拿到"，但开通时
+ *   预置的 addons 给的是 `contact:user.base:readonly`（`feishu-register.mjs`
+ *   的 H_ADDON_SCOPES），两个串对不上，必有一个不准。**可确证的是结果**：
+ *   走现行开通流程的用户，union_id 都拿到了（2/2）。真要断言依赖哪个 scope，
+ *   得拿一个只授予其中之一的 App 实测 —— 没做之前不写死。
  * 好处：只有目录 Bot 那一个需要通讯录权限，**新用户零配置**——这正是相对
  * OAuth 路的决定性优势（OAuth 要给每个用户的 Bot 单独配回调白名单）。
  *
