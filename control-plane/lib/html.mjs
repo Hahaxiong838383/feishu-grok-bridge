@@ -1549,6 +1549,7 @@ function memoryPaneBody() {
 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
   <span id="memCnt" class="badge b-mute">加载中…</span>
   <span id="memVec"></span>
+  <span id="memFresh"></span>
   <span id="memPend" style="display:flex;gap:6px;flex-wrap:wrap"></span>
   <button class="btn ghost sm" style="margin-left:auto" onclick="memLoad()">刷新</button>
 </div>
@@ -1666,6 +1667,19 @@ async function memLoad(){
     it.onclick = ()=>memPick(i)
     list.append(it)
   })
+  // 数据新鲜度：这一屏是执行机推上来的**快照**，不是实时查询。
+  // 不说清楚的话，看到的数字可能是十几分钟前的，而用户会当成现状去判断
+  // ——修好了以为没修好、坏了以为还好，两个方向都会错。
+  const freshBox = document.getElementById('memFresh'); freshBox.replaceChildren()
+  if(MEM && MEM.generatedAt){
+    const ageMin = Math.max(0, Math.round((Date.now() - Date.parse(MEM.generatedAt)) / 60000))
+    const stale = ageMin >= 20
+    const f = memEl('span', stale ? 'badge b-warn' : 'badge b-mute',
+      ageMin < 1 ? '刚刚更新' : ('数据更新于 ' + ageMin + ' 分钟前'))
+    f.title = '这一屏是执行机定期推上来的快照，不是实时查询。'
+      + (stale ? '已经有一会儿没更新了——你刚做的改动可能还没反映到这里。' : '')
+    freshBox.append(f)
+  }
   const vecBox = document.getElementById('memVec'); vecBox.replaceChildren()
   const V = MEM && MEM.vectors
   if(V && V.total){

@@ -44,6 +44,7 @@ import { createSessions } from './lib/session.mjs'
 import { createSkillsStore } from './lib/skills-store.mjs'
 import { createStore } from './lib/store.mjs'
 import { createTokenManager } from './lib/token-manager.mjs'
+import { createTunnelProbe } from './lib/tunnel-probe.mjs'
 import { createVault, loadVaultKey } from './lib/vault.mjs'
 import { H_VERSION } from './lib/version.mjs'
 
@@ -607,6 +608,11 @@ async function main() {
   }
 
   const tokenManager = createTokenManager({ vault, store, log })
+  // 反向隧道探针：dev198 的 frpc 曾静默失联两天无人知晓（服务 active、日志空白）。
+  // 它只影响运维通道（bridge 是出站连接，Bot 不受影响），所以永远不会由用户报障。
+  const tunnelProbe = createTunnelProbe({ log })
+  void tunnelProbe.start()
+
   tokenManager.startLoop({
     intervalMs: Number(process.env.TOKEN_SWEEP_INTERVAL_MS || 20 * 60 * 1000),
   })
@@ -630,6 +636,7 @@ async function main() {
           flows: flows.stats(),
           magicPending: sessions.pendingCount(),
           tokenManager: tokenManager.status,
+          tunnel: tunnelProbe.snapshot(),
         })
       }
       if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
@@ -830,6 +837,11 @@ async function main() {
           const link = sessions.issueMagicLink(uid)
           log('magic link issued', `uid=${uid}`)
           return json(res, 200, { ok: true, url: link.url, expiresInSec: link.expiresInSec })
+        }
+        if (req.method === 'GET' && p === '/internal/tunnel-status') {
+          // bridge 拉这个决定要不要给管理员推「隧道断了」的卡片。
+          // 放在控制面探测是因为 frps 与它同机；放 bridge 探则测不到自己那一段。
+          return json(res, 200, { ok: true, tunnel: tunnelProbe.snapshot() })
         }
         if (req.method === 'GET' && p === '/internal/users') {
           // dev198 同步器拉取：返回全部 user + active 标志（同步器据此合并，
