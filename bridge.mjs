@@ -79,6 +79,7 @@ import { ensureMemorySeed } from './lib/memory-seed.mjs'
 import { captureExchange } from './lib/memory-capture.mjs'
 import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
+import { buildContextReport } from './lib/context-report.mjs'
 import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
 import { DEFAULT_WORKSPACE_AGENTS } from './lib/profile-files.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
@@ -172,7 +173,7 @@ async function runMemorySync(uid) {
 let memCtl = null
 const mirrorSent = new Map()
 
-async function pushMirror(uid) {
+async function pushMirror(uid, org) {
   if (!memCtl?.enabled || process.env.H_MEMORY_MIRROR === '0') return
   try {
     const m = await buildMirror(uid)
@@ -184,6 +185,27 @@ async function pushMirror(uid) {
     log('memory mirror pushed', uid, `pages=${m.totals.pages}`, `soul=${m.soul ? m.soul.length : 0}B`)
   } catch (e) {
     log('memory mirror fail', uid, String(e.message || e).slice(0, 120))
+  }
+  await pushContext(uid, org)
+}
+
+/**
+ * 上下文装配实况（管理员白盒 B 档）：跟 mirror 同一时机推。
+ * 失败只记日志不影响任何主流程 —— 这是观测数据，不该反过来拖累被观测的系统。
+ * 没有 hash 去重：报告里有 engine 版本、skills 目录等会静默变化的东西，
+ * 每次都推才能看出「什么时候变的」。体积很小（无正文）。
+ */
+async function pushContext(uid, org) {
+  if (!memCtl?.enabled || process.env.H_CONTEXT_REPORT === '0') return
+  try {
+    // org 由调用方从 handle 的 ctx 传入（userCtx 带 org 字段）。
+    // 刻意不去读模块外的 registry —— 它是某个函数内的 const，引用它只会在
+    // 运行时 ReferenceError，而 node --check 抓不到这种错。
+    const r = await buildContextReport(uid, { org })
+    await memCtl.pushContextReport(uid, r)
+    log('context report pushed', uid, `engine=${r.engine.version || '?'}`)
+  } catch (e) {
+    log('context report fail', uid, String(e.message || e).slice(0, 120))
   }
 }
 
@@ -2688,7 +2710,7 @@ async function main() {
     memCtl = controlClient
     const bootPush = setTimeout(() => {
       for (const h of handles) {
-        if (h.ctx?.kind === 'user' && h.ctx.uid) void pushMirror(h.ctx.uid)
+        if (h.ctx?.kind === 'user' && h.ctx.uid) void pushMirror(h.ctx.uid, h.ctx.org)
       }
     }, 15_000)
     bootPush.unref?.()

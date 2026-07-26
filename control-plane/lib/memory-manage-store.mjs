@@ -43,6 +43,17 @@ export function createMemoryManageStore(dir, { log = () => {} } = {}) {
     return readJson(safeUidFile(dir, uid, 'mirror'), null)
   }
 
+  /**
+   * 上下文装配实况（管理员白盒 B 档）。与 mirror 分开存：推送节奏不同，
+   * 且它是**管理员**视角的运维数据，不进用户后台。
+   */
+  async function saveContext(uid, report) {
+    await writeJson(safeUidFile(dir, uid, 'context'), report)
+  }
+  async function getContext(uid) {
+    return readJson(safeUidFile(dir, uid, 'context'), null)
+  }
+
   async function opsState(uid) {
     return readJson(safeUidFile(dir, uid, 'ops'), { pending: [], done: [] })
   }
@@ -100,5 +111,14 @@ export function createMemoryManageStore(dir, { log = () => {} } = {}) {
     }
   }
 
-  return { saveMirror, getMirror, enqueueOp, pendingOps, applyResults, status }
+  return {
+    saveMirror,
+    getMirror,
+    saveContext,
+    getContext,
+    enqueueOp,
+    pendingOps,
+    applyResults,
+    status,
+  }
 }

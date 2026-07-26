@@ -970,7 +970,7 @@ export function adminPage(data) {
 <td>${u.appId ? (active
         ? `<button class="btn danger sm" onclick="op('${uidj}','deactivate')">停用</button>`
         : `<button class="btn ghost sm" onclick="op('${uidj}','activate')">激活</button>`) : ''}
-  <button class="btn ghost sm" onclick="memView('${uidj}')" title="查看该用户记忆概览与隐私卡口拦截清单">记忆</button>${
+  <button class="btn ghost sm" onclick="memView('${uidj}')" title="查看该用户记忆概览与隐私卡口拦截清单">记忆</button><button class="btn ghost sm" onclick="ctxView('${uidj}')" title="这个助手到底被喂了什么：引擎版本 / 各配置文件字符数 / 托管块在不在 / skills 三层实际有什么 / 记忆通道通不通">上下文</button>${
         u.appId
           ? `
   <button class="btn ${needUpgrade(u) ? '' : 'ghost '}sm" onclick="upgOpen('${escapeHtml(u.appId)}','${escapeHtml(u.name || u.uid)}')" title="${
@@ -1371,6 +1371,62 @@ async function op(uid,action,extra){
   if(action==='role')payload.role=extra
   const r=await api('/admin/api/user',payload)
   if(r.ok){if(action!=='engine'&&action!=='role')location.reload()}else alert(r.error||'失败')
+}
+// 上下文装配实况（B 档白盒，管理员专用）。回答「这个助手到底被喂了什么」。
+// 全文用 textContent 注入：内容里有文件名/skill 名，都是外部可控数据。
+async function ctxView(uid){
+  const r=await fetch('/admin/api/context?uid='+encodeURIComponent(uid))
+  const d=await r.json().catch(()=>null)
+  if(!d||!d.ok)return alert((d&&d.error)||'加载失败')
+  let box=document.getElementById('memAdminBox')
+  if(!box){
+    box=document.createElement('pre')
+    box.id='memAdminBox'
+    box.style.cssText='margin:12px 0 2px;padding:12px;border:1px solid #8886;border-radius:8px;font:12px/1.7 ui-monospace,monospace;white-space:pre-wrap;max-height:420px;overflow:auto'
+    document.getElementById('memAdminSlot').appendChild(box)
+  }
+  const c=d.context
+  const L=['【'+uid+' 上下文装配实况】']
+  if(!c){ L.push('（执行面尚未推送——该用户还没跑过任务，或推送被 H_CONTEXT_REPORT=0 关掉了）') }
+  else{
+    L.push('采集于 '+c.generatedAt)
+    L.push('注意：'+(c.scopeNote||''))
+    L.push('')
+    L.push('── 引擎 ──')
+    L.push('  版本 '+(c.engine&&c.engine.version||'读不到')+'   '+(c.engine&&c.engine.bin||''))
+    L.push('')
+    L.push('── 进 system prompt（经 --rules）──')
+    const sp=c.systemPrompt||{}
+    L.push('  SOUL.md  '+(sp.soulExists?(sp.soulChars+' 字符'):'不存在'))
+    L.push('')
+    L.push('── 进对话首部（<system-reminder> 合成消息，不进 system prompt）──')
+    const ch=c.conversationHead||{}
+    const ag=ch.agentsGlobal
+    if(!ag) L.push('  ~/.grok/AGENTS.md   不存在  <- 托管块没装上，记忆路由/身份声明都不会生效')
+    else{
+      L.push('  ~/.grok/AGENTS.md   共 '+ag.total+' 字符（平台托管 '+ag.managedChars+' / 用户自写 '+ag.userChars+'）')
+      const bl=ag.blocks||{}
+      Object.keys(bl).forEach(k=>{ L.push('      '+(bl[k]?'[有]':'[缺]')+' '+k+(bl[k]?'':'   <- 缺，这块的功能不会生效')) })
+    }
+    L.push('  workspace/AGENTS.md '+(ch.agentsWorkspace?(ch.agentsWorkspace.total+' 字符'):'不存在'))
+    L.push('  BEHAVIORAL_RULES    '+(ch.behavioralRules?(ch.behavioralRules.total+' 字符'):'不存在'))
+    L.push('')
+    L.push('── Skills（真读目录，不看配置声明）──')
+    const sk=c.skills||{}
+    const fmt=(v)=>v===null?'目录不存在':(v.length+' 个'+(v.length?'：'+v.map(x=>x.name).join(' '):''))
+    L.push('  个人层 L2  '+fmt(sk.l2))
+    L.push('  部门层 L1  '+fmt(sk.l1))
+    L.push('  全局层 L0  '+fmt(sk.l0))
+    if((sk.shadowedByL2||[]).length) L.push('  被个人层遮蔽：'+sk.shadowedByL2.join(' '))
+    L.push('')
+    L.push('── 记忆通道 ──')
+    const mm=c.memory||{}
+    L.push('  MCP 已挂进沙箱      '+(mm.mcpConfigured===null?'读不到':(mm.mcpConfigured?'是':'否 <- agent 完全没有记忆能力')))
+    L.push('  引擎原生记忆已开    '+(mm.memoryEnabled===null?'读不到':(mm.memoryEnabled?'是':'否 <- 不会产出记忆')))
+    const v=mm.vectors
+    L.push('  语义索引覆盖        '+(v?(v.withVector+'/'+v.total+(v.missing?('   <- 有 '+v.missing+' 条检索不到'):'')):'读不到'))
+  }
+  box.textContent=L.join('\\n')
 }
 async function memView(uid){
   // H-P1：管理台查看某用户记忆概览。内容用 textContent 注入（防存储型 XSS）。

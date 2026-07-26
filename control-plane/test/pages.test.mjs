@@ -288,3 +288,32 @@ test('账本与检索徽标都用 DOM API 渲染，不拼 innerHTML（路径来�
   const vec = DASH.match(/const vecBox[\s\S]*?const pend =/)[0]
   assert.ok(!vec.includes('.innerHTML'), '检索徽标用了 innerHTML')
 })
+
+/* ── 上下文装配实况（B 档白盒，v1.13.8）────────────────────────────
+ * 它回答的是「这个助手到底被喂了什么」，用来抓一类特定 bug：**规则写了但没生效**。
+ * 这类 bug 不报错不崩溃，只表现为「它怎么没按我说的做」。
+ */
+test('上下文查看器只挂在管理台，不出现在用户后台', () => {
+  assert.ok(ADMIN.includes('function ctxView'), '管理台缺上下文查看器')
+  // 公开 prompt 装配顺序给租户 = 给提示注入标靶点，这条是安全边界不是排版偏好
+  assert.ok(!DASH.includes('ctxView'), '上下文查看器漏进了用户后台')
+  assert.ok(!DASH.includes('/admin/api/context'), '用户后台出现了 admin 专属端点')
+})
+
+test('必须如实声明边界：拿不到模型真正收到的 prompt', () => {
+  const block = ADMIN.match(/async function ctxView[\s\S]*?\n\}/)[0]
+  assert.ok(block.includes('scopeNote'), '没有渲染边界声明')
+  // 缺件要说出后果，否则管理员看到一个 [缺] 也不知道意味着什么
+  assert.ok(block.includes('不会生效'), '缺件没有说明后果')
+})
+
+test('查看器用 textContent 渲染（内容含文件名与 skill 名，都是外部可控数据）', () => {
+  const block = ADMIN.match(/async function ctxView[\s\S]*?\n\}/)[0]
+  assert.ok(block.includes('.textContent'), '正文必须走 textContent')
+  assert.ok(!block.includes('.innerHTML'), 'ctxView 里出现了 innerHTML')
+})
+
+test('三态不许压成两态：目录不存在要说「目录不存在」，不能显示成 0 个', () => {
+  const block = ADMIN.match(/async function ctxView[\s\S]*?\n\}/)[0]
+  assert.ok(block.includes('目录不存在'), 'null 被当成空数组渲染了——「不知道」和「没有」是两回事')
+})

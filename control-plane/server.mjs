@@ -838,6 +838,51 @@ async function main() {
           log('magic link issued', `uid=${uid}`)
           return json(res, 200, { ok: true, url: link.url, expiresInSec: link.expiresInSec })
         }
+        if (req.method === 'POST' && p === '/internal/context-report') {
+          // 上下文装配实况（管理员白盒 B 档）。**只进管理台，不进用户后台**：
+          // 公开 prompt 装配顺序给租户，等于给提示注入标靶点（对抗审查的结论）。
+          const body = await readBody(req, 512 * 1024)
+          const who = String(body.uid || '').trim()
+          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          const r = body.report
+          if (!r || typeof r !== 'object') return json(res, 400, { ok: false, error: 'bad report' })
+          const cap = (v, n) => (v == null ? null : String(v).slice(0, n))
+          const capList = (v, n) =>
+            Array.isArray(v)
+              ? v.slice(0, n).map((x) => ({
+                  name: cap(x?.name, 64),
+                  bytes: Math.max(0, Math.min(2 ** 32, Number(x?.bytes) || 0)),
+                }))
+              : null
+          await memoryManage.saveContext(who, {
+            uid: who,
+            generatedAt: new Date().toISOString(),
+            scopeNote: cap(r.scopeNote, 300),
+            engine: { bin: cap(r.engine?.bin, 200), version: cap(r.engine?.version, 80) },
+            systemPrompt: {
+              via: cap(r.systemPrompt?.via, 40),
+              soulExists: Boolean(r.systemPrompt?.soulExists),
+              soulChars: r.systemPrompt?.soulChars == null ? null : Number(r.systemPrompt.soulChars) || 0,
+            },
+            conversationHead: {
+              via: cap(r.conversationHead?.via, 120),
+              agentsGlobal: r.conversationHead?.agentsGlobal || null,
+              agentsWorkspace: r.conversationHead?.agentsWorkspace || null,
+              behavioralRules: r.conversationHead?.behavioralRules || null,
+            },
+            skills: {
+              l2: capList(r.skills?.l2, 100),
+              l0: capList(r.skills?.l0, 100),
+              l1: capList(r.skills?.l1, 100),
+              shadowedByL2: Array.isArray(r.skills?.shadowedByL2)
+                ? r.skills.shadowedByL2.slice(0, 50).map((x) => cap(x, 64))
+                : [],
+            },
+            memory: r.memory || null,
+          })
+          log('context report', who, `engine=${cap(r.engine?.version, 40)}`)
+          return json(res, 200, { ok: true })
+        }
         if (req.method === 'GET' && p === '/internal/tunnel-status') {
           // bridge 拉这个决定要不要给管理员推「隧道断了」的卡片。
           // 放在控制面探测是因为 frps 与它同机；放 bridge 探则测不到自己那一段。
@@ -1292,6 +1337,12 @@ async function main() {
             xaiNeedRebind: Boolean(user.xai?.needRebind),
             kimiNeedRebind: Boolean(user.kimi?.needRebind),
           })
+        }
+        if (req.method === 'GET' && p === '/admin/api/context') {
+          // 上下文装配实况（B 档白盒）。**只有 admin 能读** —— 见接收端注释。
+          const who = String(url.searchParams.get('uid') || '').trim()
+          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          return json(res, 200, { ok: true, context: await memoryManage.getContext(who) })
         }
         return json(res, 404, { ok: false, error: 'not found' })
       }
