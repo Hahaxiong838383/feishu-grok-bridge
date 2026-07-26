@@ -1389,7 +1389,7 @@ async function ctxView(uid){
   const L=['【'+uid+' 上下文装配实况】']
   if(!c){ L.push('（执行面尚未推送——该用户还没跑过任务，或推送被 H_CONTEXT_REPORT=0 关掉了）') }
   else{
-    L.push('采集于 '+c.generatedAt)
+    L.push('采集于 '+hWhen(c.generatedAt,true)+'　（原始 '+c.generatedAt+'）')
     L.push('注意：'+(c.scopeNote||''))
     L.push('')
     L.push('── 引擎 ──')
@@ -1433,7 +1433,7 @@ async function ctxView(uid){
     else if(!(tr.tasks||[]).length){ L.push('  还没有记录') }
     else tr.tasks.forEach(function(t){
       const bad=(t.tools||[]).filter(x=>!x.ok).length
-      L.push('  ['+String(t.startedAt||'').slice(5,19)+'] '+(t.turns||0)+'轮 墙钟'+((t.wallMs||0)/1000).toFixed(1)+'s 模型'+((t.totalMs||0)/1000).toFixed(1)+'s 首字'+(t.ttftMs==null?'-':t.ttftMs+'ms')
+      L.push('  ['+hCn(t.startedAt,true)+' '+hAgo(t.startedAt)+'] '+(t.turns||0)+'轮 墙钟'+((t.wallMs||0)/1000).toFixed(1)+'s 模型'+((t.totalMs||0)/1000).toFixed(1)+'s 首字'+(t.ttftMs==null?'-':t.ttftMs+'ms')
         +' tok='+JSON.stringify(t.tokens||{}))
       L.push('      工具 '+(t.tools||[]).length+' 次'+(bad?('，失败 '+bad):'')+'：'
         +(t.tools||[]).map(x=>x.name+(x.ms!=null?'('+x.ms+'ms)':'')+(x.ok?'':'[失败]')).join(' -> '))
@@ -1450,7 +1450,7 @@ async function ctxView(uid){
         +(fr.okRate!=null?('   成功率 '+fr.okRate+'%'):''))
       L.push('  耗时 p50 '+(fr.p50Sec==null?'-':fr.p50Sec+'s')+'  p90 '+(fr.p90Sec==null?'-':fr.p90Sec+'s'))
       L.push('  分类  '+Object.keys(fr.byKind||{}).map(k=>k+'='+fr.byKind[k]).join('  '))
-      ;(fr.recent||[]).forEach(x=>L.push('  ['+String(x.ts||'').slice(5,19)+'] '+x.kind
+      ;(fr.recent||[]).forEach(x=>L.push('  ['+hCn(x.ts,true)+'] '+x.kind
         +(x.sec!=null?(' '+x.sec+'s'):'')
         +' 提问'+(x.promptChars==null?'-':x.promptChars)+'字'
         +' 回复'+(x.replyChars==null?'-':x.replyChars)+'字'))
@@ -1476,7 +1476,7 @@ async function memView(uid){
   const lines=['【'+uid+' 记忆概览】']
   if(!m){lines.push('（执行面尚未推送镜像——该用户还没有记忆内容）')}
   else{
-    lines.push('条目 '+m.totals.pages+' · '+(m.totals.bytes/1024).toFixed(1)+'KB · 更新 '+m.generatedAt)
+    lines.push('条目 '+m.totals.pages+' · '+(m.totals.bytes/1024).toFixed(1)+'KB · 更新 '+hWhen(m.generatedAt,true))
     ;(m.pages||[]).slice(0,30).forEach(p=>lines.push('· ['+p.project+'] '+p.title+'  ('+p.path+')'))
     const qs=m.quarantined||[]
     if(qs.length){lines.push('','【隐私卡口拦截 '+qs.length+' 件（内容未入库，留在执行机）】')
@@ -1519,6 +1519,7 @@ async function rmSkill(key){
   if(r.ok)location.reload();else alert(r.error||'失败')
 }
 ${SKILLS_TABLE_JS}
+${TIME_JS}
 ${shellTabJs(['overview', 'users', 'skills', 'orgs'])}
 </script>`
   return page('管理台 · H 平台', body, { shell: true })
@@ -1721,7 +1722,41 @@ textarea.code{font:12px/1.65 ui-monospace,"SF Mono",Menlo,monospace;border-radiu
 `
 
 /** 记忆 / 人格两屏共用脚本（memLoad 一次拉取喂两屏）。 */
-const MEMORY_JS = `
+/* 时间显示的公共片段（管理台与用户后台共用）。
+ *
+ * 2026-07-26 踩的坑：白盒页面直接把 ISO 串 slice 一段就渲染，等于把 **UTC**
+ * 摆在用户眼前不加说明。北京时间下午 4 点跑的任务显示成「08:01」，
+ * 产品负责人读成"早上八点的旧数据"，据此报了个"更新机制坏了"的 bug ——
+ * 数据其实是 11 分钟前的。
+ *
+ * 修法不只是加 8 小时：**主显相对时间**（"11 分钟前"）。
+ * 相对时间不受时区影响，而且直接回答用户真正想知道的那个问题
+ * —— "这是不是新的"。绝对时间转北京时间放在括号里作补充。
+ */
+const TIME_JS = `
+function hAgo(iso){
+  const t=Date.parse(iso||''); if(!Number.isFinite(t)) return ''
+  const s=Math.max(0,Math.round((Date.now()-t)/1000))
+  if(s<60) return '刚刚'
+  const m=Math.round(s/60); if(m<60) return m+' 分钟前'
+  const h=Math.round(m/60); if(h<24) return h+' 小时前'
+  return Math.round(h/24)+' 天前'
+}
+// 固定按北京时间显示，并且**说出来**——不标时区的时间戳等于没给
+function hCn(iso,withDate){
+  const t=Date.parse(iso||''); if(!Number.isFinite(t)) return '—'
+  const d=new Date(t+8*3600000), p=(n)=>String(n).padStart(2,'0')
+  const hm=p(d.getUTCHours())+':'+p(d.getUTCMinutes())
+  return withDate?(p(d.getUTCMonth()+1)+'-'+p(d.getUTCDate())+' '+hm):hm
+}
+// 主显相对、括号里给北京时间
+function hWhen(iso,withDate){
+  const a=hAgo(iso); if(!a) return '—'
+  return a+'（'+hCn(iso,withDate)+' 北京时间）'
+}
+`
+
+const MEMORY_JS = TIME_JS + `
 // ── 「它怎么工作」面板（用户侧白盒）──────────────────────────────
 // 与管理台那份的差别不只是措辞：engine.bin 这类内部路径**服务端就不下发**。
 // 这里的职责是把实测结果翻译成用户能据以行动的话——每一项都要回答
@@ -1744,8 +1779,11 @@ async function rtLoad(){
   }
   const sect=(t)=>{ const h=memEl('div','sect-t'); h.append(memEl('span',null,t)); h.style.marginTop='14px'; return h }
 
-  const when=c.generatedAt?String(c.generatedAt).slice(0,16).replace('T',' '):''
-  box.append(memEl('div','tiny','采集于 '+when))
+  // 新鲜度要显眼：这一整页都是快照，用户得先知道它有多旧才能判断后面的内容
+  const fresh=memEl('div','tiny','数据采集于 '+hWhen(c.generatedAt,true)
+    +'　·　助手每干完一轮活会自动回传，通常一两分钟内更新')
+  fresh.style.cssText='opacity:.75;margin-bottom:4px'
+  box.append(fresh)
 
   box.append(sect('每次干活前它会读到什么'))
   const ch=c.conversationHead||{}, sp=c.systemPrompt||{}
@@ -1798,12 +1836,14 @@ async function rtLoad(){
       const bad=(t.tools||[]).filter(x=>!x.ok).length
       const slow=(t.tools||[]).filter(x=>x.ms>10000)
       const names=(t.tools||[]).map(x=>x.name+(x.ok?'':'(失败)')).join(' → ')
-      const when=String(t.startedAt||'').slice(5,16).replace('T',' ')
+      // 标签列只有 150px：相对时间放这儿，绝对时间（北京）放副行，别挤成两行
+      const when=hAgo(t.startedAt)||'—'
       // 墙钟远大于模型耗时 = 时间花在工具或等待上，这是最常见的「怎么这么慢」
       const waitMs=Math.max(0,(t.wallMs||0)-(t.totalMs||0))
       let hint=''
       if(slow.length) hint='慢在：'+slow.map(x=>x.name+' '+(x.ms/1000).toFixed(0)+'秒').join('、')
       else if(waitMs>10000) hint='大部分时间不在模型上，花在工具执行或等待。'
+      hint=(hint?hint+' ':'')+'（'+hCn(t.startedAt,true)+' 北京时间）'
       box.append(row(when,
         (t.turns||0)+' 轮 · 共 '+((t.wallMs||0)/1000).toFixed(1)+'秒（模型 '+((t.totalMs||0)/1000).toFixed(1)+'秒）'
           + (bad?(' · '+bad+' 次工具失败'):''),

@@ -415,3 +415,55 @@ test('租户标识端点：只在变化时写，未知 uid 拒绝', async () => 
   assert.ok(/u\.tenantKey !== tk/.test(ep), '没做变化判定——每条消息写一次盘')
   assert.ok(/slice\(0, 64\)/.test(ep), 'tenantKey 没截断')
 })
+
+/* ── 时间显示（v1.15.1）──────────────────────────────────────────
+ * 2026-07-26：白盒页面把 ISO 串 slice 一段就渲染 = 把 UTC 摆在用户面前不说明。
+ * 北京时间下午 4 点的任务显示成「08:01」，被读成"早上八点的旧数据"，
+ * 据此报了个"更新机制坏了"的 bug——数据其实是 11 分钟前的。
+ * 这类错代码全绿、测试全过，只有人看一眼才发现，所以固化成断言。
+ */
+test('两个页面都装了时间助手，且没有裸切 ISO 串', () => {
+  for (const [name, html] of [['管理台', ADMIN], ['用户后台', DASH]]) {
+    assert.ok(html.includes('function hAgo'), `${name}缺相对时间助手`)
+    assert.ok(html.includes('function hCn'), `${name}缺北京时间助手`)
+  }
+  // 裸切 ISO 串的写法：slice(5,19) / slice(0,16) 配 replace('T',' ')
+  for (const [name, block] of [
+    ['ctxView', ADMIN.match(/async function ctxView[\s\S]*?\n\}/)[0]],
+    ['rtLoad', DASH.match(/async function rtLoad[\s\S]*?\n\}/)[0]],
+  ]) {
+    assert.ok(!/\.slice\(5,\s*19\)/.test(block), `${name} 仍在裸切时间串`)
+    assert.ok(!/replace\('T',\s*' '\)/.test(block), `${name} 仍在裸拼 ISO`)
+  }
+})
+
+test('用户看到的时间必须带时区说明（不标时区等于没给）', () => {
+  const rt = DASH.match(/async function rtLoad[\s\S]*?\n\}/)[0]
+  assert.ok(rt.includes('北京时间'), '用户侧没标时区')
+  assert.ok(rt.includes('hAgo') || rt.includes('hWhen'), '用户侧没有相对时间')
+})
+
+test('新鲜度要说出来：这一页是快照，得让人知道多旧', () => {
+  const rt = DASH.match(/async function rtLoad[\s\S]*?\n\}/)[0]
+  assert.ok(rt.includes('数据采集于'), '没有采集时间说明')
+  assert.ok(/一两分钟|自动回传/.test(rt), '没告诉用户多久会更新一次')
+})
+
+test('时间助手对坏输入不能吐 Invalid Date', () => {
+  // 从渲染出的页面里把函数抠出来真跑一遍——只断言源码含某个字符串证明不了行为
+  const src = DASH.match(/function hAgo[\s\S]*?\n\}/)[0] + '\n' +
+    DASH.match(/function hCn[\s\S]*?\n\}/)[0] + '\n' +
+    DASH.match(/function hWhen[\s\S]*?\n\}/)[0]
+  // eslint-disable-next-line no-new-func
+  const { hAgo, hCn, hWhen } = new Function(`${src}; return { hAgo, hCn, hWhen }`)()
+  assert.equal(hAgo(''), '')
+  assert.equal(hAgo(null), '')
+  assert.equal(hCn('不是时间'), '—')
+  assert.equal(hWhen(undefined), '—')
+  assert.equal(hAgo(new Date().toISOString()), '刚刚')
+  // UTC 08:01 → 北京 16:01，这正是踩坑那一条
+  assert.equal(hCn('2026-07-26T08:01:40.226Z'), '16:01')
+  assert.equal(hCn('2026-07-26T08:01:40.226Z', true), '07-26 16:01')
+  // 跨日进位：UTC 20:30 → 北京次日 04:30
+  assert.equal(hCn('2026-07-26T20:30:00.000Z', true), '07-27 04:30')
+})

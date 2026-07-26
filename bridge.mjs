@@ -159,7 +159,7 @@ function log(...args) {
 // 定时器都要用（两者不同函数作用域）。
 const memSyncTimers = new Map()
 
-async function runMemorySync(uid) {
+async function runMemorySync(uid, org) {
   try {
     const r = await syncUserGrokMemory(uid, { root: ROOT, log })
     if (r?.synced || r?.quarantined) {
@@ -168,7 +168,9 @@ async function runMemorySync(uid) {
   } catch (e) {
     log('memory sync fail', uid, String(e.message || e).slice(0, 140))
   }
-  await pushMirror(uid)
+  // org 要一路带下来：漏了它，这条路径推出去的报告里「部门共享 skills」恒为
+  // null，而定时器那条路径带了 org —— 同一个用户的报告会随哪条路先推而反复横跳。
+  await pushMirror(uid, org)
 }
 
 // ── H-P1 全文镜像上行（用户后台查看/编辑的数据源）。memCtl 由 main() 启动时
@@ -223,13 +225,13 @@ async function pushContext(uid, org) {
   }
 }
 
-function scheduleMemorySync(uid) {
+function scheduleMemorySync(uid, org) {
   if (process.env.H_MEMORY_SYNC === '0') return
   clearTimeout(memSyncTimers.get(uid))
   const t = setTimeout(
     () => {
       memSyncTimers.delete(uid)
-      void runMemorySync(uid)
+      void runMemorySync(uid, org)
     },
     Number(process.env.MEMORY_SYNC_DEBOUNCE_MS || 90_000),
   )
@@ -1845,7 +1847,7 @@ async function startApp(cred, ctx, shared) {
                   for (const id of ids) await dedupe.commit(id)
                   // H-P3.5：user 会话收尾后延迟同步 grok 原生记忆 → ai-memory
                   //（debounce 90s，等 grok 进程把记忆落盘）。owner 不走。
-                  if (ctx.kind === 'user' && ctx.uid) scheduleMemorySync(ctx.uid)
+                  if (ctx.kind === 'user' && ctx.uid) scheduleMemorySync(ctx.uid, ctx.org)
                   log(
                     'outbound ok',
                     'chars=',
