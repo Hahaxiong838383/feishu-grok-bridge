@@ -42,3 +42,23 @@ control-plane/node_modules/
 
 # 脱敏词表本身就是敏感数据（真名/内部域名），只留 example
 control-plane/scripts/scrub-terms.local.json
+
+# ===== 隐私墙:他人数据(同事姓名/open_id/公司业务快照),绝不入库 [2026-07-26] =====
+# 内部 PRD 归档(飞书原始 JSON + 导出文档)
+workspace/archive/product-docs/
+# evolve 运行时挖掘产物(含原始对话摩擦文本,会带同事姓名)
+workspace/evolve/friction.jsonl
+workspace/evolve/mine-*.json
+# leader agent 运行记忆/任务日志(含人员花名册)
+workspace/leader/MEMORY.md
+workspace/leader/FEISHU_TASKLOG.md
+workspace/leader/skills/
+# 已从平台层下架的 skill(v1.13.0)
+workspace/.grok/skills/org-capability-gap-diagnosis/
+workspace/.grok/skills/h2-sop-onboarding/
+workspace/.grok/skills/feishu-whiteboard-to-bitable/references/template-sample.md
+# 公司飞书多维表作业记录
+workspace/plans/*-bitable.md
+workspace/plans/kidshub-ai-loop-children.md
+workspace/plans/feishu-migration-conventions.md
+workspace/plans/org-424-smart-enrich.md

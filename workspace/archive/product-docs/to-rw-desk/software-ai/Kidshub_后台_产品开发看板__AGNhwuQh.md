@@ -1,3 +1,0 @@
-# Kidshub 后台【产品开发看板】
-
-![图片展示的是KidsHub后台的“产品开发看板”界面。左侧为导航栏，有“全部产品列表”“项目页面”“日历页面查询”“SIN日历过期管理”“客户端通知单”等选项。右侧上方显示“KidsHub 运营后台”，有“用户反馈追踪”“智能搜索”“管理员”“admin”等按钮。中间部分是“产品开发看板”，有“Issue看板”“主研项目看板”“对时看板”“项目看板”“研发管理”“贡献率”“条目子库”“服务决策”“聚能触发”“进度跟踪”“进度看板”“回源路由”等板块，其中“Issue看板”被选中。下方有“数据看板”选项。](https://internal-api-drive-stream.feishu.cn/space/api/box/stream/download/authcode/?code=ZTdlNGNkNzQ2M2Y4Zjg1NTFlNTQ3MDA1ZGNiMmUzOTlfODhlNDJmNWI4MzhlODkwMjY1MGFiNTIzNTdiYmJhOWVfSUQ6NzY2NDQ3NzE0OTcwMDY1NjQwOV8xNzg0NTQxMTcwOjE3ODQ1NDQ3NzBfVjM)
