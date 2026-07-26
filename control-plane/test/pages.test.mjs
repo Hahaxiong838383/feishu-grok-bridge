@@ -260,9 +260,11 @@ test('缺向量时头部要报检索索引不全，且给出分子分母', () =>
   assert.ok(block.includes('b-warn'), '缺向量时必须是告警色，不能和正常态同色')
 })
 
-test('三态不许被压成两态：hasVector 为 null（读不到）不能显示成「搜不到」', () => {
+test('三态不许被压成两态：hasVector 为 null（读不到）不能标成未建索引', () => {
   const block = DASH.match(/if\(p\.hasVector===false\)[\s\S]{0,400}/)[0]
-  assert.ok(block.includes('搜不到'), '缺少单条目的搜不到标记')
+  assert.ok(block.includes('未建索引'), '缺少单条目的未建索引标记')
+  // 用词红线：不能说成「搜不到」——内容并没有丢，那样说会被当成数据出问题
+  assert.ok(!/badge b-warn','搜不到'/.test(DASH), '用了会引起误解的「搜不到」')
   // 必须严格等于 false。写成 !p.hasVector 会把 null（向量库读不到）也标成搜不到，
   // 那是把「不知道」谎报成「确定没有」。
   assert.ok(

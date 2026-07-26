@@ -1656,8 +1656,10 @@ async function memLoad(){
     it.append(t)
     if(p.note){ const n=memEl('div','tiny',p.note); n.style.cssText='opacity:.8;line-height:1.5;margin:2px 0'; it.append(n) }
     if(p.hasVector===false){
-      const w = memEl('span','badge b-warn','搜不到')
-      w.title = '这条已存进记忆库，但还没生成语义索引，助手按意思检索时找不到它。'
+      // 用词要点：内容并没有丢，能看能改。缺的只是「语义索引」——
+      // 助手按意思回忆时召回不到它。说成"搜不到"会被当成内容出问题。
+      const w = memEl('span','badge b-warn','未建索引')
+      w.title = '这条内容是完整的，你能看也能改。缺的是语义索引：助手按意思回忆时召回不到它，除非你正好提到原文里的词。通常下一次同步会自动补上。'
       const wrap = memEl('div',null); wrap.style.margin='3px 0'; wrap.append(w); it.append(wrap)
     }
     it.append(memEl('div','tiny mono', p.project+'/'+p.path+' · '+String(p.updatedAt).slice(5,16).replace('T',' ')))
@@ -1671,8 +1673,8 @@ async function memLoad(){
     const b = memEl('span', bad ? 'badge b-warn' : 'badge b-ok',
       bad ? ('检索索引 '+V.withVector+'/'+V.total) : ('检索索引齐全 '+V.total+'/'+V.total))
     b.title = bad
-      ? ('有 '+V.missing+' 条记忆还没生成语义索引，助手按意思找的时候搜不到它们。内容本身没丢，界面上照常能看能改。')
-      : '全部记忆都能被语义检索到。'
+      ? ('有 '+V.missing+' 条记忆还没建语义索引：内容都在、你能看能改，只是助手按意思回忆时召回不到它们。通常下一次同步会自动补上。')
+      : '全部记忆都建好了语义索引，助手按意思也能回忆得到。'
     vecBox.append(b)
   }
   const pend = document.getElementById('memPend'); pend.replaceChildren()
