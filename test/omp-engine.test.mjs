@@ -83,3 +83,22 @@ test('control-client：omp 引擎凭据不落盘（返回内存态，不出现�
   assert.ok(/apiKey: sub\.api_key/.test(ep), '没把 key 返回给 runner')
   assert.ok(!/writeFile|fs\./.test(ep), 'omp 凭据分支出现了写盘调用——不落盘是刻意设计')
 })
+
+test('engine 规范化不许再写三元硬编码——全仓扫描（app-registry 漏网实锤后加）', async () => {
+  // 2026-07-26 真机事故：控制面已切 minimax，执行面 app-registry.mjs 两处
+  // `=== 'kimi' ? 'kimi' : 'grok'` 把它吞回 grok → 热加载 diff 恒等 → 用户
+  // 以为在用 MiniMax，实际 grok 在回。规范化必须走 sanitizeEngine 单点。
+  const { readFile } = await import('node:fs/promises')
+  const { readdir } = await import('node:fs/promises')
+  const files = ['../bridge.mjs', ...(await readdir(new URL('../lib', import.meta.url))).map((f) => `../lib/${f}`)]
+  const bad = []
+  for (const f of files) {
+    if (!f.endsWith('.mjs')) continue
+    const src = await readFile(new URL(f, import.meta.url), 'utf8')
+    for (const m of src.matchAll(/=== 'kimi' \? 'kimi' : 'grok'/g)) {
+      const line = src.slice(0, m.index).split('\n').length
+      bad.push(`${f.replace('../', '')}:${line}`)
+    }
+  }
+  assert.deepEqual(bad, [], `这些位置仍在用三元硬编码吞掉新引擎值，改用 sanitizeEngine：${bad.join(' ')}`)
+})
