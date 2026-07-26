@@ -1618,6 +1618,10 @@ async function main() {
         const authz = url.searchParams.get('authz') || ''
         // H-P3.2：记忆摘要只服务给本人（管理员另有入口），且只有元数据
         const digest = await memoryDigests.get(uid)
+        // Phase A（Person 层）：同一个人的全部助手。person 为空（身份未齐 /
+        // 单账号）时给空数组——页面只在 ≥2 个时渲染切换器，单助手体验不变。
+        const person = store.personOf(uid)
+        const agents = person ? store.agentsOfPerson(person.personId) : []
         return html(
           res,
           200,
@@ -1628,6 +1632,7 @@ async function main() {
             authzEnabled: FEISHU_AUTHZ_ENABLED,
             memory: digest,
             memoryStale: digest ? memoryDigests.isStale(digest) : false,
+            agents,
           }),
         )
       }
@@ -1635,6 +1640,24 @@ async function main() {
         if (!uid) return json(res, 401, { ok: false, error: 'unauthorized' })
         const user = store.get(uid)
         if (!user) return json(res, 401, { ok: false, error: 'unknown user' })
+
+        /**
+         * Phase A · 助手切换。这是全站唯一一扇「跨 uid」的门，判定只认
+         * store 的 personId（服务端派生），前端传什么都越不过去：
+         * 只有会话 uid 与目标 uid 同属一个非空 person 才放行，然后给目标
+         * uid 换发会话 cookie —— 其余所有 /api/* 继续按 cookie uid 隔离，
+         * 一行都不用改。
+         */
+        if (req.method === 'POST' && p === '/api/agent-switch') {
+          const body = await readBody(req)
+          const target = String(body.uid || '')
+          if (!target || !store.samePerson(uid, target)) {
+            return json(res, 403, { ok: false, error: '无权切换到该助手' })
+          }
+          res.setHeader('Set-Cookie', sessions.issueCookie(target))
+          log('agent switch', uid, '->', target)
+          return json(res, 200, { ok: true })
+        }
 
         if (req.method === 'GET' && p === '/api/skill-search') {
           const r = await marketSearch(url.searchParams.get('q'), log, skillsStore)

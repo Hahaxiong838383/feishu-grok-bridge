@@ -1,12 +1,35 @@
 /**
  * h-control · users store (non-secret metadata only; tokens live in the vault).
- * File: <dataDir>/users.json  { "v":1, "users": { [uid]: {...} } }
+ * File: <dataDir>/users.json
+ *   { "v":1, "users": { [uid]: {...} }, "persons": { [personId]: {...} } }
+ *
+ * Phase A（v1.16.0）三实体模型的第一层：users 是「Bot 账号（agent）」，
+ * persons 是「人」。personId 由 (tenantKey, unionId) **确定性派生**——
+ * 不需要迁移表，load() 一遍存量数据即归并；同一个人重扫 / 新开 Bot
+ * 永远落回同一个 person。
+ *
+ * 铁律（2026-07-26 拍板）：
+ *   - 空值永不合并：tenantKey / unionId 缺任一 → 不建 person。union_id 只在
+ *     同一开发者下跨 App 通用，不同租户的值不可比，只按它归并会把两个租户里
+ *     恰好同值的人并成一个。
+ *   - uid 不换主键：它是沙箱目录 / vault / skills 等一整串命名空间的键，
+ *     personId 只是新增的外键层。
+ *   - owner Bot 不进本 store（凭据体系整个独立），天然不进 Person 层。
  */
+import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
+/** (tenantKey, unionId) → personId；缺任一返回 null（空值永不合并）。 */
+export function personKeyOf(tenantKey, unionId) {
+  const t = String(tenantKey || '').trim()
+  const u = String(unionId || '').trim()
+  if (!t || !u) return null
+  return `p-${crypto.createHash('sha256').update(`${t}|${u}`).digest('hex').slice(0, 12)}`
+}
+
 export function createStore(file, { log = () => {} } = {}) {
-  let state = { v: 1, users: {} }
+  let state = { v: 1, users: {}, persons: {} }
   let loaded = false
   let saving = Promise.resolve()
 
@@ -14,10 +37,14 @@ export function createStore(file, { log = () => {} } = {}) {
     try {
       state = JSON.parse(await fs.readFile(file, 'utf8'))
       if (!state.users) state.users = {}
+      if (!state.persons) state.persons = {}
     } catch (err) {
       if (err.code !== 'ENOENT') throw err
     }
     loaded = true
+    // 存量归并：v1.15 之前的数据没有 persons/personId，这里一遍补齐。
+    // 派生是确定性的，所以这一步幂等——每次启动都跑，改了才写盘。
+    if (syncPersons()) await save()
     return state
   }
 
@@ -37,6 +64,56 @@ export function createStore(file, { log = () => {} } = {}) {
 
   function assertLoaded() {
     if (!loaded) throw new Error('store used before load()')
+  }
+
+  /**
+   * users → persons 全量对账（用户量级是几十上百，遍历成本可忽略）。
+   * 规则：personId 严格等于派生值——身份字段变了就重归位；无成员的 person
+   * 直接清掉（留着会变成永远不更新的僵尸行）。返回是否有改动。
+   */
+  function syncPersons() {
+    let changed = false
+    const now = new Date().toISOString()
+    const live = new Set()
+    for (const u of Object.values(state.users)) {
+      const pid = personKeyOf(u.tenantKey, u.unionId)
+      if ((u.personId || null) !== pid) {
+        if (pid) u.personId = pid
+        else delete u.personId
+        changed = true
+      }
+      if (!pid) continue
+      live.add(pid)
+      if (!state.persons[pid]) {
+        state.persons[pid] = {
+          personId: pid,
+          tenantKey: u.tenantKey,
+          unionId: u.unionId,
+          name: '',
+          createdAt: now,
+          updatedAt: now,
+        }
+        changed = true
+      }
+    }
+    for (const pid of Object.keys(state.persons)) {
+      if (!live.has(pid)) {
+        delete state.persons[pid]
+        changed = true
+        continue
+      }
+      // person 显示名：成员里最可信的真名优先（目录来源 / realName），
+      // Bot 名兜底的不配当人名——那正是 v1.13.2 修过的「Bot 名冒充人名」坑。
+      const members = Object.values(state.users).filter((u) => u.personId === pid)
+      const trusted = members.find((u) => u.nameSource === 'directory' || u.realName)
+      const name = trusted ? trusted.realName || trusted.name || '' : ''
+      if (state.persons[pid].name !== name) {
+        state.persons[pid].name = name
+        state.persons[pid].updatedAt = now
+        changed = true
+      }
+    }
+    return changed
   }
 
   function get(uid) {
@@ -74,6 +151,9 @@ export function createStore(file, { log = () => {} } = {}) {
     }
     next.updatedAt = now
     state.users[uid] = next
+    // 身份字段（unionId/tenantKey/name…）可能刚变，顺手对账 persons——
+    // 幂等且遍历极廉，比挑字段判断「这次要不要对账」更不容易漏。
+    syncPersons()
     await save()
     return next
   }
@@ -89,5 +169,46 @@ export function createStore(file, { log = () => {} } = {}) {
     await save()
   }
 
-  return { load, get, list, upsert, save, recordUsage }
+  // ── Person 层查询 ──────────────────────────────────────────
+  function personOf(uid) {
+    assertLoaded()
+    const u = state.users[uid]
+    if (!u?.personId) return null
+    return state.persons[u.personId] || null
+  }
+
+  function agentsOfPerson(personId) {
+    assertLoaded()
+    if (!personId) return []
+    return Object.values(state.users).filter((u) => u.personId === personId)
+  }
+
+  function listPersons() {
+    assertLoaded()
+    return Object.values(state.persons)
+  }
+
+  /**
+   * 切换门：两个 uid 是否同一个人。**双方都必须有非空 personId** ——
+   * 「都是 undefined 所以相等」绝不能放行，否则任何人都能切进任何账号。
+   */
+  function samePerson(uidA, uidB) {
+    assertLoaded()
+    const a = state.users[uidA]
+    const b = state.users[uidB]
+    return Boolean(a?.personId && b?.personId && a.personId === b.personId)
+  }
+
+  return {
+    load,
+    get,
+    list,
+    upsert,
+    save,
+    recordUsage,
+    personOf,
+    agentsOfPerson,
+    listPersons,
+    samePerson,
+  }
 }

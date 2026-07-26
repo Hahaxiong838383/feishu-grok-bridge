@@ -467,3 +467,51 @@ test('时间助手对坏输入不能吐 Invalid Date', () => {
   // 跨日进位：UTC 20:30 → 北京次日 04:30
   assert.equal(hCn('2026-07-26T20:30:00.000Z', true), '07-27 04:30')
 })
+
+/* ── Phase A · 多助手切换器（v1.16.0）────────────────────────────
+ * 切换器只在 agents ≥ 2 时渲染——顶部那个「每个 script 块可解析」测试用的
+ * 默认 fixture 盖不到这个变体，这里必须单独把多助手页面的 script 也过一遍
+ * 语法门（模板字符串吞 \n 的坑正是在"条件渲染的块"里最容易藏）。
+ */
+const DASH_MULTI = dashboardPage(
+  { uid: 'u1', name: '陈川Rayman', nameSource: 'directory', engine: 'grok', appId: 'cli_1', xai: {}, kimi: {} },
+  {
+    mySkills: [],
+    sharedSkills: [],
+    agents: [
+      { uid: 'u1', name: '陈川Rayman', engine: 'grok' },
+      { uid: 'u2', name: 'AI 专家', engine: 'kimi' },
+    ],
+  },
+)
+
+test('多助手时侧栏渲染切换器，且该变体的每个 script 块都能解析', () => {
+  assert.ok(DASH_MULTI.includes('我的助手 · 2'), '缺切换器')
+  assert.ok(DASH_MULTI.includes('function swAgent'), '缺切换函数')
+  assert.match(DASH_MULTI, /swAgent\(this,'u2'\)/, '另一个助手不可点')
+  assert.ok(DASH_MULTI.includes('>当前<'), '当前助手没标出来')
+  let n = 0
+  for (const m of DASH_MULTI.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    n += 1
+    assert.doesNotThrow(() => new Function(m[1]), `DASH_MULTI 第 ${n} 个 script 块语法错误`)
+  }
+  assert.ok(n > 0, '多助手页面一个 script 块都没有——切换器丢了？')
+})
+
+test('单助手 / 无 agents 时页面没有切换器（单账号用户体验不变）', () => {
+  assert.ok(!DASH.includes('我的助手 ·'), '默认页面出现了切换器')
+  const single = dashboardPage(
+    { uid: 'u1', engine: 'grok', appId: 'cli_1', xai: {}, kimi: {} },
+    { mySkills: [], sharedSkills: [], agents: [{ uid: 'u1', name: 'x', engine: 'grok' }] },
+  )
+  assert.ok(!single.includes('我的助手 ·'), '单助手也渲染了切换器')
+})
+
+test('切换门在服务端：/api/agent-switch 只认 samePerson，不信前端', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const src = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
+  const ep = src.match(/p === '\/api\/agent-switch'[\s\S]*?\n        \}/)[0]
+  assert.ok(/samePerson\(uid, target\)/.test(ep), '没走 samePerson 门')
+  assert.ok(/issueCookie\(target\)/.test(ep), '没换发目标 uid 的会话')
+  assert.ok(/403/.test(ep), '越权没拒')
+})

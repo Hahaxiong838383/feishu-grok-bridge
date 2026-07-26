@@ -2048,6 +2048,26 @@ export function dashboardPage(user, extras = {}) {
   // H-P3.3：本部门负责人可发布到公司部门层（服务端 canWriteLayer 复核）
   const isLeader = Boolean(user.org) && (user.role === 'leader' || user.role === 'admin')
   const engine = user.engine === 'kimi' ? 'kimi' : 'grok'
+  // Phase A · 同一个人的多个助手（server 按 personId 给的，≥2 才渲染切换器；
+  // 单助手 / 身份未齐的用户看到的页面与从前逐字节一致）。切换真正的授权判定
+  // 在服务端 /api/agent-switch（samePerson 门），这里只是入口。
+  const agents = extras.agents || []
+  const agentSwitcher =
+    agents.length > 1
+      ? `<div style="padding:4px 10px 10px;border-bottom:1px solid var(--line);margin-bottom:8px">
+  <div class="tiny" style="letter-spacing:.05em;color:var(--text-3);margin-bottom:4px">我的助手 · ${agents.length}</div>
+  ${agents
+    .map((a) => {
+      const label = escapeHtml(a.name || a.uid)
+      const eng = a.engine === 'kimi' ? 'Kimi' : 'Grok'
+      return a.uid === user.uid
+        ? `<div style="display:flex;align-items:center;gap:6px;padding:3px 0"><b style="font-size:13px">${label}</b><span class="badge b-ok" style="font-size:10.5px">当前</span></div>`
+        : `<div style="display:flex;align-items:center;gap:6px;padding:3px 0"><a href="#" style="font-size:13px" onclick="swAgent(this,'${escapeHtml(a.uid)}');return false">${label}</a><span class="tiny" style="color:var(--text-3)">${eng}</span></div>`
+    })
+    .join('')}
+<script>async function swAgent(el,u){try{var r=await fetch('/api/agent-switch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({uid:u})});if(r.ok){location.reload()}else{el.textContent='切换失败'}}catch(e){el.textContent='切换失败'}}</script>
+</div>`
+      : ''
   const mySkills = extras.mySkills || []
   const sharedSkills = extras.sharedSkills || []
   // 管理台同构：我的 + 共享合并成**一张** Skills 表，用「归属」列区分；
@@ -2153,7 +2173,7 @@ ${shellRail(
       { id: 'skills', label: 'Skills', icon: I.box, n: allRows.length },
       { id: 'runtime', label: '它怎么工作', icon: I.sliders },
     ],
-    `<div style="padding:4px 10px;line-height:1.6">
+    `${agentSwitcher}<div style="padding:4px 10px;line-height:1.6">
     ${
       // 之前这里只有 uid + appId 两串哈希，用户看不到"我是谁"。姓名放第一行，
       // 技术标识降成灰色小字——它们是排障用的，不该是用户看到的主要信息。
