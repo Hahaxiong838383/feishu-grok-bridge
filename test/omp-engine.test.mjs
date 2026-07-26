@@ -1,0 +1,85 @@
+/**
+ * Phase B · omp 引擎（zhipu/minimax）的沙箱矩阵与分发不变量。
+ *
+ * 跑：node --test test/omp-engine.test.mjs
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import {
+  SANDBOX_OMP_BIN,
+  SANDBOX_OMP_DIR,
+  buildBwrapArgs,
+  buildSandboxEnv,
+  buildSandboxSpec,
+  buildSecretArgsPayload,
+  isOmpEngine,
+} from '../lib/sandbox.mjs'
+
+const CTX = (engine) => ({
+  kind: 'user',
+  uid: 'u-omp-test',
+  engine,
+  cwd: '/srv/h-platform/users/u-omp-test/workspace',
+  allowedRoots: ['/srv/h-platform/users/u-omp-test'],
+})
+
+test('isOmpEngine 只认 zhipu/minimax', () => {
+  assert.equal(isOmpEngine('zhipu'), true)
+  assert.equal(isOmpEngine('minimax'), true)
+  assert.equal(isOmpEngine('grok'), false)
+  assert.equal(isOmpEngine('kimi'), false)
+  assert.equal(isOmpEngine(''), false)
+})
+
+test('engine=zhipu 的 spec：engine 保留原值 + ompDirHost/ompBin 就位', () => {
+  const spec = buildSandboxSpec(CTX('zhipu'))
+  assert.equal(spec.engine, 'zhipu')
+  assert.ok(spec.ompDirHost.endsWith('/.bun'))
+  assert.equal(spec.ompBin, SANDBOX_OMP_BIN)
+  // 未知引擎值必须兜回 grok——engine 来自控制面同步，坏值不能变成挂载错乱
+  assert.equal(buildSandboxSpec(CTX('evil-engine')).engine, 'grok')
+})
+
+test('omp 引擎挂 /opt/bun，且绝不同时挂 grok/kimi 二进制', () => {
+  const spec = buildSandboxSpec(CTX('minimax'))
+  const args = buildBwrapArgs(spec, { env: buildSandboxEnv(spec) })
+  const s = args.join(' ')
+  assert.ok(s.includes(`${spec.ompDirHost} ${SANDBOX_OMP_DIR}`), '没挂 .bun')
+  assert.ok(!s.includes('/opt/grok'), '不该挂 grok 二进制')
+  assert.ok(!s.includes('/opt/kimi'), '不该挂 kimi 二进制')
+  // grok 引擎反向对照：不挂 /opt/bun
+  const g = buildSandboxSpec(CTX('grok'))
+  assert.ok(!buildBwrapArgs(g, { env: buildSandboxEnv(g) }).join(' ').includes(SANDBOX_OMP_DIR))
+})
+
+test('omp 引擎 env：PATH 带 bun、直连无 proxy、api key 不在 env 快照里', () => {
+  const spec = buildSandboxSpec(CTX('zhipu'))
+  const env = buildSandboxEnv(spec)
+  assert.ok(env.PATH.startsWith(`${SANDBOX_OMP_DIR}/bin:`), 'PATH 没带 bun（shebang env bun 会死）')
+  assert.equal(env.NO_PROXY, '*')
+  assert.equal(env.GROK_HEADLESS, undefined)
+  assert.equal(env.KIMI_CODE_HOME, undefined)
+  // key 走 --args FD，env 构造函数里出现任何 *_API_KEY 都是泄露面回归
+  assert.ok(!Object.keys(env).some((k) => k.includes('API_KEY')), 'env 快照里混进了 key')
+})
+
+test('secrets payload：envVar 动态键成形，空值被剔除', () => {
+  const buf = buildSecretArgsPayload({ ZHIPU_API_KEY: 'sk-x', EMPTY: '' })
+  const parts = buf.toString('utf8').split('\0').filter(Boolean)
+  assert.deepEqual(parts, ['--setenv', 'ZHIPU_API_KEY', 'sk-x'])
+})
+
+test('bridge 分发与 scaffold：omp 引擎有自己的分支，不落 grok 管线', async () => {
+  const src = await readFile(new URL('../bridge.mjs', import.meta.url), 'utf8')
+  assert.ok(/isOmpEngine\(sandbox\.engine\)\s*\?\s*createOmpRunner/s.test(src.replace(/\n\s*/g, ' ')), '分发缺 omp 分支')
+  // scaffold 三分支：omp 分支必须存在（否则 zhipu 用户会被灌 grok 的 memory 管线）
+  assert.ok(/else if \(isOmpEngine\(sandbox\.engine\)\)/.test(src), 'scaffold 缺 omp 分支')
+})
+
+test('control-client：omp 引擎凭据不落盘（返回内存态，不出现写文件）', async () => {
+  const src = await readFile(new URL('../lib/control-client.mjs', import.meta.url), 'utf8')
+  const ep = src.match(/engine === 'zhipu' \|\| engine === 'minimax'[\s\S]*?\n      \}/)[0]
+  assert.ok(/apiKey: sub\.api_key/.test(ep), '没把 key 返回给 runner')
+  assert.ok(!/writeFile|fs\./.test(ep), 'omp 凭据分支出现了写盘调用——不落盘是刻意设计')
+})

@@ -9,6 +9,7 @@
  *  - 动效仅 CSS：级联淡入 + :active 按压 + hover 边线过渡
  *  - 用户侧页面移动优先（飞书手机打开）；管理台桌面双栏、移动塌缩单列
  */
+import { PROVIDERS, sanitizeEngine } from './providers.mjs'
 import { H_RELEASED_AT, H_VERSION } from './version.mjs'
 
 const BASE_CSS = `
@@ -938,8 +939,9 @@ export function adminPage(data) {
           }${u.name && u.name !== u.uid ? `<div class="tiny mono">${uidj}</div>` : ''}</td>
 <td class="mono" style="font-size:11px">${u.appId ? escapeHtml(u.appId) : '<span class="tiny">未关联</span>'}</td>
 <td><select onchange="op('${uidj}','engine',this.value)">
-  <option value="grok"${u.engine !== 'kimi' ? ' selected' : ''}>grok</option>
-  <option value="kimi"${u.engine === 'kimi' ? ' selected' : ''}>kimi</option>
+  ${Object.keys(PROVIDERS)
+    .map((id) => `<option value="${id}"${sanitizeEngine(u.engine) === id ? ' selected' : ''}>${id}</option>`)
+    .join('\n  ')}
 </select></td>
 <td id="orgc_${uidj}">${
         u.org
@@ -1202,7 +1204,9 @@ ${shellPane('orgs', {
     </div>
     <div>
       <div class="tiny" style="margin-bottom:4px">默认引擎（用户之后可在自己后台改）</div>
-      <select id="ivEngine" style="width:100%"><option value="grok">Grok</option><option value="kimi">Kimi</option></select>
+      <select id="ivEngine" style="width:100%">${Object.keys(PROVIDERS)
+        .map((id) => `<option value="${id}">${engineLabel(id)}</option>`)
+        .join('')}</select>
     </div>
     <label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer;padding:8px 10px;border:1px solid var(--line);border-radius:7px">
       <input type="checkbox" id="ivExisting" style="margin-top:2px;flex:none">
@@ -1605,20 +1609,40 @@ start()
   return page('创建 Agent Bot · H 平台', body)
 }
 
+/** 引擎值 → 用户可读短名（值域 = providers.mjs 的 ENGINES）。 */
+const ENGINE_LABELS = { grok: 'Grok', kimi: 'Kimi', zhipu: 'GLM（智谱）', minimax: 'MiniMax' }
+export function engineLabel(v) {
+  return ENGINE_LABELS[v] || 'Grok'
+}
+
 function providerRow(key, label, info, extra = '') {
   const bound = Boolean(info?.bound)
   const needRebind = Boolean(info?.needRebind)
+  const prov = PROVIDERS[key]
   const state = needRebind
     ? '<span class="badge b-warn">需重新绑定</span>'
     : bound
       ? '<span class="badge b-ok">已绑定</span>'
       : '<span class="badge b-mute">未绑定</span>'
+  // device 型走 OAuth 弹窗（bind）；apikey 型展开行内粘贴框（keyOpen）
+  const bindCall = prov?.authType === 'apikey' ? `keyOpen('${key}')` : `bind('${key}')`
   const btn = bound && !needRebind
     ? `<button class="btn danger sm" onclick="unbind('${key}')">解绑</button>`
-    : `<button class="btn sm" onclick="bind('${key}')">绑定</button>`
+    : `<button class="btn sm" onclick="${bindCall}">绑定</button>`
+  const keybox = prov?.authType === 'apikey'
+    ? `<div id="keybox_${key}" style="display:none;margin:4px 0 10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px">
+  <div class="tiny" style="margin-bottom:6px">粘贴你的 API key（<a href="${prov.keyUrl}" target="_blank" rel="noopener">去 ${escapeHtml(prov.label)} 控制台获取</a>）。平台验活后加密保存，不会回显。</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <input id="keyin_${key}" type="password" placeholder="sk-..." style="flex:1;min-width:180px" autocomplete="off">
+    <button class="btn sm" onclick="keySubmit('${key}')">保存</button>
+    <button class="btn ghost sm" onclick="keyOpen('${key}')">取消</button>
+  </div>
+  <div class="tiny" id="keymsg_${key}" style="margin-top:6px"></div>
+</div>`
+    : ''
   return `<div class="row"><div style="min-width:0"><b>${label}</b><div class="tiny">${extra}${
     bound && info?.email ? ` · ${escapeHtml(info.email)}` : ''
-  }</div></div><div style="display:flex;gap:8px;align-items:center;flex:none">${state}${btn}</div></div>`
+  }</div></div><div style="display:flex;gap:8px;align-items:center;flex:none">${state}${btn}</div></div>${keybox}`
 }
 
 /**
@@ -2047,7 +2071,7 @@ rtLoad()
 export function dashboardPage(user, extras = {}) {
   // H-P3.3：本部门负责人可发布到公司部门层（服务端 canWriteLayer 复核）
   const isLeader = Boolean(user.org) && (user.role === 'leader' || user.role === 'admin')
-  const engine = user.engine === 'kimi' ? 'kimi' : 'grok'
+  const engine = sanitizeEngine(user.engine)
   // Phase A · 同一个人的多个助手（server 按 personId 给的，≥2 才渲染切换器；
   // 单助手 / 身份未齐的用户看到的页面与从前逐字节一致）。切换真正的授权判定
   // 在服务端 /api/agent-switch（samePerson 门），这里只是入口。
@@ -2061,7 +2085,7 @@ export function dashboardPage(user, extras = {}) {
       // 行标签用 **Bot 名**：这里列的是同一个人的多个 Bot，人名（a.name）
       // 每行都一样，区分它们的只有 Bot 自己的名字（川哥真机反馈，v1.16.1）
       const label = escapeHtml(a.botName || a.name || a.uid)
-      const eng = a.engine === 'kimi' ? 'Kimi' : 'Grok'
+      const eng = engineLabel(sanitizeEngine(a.engine))
       return a.uid === user.uid
         ? `<div style="display:flex;align-items:center;gap:6px;padding:3px 0"><b style="font-size:13px">${label}</b><span class="badge b-ok" style="font-size:10.5px">当前</span></div>`
         : `<div style="display:flex;align-items:center;gap:6px;padding:3px 0"><a href="#" style="font-size:13px" onclick="swAgent(this,'${escapeHtml(a.uid)}');return false">${label}</a><span class="tiny" style="color:var(--text-3)">${eng}</span></div>`
@@ -2156,7 +2180,7 @@ export function dashboardPage(user, extras = {}) {
 ${shellTop(
     I.bot(22),
     '我的 Agent',
-    `<span class="badge b-info">${engine === 'kimi' ? 'Kimi 引擎' : 'Grok 引擎'}</span>
+    `<span class="badge b-info">${engineLabel(engine)} 引擎</span>
   ${
     user.org
       ? `<span class="badge b-mute">部门·${escapeHtml(user.orgLabel || user.org)}</span>`
@@ -2218,15 +2242,20 @@ ${shellPane('overview', {
   <div class="sect">
     <div class="sect-t">${I.key} 订阅绑定</div>
     <p class="tiny sect-d">授权走各家官方页面完成，平台只保存加密后的令牌。</p>
-    ${providerRow('xai', 'xAI SuperGrok', user.xai, 'grok 引擎使用')}
-    ${providerRow('kimi', 'Kimi Code', user.kimi, 'kimi 引擎使用 · 国内直连')}
+    ${Object.values(PROVIDERS)
+      .map((p) => providerRow(p.id, p.label, user[p.id], p.desc))
+      .join('\n    ')}
   </div>
   <div class="sect">
     <div class="sect-t">${I.bolt} 对话引擎</div>
     <p class="tiny sect-d">切换约 20 秒生效，需要已绑定对应订阅。</p>
-    <div class="radio" style="margin-top:0;max-width:320px">
-      <label><input type="radio" name="engine" value="grok" ${engine === 'grok' ? 'checked' : ''} onchange="setEngine('grok')"><span>Grok</span></label>
-      <label><input type="radio" name="engine" value="kimi" ${engine === 'kimi' ? 'checked' : ''} onchange="setEngine('kimi')"><span>Kimi</span></label>
+    <div class="radio" style="margin-top:0;max-width:420px">
+      ${Object.keys(PROVIDERS)
+        .map(
+          (id) =>
+            `<label><input type="radio" name="engine" value="${id}" ${engine === id ? 'checked' : ''} onchange="setEngine('${id}')"><span>${engineLabel(id)}</span></label>`,
+        )
+        .join('\n      ')}
     </div>
     <div class="tiny" id="engineMsg" style="margin-top:9px"></div>
   </div>
@@ -2326,10 +2355,27 @@ async function api(path, body) {
 }
 async function setEngine(engine) {
   const el = document.getElementById('engineMsg')
+  var names = { grok: 'Grok', kimi: 'Kimi（直连）', zhipu: 'GLM 智谱（直连）', minimax: 'MiniMax（直连）' }
   try {
     const r = await api('/api/engine', { engine })
-    el.textContent = r.ok ? '已切换为 ' + (engine === 'kimi' ? 'Kimi（直连）' : 'Grok') + '，≤18s 生效' : (r.error || '失败')
+    el.textContent = r.ok ? '已切换为 ' + (names[engine] || engine) + '，≤18s 生效' : (r.error || '失败')
   } catch (e) { el.textContent = '网络错误：' + e.message }
+}
+function keyOpen(p) {
+  const box = document.getElementById('keybox_' + p)
+  box.style.display = box.style.display === 'none' ? 'block' : 'none'
+  document.getElementById('keymsg_' + p).textContent = ''
+}
+async function keySubmit(p) {
+  const msg = document.getElementById('keymsg_' + p)
+  const key = document.getElementById('keyin_' + p).value.trim()
+  if (!key) { msg.textContent = '请先粘贴 key'; return }
+  msg.textContent = '验证中…'
+  try {
+    const r = await api('/api/subscribe-key', { provider: p, key })
+    if (r.ok) { msg.textContent = r.warn ? ('已保存：' + r.warn) : '绑定成功'; setTimeout(() => location.reload(), 900) }
+    else msg.textContent = r.error || '绑定失败'
+  } catch (e) { msg.textContent = '网络错误：' + e.message }
 }
 async function bind(provider) {
   document.getElementById('modal').style.display = 'flex'

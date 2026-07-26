@@ -19,6 +19,10 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { PROVIDER_KEYS } from './providers.mjs'
+
+/** 订阅状态键按对象浅合并（Phase B 起由 provider 注册表驱动，四家）。 */
+const MERGE_KEYS = new Set(PROVIDER_KEYS)
 
 /** (tenantKey, unionId) → personId；缺任一返回 null（空值永不合并）。 */
 export function personKeyOf(tenantKey, unionId) {
@@ -143,7 +147,7 @@ export function createStore(file, { log = () => {} } = {}) {
     const next = { ...cur }
     for (const [k, v] of Object.entries(fields)) {
       if (v === undefined) continue
-      if ((k === 'xai' || k === 'kimi') && typeof v === 'object' && v) {
+      if (MERGE_KEYS.has(k) && typeof v === 'object' && v) {
         next[k] = { ...cur[k], ...v }
       } else {
         next[k] = v

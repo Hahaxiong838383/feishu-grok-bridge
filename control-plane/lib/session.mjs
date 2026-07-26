@@ -4,6 +4,7 @@
  * simply issues a fresh one on the next 「配置」.
  */
 import crypto from 'node:crypto'
+import { sanitizeEngine } from './providers.mjs'
 
 const MAGIC_TTL_MS = 10 * 60 * 1000
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000
@@ -100,7 +101,7 @@ export function createSessions({ secret, baseUrl }) {
       exp,
       n: crypto.randomBytes(6).toString('hex'),
       uid: String(uid || ''),
-      engine: engine === 'kimi' ? 'kimi' : 'grok',
+      engine: sanitizeEngine(engine),
       org: String(org || ''),
       // x=1 → 落地页允许「选择已有应用」（关掉 createOnly）。签进 token 而不是
       // 让前端传：否则任何人改个请求参数就能绕过这道防护。缺省不带 = 只能新建。
@@ -139,7 +140,7 @@ export function createSessions({ secret, baseUrl }) {
       if (!Number.isFinite(body.exp) || body.exp <= Date.now()) return false
       return {
         uid: String(body.uid || ''),
-        engine: body.engine === 'kimi' ? 'kimi' : 'grok',
+        engine: sanitizeEngine(body.engine),
         org: String(body.org || ''),
         existing: body.x === 1,
       }

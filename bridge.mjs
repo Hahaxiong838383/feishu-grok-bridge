@@ -35,6 +35,7 @@ import {
 import { MessageDedupe } from './lib/dedupe.mjs'
 import { createGrokRunner } from './lib/grok-runner.mjs'
 import { createKimiRunner } from './lib/kimi-runner.mjs'
+import { createOmpRunner } from './lib/omp-runner.mjs'
 import {
   createControlClient,
   makeCredentialSync,
@@ -51,6 +52,7 @@ import {
   ensureUserGrokScaffold,
   ensureUserMemoryMcp,
   ensureUserKimiScaffold,
+  isOmpEngine,
   resolveSandboxSpec,
 } from './lib/sandbox.mjs'
 import {
@@ -613,7 +615,11 @@ async function startApp(cred, ctx, shared) {
       '',
       `- ${bindLine('xAI SuperGrok', st.xai)}`,
       `- ${bindLine('Kimi Code', st.kimi)}`,
-      `- 当前对话引擎：${st.engine === 'kimi' ? 'Kimi' : 'Grok'}`,
+      `- ${bindLine('智谱 GLM Coding Plan', st.zhipu)}`,
+      `- ${bindLine('MiniMax Coding Plan', st.minimax)}`,
+      `- 当前对话引擎：${
+        { grok: 'Grok', kimi: 'Kimi', zhipu: 'GLM（智谱）', minimax: 'MiniMax' }[st.engine] || 'Grok'
+      }`,
     ]
     if (!ok) {
       lines.push(
@@ -909,6 +915,10 @@ async function startApp(cred, ctx, shared) {
   if (sandbox) {
     if (sandbox.engine === 'kimi') {
       await ensureUserKimiScaffold(sandbox, { log })
+    } else if (isOmpEngine(sandbox.engine)) {
+      // omp（智谱/MiniMax）引擎零 scaffold：首跑自建 ~/.omp（落用户可写树内）。
+      // 刻意跳过 grok 的 memory 管线（ai-memory MCP / AGENTS.md 托管块都是
+      // grok 的机制，omp 不读）——记忆能力后续按需接，先保持最小可用面。
     } else {
       await ensureUserGrokScaffold(sandbox, { log })
       // H-P3.5：存量用户 config 的 [memory] enabled=false → true（写侧管线）。
@@ -965,7 +975,8 @@ async function startApp(cred, ctx, shared) {
         memorySink: false,
       }).archiveSessionDir
     : archiveSessionDir
-  // 引擎分发：kimi user app 走 kimi runner（直连、bwrap），其余走 grok runner。
+  // 引擎分发：kimi → kimi runner（直连、bwrap）；zhipu/minimax → omp 通用
+  // runner（直连、bwrap、key 走 --args FD）；其余走 grok runner。
   // owner 恒 grok（engine='grok', sandbox=null）→ 逐字节零变化。
   const runnerApi =
     sandbox && sandbox.engine === 'kimi'
@@ -976,7 +987,15 @@ async function startApp(cred, ctx, shared) {
           extraEnv: runnerExtraEnv,
           syncCredentials,
         })
-      : createGrokRunner({
+      : sandbox && isOmpEngine(sandbox.engine)
+        ? createOmpRunner({
+            log,
+            liveTracker,
+            sandbox,
+            extraEnv: runnerExtraEnv,
+            syncCredentials,
+          })
+        : createGrokRunner({
           log,
           liveTracker,
           archiveSessionDir: appArchiveSessionDir,

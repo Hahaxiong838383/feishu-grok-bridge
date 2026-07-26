@@ -138,7 +138,8 @@ if (cmd === 'activate') {
   }
   if (!feishuOpenId) feishuOpenId = acc[appId].openId || ''
   if (!feishuOpenId) die(`accounts 里 ${appId} 无 openId，请显式传 feishuOpenId`)
-  if (!['grok', 'kimi'].includes(engine)) die(`engine 必须 grok/kimi，收到 ${engine}`)
+  if (!['grok', 'kimi', 'zhipu', 'minimax'].includes(engine))
+    die(`engine 必须 grok/kimi/zhipu/minimax，收到 ${engine}`)
   let u = findUser(d, uid)
   if (!u) {
     u = { uid, name: uid, createdAt: new Date().toISOString() }

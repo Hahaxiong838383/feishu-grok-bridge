@@ -30,6 +30,7 @@ import {
   registerPage,
 } from './lib/html.mjs'
 import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
+import { ENGINES, PROVIDERS, sanitizeEngine, validateProviderKey } from './lib/providers.mjs'
 import {
   buildApplyUrl,
   buildAuthorizeUrl,
@@ -967,7 +968,7 @@ async function main() {
             uid: u.uid,
             appId: u.appId || '',
             openId: u.openId || '',
-            engine: u.engine === 'kimi' ? 'kimi' : 'grok',
+            engine: sanitizeEngine(u.engine),
             active: Boolean(u.active && u.appId),
             org: u.org || null,
           }))
@@ -1313,7 +1314,9 @@ async function main() {
             },
             xai: { bound: Boolean(u.xai?.bound), needRebind: Boolean(u.xai?.needRebind) },
             kimi: { bound: Boolean(u.kimi?.bound), needRebind: Boolean(u.kimi?.needRebind) },
-            engine: u.engine === 'kimi' ? 'kimi' : 'grok',
+            zhipu: { bound: Boolean(u.zhipu?.bound), needRebind: Boolean(u.zhipu?.needRebind) },
+            minimax: { bound: Boolean(u.minimax?.bound), needRebind: Boolean(u.minimax?.needRebind) },
+            engine: sanitizeEngine(u.engine),
             dashboardUrl: link.url,
             upgradeUrl: `${BASE_URL}/au/${link.token}`,
           })
@@ -1405,10 +1408,21 @@ async function main() {
           }
           // 只下发 access —— refresh_token 永不出控制面。needRebind 让执行面
           // 区分「从未绑定」与「绑过但订阅授权失效」，给用户不同提示。
+          // Phase B：apikey 型订阅（智谱/MiniMax）。envVar/ompModel 一并下发
+          // ——执行面不自持第二份注册表，避免两份漂移（单一真源在 providers.mjs）。
+          const subs = {}
+          for (const prov of Object.values(PROVIDERS)) {
+            if (prov.authType !== 'apikey') continue
+            const c = cred?.[prov.id]?.api_key
+            subs[prov.id] = c
+              ? { api_key: c, envVar: prov.envVar, model: prov.ompModel }
+              : null
+            subs[`${prov.id}NeedRebind`] = Boolean(user[prov.id]?.needRebind)
+          }
           return json(res, 200, {
             ok: true,
             uid,
-            engine: user.engine === 'kimi' ? 'kimi' : 'grok',
+            engine: sanitizeEngine(user.engine),
             xai: cred?.xai?.access
               ? {
                   access: cred.xai.access,
@@ -1426,6 +1440,7 @@ async function main() {
               : null,
             xaiNeedRebind: Boolean(user.xai?.needRebind),
             kimiNeedRebind: Boolean(user.kimi?.needRebind),
+            ...subs,
           })
         }
         return json(res, 404, { ok: false, error: 'not found' })
@@ -1496,7 +1511,8 @@ async function main() {
           if (body.action === 'activate') await store.upsert(uid, { active: true })
           else if (body.action === 'deactivate') await store.upsert(uid, { active: false })
           else if (body.action === 'engine') {
-            await store.upsert(uid, { engine: body.engine === 'kimi' ? 'kimi' : 'grok' })
+            if (!ENGINES.includes(body.engine)) return json(res, 400, { ok: false, error: '引擎不合法' })
+            await store.upsert(uid, { engine: body.engine })
           } else if (body.action === 'role') {
             // H-P3.3：三档角色。leader 可发布/审批**本部门**公司部门层。
             const role = String(body.role || 'member')
@@ -1846,15 +1862,44 @@ async function main() {
         }
         if (req.method === 'POST' && p === '/api/engine') {
           const body = await readBody(req)
-          const engine = body.engine === 'kimi' ? 'kimi' : body.engine === 'grok' ? 'grok' : null
-          if (!engine) return json(res, 400, { ok: false, error: 'engine 必须是 grok/kimi' })
+          // 引擎白名单 = provider 注册表（Phase B 起四值）。与绑定解耦：
+          // 允许先切引擎后绑订阅，任务时才提示未绑定——与 grok/kimi 既有语义一致。
+          const engine = ENGINES.includes(body.engine) ? body.engine : null
+          if (!engine) return json(res, 400, { ok: false, error: `engine 必须是 ${ENGINES.join('/')}` })
           await store.upsert(uid, { engine })
           log('engine set', `uid=${uid}`, engine)
           return json(res, 200, { ok: true, engine })
         }
+        /**
+         * Phase B · apikey 型订阅绑定（智谱 / MiniMax 等国产 Coding Plan）。
+         * 与 device flow 的分工：device 型走 /api/oauth/start 轮询授权；
+         * apikey 型用户直接粘贴 key —— 服务端验活一次（401/403 才拒；网络
+         * 异常/厂商 5xx 不能断言 key 坏，入库并告知未验证）→ AES vault。
+         * key 永不回显：绑定后任何接口都只下发 bound 状态。
+         */
+        if (req.method === 'POST' && p === '/api/subscribe-key') {
+          const body = await readBody(req)
+          const prov = PROVIDERS[body.provider]
+          if (!prov || prov.authType !== 'apikey') {
+            return json(res, 400, { ok: false, error: '该订阅不支持粘贴 key 绑定' })
+          }
+          const key = String(body.key || '').trim()
+          if (!key || key.length < 8 || key.length > 512) {
+            return json(res, 400, { ok: false, error: 'key 为空或长度不合理' })
+          }
+          const v = await validateProviderKey(prov.id, key)
+          if (!v.ok) return json(res, 400, { ok: false, error: v.error })
+          await vault.merge(uid, { [prov.id]: { api_key: key } })
+          await store.upsert(uid, {
+            [prov.id]: { bound: true, boundAt: new Date().toISOString(), needRebind: false },
+          })
+          log('apikey bound', `uid=${uid}`, prov.id, v.warn ? '(unverified)' : '(verified)')
+          return json(res, 200, { ok: true, warn: v.warn || '' })
+        }
         if (req.method === 'POST' && p === '/api/oauth/start') {
           const body = await readBody(req)
-          const provider = body.provider === 'xai' ? 'xai' : body.provider === 'kimi' ? 'kimi' : null
+          const prov = PROVIDERS[body.provider]
+          const provider = prov?.authType === 'device' ? prov.id : null
           if (!provider) return json(res, 400, { ok: false, error: 'provider 必须是 xai/kimi' })
           try {
             const flow = await flows.start(uid, provider)
@@ -1877,8 +1922,9 @@ async function main() {
         }
         if (req.method === 'POST' && p === '/api/oauth/unbind') {
           const body = await readBody(req)
-          const provider = body.provider === 'xai' ? 'xai' : body.provider === 'kimi' ? 'kimi' : null
-          if (!provider) return json(res, 400, { ok: false, error: 'provider 必须是 xai/kimi' })
+          // 解绑对 device / apikey 两型一视同仁：vault 清凭据 + store 清状态
+          const provider = PROVIDERS[body.provider]?.id || null
+          if (!provider) return json(res, 400, { ok: false, error: '未知的订阅' })
           await vault.merge(uid, { [provider]: null })
           await store.upsert(uid, { [provider]: { bound: false, needRebind: false, email: '' } })
           log('unbound', `uid=${uid}`, provider)
