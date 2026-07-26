@@ -1473,11 +1473,14 @@ async function main() {
                 .catch(() => {})
             }
             const list = (st.models || []).map((m) => m.id)
-            // 首选：用户显式选的（仍在列表内才认）> 厂商列表最新 > 兜底
+            // 首选：用户显式选的（仍在列表内才认）> 厂商列表最新（跳过已知
+            // 解析异常的默认黑名单，用户手选不受限）> 兜底
+            const bad = new Set(prov.knownBadDefaults || [])
+            const autoPick = list.find((id) => !bad.has(id)) || list[0] || prov.fallbackModel
             const picked =
               user.engineModels?.[prov.id] && list.includes(user.engineModels[prov.id])
                 ? user.engineModels[prov.id]
-                : list[0] || prov.fallbackModel
+                : autoPick
             subs[prov.id] = {
               api_key: c,
               envVar: prov.envVar,

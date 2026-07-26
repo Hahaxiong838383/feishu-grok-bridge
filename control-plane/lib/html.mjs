@@ -2291,10 +2291,12 @@ ${shellPane('overview', {
       const list = (st.models || []).map((m) => m.id)
       if (!list.length)
         return '<div class="tiny" style="margin-top:9px">模型：自动（绑定订阅后读取厂商最新列表）</div>'
+      const bad = new Set(pv.knownBadDefaults || [])
+      const autoPick = list.find((id) => !bad.has(id)) || list[0]
       const chosen = (user.engineModels && user.engineModels[engine]) || ''
       return `<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
       <select onchange="setEngineModel('${engine}',this.value)">
-        <option value=""${chosen ? '' : ' selected'}>自动 · 最新（${escapeHtml(list[0])}）</option>
+        <option value=""${chosen ? '' : ' selected'}>自动 · 最新（${escapeHtml(autoPick)}）</option>
         ${list.map((id) => `<option value="${escapeHtml(id)}"${chosen === id ? ' selected' : ''}>${escapeHtml(id)}</option>`).join('')}
       </select><span class="tiny" id="emMsg"></span></div>`
     })()}

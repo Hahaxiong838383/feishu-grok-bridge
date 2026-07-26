@@ -82,7 +82,10 @@ test('模型下拉：动态列表渲染、默认自动最新、无列表时说�
       },
     },
   )
-  assert.ok(withModels.includes('自动 · 最新（MiniMax-M3）'), '默认项没标出当前最新')
+  // M3 在 knownBadDefaults（omp 内联 think 剥离缺陷）→ 自动档降到 M2.1，
+  // 但 M3 仍在下拉里可手选（知情选择）
+  assert.ok(withModels.includes('自动 · 最新（MiniMax-M2.1）'), '自动档没跳过已知异常模型')
+  assert.match(withModels, />MiniMax-M3</, 'M3 不该从手选列表消失')
   assert.match(withModels, /setEngineModel\('minimax'/, '缺模型保存调用')
   assert.ok(withModels.includes('function setEngineModel'), '缺保存函数')
   // 无列表（还没绑定/发现失败）→ 给来源说明，不渲染空下拉

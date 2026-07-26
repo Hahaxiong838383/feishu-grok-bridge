@@ -56,6 +56,11 @@ export const PROVIDERS = {
     envVar: 'MINIMAX_CODE_CN_API_KEY',
     ompProvider: 'minimax-code-cn',
     fallbackModel: 'MiniMax-M2.1',
+    // omp 17.1.3 对 MiniMax 内联 <think> 的流式剥离在 M3 长回复上会吞掉
+    // 正文开头（2026-07-26 生产 session 实锤，上游 stream-markup-healing 缺陷）。
+    // 完整回复优先于最新：M3 不当默认，用户下拉仍可手选（知情选择）。
+    // 复查条件：omp 升级后跑一条长回复看开头齐不齐，齐了就删这行。
+    knownBadDefaults: ['MiniMax-M3'],
   },
 }
 
