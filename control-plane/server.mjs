@@ -388,8 +388,27 @@ async function main() {
       onProvision: async ({ uid, name, engine, org, appId, openId }) => {
         // 链接现在是通用的（管理员不填账号名）→ uid 由飞书身份确定性派生。
         // token 里若带了预分配 uid（旧链接 / 特殊指派）仍然优先用。
-        const finalUid = uid || deriveUid(openId, appId)
+        let finalUid = uid || deriveUid(openId, appId)
         if (!/^[A-Za-z0-9_.-]{1,64}$/.test(finalUid)) return { ok: false, error: 'uid 不合法' }
+        /**
+         * **一个 Bot（appId）只能对应一个账号。**
+         *
+         * 此前只防「这个 uid 已关联别的 Bot」，没防反向——于是同一个 App 再走一次
+         * 开通流程（v1.13.1 开放「选择已有应用」后这变得很容易），就会按飞书身份
+         * 派生出一个**新 uid**，凭空多出一个空账号：同 appId、同 openId，但没有
+         * 订阅绑定、没有用量、没有部门。真机踩到过（rayman.chen 旁边多出
+         * u-ad7292bc60）。
+         *
+         * appId 才是 Bot 账号的唯一键：uid 可能是管理员当初手工指定的
+         * （老链接支持预分配），也可能是按身份派生的，两者对同一个 App 不相等。
+         * 所以认 appId、复用既有账号，把本次授权结果并进去 —— 重扫应当是幂等的
+         * 增量更新，不是新增。
+         */
+        const boundTo = store.list().find((x) => x.appId === appId && x.uid !== finalUid)
+        if (boundTo) {
+          log('provision merge', `appId=${appId} 已属于 ${boundTo.uid}`, `放弃新建 ${finalUid}`)
+          finalUid = boundTo.uid
+        }
         const exist = store.get(finalUid)
         if (exist?.appId && exist.appId !== appId) {
           return { ok: false, error: `账号 ${finalUid} 已关联别的 Bot，请管理员处理` }
@@ -448,17 +467,21 @@ async function main() {
             }
           }
         }
+        // 重扫既有账号（上面的 merge 分支）时，本轮若没读到通讯录，**不能**把
+        // 已经正确的姓名/部门覆盖回去。upsert 跳过 undefined 但**会写入 null**，
+        // 所以降级项一律给 undefined，不给 null。
+        const hadRealName = Boolean(exist?.nameSource === 'directory' || exist?.realName)
         await store.upsert(finalUid, {
           appId,
           // 通讯录真名优先；拿不到（权限没开）才退回 Bot 名。nameSource 记下这次
           // 用的是哪一种 —— 没有它，backfill 无法区分「Bot 名兜底」和「已是真名」，
           // 也就永远不会再去补（这正是 AI 专家那条一直显示 Bot 名的原因）。
-          name: realName || name || undefined,
-          nameSource: realName ? 'directory' : 'bot',
+          name: realName || (hadRealName ? undefined : name) || undefined,
+          nameSource: realName ? 'directory' : hadRealName ? undefined : 'bot',
           openId: openId || undefined,
           unionId: unionId || undefined,
           engine,
-          org: orgSlug,
+          org: orgSlug || undefined,
           orgLabel,
           permHint,
           active: true,
