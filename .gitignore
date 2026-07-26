@@ -28,6 +28,7 @@ workspace/plans/_last-defrag-report.txt
 workspace/.inbound-media/
 # bridge runtime state (local only)
 .chat-history/
+workspace/.greeting-state.json
 workspace/.msg-dedupe.json
 workspace/.session-map.json
 workspace/.tmp*/
