@@ -1338,12 +1338,6 @@ async function main() {
             kimiNeedRebind: Boolean(user.kimi?.needRebind),
           })
         }
-        if (req.method === 'GET' && p === '/admin/api/context') {
-          // 上下文装配实况（B 档白盒）。**只有 admin 能读** —— 见接收端注释。
-          const who = String(url.searchParams.get('uid') || '').trim()
-          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
-          return json(res, 200, { ok: true, context: await memoryManage.getContext(who) })
-        }
         return json(res, 404, { ok: false, error: 'not found' })
       }
 
@@ -1519,6 +1513,14 @@ async function main() {
           })
           return json(res, r.ok ? 200 : r.code || 400, r)
         }
+        if (req.method === 'GET' && p === '/admin/api/context') {
+          // 上下文装配实况（B 档白盒）。走 admin 会话鉴权，与 /admin/api/memory 同档。
+          // ⚠️ 它最初被误放进 /internal/ 分支 —— 那里按路径前缀进入，
+          // '/admin/...' 永远匹配不到，于是成了死代码、管理台点了报 not found。
+          const who = String(url.searchParams.get('uid') || '').trim()
+          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          return json(res, 200, { ok: true, context: await memoryManage.getContext(who) })
+        }
         if (req.method === 'GET' && p === '/admin/api/memory') {
           // H-P1 管理台：查看任一用户的记忆概览 + 隔离清单（admin 会话专属）
           const who = String(url.searchParams.get('uid') || '').trim()
@@ -1594,6 +1596,21 @@ async function main() {
             // platform / org 层是平台或部门负责人维护的，用户只读；自己的可以改
             editable: s.layer === `user:${uid}`,
             content: s.content || '',
+          })
+        }
+        if (req.method === 'GET' && p === '/api/context') {
+          // 用户自己的「助手怎么工作」白盒。**接口无 uid 参数位**——uid 恒取会话，
+          // 与 /api/memory 同一条结构性隔离（想指别人连参数都不存在）。
+          //
+          // 与管理台那份的差别不是"界面少显示几行"，而是**服务端就不下发**：
+          // engine.bin 是执行机上的文件系统路径，属于内部拓扑，租户拿了没用、
+          // 泄露了有害。纵深防御的原则是敏感字段根本不出后端。
+          const c = await memoryManage.getContext(uid)
+          if (!c) return json(res, 200, { ok: true, context: null })
+          const { engine, ...rest } = c
+          return json(res, 200, {
+            ok: true,
+            context: { ...rest, engine: { version: engine?.version ?? null } },
           })
         }
         if (req.method === 'GET' && p === '/api/memory') {

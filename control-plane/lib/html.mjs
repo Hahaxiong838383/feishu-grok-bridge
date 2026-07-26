@@ -1692,6 +1692,75 @@ textarea.code{font:12px/1.65 ui-monospace,"SF Mono",Menlo,monospace;border-radiu
 
 /** 记忆 / 人格两屏共用脚本（memLoad 一次拉取喂两屏）。 */
 const MEMORY_JS = `
+// ── 「它怎么工作」面板（用户侧白盒）──────────────────────────────
+// 与管理台那份的差别不只是措辞：engine.bin 这类内部路径**服务端就不下发**。
+// 这里的职责是把实测结果翻译成用户能据以行动的话——每一项都要回答
+// 「这对我意味着什么」，而不是把字段名列出来。
+async function rtLoad(){
+  const box=document.getElementById('rtBox'); if(!box) return
+  const r=await fetch('/api/context'); const d=await r.json().catch(()=>null)
+  box.replaceChildren()
+  if(!d||!d.ok){ box.append(memEl('div','tiny','读取失败，稍后再试。')); return }
+  const c=d.context
+  if(!c){ box.append(memEl('div','tiny','还没有数据 —— 跟你的助手说句话，它干完一轮活就会上报。')); return }
+
+  const row=(label,value,warn,hint)=>{
+    const d1=memEl('div',null); d1.style.cssText='display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--line,#8882);align-items:baseline;flex-wrap:wrap'
+    const l=memEl('div','tiny',label); l.style.cssText='min-width:150px;opacity:.75'
+    const v=memEl('div',null); v.style.cssText='flex:1;min-width:180px;font-size:13px'
+    v.append(memEl('span',warn?'badge b-warn':null,value))
+    if(hint){ const h=memEl('div','tiny',hint); h.style.cssText='opacity:.7;margin-top:3px'; v.append(h) }
+    d1.append(l,v); return d1
+  }
+  const sect=(t)=>{ const h=memEl('div','sect-t'); h.append(memEl('span',null,t)); h.style.marginTop='14px'; return h }
+
+  const when=c.generatedAt?String(c.generatedAt).slice(0,16).replace('T',' '):''
+  box.append(memEl('div','tiny','采集于 '+when))
+
+  box.append(sect('每次干活前它会读到什么'))
+  const ch=c.conversationHead||{}, sp=c.systemPrompt||{}
+  box.append(row('人格设定 SOUL.md',
+    sp.soulExists?('已生效（'+sp.soulChars+' 字）'):'没有这份文件',
+    !sp.soulExists, sp.soulExists?'决定它怎么称呼你、说话风格、做事偏好。':'助手会用中性默认人格。'))
+  const ag=ch.agentsGlobal
+  box.append(row('通用约定 AGENTS.md',
+    ag?('已生效，其中你自己写的 '+ag.userChars+' 字'):'没有这份文件',
+    !ag, ag?'不论做什么任务都会读到。':'平台托管的记忆路由与身份声明也在这份文件里，缺了会影响助手正常工作。'))
+  if(ag&&ag.blocks){
+    const miss=Object.keys(ag.blocks).filter(k=>!ag.blocks[k])
+    if(miss.length) box.append(row('平台托管段落','有 '+miss.length+' 段缺失',true,'通常下一轮对话会自动补回来；一直不恢复请联系管理员。'))
+    else box.append(row('平台托管段落','完整',false,'记忆读写、身份声明、默认工作方法都装好了。'))
+  }
+  box.append(row('工作区约定', ch.agentsWorkspace?('已生效（'+ch.agentsWorkspace.total+' 字）'):'没有', false,
+    '只在当前工作目录生效的规矩。'))
+  box.append(row('它自己积累的规则', ch.behavioralRules?('已生效（'+ch.behavioralRules.total+' 字）'):'还没有', false,
+    '你纠正它之后，它会把教训写成规则存在这里。'))
+
+  box.append(sect('技能'))
+  const sk=c.skills||{}
+  const cnt=(v)=>v===null?'—':(v.length+' 个')
+  box.append(row('我自己的', cnt(sk.l2), false, '同名时你的版本优先。'))
+  box.append(row('部门共享的', cnt(sk.l1), false, sk.l1===null?'你的部门还没有共享技能库。':''))
+  box.append(row('平台提供的', cnt(sk.l0), false, ''))
+  if((sk.shadowedByL2||[]).length) box.append(row('被你的副本覆盖', sk.shadowedByL2.join('、'), false, ''))
+
+  box.append(sect('记忆'))
+  const mm=c.memory||{}
+  box.append(row('记忆功能',
+    mm.mcpConfigured===false?'没接上':(mm.mcpConfigured===null?'读不到':'正常'),
+    mm.mcpConfigured===false, mm.mcpConfigured===false?'助手现在完全没有跨对话记忆，请联系管理员。':'助手能跨对话记住事情。'))
+  box.append(row('自动记录',
+    mm.memoryEnabled===false?'没开':(mm.memoryEnabled===null?'读不到':'已开'),
+    mm.memoryEnabled===false, '关掉的话它不会自己攒记忆。'))
+  const v=mm.vectors
+  if(v) box.append(row('按意思检索',
+    v.missing?(v.withVector+'/'+v.total+' 条可用'):('全部 '+v.total+' 条可用'),
+    Boolean(v.missing), v.missing?('有 '+v.missing+' 条还没建索引，助手按意思回忆时找不到它们——内容没丢，通常下次同步会补上。'):''))
+
+  box.append(sect('引擎'))
+  box.append(row('版本', (c.engine&&c.engine.version)||'读不到', false, '出问题时报给管理员用得上。'))
+}
+
 let MEM = null, MEM_SEL = -1
 function memEl(tag, cls, text){ const e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e }
 async function memLoad(){
@@ -1856,6 +1925,7 @@ function profReset(){
   memOp({action:'profile-reset',profileKey:cur.key})
 }
 memLoad(); setInterval(memLoad, 45000)
+rtLoad()
 `
 
 export function dashboardPage(user, extras = {}) {
@@ -1965,6 +2035,7 @@ ${shellRail(
       { id: 'memory', label: '我的记忆', icon: I.brain, n: memCount },
       { id: 'profile', label: '人格与规则', icon: I.sliders },
       { id: 'skills', label: 'Skills', icon: I.box, n: allRows.length },
+      { id: 'runtime', label: '它怎么工作', icon: I.sliders },
     ],
     `<div style="padding:4px 10px;line-height:1.6">
     ${
@@ -2041,6 +2112,19 @@ ${shellPane('skills', {
     desc: '共享的自动可用；「复制到我的」会生成带来源注释的个人副本，可自行调整，同名时你的副本优先生效。安全扫描后约 1 分钟同步，个人层上限 50 个。',
     actions: `<button class="btn sm" onclick="mkOpen()">${I.plus} 添加</button>`,
     body: `<div class="card" style="padding:16px 20px">${userTable}</div>`,
+  })}
+
+${shellPane('runtime', {
+    title: '它怎么工作',
+    desc: '你的助手每次干活前会读到哪些东西、记忆通道通不通、技能装了几个 —— 这一屏是执行机上实测的真值，不是说明书。哪一项塌了会直接标出来。',
+    body: `<div class="card" style="padding:16px 20px">
+      <div id="rtBox" class="tiny">加载中…</div>
+      <p class="tiny sect-d" style="margin-top:14px">
+        说明：助手背后的引擎是第三方的封装程序，我们拿不到它最终发给模型的完整内容。
+        这里显示的是<b>平台这一侧交给它的东西</b>——足以判断「你写的规则有没有被送进去」，
+        但不等于模型收到的全部。
+      </p>
+    </div>`,
   })}
 
 </div></div>
@@ -2175,7 +2259,7 @@ async function forkSkill(key, name) {
 }
 ${SKILLS_TABLE_JS}
 ${MEMORY_JS}
-${shellTabJs(['overview', 'memory', 'profile', 'skills'])}
+${shellTabJs(['overview', 'memory', 'profile', 'skills', 'runtime'])}
 </script>`
   return page('我的 Agent · H 平台', body, { shell: true })
 }

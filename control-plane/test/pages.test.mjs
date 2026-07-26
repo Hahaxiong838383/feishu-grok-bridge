@@ -317,3 +317,38 @@ test('三态不许压成两态：目录不存在要说「目录不存在」，�
   const block = ADMIN.match(/async function ctxView[\s\S]*?\n\}/)[0]
   assert.ok(block.includes('目录不存在'), 'null 被当成空数组渲染了——「不知道」和「没有」是两回事')
 })
+
+/* ── 用户侧「它怎么工作」（v1.13.9）────────────────────────────────
+ * 产品负责人拍板：白盒不只给管理员，用户自己也要看得到。
+ * 与管理台那份的差别**不是界面少显示几行**，而是服务端就不下发内部路径。
+ */
+test('用户后台有「它怎么工作」tab，且真的会去拉数据', () => {
+  assert.match(DASH, /id="pane-runtime"/, '缺 runtime 面板')
+  // 断言**渲染结果**不是源码写法：shellTabJs 输出的是求值后的数组
+  assert.match(DASH, /H_TABS=\[[^\]]*"runtime"\]/, 'runtime 没注册进 tab 路由')
+  assert.ok(DASH.includes('function rtLoad'), '缺渲染函数')
+  assert.match(DASH, /\n\s*rtLoad\(\)/, '定义了 rtLoad 却没人调用')
+  assert.ok(DASH.includes("fetch('/api/context')"), '没去拉 /api/context')
+})
+
+test('用户侧拿的是不带内部路径的那份（服务端剥，不靠界面不显示）', async () => {
+  // 真正的保证在服务端：/api/context 必须解构掉 engine，只回传 version。
+  // 早先这条写成「页面里不含 engine.bin 字符串」，结果匹配到了解释这件事的注释本身
+  // ——断言要盯**保证**，不是盯某个字符串碰巧在不在。
+  const { readFile } = await import('node:fs/promises')
+  const src = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
+  const ep = src.match(/p === '\/api\/context'[\s\S]*?\n        \}/)[0]
+  assert.ok(/const \{ engine, \.\.\.rest \} = c/.test(ep), '用户端点没剥掉 engine 整体')
+  assert.ok(/engine: \{ version: engine\?\.version/.test(ep), '回传的 engine 不是只剩 version')
+  assert.ok(!/searchParams/.test(ep), '用户端点读了查询参数——结构性隔离被打破')
+  // 页面侧：不能出现真实二进制路径
+  assert.ok(!DASH.includes('.grok/bin/grok'), '用户页面出现了二进制路径')
+})
+
+test('缺件要说「这对我意味着什么」，不能只报字段状态', () => {
+  const block = DASH.match(/async function rtLoad[\s\S]*?\n\}/)[0]
+  assert.ok(block.includes('内容没丢'), '缺索引没说清内容还在')
+  assert.ok(block.includes('联系管理员'), '出故障没给用户下一步动作')
+  assert.ok(block.includes('.replaceChildren') || block.includes('memEl'), '必须走 DOM API')
+  assert.ok(!block.includes('.innerHTML'), 'rtLoad 里出现了 innerHTML')
+})
