@@ -75,3 +75,18 @@ test('dashboard：定时任务 pane 渲染（列表 + 表单 + 保存函数）',
   )
   assert.ok(empty.includes('还没有定时任务'), '空态缺引导')
 })
+
+test('回归锁：rail 每个导航项都必须在 H_TABS 白名单里（缺了=点击不跳转）', async () => {
+  const { dashboardPage } = await import('../lib/html.mjs')
+  const page = dashboardPage(
+    { uid: 'u1', engine: 'grok', appId: 'cli_1', xai: {}, kimi: {} },
+    { mySkills: [], sharedSkills: [], schedules: [] },
+  )
+  // 2026-07-27 真机实锤：加了 rail 项和 pane 却漏了 shellTabJs 白名单，
+  // hTab 落回默认 tab，用户看到「点了不动」。三处消费点必须同步。
+  const tabs = JSON.parse(page.match(/const H_TABS=(\[[^\]]*\])/)[1])
+  for (const m of page.matchAll(/data-tab="([a-z0-9_-]+)"/g)) {
+    assert.ok(tabs.includes(m[1]), `rail 项 ${m[1]} 不在 H_TABS 白名单，点击会被回落`)
+  }
+  assert.ok(tabs.includes('schedule'), 'schedule 必须在白名单')
+})

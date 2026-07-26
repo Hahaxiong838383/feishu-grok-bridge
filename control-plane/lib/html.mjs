@@ -2556,7 +2556,7 @@ async function forkSkill(key, name) {
 }
 ${SKILLS_TABLE_JS}
 ${MEMORY_JS}
-${shellTabJs(['overview', 'memory', 'profile', 'skills', 'runtime'])}
+${shellTabJs(['overview', 'memory', 'profile', 'skills', 'schedule', 'runtime'])}
 </script>`
   return page('我的 Agent · H 平台', body, { shell: true })
 }
