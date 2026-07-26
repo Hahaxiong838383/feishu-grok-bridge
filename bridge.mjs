@@ -177,17 +177,28 @@ let memCtl = null
 const mirrorSent = new Map()
 
 async function pushMirror(uid, org) {
-  if (!memCtl?.enabled || process.env.H_MEMORY_MIRROR === '0') return
-  try {
-    const m = await buildMirror(uid)
-    if (!m) return
-    const h = mirrorHash(m)
-    if (mirrorSent.get(uid) === h) return
-    await memCtl.pushMemoryMirror(uid, m)
-    mirrorSent.set(uid, h)
-    log('memory mirror pushed', uid, `pages=${m.totals.pages}`, `soul=${m.soul ? m.soul.length : 0}B`)
-  } catch (e) {
-    log('memory mirror fail', uid, String(e.message || e).slice(0, 120))
+  // 镜像与上下文报告是**两件事**，去重策略也不同：镜像有 hash 去重（内容没变
+  // 就别推），上下文报告没有（engine 版本 / skills 目录 / 摩擦统计都会静默变化）。
+  //
+  // ⚠️ 这里原先是一串 early return，`if (mirrorSent.get(uid) === h) return`
+  // 顺手把末尾的 pushContext 一起跳过了 —— 于是**只要记忆内容没变，白盒数据
+  // 就一直停在旧快照上**，而记忆不变才是常态。2026-07-26 真机验收时撞见：
+  // 用户任务跑完、摩擦记录也写了，后台却还显示 0 次。
+  // 所以改成：镜像那段自己包起来，pushContext 无论如何都要走到。
+  if (memCtl?.enabled && process.env.H_MEMORY_MIRROR !== '0') {
+    try {
+      const m = await buildMirror(uid)
+      if (m) {
+        const h = mirrorHash(m)
+        if (mirrorSent.get(uid) !== h) {
+          await memCtl.pushMemoryMirror(uid, m)
+          mirrorSent.set(uid, h)
+          log('memory mirror pushed', uid, `pages=${m.totals.pages}`, `soul=${m.soul ? m.soul.length : 0}B`)
+        }
+      }
+    } catch (e) {
+      log('memory mirror fail', uid, String(e.message || e).slice(0, 120))
+    }
   }
   await pushContext(uid, org)
 }

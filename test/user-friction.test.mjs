@@ -127,6 +127,23 @@ assert.equal(/[/\\]/.test(base), false, '文件名里不许出现路径分隔符
 assert.equal(base.includes('..'), false, '文件名里不许出现 ..')
 ok('uid 路径穿越被挡住')
 
+// 消毒不能把不同 uid 压成同一个文件——那是两个用户的统计混在一起，
+// 而且悄无声息。2026-07-26 真机上 `rayman.chen` 落成 `rayman_chen.jsonl` 才发现。
+const collide = ['rayman.chen', 'rayman_chen', 'rayman-chen', 'rayman/chen']
+const names = collide.map((u) => userFrictionFile(tmp, u))
+assert.equal(new Set(names).size, collide.length, `消毒后撞名了：${names.map((n) => path.basename(n)).join(' ')}`)
+// 超长 uid 截断后同样不许撞
+const long = ['x'.repeat(80) + 'A', 'x'.repeat(80) + 'B']
+assert.notEqual(userFrictionFile(tmp, long[0]), userFrictionFile(tmp, long[1]), '长 uid 截断后撞名')
+ok('不同 uid 必定落到不同文件（含截断场景）')
+
+// 写进去的确实互不干扰
+await appendUserFriction(tmp, 'a.b', { kind: 'task_ok', ok: true })
+await appendUserFriction(tmp, 'a_b', { kind: 'timeout', ok: false })
+assert.equal((await readUserFriction(tmp, 'a.b')).length, 1)
+assert.equal((await readUserFriction(tmp, 'a_b'))[0].kind, 'timeout')
+ok('a.b 与 a_b 的记录互不污染')
+
 // 写入永不抛：uid 为空时安静返回 null
 assert.equal(await appendUserFriction(tmp, '', { kind: 'task_ok' }), null)
 ok('空 uid 安静跳过')
