@@ -2807,12 +2807,15 @@ async function main() {
       send: async (card) => {
         const owner = handles.find((h) => h.ctx?.kind === 'owner')
         if (!owner?.client) throw new Error('no owner app')
-        const target = await loadAlertTarget(ROOT)
-        if (!target?.chatId) {
+        // 兜底收件人 = owner 凭据里的扫码人 open_id（就是管理员本人），
+        // 这样一条消息都没收到过也能告警。
+        const target = await loadAlertTarget(ROOT, { fallbackOpenId: owner.cred?.openId })
+        if (!target?.receiveId) {
           // 如实报"发不出去"，不静默 —— 告警系统自己哑掉是最坏的一种失败
-          throw new Error('no alert target (管理员还没跟 owner Bot 单聊过)')
+          throw new Error('no alert target (既没观察到 owner 单聊，凭据里也没有 openId)')
         }
-        return sender.sendCard(owner.client, target.chatId, card)
+        log('tunnel-alert target', target.source)
+        return sender.sendCard(owner.client, target.receiveId, card, target.receiveIdType)
       },
     })
     const tunnelTimer = setInterval(() => {
