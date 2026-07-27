@@ -1489,10 +1489,22 @@ async function main() {
           const user = store.get(uid)
           if (!user) return json(res, 404, { ok: false, error: 'unknown uid' })
           let cred = null
+          let kimiRevoked = false
           try {
+            // Kimi Code 的 access token 实测仅 15 分钟。旧版只靠 20 分钟
+            // token-manager 轮询，会留下必现的过期窗口；每次任务拉凭据前按需
+            // 保鲜，并由 token-manager 的 per-person 锁合并并发刷新。
+            if (sanitizeEngine(user.engine) === 'kimi') {
+              const fresh = await tokenManager.ensureFreshKimi(user)
+              if (fresh.error && !fresh.revoked) {
+                return json(res, 503, { ok: false, error: 'kimi refresh failed' })
+              }
+              kimiRevoked = Boolean(fresh.revoked)
+            }
             // Phase C1：person 条目优先、uid 条目兜底的合并读——同一个人的
             // 任何一个 Bot 拉凭据，拿到的都是同一份订阅。
             cred = await readMergedCreds(vault, user)
+            if (kimiRevoked) cred = { ...cred, kimi: null }
           } catch (err) {
             log('vault read error', uid, String(err.message || err).slice(0, 120))
             return json(res, 500, { ok: false, error: 'vault error' })

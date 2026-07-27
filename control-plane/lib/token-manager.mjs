@@ -7,16 +7,23 @@
  * Owner credentials are NOT in this vault and are never touched here.
  */
 import { kimiRefresh, xaiRefresh } from './oauth.mjs'
-import { markNeedRebind } from './person-subs.mjs'
+import { markNeedRebind, vaultKeyFor } from './person-subs.mjs'
 
 const XAI_MARGIN_MS = 4 * 60 * 60 * 1000 // refresh when <4h left (~6h lifetime)
+const KIMI_ON_DEMAND_MAX_AGE_MS = 2 * 60 * 1000
 
-export function createTokenManager({ vault, store, log = () => {} }) {
+export function createTokenManager({
+  vault,
+  store,
+  log = () => {},
+  kimiRefreshFn = kimiRefresh,
+}) {
   const status = {
     lastSweepAt: null,
     lastSweep: { checked: 0, refreshed: 0, errors: 0, revoked: 0 },
   }
   let running = false
+  const kimiRefreshJobs = new Map()
 
   function xaiMsLeft(cred) {
     const t = Date.parse(cred?.expires_at || '')
@@ -31,6 +38,53 @@ export function createTokenManager({ vault, store, log = () => {} }) {
   function kimiMarginMs(cred) {
     const lifeMs = Number(cred?.expires_in || 0) * 1000
     return Math.max(30 * 60 * 1000, lifeMs / 2)
+  }
+
+  function kimiAgeMs(cred) {
+    const t = Date.parse(cred?.obtained_at || '')
+    return Number.isFinite(t) ? Date.now() - t : Infinity
+  }
+
+  async function refreshKimi(vaultKey, { force = false, reason = 'sweep' } = {}) {
+    if (kimiRefreshJobs.has(vaultKey)) return kimiRefreshJobs.get(vaultKey)
+    const job = (async () => {
+      const cred = await vault.read(vaultKey)
+      if (!cred?.kimi?.refresh_token) return { checked: false, refreshed: false }
+      const shouldRefresh =
+        force ||
+        kimiMsLeft(cred.kimi) < kimiMarginMs(cred.kimi) ||
+        kimiAgeMs(cred.kimi) >= KIMI_ON_DEMAND_MAX_AGE_MS
+      if (!shouldRefresh) return { checked: true, refreshed: false }
+      try {
+        const next = await kimiRefreshFn(cred.kimi.refresh_token, cred.kimi.device_id)
+        await vault.merge(vaultKey, { kimi: { ...cred.kimi, ...next } })
+        log('token-manager kimi refreshed', vaultKey, reason)
+        return { checked: true, refreshed: true }
+      } catch (err) {
+        if (err.revoked) {
+          await markNeedRebind({ store, log }, vaultKey, 'kimi')
+          log('token-manager kimi revoked -> needRebind', vaultKey)
+          return { checked: true, refreshed: false, revoked: true, error: err }
+        }
+        log('token-manager kimi error', vaultKey, String(err.message || err).slice(0, 160))
+        return { checked: true, refreshed: false, error: err }
+      }
+    })().finally(() => {
+      kimiRefreshJobs.delete(vaultKey)
+    })
+    kimiRefreshJobs.set(vaultKey, job)
+    return job
+  }
+
+  async function ensureFreshKimi(user) {
+    const vaultKey = vaultKeyFor(user)
+    const cred = await vault.read(vaultKey)
+    if (!cred?.kimi?.refresh_token) return { checked: false, refreshed: false }
+    const force =
+      kimiAgeMs(cred.kimi) >= KIMI_ON_DEMAND_MAX_AGE_MS ||
+      kimiMsLeft(cred.kimi) <= 0
+    if (!force) return { checked: true, refreshed: false }
+    return refreshKimi(vaultKey, { force: true, reason: 'on-demand' })
   }
 
   async function sweep() {
@@ -77,21 +131,10 @@ export function createTokenManager({ vault, store, log = () => {} }) {
         if (cred.kimi?.refresh_token) {
           s.checked += 1
           if (kimiMsLeft(cred.kimi) < kimiMarginMs(cred.kimi)) {
-            try {
-              const next = await kimiRefresh(cred.kimi.refresh_token, cred.kimi.device_id)
-              await vault.merge(uid, { kimi: { ...cred.kimi, ...next } })
-              s.refreshed += 1
-              log('token-manager kimi refreshed', uid)
-            } catch (err) {
-              if (err.revoked) {
-                s.revoked += 1
-                await markNeedRebind({ store, log }, uid, 'kimi')
-                log('token-manager kimi revoked -> needRebind', uid)
-              } else {
-                s.errors += 1
-                log('token-manager kimi error', uid, String(err.message || err).slice(0, 160))
-              }
-            }
+            const result = await refreshKimi(uid)
+            if (result.refreshed) s.refreshed += 1
+            else if (result.revoked) s.revoked += 1
+            else if (result.error) s.errors += 1
           }
         }
       }
@@ -114,5 +157,5 @@ export function createTokenManager({ vault, store, log = () => {} }) {
     return timer
   }
 
-  return { sweep, startLoop, status }
+  return { ensureFreshKimi, sweep, startLoop, status }
 }

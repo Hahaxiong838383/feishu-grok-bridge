@@ -4,9 +4,10 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { writeKimiConfig } from '../lib/control-client.mjs'
-import { buildKimiArgs } from '../lib/kimi-runner.mjs'
+import { buildKimiArgs, capKimiTimeout } from '../lib/kimi-runner.mjs'
 import {
   KIMI_MAX_CONTEXT_SIZE,
+  KIMI_MAX_RUN_MS,
   KIMI_MODEL_ALIAS,
   KIMI_PROVIDER_MODEL,
 } from '../lib/kimi-model.mjs'
@@ -31,4 +32,9 @@ test('Kimi Runner 每次调用显式锁定 kimi-code/k3', () => {
   const modelIndex = args.indexOf('--model')
   assert.ok(modelIndex >= 0)
   assert.equal(args[modelIndex + 1], KIMI_MODEL_ALIAS)
+})
+
+test('Kimi Runner 单次预算不超过短效 access token 安全窗口', () => {
+  assert.equal(capKimiTimeout(30 * 60 * 1000), KIMI_MAX_RUN_MS)
+  assert.equal(capKimiTimeout(8 * 60 * 1000), 8 * 60 * 1000)
 })

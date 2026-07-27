@@ -2193,6 +2193,7 @@ async function startApp(cred, ctx, shared) {
                   const delivered = delivery.deliveredInline
                   const replyMsgId = delivery.messageId
                   health.lastOutboundOkAt = Date.now()
+                  health.lastError = null
 
                   // H-P6.2：网关层确定性记忆捕获。沙箱内跑不了 hooks，只靠
                   // AGENTS.md 指令让助手"自觉写"是概率性的；这里由网关自己
