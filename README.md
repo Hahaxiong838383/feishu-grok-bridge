@@ -1,12 +1,13 @@
 # feishu-grok-bridge
 
-飞书 PersonalAgent Bot（WS 长连接）↔ Grok Build headless。
+飞书 PersonalAgent Bot（WS 长连接）↔ Grok Build / Kimi Code / OMP 多引擎 headless 网关。
 
 ## 依赖
 
 1. 已用 `feishu-qr-login-module` 扫码注册，凭据在加密 `accounts.json`
 2. dev198 已装 Grok Build 且 `grok login` 有效
 3. mini xray 代理可用（Grok 访问 xAI）
+4. Kimi 用户需在控制面绑定自己的 Kimi Code 订阅；Kimi 直连，不走 xray
 
 ## 运行（dev198）
 
@@ -34,6 +35,23 @@ journalctl --user -u feishu-grok-bridge -f
 | `MEDIA_MAX_BYTES` | `26214400` | 入站单附件大小上限 |
 
 见 `.env.example`。配套 `session-gc.sh` / `grok-session-gc.timer` 做日扫。
+
+## Kimi Code 模型契约
+
+- 开放平台 API 与 Kimi Code 订阅不是同一套模型命名：开放平台使用 `kimi-k3`；本项目的订阅通道使用 CLI alias `kimi-code/k3`，映射服务端模型 `k3`。
+- managed provider 固定为 `https://api.kimi.com/coding/v1`，上下文 `1048576`。
+- 模型常量只在 `lib/kimi-model.mjs` 定义；配置生成和 Runner 共用，禁止各写一份字符串。
+- Runner 每次显式传 `--model kimi-code/k3`，不依赖 CLI 的历史默认模型。
+- 每次 spawn 前先从控制面同步最新 access token；手工冒烟跳过同步时，旧 token 的 `401` 不能证明模型不可用。
+- 任务轨迹必须同时记录 `engine=kimi`、`model=kimi-code/k3`、`providerModel=k3`。
+
+Kimi 变更的最小验收链：
+
+```bash
+node --test test/kimi-k3.test.mjs test/trace.test.mjs test/omp-engine.test.mjs
+curl -fsS http://127.0.0.1:18765/health | jq '.apps'
+# 再用目标用户真实凭据经 createKimiRunner 发一个无工具短请求，核对 trace + 飞书送达
+```
 
 ## P0/P1 能力
 
