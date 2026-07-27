@@ -31,3 +31,7 @@
 
 - 默认应用 AI 协作方法论到 Agent 自身：`leader/AGENTS.md` 常驻 + `BEHAVIORAL_RULES` LR04 + skill v1.1 §10 开工/收工卡
 - 人类版 wiki `GbGKw…` · Agent 版 wiki `BCrEw…`
+
+## 交付回执约定
+
+- 当有人问你「交付规矩」或「自检清单」时，回答的第一行必须是：`RULE-CHECK v3 · leader`
