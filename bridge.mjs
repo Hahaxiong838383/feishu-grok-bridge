@@ -192,6 +192,10 @@ async function runMemorySync(uid, org) {
 // 指向 controlClient（模块级函数与 main 定时器共用）。hash 门控防重复推。──
 let memCtl = null
 const mirrorSent = new Map()
+// uid → engine。给 pushContext 用：上下文报告必须按引擎出（2026-07-27 尉鸿轩
+// 事故：kimi 用户被 grok 尺子量出满屏「不存在」）。不走参数透传——org 就是
+// 三条调用路径漏了两条的前科（见上），改为 startApp 登记单点、这里查表。
+const engineByUid = new Map()
 
 async function pushMirror(uid, org) {
   // 镜像与上下文报告是**两件事**，去重策略也不同：镜像有 hash 去重（内容没变
@@ -232,9 +236,11 @@ async function pushContext(uid, org) {
     // org 由调用方从 handle 的 ctx 传入（userCtx 带 org 字段）。
     // 刻意不去读模块外的 registry —— 它是某个函数内的 const，引用它只会在
     // 运行时 ReferenceError，而 node --check 抓不到这种错。
-    const r = await buildContextReport(uid, { org, root: ROOT })
+    // engine 查 engineByUid（startApp 登记）；没登记到 = 该 uid 没有在跑的
+    // user app，按 grok 兜底（与 sanitizeEngine 的缺省一致）。
+    const r = await buildContextReport(uid, { org, root: ROOT, engine: engineByUid.get(uid) })
     await memCtl.pushContextReport(uid, r)
-    log('context report pushed', uid, `engine=${r.engine.version || '?'}`)
+    log('context report pushed', uid, `engine=${r.engine.name} ${r.engine.version || '?'}`)
   } catch (e) {
     log('context report fail', uid, String(e.message || e).slice(0, 120))
   }
@@ -464,6 +470,9 @@ async function startApp(cred, ctx, shared) {
       `roots=${(ctx.allowedRoots || []).join(':')}`,
     )
   }
+  // 上下文报告按引擎出的登记单点（startApp 是冷启动与热加载的共同必经点，
+  // 引擎切换触发 hot-reload → 重新走这里 → 映射自动更新）。
+  if (ctx.kind === 'user' && ctx.uid) engineByUid.set(ctx.uid, ctx.engine)
 
   function helpBody() {
     if (!ctx.roleEnabled) {

@@ -894,19 +894,30 @@ async function main() {
             uid: who,
             generatedAt: new Date().toISOString(),
             scopeNote: cap(r.scopeNote, 300),
-            engine: { bin: cap(r.engine?.bin, 200), version: cap(r.engine?.version, 80) },
+            // v1.21.0 起报告按引擎出：name 进白名单，渲染端靠它分支
+            engine: {
+              name: cap(r.engine?.name, 16),
+              bin: cap(r.engine?.bin, 200),
+              version: cap(r.engine?.version, 80),
+            },
             systemPrompt: {
-              via: cap(r.systemPrompt?.via, 40),
+              via: cap(r.systemPrompt?.via, 60),
+              // wired=false 表示「该引擎没接这条通道」；老执行面不发此字段 → 视为已接
+              wired: r.systemPrompt?.wired !== false,
+              note: cap(r.systemPrompt?.note, 160),
               soulExists: Boolean(r.systemPrompt?.soulExists),
               soulChars: r.systemPrompt?.soulChars == null ? null : Number(r.systemPrompt.soulChars) || 0,
             },
             conversationHead: {
               via: cap(r.conversationHead?.via, 120),
               agentsGlobal: r.conversationHead?.agentsGlobal || null,
+              agentsGlobalNa: cap(r.conversationHead?.agentsGlobalNa, 120),
               agentsWorkspace: r.conversationHead?.agentsWorkspace || null,
               behavioralRules: r.conversationHead?.behavioralRules || null,
+              behavioralRulesNa: cap(r.conversationHead?.behavioralRulesNa, 120),
             },
             skills: {
+              via: cap(r.skills?.via, 80),
               l2: capList(r.skills?.l2, 100),
               l0: capList(r.skills?.l0, 100),
               l1: capList(r.skills?.l1, 100),
@@ -914,12 +925,29 @@ async function main() {
                 ? r.skills.shadowedByL2.slice(0, 50).map((x) => cap(x, 64))
                 : [],
             },
-            memory: r.memory || null,
+            // v1.21.0：原是 `r.memory || null` 裸透传 —— 顺手收进白名单姿态
+            memory: r.memory && typeof r.memory === 'object'
+              ? {
+                  wired: r.memory.wired !== false, // 老执行面不发此字段 → 视为已接
+                  note: cap(r.memory.note, 160),
+                  mcpConfigured: r.memory.mcpConfigured == null ? null : Boolean(r.memory.mcpConfigured),
+                  memoryEnabled: r.memory.memoryEnabled == null ? null : Boolean(r.memory.memoryEnabled),
+                  vectors: r.memory.vectors && typeof r.memory.vectors === 'object'
+                    ? {
+                        total: Math.max(0, Math.min(1e7, Number(r.memory.vectors.total) || 0)),
+                        withVector: Math.max(0, Math.min(1e7, Number(r.memory.vectors.withVector) || 0)),
+                        missing: Math.max(0, Math.min(1e7, Number(r.memory.vectors.missing) || 0)),
+                      }
+                    : null,
+                }
+              : null,
             // A 档轨迹。执行面已按白名单取字段，这里再封一层条数/长度
             // ——不可信输入姿态：上游改了什么我们不控制。
             trace: r.trace && typeof r.trace === 'object'
               ? {
                   ok: Boolean(r.trace.ok),
+                  // 'trace-layer' = F1 统一轨迹（kimi/omp 用），无 source = grok 引擎日志
+                  source: cap(r.trace.source, 20),
                   reason: cap(r.trace.reason, 120),
                   tasks: (Array.isArray(r.trace.tasks) ? r.trace.tasks : []).slice(0, 8).map((t) => ({
                     startedAt: cap(t?.startedAt, 24),
@@ -930,6 +958,13 @@ async function main() {
                     ttftMs: t?.ttftMs == null ? null : Math.max(0, Math.min(2 ** 31, Number(t.ttftMs) || 0)),
                     model: cap(t?.model, 48),
                     tokens: t?.tokens && typeof t.tokens === 'object' ? t.tokens : {},
+                    // trace-layer 形状（数值/布尔 + 脱敏错误文本，执行面已白名单，这里再封一层）
+                    ok: t?.ok == null ? null : Boolean(t.ok),
+                    durationMs: t?.durationMs == null ? null : Math.max(0, Math.min(2 ** 31, Number(t.durationMs) || 0)),
+                    promptChars: t?.promptChars == null ? null : Math.max(0, Math.min(1e7, Number(t.promptChars) || 0)),
+                    replyChars: t?.replyChars == null ? null : Math.max(0, Math.min(1e7, Number(t.replyChars) || 0)),
+                    exitCode: t?.exitCode == null ? null : Math.max(-255, Math.min(255, Number(t.exitCode) || 0)),
+                    error: cap(t?.error, 160),
                     tools: (Array.isArray(t?.tools) ? t.tools : []).slice(0, 60).map((x) => ({
                       name: cap(x?.name, 48),
                       ms: x?.ms == null ? null : Math.max(0, Math.min(2 ** 31, Number(x.ms) || 0)),
@@ -1732,10 +1767,13 @@ async function main() {
         if (req.method === 'GET' && p === '/admin/api/memory') {
           // H-P1 管理台：查看任一用户的记忆概览 + 隔离清单（admin 会话专属）
           const who = String(url.searchParams.get('uid') || '').trim()
-          if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
+          const u = store.get(who)
+          if (!u) return json(res, 404, { ok: false, error: 'unknown uid' })
           const mirror = await memoryManage.getMirror(who)
           const ops = await memoryManage.status(who)
-          return json(res, 200, { ok: true, mirror, ops })
+          // engine 带给渲染端：kimi/omp 的记忆尚未接入引擎，概览为空是预期，
+          // 界面必须说破（v1.21.0，尉鸿轩「记忆 0 条是不是坏了」之问）
+          return json(res, 200, { ok: true, mirror, ops, engine: u.engine || 'grok' })
         }
         return json(res, 404, { ok: false, error: 'not found' })
       }

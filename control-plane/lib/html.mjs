@@ -1421,27 +1421,46 @@ async function ctxView(uid){
     L.push('采集于 '+hWhen(c.generatedAt,true)+'　（原始 '+c.generatedAt+'）')
     L.push('注意：'+(c.scopeNote||''))
     L.push('')
+    // v1.21.0 按引擎渲染：报告带 engine.name（kimi/zhipu/minimax/grok），
+    // 不适用的项显式说「未接入/不适用」，不再用「不存在」冒充异常。
+    const eng=(c.engine&&c.engine.name)||'grok'
     L.push('── 引擎 ──')
-    L.push('  版本 '+(c.engine&&c.engine.version||'读不到')+'   '+(c.engine&&c.engine.bin||''))
+    L.push('  '+eng+'   版本 '+(c.engine&&c.engine.version||'读不到')+'   '+(c.engine&&c.engine.bin||''))
     L.push('')
-    L.push('── 进 system prompt（经 --rules）──')
     const sp=c.systemPrompt||{}
-    L.push('  SOUL.md  '+(sp.soulExists?(sp.soulChars+' 字符'):'不存在'))
+    if(sp.wired===false){
+      L.push('── 人设（SOUL.md）──')
+      L.push('  未接入该引擎'+(sp.note?('：'+sp.note):''))
+      L.push('  文件现状 '+(sp.soulExists?(sp.soulChars+' 字符（存在但不会注入）'):'不存在'))
+    }else{
+      L.push('── 人设 / system prompt（经 '+(sp.via||'--rules')+'）──')
+      L.push('  SOUL.md  '+(sp.soulExists?(sp.soulChars+' 字符'):'不存在'))
+    }
     L.push('')
-    L.push('── 进对话首部（<system-reminder> 合成消息，不进 system prompt）──')
     const ch=c.conversationHead||{}
+    L.push('── 注入通道（'+(ch.via||'')+'）──')
     const ag=ch.agentsGlobal
-    if(!ag) L.push('  ~/.grok/AGENTS.md   不存在  <- 托管块没装上，记忆路由/身份声明都不会生效')
+    if(ch.agentsGlobalNa){ L.push('  托管全局块        '+ch.agentsGlobalNa) }
+    else if(!ag) L.push('  ~/.grok/AGENTS.md   不存在  <- 托管块没装上，记忆路由/身份声明都不会生效')
     else{
       L.push('  ~/.grok/AGENTS.md   共 '+ag.total+' 字符（平台托管 '+ag.managedChars+' / 用户自写 '+ag.userChars+'）')
       const bl=ag.blocks||{}
       Object.keys(bl).forEach(k=>{ L.push('      '+(bl[k]?'[有]':'[缺]')+' '+k+(bl[k]?'':'   <- 缺，这块的功能不会生效')) })
     }
-    L.push('  workspace/AGENTS.md '+(ch.agentsWorkspace?(ch.agentsWorkspace.total+' 字符'):'不存在'))
-    L.push('  BEHAVIORAL_RULES    '+(ch.behavioralRules?(ch.behavioralRules.total+' 字符'):'不存在'))
+    const aw=ch.agentsWorkspace
+    if(aw&&aw.blocks){ // omp：托管块落在 workspace/AGENTS.md，展示拆分
+      L.push('  workspace/AGENTS.md 共 '+aw.total+' 字符（平台托管 '+aw.managedChars+' / 用户自写 '+aw.userChars+'）')
+      const bl2=aw.blocks||{}
+      Object.keys(bl2).forEach(k=>{ L.push('      '+(bl2[k]?'[有]':'[缺]')+' '+k+(bl2[k]?'':'   <- 缺，这块的功能不会生效')) })
+    }else{
+      L.push('  workspace/AGENTS.md '+(aw?(aw.total+' 字符'):'不存在'))
+    }
+    if(ch.behavioralRulesNa){ L.push('  BEHAVIORAL_RULES    '+ch.behavioralRulesNa) }
+    else L.push('  BEHAVIORAL_RULES    '+(ch.behavioralRules?(ch.behavioralRules.total+' 字符'):'不存在'))
     L.push('')
     L.push('── Skills（真读目录，不看配置声明）──')
     const sk=c.skills||{}
+    if(sk.via) L.push('  接入方式  '+sk.via)
     const fmt=(v)=>v===null?'目录不存在':(v.length+' 个'+(v.length?'：'+v.map(x=>x.name).join(' '):''))
     L.push('  个人层 L2  '+fmt(sk.l2))
     L.push('  部门层 L1  '+fmt(sk.l1))
@@ -1450,12 +1469,31 @@ async function ctxView(uid){
     L.push('')
     L.push('── 记忆通道 ──')
     const mm=c.memory||{}
-    L.push('  MCP 已挂进沙箱      '+(mm.mcpConfigured===null?'读不到':(mm.mcpConfigured?'是':'否 <- agent 完全没有记忆能力')))
-    L.push('  引擎原生记忆已开    '+(mm.memoryEnabled===null?'读不到':(mm.memoryEnabled?'是':'否 <- 不会产出记忆')))
-    const v=mm.vectors
-    L.push('  语义索引覆盖        '+(v?(v.withVector+'/'+v.total+(v.missing?('   <- 有 '+v.missing+' 条检索不到'):'')):'读不到'))
+    if(mm.wired===false){
+      L.push('  '+(mm.note||'记忆系统尚未接入该引擎'))
+      const v0=mm.vectors
+      if(v0) L.push('  （检测到记忆实例：'+v0.withVector+'/'+v0.total+' —— 接线状态与实例不一致，值得查）')
+    }else{
+      L.push('  MCP 已挂进沙箱      '+(mm.mcpConfigured===null?'读不到':(mm.mcpConfigured?'是':'否 <- agent 完全没有记忆能力')))
+      L.push('  引擎原生记忆已开    '+(mm.memoryEnabled===null?'读不到':(mm.memoryEnabled?'是':'否 <- 不会产出记忆')))
+      const v=mm.vectors
+      L.push('  语义索引覆盖        '+(v?(v.withVector+'/'+v.total+(v.missing?('   <- 有 '+v.missing+' 条检索不到'):'')):'读不到'))
+    }
     const tr=c.trace
     L.push('')
+    if(tr&&tr.source==='trace-layer'){
+      L.push('-- 最近任务（统一轨迹层，无正文）--')
+      if(!tr.ok){ L.push('  读不到：'+(tr.reason||'')) }
+      else if(!(tr.tasks||[]).length){ L.push('  还没有记录') }
+      else tr.tasks.forEach(function(t){
+        L.push('  ['+hCn(t.startedAt,true)+' '+hAgo(t.startedAt)+'] '+(t.ok?'成功':'失败')
+          +' '+((t.durationMs||0)/1000).toFixed(1)+'s'
+          +' 提问'+(t.promptChars==null?'-':t.promptChars)+'字'
+          +' 回复'+(t.replyChars==null?'-':t.replyChars)+'字'
+          +(t.exitCode!=null&&t.exitCode!==0?(' exit='+t.exitCode):''))
+        if(t.error) L.push('      [错误] '+t.error)
+      })
+    }else{
     L.push('-- 最近任务（只读自引擎日志）--')
     if(!tr){ L.push('  （无）') }
     else if(!tr.ok){ L.push('  读不到：'+(tr.reason||'')) }
@@ -1468,6 +1506,7 @@ async function ctxView(uid){
         +(t.tools||[]).map(x=>x.name+(x.ms!=null?'('+x.ms+'ms)':'')+(x.ok?'':'[失败]')).join(' -> '))
       ;(t.errors||[]).slice(0,3).forEach(e=>L.push('      ['+e.kind+'] '+e.detail))
     })
+    }
     // 两周成败统计。**设计上不含任何对话正文** —— 上面 trace 的 errors 是引擎
     // 自己报的错（已脱敏，但可能夹带任务片段），这一节连那个都没有。
     const fr=c.friction
@@ -1503,6 +1542,10 @@ async function memView(uid){
   }
   const m=d.mirror
   const lines=['【'+uid+' 记忆概览】']
+  // kimi / omp 引擎的记忆管线尚未接入：为空是预期不是故障，界面必须说破。
+  // 人设两码事：kimi 完全没接；omp（zhipu/minimax）已经走 AGENTS.md 托管块。
+  if(d.engine==='kimi')lines.push('注：该用户绑定 kimi 引擎——记忆与人设（SOUL.md）尚未接入该引擎（补齐规划中），下方为空是预期。')
+  else if(d.engine&&d.engine!=='grok')lines.push('注：该用户绑定 '+d.engine+' 引擎——记忆管线尚未接入（补齐规划中），记忆为空是预期；人设经 AGENTS.md 托管块注入、正常生效。')
   if(!m){lines.push('（执行面尚未推送镜像——该用户还没有记忆内容）')}
   else{
     lines.push('条目 '+m.totals.pages+' · '+(m.totals.bytes/1024).toFixed(1)+'KB · 更新 '+hWhen(m.generatedAt,true))
