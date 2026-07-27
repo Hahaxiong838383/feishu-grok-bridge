@@ -8,6 +8,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createStreamCard } from '../lib/stream-card.mjs'
+import { normalizeForFeishuCard } from '../lib/feishu-card.mjs'
 
 function stub({ createFail = false, sendFail = false, contentFail = false, updateFail = false } = {}) {
   const calls = { create: [], send: [], content: [], update: [], settings: [] }
@@ -219,4 +220,16 @@ test('enableForward=false 时卡片禁转发（嵌了免登链接就不能让人
   await s.finish({ heading: 'h', body: 'b', enableForward: false })
   const sent = JSON.parse(c.calls.update[0].data.card.data)
   assert.equal(sent.config.enable_forward, false)
+})
+
+test('回归锁：markdown 图片引用必须剥离——否则整张卡片被飞书拒（230099/11310）', () => {
+  // 2026-07-27 路宁真机故障串：agent 回复里带 qrcode.png，卡片 400 三连失败、
+  // 降级纯文本，连带入队提示与执行心跳卡全部消失，用户看到长时间死寂。
+  const out = normalizeForFeishuCard('扫码绑定 ![二维码](./out/qrcode.png) 即可')
+  assert.ok(!out.includes('!['), '图片语法未剥离，卡片会被 API 拒绝')
+  assert.ok(out.includes('二维码'), '应保留 alt 文字，别把信息也吃掉')
+  assert.ok(!/<img/i.test(normalizeForFeishuCard('<img src="a.png">')), 'HTML img 也要处理')
+  // 无图片的正常内容不得被误伤
+  const plain = '结论：**先做 A**\n- 负责人 张三'
+  assert.equal(normalizeForFeishuCard(plain), plain)
 })
