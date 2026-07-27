@@ -535,3 +535,33 @@ test('切换门在服务端：/api/agent-switch 只认 samePerson，不信前端
   assert.ok(/issueCookie\(target\)/.test(ep), '没换发目标 uid 的会话')
   assert.ok(/403/.test(ep), '越权没拒')
 })
+
+// ── v1.23.0 · 同一人多 Bot 合并显示 ────────────────────────────────────
+
+test('同一人多 Bot 合并：姓名 rowspan 只渲染一次，uid 下沉到 appId 格', () => {
+  const mk = (uid, appId, personId) => ({
+    uid, appId, personId,
+    name: personId === 'p1' ? '陈川Rayman' : '路宁',
+    nameSource: 'directory', engine: 'grok', active: true, xai: {}, kimi: {},
+  })
+  const html = adminPage({
+    users: [mk('ua', 'cli_a', 'p1'), mk('uc', 'cli_c', 'p2'), mk('ub', 'cli_b', 'p1')],
+    persons: [
+      { personId: 'p1', name: '陈川Rayman', subs: {} },
+      { personId: 'p2', name: '路宁', subs: {} },
+    ],
+    unlinkedBots: [], skills: [], orgs: [],
+  })
+  assert.equal((html.match(/rowspan="2"/g) || []).length, 1, '两 Bot 的组应恰有一个 rowspan=2')
+  assert.equal((html.match(/<b>陈川Rayman<\/b>/g) || []).length, 1, '姓名格只渲染一次')
+  assert.match(html, /2 个助手 · 订阅共享/)
+  // 组内两行的 appId 格各带自己的 uid（乱序输入也要聚到一起）
+  assert.match(html, /cli_a[\s\S]{0,160}>ua</)
+  assert.match(html, /cli_b[\s\S]{0,160}>ub</)
+  // 单 Bot 的路宁不合并：无多余 rowspan，uid 仍在姓名格下方老样式
+  assert.doesNotMatch(html, /rowspan="1"/)
+  assert.match(html, /<b>路宁<\/b>[\s\S]{0,200}class="tiny mono">uc</)
+  // 每个 Bot 的操作（引擎切换/停用）都还在自己那行
+  assert.equal((html.match(/op\('ua','engine'/g) || []).length, 1)
+  assert.equal((html.match(/op\('ub','engine'/g) || []).length, 1)
+})

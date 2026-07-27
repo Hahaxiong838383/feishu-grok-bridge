@@ -939,28 +939,44 @@ export function adminPage(data) {
   const pendingSkills = skills.filter((s) => (s.status || 'active') === 'pending').length
   const totalUsage = users.reduce((n, u) => n + (u.usageCount || 0), 0)
 
-  const rows = [...users]
-    // 同 person 的 Bot 聚到一起（无 person 的排后面，按 uid 稳定）
-    .sort((a, b) =>
-      (a.personId || `~${a.uid}`).localeCompare(b.personId || `~${b.uid}`) ||
-      a.uid.localeCompare(b.uid),
-    )
-    .map((u) => {
+  // v1.23.0 · 同一人合并显示：姓名列一组只渲染一次（rowspan），组内每个 Bot
+  // 从 appId 列起各占一行——分组依据与用户后台助手切换器同源（personId，
+  // 成员 ≥2 才合并）；无 person / 独占 Bot 照旧单行。
+  const sorted = [...users].sort((a, b) =>
+    (a.personId || `~${a.uid}`).localeCompare(b.personId || `~${b.uid}`) ||
+    a.uid.localeCompare(b.uid),
+  )
+  const groups = []
+  for (const u of sorted) {
+    const key = u.personId && (personMembers.get(u.personId) || 0) > 1 ? `p:${u.personId}` : `u:${u.uid}`
+    const last = groups[groups.length - 1]
+    if (last && last.key === key) last.members.push(u)
+    else groups.push({ key, members: [u] })
+  }
+  /** 姓名格：组首行专用；合并组显示人名 + 成员数，uid 下沉到各行 appId 格。 */
+  const nameCell = (g) => {
+    const n = g.members.length
+    const rep = g.members.find(nameIsReal) || g.members[0]
+    const person = rep.personId ? personById.get(rep.personId) : null
+    const shown = (n > 1 && person?.name) || rep.name || rep.uid
+    return `<td${n > 1 ? ` rowspan="${n}" style="vertical-align:top"` : ''}><b${!nameIsReal(rep) ? ' title="这还是机器人的名字，不是本人姓名。执行面的目录机器人通常十几分钟内自动换成飞书姓名；一直不变就是通讯录权限没开。"' : ''}>${escapeHtml(shown)}</b>${
+      // 显示名还停在 Bot 名时打个记号：否则管理员会以为这就是用户的名字，
+      // 而实际上它还在等目录回填（真机实测约 16 分钟）
+      !nameIsReal(rep) ? '<span class="tiny" style="color:var(--text-3)"> · 待识别</span>' : ''
+    }${
+      // 合并组：标成员数（订阅在人不在 Bot）；单行：老样式显示 uid
+      n > 1
+        ? `<div class="tiny" style="color:var(--text-3)">${n} 个助手 · 订阅共享</div>`
+        : rep.name && rep.name !== rep.uid
+          ? `<div class="tiny mono">${escapeHtml(rep.uid)}</div>`
+          : ''
+    }</td>`
+  }
+  /** 单个 Bot 的其余列（appId 起）。合并组里 uid 显示在 appId 下方。 */
+  const botCells = (u, grouped) => {
       const active = u.active && u.appId
       const uidj = escapeHtml(u.uid)
-      const pMembers = u.personId ? personMembers.get(u.personId) || 0 : 0
-      return `<tr>
-<td><b${!nameIsReal(u) ? ' title="这还是机器人的名字，不是本人姓名。执行面的目录机器人通常十几分钟内自动换成飞书姓名；一直不变就是通讯录权限没开。"' : ''}>${escapeHtml(u.name || u.uid)}</b>${
-            // 显示名还停在 Bot 名时打个记号：否则管理员会以为这就是用户的名字，
-            // 而实际上它还在等目录回填（真机实测约 16 分钟）
-            !nameIsReal(u) ? '<span class="tiny" style="color:var(--text-3)"> · 待识别</span>' : ''
-          }${u.name && u.name !== u.uid ? `<div class="tiny mono">${uidj}</div>` : ''}${
-            // 一人多 Bot 时标归属（单 Bot 没信息量不标）；订阅在人不在 Bot
-            pMembers > 1
-              ? `<div class="tiny" style="color:var(--text-3)">同一人 · ${escapeHtml(personById.get(u.personId)?.name || u.personId)}（${pMembers} 个助手）</div>`
-              : ''
-          }</td>
-<td class="mono" style="font-size:11px">${u.appId ? escapeHtml(u.appId) : '<span class="tiny">未关联</span>'}</td>
+      return `<td class="mono" style="font-size:11px">${u.appId ? escapeHtml(u.appId) : '<span class="tiny">未关联</span>'}${grouped ? `<div class="tiny mono" style="color:var(--text-3)">${uidj}</div>` : ''}</td>
 <td><select onchange="op('${uidj}','engine',this.value)">
   ${Object.keys(PROVIDERS)
     .map((id) => `<option value="${id}"${sanitizeEngine(u.engine) === id ? ' selected' : ''}>${id}</option>`)
@@ -1006,9 +1022,14 @@ export function adminPage(data) {
                 : '已是最新版权限。这里可以再发一次授权二维码'
             }">补授权</button>`
           : ''
-      }</td>
-</tr>`
-    })
+      }</td>`
+  }
+  const rows = groups
+    .map((g) =>
+      g.members
+        .map((u, i) => `<tr>${i === 0 ? nameCell(g) : ''}${botCells(u, g.members.length > 1)}</tr>`)
+        .join(''),
+    )
     .join('')
 
   const unlinked = (data.unlinkedBots || [])
