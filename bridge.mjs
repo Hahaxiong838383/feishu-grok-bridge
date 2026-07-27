@@ -100,6 +100,7 @@ import { stickyMapKey } from './lib/session-key.mjs'
 import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
+import { createBackgroundRegistry, fmtElapsed } from './lib/background-tasks.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
 import { appendUserFriction, classifyFailure } from './lib/user-friction.mjs'
 import { recordAlertTarget, loadAlertTarget } from './lib/alert-target.mjs'
@@ -163,6 +164,20 @@ function log(...args) {
   console.log(line)
   const file = process.env.LOG_FILE
   if (file) fs.appendFile(file, `${line}\n`).catch(() => {})
+}
+
+/**
+ * F5 · 两阶段 yield 的窗口时长。0 = 关（任务跑完才回，老行为）。
+ * - user 单聊默认 120s（H_BG_YIELD_MS 可调）；
+ * - owner 默认关（零影响铁律），H_BG_YIELD_OWNER=1 才开；
+ * - 群聊一律关：流式卡本就单聊 only，群里「转后台」多人语义混乱，单聊先行。
+ */
+function bgYieldMsFor(ctx, chatType) {
+  if (chatType !== 'p2p') return 0
+  const ms = Number(process.env.H_BG_YIELD_MS ?? 120_000)
+  if (!(ms > 0)) return 0
+  if (ctx.kind === 'user') return ms
+  return process.env.H_BG_YIELD_OWNER === '1' ? ms : 0
 }
 
 // ─── H-P3.5 grok 原生记忆 → ai-memory 同步调度（写侧管线的桥）──────────
@@ -387,6 +402,7 @@ async function startApp(cred, ctx, shared) {
     appCount,
     healthRef,
     controlClient,
+    bgTasks,
   } = shared
   const { sendText, sendCard, sendActionCard, sendRawCard, sendReply, pushFollowUp } = sender
 
@@ -1670,6 +1686,24 @@ async function startApp(cred, ctx, shared) {
           groupSessionScope: groupSessionScope(),
         })
 
+        if (resolved.isStop && resolved.stopHandle) {
+          // F5：「停 #ab12」——按句柄精确停后台任务，不碰当前会话的前台任务
+          const r = await bgTasks.stopByHandle(resolved.stopHandle)
+          const rec = bgTasks.get(resolved.stopHandle)
+          await sendCard(client, chatId, {
+            title: r.ok ? bt(badge, `⏹ 已停止 · 任务 #${resolved.stopHandle}`) : bt(badge, '⏹ 没停成'),
+            template: r.ok ? 'orange' : 'grey',
+            body: r.ok
+              ? `后台任务 #${resolved.stopHandle} 已发送停止信号。\n${rec?.promptPreview ? `任务：${rec.promptPreview}` : ''}`
+              : r.reason === 'not_found'
+                ? `没有找到任务 #${resolved.stopHandle}。发「进度」查看当前后台任务。`
+                : `任务 #${resolved.stopHandle} 已经结束（${rec?.status === 'stopped' ? '此前已停止' : '已完成'}），无需再停。`,
+          }).catch(() =>
+            sendText(client, chatId, r.ok ? `⏹ 已停止 #${resolved.stopHandle}` : '⏹ 没停成，发「进度」查看'),
+          )
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
         if (resolved.isStop) {
           const killed = sessionRuntime.stop(sessionKey)
           await sendCard(client, chatId, {
@@ -1694,6 +1728,36 @@ async function startApp(cred, ctx, shared) {
         // H-P4：常用命令面板。放在 sessionKey 之后 —— 卡片要把真实 sessionKey
         // 带进按钮（回调里不重算，见 feishu-card.buildCommandCard 注释）。
         // 命令探针统一走 lib/command-probe.mjs（含剥包裹符号，教训见该文件注释）。
+        if (matchCommand(resolved.body || roleSource || cleaned || '') === 'progress') {
+          // F5：「进度」网关代答（不进引擎）。**纯读**——查进度绝不影响任务。
+          const view = bgTasks.listByChat(chatId)
+          const fg = sessionRuntime.depth(sessionKey)
+          const statusCn = { ended: '已结束', stopped: '已停止', orphaned: '已中断（服务重启）' }
+          const lines = []
+          if (fg.running || fg.children) lines.push(`**前台**：当前会话有任务在跑（说「停」可中止）。`)
+          if (view.running.length) {
+            lines.push('**后台任务**')
+            for (const r of view.running) {
+              lines.push(`- #${r.handle} · 在跑 ${fmtElapsed(Date.now() - r.startedAt)} · ${r.promptPreview.slice(0, 60)}${r.promptPreview.length > 60 ? '…' : ''}`)
+            }
+            lines.push('', '发「停 #句柄」可停止指定任务；完成后会自动送达。')
+          }
+          if (view.recent.length) {
+            lines.push('', '**最近结束**')
+            for (const r of view.recent.slice(0, 3)) {
+              lines.push(`- #${r.handle} · ${statusCn[r.status] || r.status} · ${r.promptPreview.slice(0, 48)}${r.promptPreview.length > 48 ? '…' : ''}`)
+            }
+          }
+          if (!lines.length) lines.push('当前没有在跑或最近结束的后台任务。')
+          await sendCard(client, chatId, {
+            title: bt(badge, '📋 任务进度'),
+            template: 'blue',
+            body: lines.join('\n'),
+          }).catch(() => sendText(client, chatId, lines.join('\n')))
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
+
         if (matchCommand(resolved.body || roleSource || cleaned || '') === 'menu') {
           await sendRawCard(
             client,
@@ -1833,20 +1897,22 @@ async function startApp(cred, ctx, shared) {
                 let streaming = false
                 /** @type {ReturnType<typeof createStreamCard>|null} */
                 let streamCard = null
+                /** F5：转后台后的句柄；work 内的标题/心跳按它标注 */
+                let bgHandle = null
                 const heartbeat = setInterval(() => {
                   if (streaming) return
                   beat += 1
                   const min = Math.round((Date.now() - started) / 60000)
                   const d = sessionRuntime.depth(sessionKey)
                   sendCard(client, taskChatId, {
-                    title: bt(taskBadge, `⏳ 执行中 · ${min} 分钟`),
+                    title: bt(taskBadge, `⏳ ${bgHandle ? `后台 #${bgHandle} ` : ''}执行中 · ${min} 分钟`),
                     template: 'wathet',
                     body: [
                       `心跳 **#${beat}** · 仍在跑 grok`,
                       `身份 ${taskBadge || '默认'} · session: \`${sessionKey.slice(0, 36)}…\``,
                       d.children ? `子进程: ${d.children}` : '',
                       '',
-                      '说「停」或 `/stop` 可中止。',
+                      bgHandle ? `已转后台 · 发「停 #${bgHandle}」可中止。` : '说「停」或 `/stop` 可中止。',
                     ]
                       .filter(Boolean)
                       .join('\n'),
@@ -1859,6 +1925,10 @@ async function startApp(cred, ctx, shared) {
                   )
                 }, 60_000)
 
+                // F5：整个交付块（try/catch/finally 三条路）原样包进 work——
+                // 转后台后它继续在后台跑完，完成/失败卡照推、记账照做，
+                // **不抄第二份交付代码**（抄了必然漂移）。
+                const work = (async () => {
                 try {
                   const histLimit = Number(process.env.CHAT_HISTORY_LIMIT || 12)
                   const taskPreview =
@@ -1982,7 +2052,7 @@ async function startApp(cred, ctx, shared) {
                       dashboardUrl('memory').catch(() => ''),
                     ])
                     delivered = await streamCard.finish({
-                      heading: bt(taskBadge, `✅ 完成 · ${sec}s`),
+                      heading: bt(taskBadge, `✅ 完成${bgHandle ? ` · 后台 #${bgHandle}` : ''} · ${sec}s`),
                       body: reply,
                       // 常用命令按钮直接放进卡片、横向一排 —— 跟随气泡的 API
                       // 没有任何布局参数，客户端固定竖排（川哥 2026-07-25 反馈）
@@ -1998,7 +2068,7 @@ async function startApp(cred, ctx, shared) {
                   const replyMsgId = delivered
                     ? streamCard.messageId
                     : await sendReply(client, taskChatId, reply, {
-                        title: bt(taskBadge, `✅ 完成 · ${sec}s`),
+                        title: bt(taskBadge, `✅ 完成${bgHandle ? ` · 后台 #${bgHandle}` : ''} · ${sec}s`),
                         template: 'green',
                         forceCard: true,
                       })
@@ -2104,9 +2174,10 @@ async function startApp(cred, ctx, shared) {
                     promptChars: String(mergedBody || '').length,
                   })
                   const stopped = /stopped by user/i.test(msg)
+                  const bgTag = bgHandle ? ` · 后台 #${bgHandle}` : ''
                   const failTitle = stopped
-                    ? bt(taskBadge, '⏹ 已停止')
-                    : bt(taskBadge, '⚠️ 执行失败')
+                    ? bt(taskBadge, `⏹ 已停止${bgTag}`)
+                    : bt(taskBadge, `⚠️ 执行失败${bgTag}`)
                   const failBody = stopped
                     ? '任务已被「停」/ `/stop` 中止。'
                     : msg
@@ -2149,6 +2220,68 @@ async function startApp(cred, ctx, shared) {
                   }
                   sessionRuntime.clearStop(sessionKey)
                 }
+                })()
+
+                // F5 · 两阶段 yield（penguin §7）：窗口内跑完 = 老路径零变化；
+                // 窗口到期仍在跑 → 发句柄、child 移交后台注册表、链条在此释放。
+                // 纪律（红线）：本函数此后**绝不杀 work**——轮询/新消息不碰后台任务。
+                const yieldMs = bgYieldMsFor(ctx, meta.chatType || chatType)
+                if (!(yieldMs > 0)) {
+                  await work
+                  return
+                }
+                let yieldTimer
+                let workDone = false
+                void work.finally(() => {
+                  workDone = true
+                })
+                const outcome = await Promise.race([
+                  // work 从不 reject（内部全 catch），双臂映射只为保险
+                  work.then(
+                    () => 'done',
+                    () => 'done',
+                  ),
+                  new Promise((resolve) => {
+                    yieldTimer = setTimeout(() => resolve('yield'), yieldMs)
+                  }),
+                ])
+                if (outcome !== 'yield' || workDone) {
+                  // workDone 兜住「完成与窗口同刻」的竞态——完成卡都发了
+                  // 就别再补一张「已转后台」惹人困惑
+                  clearTimeout(yieldTimer)
+                  return
+                }
+                bgHandle = await bgTasks.register({
+                  uid: ctx.uid || '',
+                  chatId: taskChatId,
+                  sessionKey,
+                  prompt: mergedBody,
+                })
+                // child 移交：本会话的「停」/isBusy 从此不涉及它——停新任务
+                // 绝不误杀后台任务（close 判定认 child 级标记，见 session-runtime）
+                bgTasks.attachChildren(bgHandle, sessionRuntime.detachChildren(sessionKey))
+                void work.finally(() => {
+                  void bgTasks.end(bgHandle)
+                })
+                log('bg yield', `#${bgHandle}`, `sk=${sessionKey.slice(0, 40)}`)
+                await sendCard(client, taskChatId, {
+                  title: bt(taskBadge, `⏳ 已转后台 · 任务 #${bgHandle}`),
+                  template: 'turquoise',
+                  body: [
+                    '任务跑得比较久，已转入后台继续执行，**完成后自动送达**。',
+                    '',
+                    `- 发「**进度**」查看后台任务`,
+                    `- 发「**停 #${bgHandle}**」停止这个任务`,
+                    '- 现在可以继续发新消息，不用等它',
+                  ].join('\n'),
+                }).catch(() =>
+                  sendText(
+                    client,
+                    taskChatId,
+                    `⏳ 任务已转后台 #${bgHandle}，完成后自动送达。发「进度」可查看。`,
+                  ),
+                )
+                // 不 await work —— 会话链条在此释放，后续消息即时处理
               })
               return job
             },
@@ -2195,6 +2328,30 @@ async function startApp(cred, ctx, shared) {
       health.startedAt = Date.now()
       await handle.wsClient.start({ eventDispatcher: dispatcher })
       health.connected = true
+      // F5：重启诚实——上个进程「转后台没跑完」的任务随重启死了，
+      // 找出来逐个告知（幂等：补记 orphaned 后再扫不会重报）。失败不阻断连接。
+      if (ctx.kind === 'user' && ctx.uid && bgTasks) {
+        void bgTasks
+          .recoverOrphans(ctx.uid)
+          .then(async (orphans) => {
+            for (const o of orphans) {
+              if (!o.chatId) continue
+              await sendCard(client, o.chatId, {
+                title: '⚠️ 后台任务已中断',
+                template: 'orange',
+                body: [
+                  `任务 #${o.handle} 因服务维护被中断，结果未能送达。`,
+                  o.promptPreview ? `任务：${o.promptPreview}` : '',
+                  '',
+                  '抱歉——请把这个任务**重新发一次**。',
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
+              }).catch(() => {})
+            }
+          })
+          .catch((e) => log('bg orphan notify fail', String(e?.message || e).slice(0, 100)))
+      }
       const healthHandle = healthRef.handle
       log(
         'WS started — agent mode ready',
@@ -2298,6 +2455,8 @@ async function main() {
     maxBatch: Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH || 8),
     log,
   })
+  // F5：长任务后台句柄注册表（跨 App 单例——句柄唯一性与「进度」列表都靠它）
+  const bgTasks = createBackgroundRegistry({ log })
   const sessionQueue = createSessionQueue({
     maxParallel,
     taskTimeoutMs: queueTimeoutMs,
@@ -2359,6 +2518,7 @@ async function main() {
     appCount: apps.length,
     healthRef: { handle: null },
     controlClient,
+    bgTasks,
   }
 
   const handles = []

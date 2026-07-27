@@ -1,0 +1,91 @@
+/**
+ * F5 后台任务注册表测试。
+ *
+ * 锁四件事：
+ *  ① 句柄生命周期：register→running，end→ended（幂等），stopByHandle→stopped
+ *     且只杀自己的 child（**轮询绝不杀任务** 的另一半：停 A 不碰 B）。
+ *  ② child 级停止标记：stopByHandle 给 child 打 hStopRequested——runner close
+ *     判定靠它走「⏹ 已停止」交付。
+ *  ③ 落盘 + 重启恢复：register 没 end 的 → orphaned，且恢复幂等（不重报）。
+ *  ④ listByChat 纯读：调用前后任务状态零变化。
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { EventEmitter } from 'node:events'
+import { createBackgroundRegistry, fmtElapsed } from '../lib/background-tasks.mjs'
+
+function fakeChild() {
+  const c = new EventEmitter()
+  c.killed = []
+  c.kill = (sig) => c.killed.push(sig)
+  return c
+}
+
+async function mkRegistry() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'bg-reg-'))
+  await fs.mkdir(path.join(root, 'u1'), { recursive: true })
+  return { reg: createBackgroundRegistry({ usersRoot: root }), root }
+}
+
+test('生命周期：register→end 幂等；stopByHandle 只杀自己的 child', async () => {
+  const { reg } = await mkRegistry()
+  const hA = await reg.register({ uid: 'u1', chatId: 'oc_1', sessionKey: 'sk', prompt: 'A 任务' })
+  const hB = await reg.register({ uid: 'u1', chatId: 'oc_1', sessionKey: 'sk', prompt: 'B 任务' })
+  assert.notEqual(hA, hB)
+  const childA = fakeChild()
+  const childB = fakeChild()
+  reg.attachChildren(hA, [childA])
+  reg.attachChildren(hB, [childB])
+
+  const r = await reg.stopByHandle(hA)
+  assert.equal(r.ok, true)
+  assert.equal(childA.hStopRequested, true, 'child 级停止标记是 runner close 判定的依据')
+  assert.deepEqual(childA.killed, ['SIGTERM'])
+  assert.equal(childB.killed.length, 0, '停 A 绝不能碰 B 的 child')
+  assert.equal(reg.get(hA).status, 'stopped')
+  assert.equal(reg.get(hB).status, 'running')
+
+  assert.equal(await reg.end(hB), true)
+  assert.equal(await reg.end(hB), false, 'end 幂等')
+  assert.equal((await reg.stopByHandle(hB)).ok, false, '已结束的不能再停')
+  assert.deepEqual(await reg.stopByHandle('zzzz'), { ok: false, reason: 'not_found' })
+})
+
+test('listByChat 纯读且按 chat 隔离；running 升序 recent 按结束倒序', async () => {
+  const { reg } = await mkRegistry()
+  const h1 = await reg.register({ uid: 'u1', chatId: 'oc_1', prompt: 'p1' })
+  await reg.register({ uid: 'u1', chatId: 'oc_2', prompt: '别的聊天' })
+  const h3 = await reg.register({ uid: 'u1', chatId: 'oc_1', prompt: 'p3' })
+  await reg.end(h3)
+  const v = reg.listByChat('oc_1')
+  assert.deepEqual(v.running.map((r) => r.handle), [h1])
+  assert.deepEqual(v.recent.map((r) => r.handle), [h3])
+  assert.equal(reg.get(h1).status, 'running', 'list 是纯读，不许动任务')
+})
+
+test('落盘+重启恢复：没 end 的标 orphaned，恢复幂等', async () => {
+  const { reg, root } = await mkRegistry()
+  const hDone = await reg.register({ uid: 'u1', chatId: 'oc_1', prompt: '会完成的' })
+  await reg.register({ uid: 'u1', chatId: 'oc_1', prompt: '会被重启杀掉的长任务' })
+  await reg.end(hDone)
+
+  // 模拟重启：新注册表实例读同一份落盘
+  const reg2 = createBackgroundRegistry({ usersRoot: root })
+  const orphans = await reg2.recoverOrphans('u1')
+  assert.equal(orphans.length, 1)
+  assert.match(orphans[0].promptPreview, /长任务/)
+  assert.ok(orphans[0].chatId, '孤儿记录必须带 chatId，不然没法通知用户')
+  // 幂等：再恢复一次不重报
+  assert.deepEqual(await reg2.recoverOrphans('u1'), [])
+  // 无落盘用户（owner 内存态）恢复为空
+  assert.deepEqual(await reg2.recoverOrphans(''), [])
+})
+
+test('fmtElapsed 人话', () => {
+  assert.equal(fmtElapsed(45_000), '45s')
+  assert.equal(fmtElapsed(150_000), '2 分 30s')
+  assert.equal(fmtElapsed(600_000), '10 分')
+})
