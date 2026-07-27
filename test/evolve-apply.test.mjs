@@ -83,7 +83,9 @@ function proposal(id, additionLines) {
 function runApply(root, args) {
   return spawnSync(process.execPath, [APPLY, ...args], {
     encoding: 'utf8',
-    env: { ...process.env, EVOLVE_APPLY_ROOT: root },
+    // 效果闸（F6b）需要真引擎与 benchmark 目录，本套测的是 F6a 的回滚/去重
+    // 语义 → 显式关掉，保持单元隔离（效果闸自己的语义在 benchmark.test.mjs）
+    env: { ...process.env, EVOLVE_APPLY_ROOT: root, EVOLVE_BENCH: '0' },
   })
 }
 
@@ -395,4 +397,27 @@ test('回归锁·major：被去重拦下的提案标终态 duplicate（不再占
   assert.ok(after.includes('status: duplicate'), '被拒提案应标终态')
   assert.ok(!after.includes('status: pending'), '不能还留在 pending')
   assert.ok(!after.includes('status: applied'), '也不能冒充 applied')
+})
+
+
+test('回归锁：效果闸脚本无法启动时（node exit 1 但无 gate 结论）不得判退步', async () => {
+  const root = await mkRoot('t-bench-crash')
+  // 造一个必然启动失败的 eval-bench（import 不存在的模块 → node exit 1）
+  await fs.writeFile(
+    path.join(root, 'scripts/evolve/eval-bench.mjs'),
+    "import './definitely-not-here.mjs'\n",
+  )
+  const prop = path.join(root, 'workspace/evolve/proposals/p.md')
+  await fs.writeFile(prop, proposal('p', ['- 正常补丁']))
+  const promptFile = path.join(root, 'workspace/leader/PROMPT.md')
+  // 打开效果闸（默认 runApply 会关掉）
+  const r = spawnSync(process.execPath, [APPLY, '--file', prop, '--yes'], {
+    encoding: 'utf8',
+    env: { ...process.env, EVOLVE_APPLY_ROOT: root, EVOLVE_BENCH: '1' },
+  })
+  assert.equal(r.status, 0, `脚本崩溃不该被当成效果退步而回滚: ${r.stdout}`)
+  assert.ok(
+    (await fs.readFile(promptFile, 'utf8')).includes('正常补丁'),
+    '补丁应正常保留（基础设施故障不回滚）',
+  )
 })

@@ -7,8 +7,11 @@
  *  1. **pre-apply 快照**：改动前对整个 evolve 编辑面（3 角色 PROMPT + seed
  *     镜像 + BEHAVIORAL_RULES）打版本化快照（复用 F4 config-snapshot 的
  *     createSnapshotStore——同一套原子/安全逻辑，两套白名单）。
- *  2. **eval 不过自动回滚**：原来 eval 失败只打一行"consider lineage
- *     rollback"然后照常 exit 0（fail-soft）——补丁留在 PROMPT 里没人管。
+ *  2. **两道闸不过自动回滚**：结构闸 `eval-skills`（静态 lint）+ 效果闸
+ *     `eval-bench`（F6b，真跑引擎按 rubric 打分，低于基线即退步）。原来
+ *     eval 失败只打一行"consider lineage rollback"然后照常 exit 0
+ *     （fail-soft）——补丁留在 PROMPT 里没人管。
+ *     ⚠️ 效果闸 exit 2（评估无效/基础设施故障）**不触发回滚**。
  *     现在默认恢复到 pre-apply 快照、提案改回 pending、applied 记录标
  *     .rolledback，exit 1。`--no-rollback` 保留旧 fail-soft 行为（逃生舱：
  *     eval-skills 因环境问题误报时不至于阻塞一切 apply）。
@@ -75,11 +78,18 @@ const snapStore = createSnapshotStore({
  */
 const LOCK_FILE = path.join(SNAP_DIR, '.apply-lock')
 let lockHeld = false
+let lockHeartbeat = null
+/** 心跳周期；陈旧判据 = 超过 3 个周期没续期（进程卡死） */
+const LOCK_BEAT_MS = 60_000
+const LOCK_STALE_MS = LOCK_BEAT_MS * 3
 // 本脚本有十余处 process.exit（各失败分支），它们会跳过 main 的 finally；
 // 逐个改调用点必然漏一个 → 统一挂 exit hook 同步释放（只删自己持有的锁）。
 process.on('exit', () => {
+  if (lockHeartbeat) clearInterval(lockHeartbeat)
   if (!lockHeld) return
   try {
+    const raw = JSON.parse(fsSync.readFileSync(LOCK_FILE, 'utf8'))
+    if (raw.pid !== process.pid) return // 已被抢占：不是我的锁，别删
     fsSync.rmSync(LOCK_FILE, { force: true })
   } catch {
     /* 退出路径上尽力而为 */
@@ -94,6 +104,18 @@ async function acquireLock() {
       await fh.writeFile(`${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`)
       await fh.close()
       lockHeld = true
+      // F6b 起 apply 全程含引擎调用（分钟级），必须续期——否则自己还在跑
+      // 就被后来者按「陈旧」抢走锁，两个 apply 并发改编辑面
+      lockHeartbeat = setInterval(() => {
+        const tmp = `${LOCK_FILE}.beat.${process.pid}`
+        try {
+          fsSync.writeFileSync(tmp, `${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`)
+          fsSync.renameSync(tmp, LOCK_FILE)
+        } catch {
+          /* 续期失败下轮再试 */
+        }
+      }, LOCK_BEAT_MS)
+      lockHeartbeat.unref?.()
       return true
     } catch (e) {
       if (e.code !== 'EEXIST') throw e
@@ -107,7 +129,12 @@ async function acquireLock() {
             return false
           }
         })()
-        if (alive && Date.now() - raw.at < 600_000) return false
+        // 只有「进程已死」或「心跳陈旧（卡死）」才允许抢占。
+        // 原判据 `alive && age < 600s` 会把一个还在跑长任务的活进程踢掉。
+        if (alive && Date.now() - raw.at < LOCK_STALE_MS) return false
+        console.error(
+          `抢占锁：pid=${raw.pid} alive=${alive} age=${Math.round((Date.now() - raw.at) / 1000)}s`,
+        )
       } catch {
         /* 锁文件损坏：按陈旧处理 */
       }
@@ -116,10 +143,32 @@ async function acquireLock() {
   }
   return false
 }
-function releaseLock() {
-  if (!lockHeld) return Promise.resolve()
+/** 锁文件当前是否仍属于本进程（破坏性动作前的归属复核）。 */
+async function stillHoldLock() {
+  if (!lockHeld) return false
+  try {
+    const raw = JSON.parse(await fs.readFile(LOCK_FILE, 'utf8'))
+    return raw.pid === process.pid
+  } catch {
+    return false
+  }
+}
+
+async function releaseLock() {
+  if (lockHeartbeat) {
+    clearInterval(lockHeartbeat)
+    lockHeartbeat = null
+  }
+  if (!lockHeld) return
   lockHeld = false
-  return fs.rm(LOCK_FILE, { force: true }).catch(() => {})
+  // 只删自己的锁：被抢占后锁文件已属于别人，删了会放两个进程同时进来
+  try {
+    const raw = JSON.parse(await fs.readFile(LOCK_FILE, 'utf8'))
+    if (raw.pid !== process.pid) return
+  } catch {
+    return
+  }
+  await fs.rm(LOCK_FILE, { force: true }).catch(() => {})
 }
 
 
@@ -383,7 +432,7 @@ async function applyProposalFile(file, yes) {
     text.replace(/status:\s*pending/, 'status: applied'),
     'utf8',
   )
-  // P0: regression eval after apply
+  // P0: regression eval after apply（结构闸：文件在不在、含不含关键词）
   const ev = spawnSync(
     process.execPath,
     [path.join(ROOT, 'scripts/evolve/eval-skills.mjs')],
@@ -395,15 +444,85 @@ async function applyProposalFile(file, yes) {
   } catch {
     evalReport = { raw: (ev.stdout || '').slice(0, 500), status: ev.status }
   }
-  if (ev.status !== 0) {
+
+  // F6b 效果闸（结构闸过了才跑——结构都坏了没必要花钱跑引擎）。
+  // 三态：pass / regressed / invalid。**invalid 绝不触发回滚**——那是基础
+  // 设施故障（引擎超时、网络抖动），把它当"效果变差"会回滚掉好补丁。
+  let benchReport = null
+  let benchRegressed = false
+  const benchEnabled = process.env.EVOLVE_BENCH !== '0' && !has('no-bench')
+  if (ev.status === 0 && benchEnabled) {
+    // 必须给上限：效果闸含引擎调用，卡住会把 apply（连同锁）拖到天荒地老
+    const benchTimeoutMs = Math.max(
+      300_000,
+      Math.min(1_800_000, Number(process.env.EVOLVE_BENCH_TIMEOUT_MS) || 900_000),
+    )
+    const bench = spawnSync(
+      process.execPath,
+      [path.join(ROOT, 'scripts/evolve/eval-bench.mjs'), '--gate', '--record', '--quiet'],
+      { cwd: ROOT, encoding: 'utf8', env: process.env, timeout: benchTimeoutMs },
+    )
+    try {
+      benchReport = JSON.parse(bench.stdout || '{}')
+    } catch {
+      benchReport = { raw: (bench.stdout || '').slice(0, 300), status: bench.status }
+    }
+    // exit 1 = 分数低于基线（真效果退步）；exit 2 = 评估无效（不判退步）。
+    // ⚠️ 光看 exit code 不够：脚本本身起不来（模块缺失/语法错）时 node 也退
+    // 1，会把基础设施故障误判成效果退步而触发回滚——必须同时确认输出里带
+    // 了 gate:'regressed' 这个**评估器自己下的结论**（自测实锤，见测试
+    // 「脚本无法启动时不得判退步」）。
+    // 被 timeout 杀掉 = 基础设施故障（spawnSync 会给 signal/error），
+    // 绝不能落进 benchRegressed
+    const killedByTimeout = Boolean(bench.error) || bench.signal === 'SIGTERM'
+    benchRegressed = !killedByTimeout && bench.status === 1 && benchReport?.gate === 'regressed'
+    if (killedByTimeout) {
+      console.error('bench 超时被杀，按无效处理不回滚:', String(bench.error?.code || bench.signal))
+      benchReport = { ...(benchReport || {}), invalid: true, error: 'bench_timeout' }
+    }
+    if (!killedByTimeout && bench.status === 1 && !benchRegressed) {
+      console.error(
+        'bench exit 1 但没给出 regressed 结论（多半是脚本没起来），按无效处理不回滚:',
+        String(bench.stderr || bench.stdout || '').slice(0, 200),
+      )
+    }
+    if (bench.status === 2) {
+      console.error('bench invalid（基础设施故障，不作为回滚依据）:', JSON.stringify(benchReport?.failures || benchReport).slice(0, 200))
+    }
+  }
+
+  // 效果闸的最终标签（disabled/pass/noisy/regressed/invalid…）——放进回执顶层，
+  // 否则 bench 静默停跑时卡片上只看到 ok:true，没人知道这次没过闸
+  const effectGate = !benchEnabled ? 'disabled' : benchReport?.gate || (benchReport?.invalid ? 'invalid' : 'invalid')
+
+  if (ev.status !== 0 || benchRegressed) {
     // F6a-2：eval 不过 → 自动回滚到 pre-apply 快照（--no-rollback 走旧 fail-soft）
     if (has('no-rollback')) {
       console.error(
-        'eval-skills FAILED after apply — rollback DISABLED by flag; lineage bak:',
+        `${ev.status !== 0 ? 'eval-skills' : 'benchmark'} FAILED after apply — rollback DISABLED by flag; lineage bak:`,
         r1.bak,
       )
       if (has('strict-eval')) process.exit(1)
     } else {
+      // 锁可能在长时间 bench 期间被抢占（心跳失败/进程被 STOP）。此时编辑面
+      // 可能已含他人改动，restore 会把别人的补丁一起抹掉——宁可留补丁交人工
+      if (!(await stillHoldLock())) {
+        console.log(
+          JSON.stringify(
+            {
+              ok: false,
+              error: 'lock_lost_rollback_skipped',
+              patchStillApplied: true,
+              baseline: `v${baseline}`,
+              lineageBak: r1.bak,
+              hint: '本轮锁已被抢占，编辑面可能含其它进程改动；未执行回滚，请人工核对',
+            },
+            null,
+            2,
+          ),
+        )
+        process.exit(1)
+      }
       let rb = null
       let rbErr = null
       try {
@@ -478,6 +597,8 @@ async function applyProposalFile(file, yes) {
           {
             ok: false,
             error: accountingFailed.length ? 'eval_failed_rolled_back_partial' : 'eval_failed_rolled_back',
+            gate: ev.status !== 0 ? 'structure' : 'effect',
+            effectGate,
             rolledBackTo: `v${baseline}`,
             restored: rb.restored.length,
             undoVersion: rb.undoVersion ?? null,
@@ -493,6 +614,9 @@ async function applyProposalFile(file, yes) {
               total: evalReport.total,
               failedRequired: evalReport.failedRequired,
             },
+            bench: benchReport
+              ? { gate: benchReport.gate, total: benchReport.total, baseline: benchReport.baseline?.total ?? null, delta: benchReport.delta }
+              : null,
           },
           null,
           2,
@@ -518,6 +642,23 @@ async function applyProposalFile(file, yes) {
           total: evalReport.total,
           failedRequired: evalReport.failedRequired,
         },
+        effectGate,
+        ...(effectGate === 'invalid'
+          ? { effectGateWarning: benchReport?.error || benchReport?.failures?.[0]?.failure || 'bench_no_verdict' }
+          : {}),
+        bench: benchReport
+          ? {
+              gate: benchReport.gate ?? null,
+              invalid: benchReport.invalid ?? null,
+              // invalid 时把 total 显示成 null——0 分与 ok:true 并排会被误读成「跑了且很差」
+              total: benchReport.invalid ? null : benchReport.total,
+              maxTotal: benchReport.maxTotal,
+              baseline: benchReport.baseline?.total ?? null,
+              delta: benchReport.delta,
+            }
+          : benchEnabled
+            ? null
+            : 'disabled',
       },
       null,
       2,
