@@ -68,6 +68,21 @@ test('「停 #ab12」解析成句柄停止；裸「停」语义不变；非法�
   assert.equal(notHandle.isStop, false, '带自然语言尾串的不是停止命令，按任务处理')
 })
 
+test('包裹符号不挡指令（2026-07-27 真机：照剧本粘贴带「」整句被当任务）', () => {
+  const h = parseRoleDirectives('「停 #7076」')
+  assert.equal(h.isStop, true, '「停 #7076」必须认——真机翻车原样')
+  assert.equal(h.stopHandle, '7076')
+  assert.equal(parseRoleDirectives('“停”').isStop, true)
+  assert.equal(parseRoleDirectives('『新话题』').isNewTopic, true)
+  assert.equal(parseRoleDirectives('「帮助」').isHelp, true)
+  // 全角＃（中文输入法直出）
+  assert.equal(parseRoleDirectives('停 ＃7076').stopHandle, '7076')
+  // 正文里带书名号的正常任务不受影响
+  const task = parseRoleDirectives('帮我把「停机公告」写一份')
+  assert.equal(task.isStop, false)
+  assert.match(task.body, /停机公告/, '任务正文的引号内容一个字不能动')
+})
+
 test('「进度」命令词命中；普通提问不误伤', () => {
   for (const s of ['进度', '任务进度', '后台任务', '/tasks', '查进度']) {
     assert.equal(matchCommand(s), 'progress', s)
