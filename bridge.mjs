@@ -1690,14 +1690,35 @@ async function startApp(cred, ctx, shared) {
           // F5：「停 #ab12」——按句柄精确停后台任务，不碰当前会话的前台任务
           const r = await bgTasks.stopByHandle(resolved.stopHandle)
           const rec = bgTasks.get(resolved.stopHandle)
+          if (!r.ok && r.reason === 'not_found') {
+            // 不是平台句柄（多半是引擎自己造的 task id——grok 会用自己的
+            // background 工具接管长任务并教用户停一个 36 位 UUID，真机实锤）。
+            // 用户意图明确是「停掉在跑的东西」→ 停当前会话前台任务，并把
+            // 平台/引擎两套口令的区别说破。停止类消息绝不入队。
+            const killedFg = sessionRuntime.stop(sessionKey)
+            await sendCard(client, chatId, {
+              title: killedFg ? bt(badge, '⏹ 已停止当前任务') : bt(badge, '⏹ 无运行中任务'),
+              template: killedFg ? 'orange' : 'grey',
+              body: [
+                `#${resolved.stopHandle.slice(0, 12)}${resolved.stopHandle.length > 12 ? '…' : ''} 不是平台任务句柄（平台句柄是 4 位，见「已转后台」卡片）。`,
+                killedFg
+                  ? '已按你的意图**停止当前会话在跑的任务**。'
+                  : '当前会话也没有在跑的任务。',
+                '',
+                '发「进度」可查看平台后台任务列表。',
+              ].join('\n'),
+            }).catch(() =>
+              sendText(client, chatId, killedFg ? '⏹ 已停止当前任务' : '⏹ 无运行中任务'),
+            )
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
           await sendCard(client, chatId, {
             title: r.ok ? bt(badge, `⏹ 已停止 · 任务 #${resolved.stopHandle}`) : bt(badge, '⏹ 没停成'),
             template: r.ok ? 'orange' : 'grey',
             body: r.ok
               ? `后台任务 #${resolved.stopHandle} 已发送停止信号。\n${rec?.promptPreview ? `任务：${rec.promptPreview}` : ''}`
-              : r.reason === 'not_found'
-                ? `没有找到任务 #${resolved.stopHandle}。发「进度」查看当前后台任务。`
-                : `任务 #${resolved.stopHandle} 已经结束（${rec?.status === 'stopped' ? '此前已停止' : '已完成'}），无需再停。`,
+              : `任务 #${resolved.stopHandle} 已经结束（${rec?.status === 'stopped' ? '此前已停止' : '已完成'}），无需再停。`,
           }).catch(() =>
             sendText(client, chatId, r.ok ? `⏹ 已停止 #${resolved.stopHandle}` : '⏹ 没停成，发「进度」查看'),
           )
@@ -1706,14 +1727,20 @@ async function startApp(cred, ctx, shared) {
         }
         if (resolved.isStop) {
           const killed = sessionRuntime.stop(sessionKey)
+          // F5：裸「停」只停前台；后台任务点名才停（红线）——但要把在跑的
+          // 后台句柄列出来，别让用户以为「停」了个寂寞
+          const bgRunning = bgTasks.listByChat(chatId).running
+          const bgHint = bgRunning.length
+            ? `\n\n后台还有 ${bgRunning.map((t) => `#${t.handle}`).join(' ')} 在跑（不受影响）——要停哪个就发「停 #句柄」。`
+            : ''
           await sendCard(client, chatId, {
             title: killed
               ? bt(badge, '⏹ 已请求停止')
               : bt(badge, '⏹ 无运行中任务'),
             template: killed ? 'orange' : 'grey',
             body: killed
-              ? `已向当前会话发送 SIGTERM。\n\`${sessionKey.slice(0, 48)}…\``
-              : '当前会话没有可停止的 grok 进程。',
+              ? `已向当前会话发送 SIGTERM。\n\`${sessionKey.slice(0, 48)}…\`${bgHint}`
+              : `当前会话没有可停止的 grok 进程。${bgHint}`,
           }).catch(() =>
             sendText(
               client,

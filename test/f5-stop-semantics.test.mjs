@@ -77,6 +77,11 @@ test('包裹符号不挡指令（2026-07-27 真机：照剧本粘贴带「」整
   assert.equal(parseRoleDirectives('「帮助」').isHelp, true)
   // 全角＃（中文输入法直出）
   assert.equal(parseRoleDirectives('停 ＃7076').stopHandle, '7076')
+  // 引擎自造的 36 位 UUID（2026-07-27 真机：grok 教用户停它自己的 task id，
+  // 用户照发被当任务排队）——停止类消息绝不入队，是不是平台句柄 bridge 分流
+  const uuid = parseRoleDirectives('停 019fa26f-a0eb-73e3-96cc-19f4ca3f3663')
+  assert.equal(uuid.isStop, true, 'UUID 形态也必须进停止分支，不许排队')
+  assert.equal(uuid.stopHandle, '019fa26f-a0eb-73e3-96cc-19f4ca3f3663')
   // 正文里带书名号的正常任务不受影响
   const task = parseRoleDirectives('帮我把「停机公告」写一份')
   assert.equal(task.isStop, false)
