@@ -82,6 +82,11 @@ test('管理台四个面板齐全，且 tab 与面板一一对应', () => {
   }
 })
 
+test('管理台保留飞书开发文档入口，且新窗口安全打开', () => {
+  assert.match(ADMIN, /https:\/\/open\.feishu\.cn\/document\/home\/index/)
+  assert.match(ADMIN, /target="_blank" rel="noopener noreferrer"/)
+})
+
 test('用户后台四个面板齐全；memory / skills 是飞书卡片深链的落点，不能改名', () => {
   for (const t of ['overview', 'memory', 'profile', 'skills']) {
     assert.ok(DASH.includes(`id="pane-${t}"`), `缺面板 ${t}`)

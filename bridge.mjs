@@ -724,7 +724,7 @@ async function startApp(cred, ctx, shared) {
    * @returns {boolean} 是否确实是权限问题（是则调用方不用再发通用报错）
    */
   const permNotifiedAt = new Map()
-  async function maybeSendPermissionCard(client, chatId, err) {
+  async function maybeSendPermissionCard(client, chatId, err, { onAuthorized } = {}) {
     try {
       const cls = classifyThrown(err)
       if (cls.kind === 'none') return false
@@ -732,14 +732,55 @@ async function startApp(cred, ctx, shared) {
       const last = permNotifiedAt.get(key) || 0
       if (Date.now() - last < 30 * 60 * 1000) return true
       permNotifiedAt.set(key, Date.now())
+      let userAuthUrl = ''
+      if (
+        cls.kind === 'scope' &&
+        cls.scopes.length &&
+        ctx.kind === 'user' &&
+        sandbox?.userRootHost &&
+        larkAuthBroker
+      ) {
+        try {
+          const flow = await larkAuthBroker.start({
+            uid: ctx.uid,
+            userRoot: sandbox.userRootHost,
+            scopes: cls.scopes,
+            onComplete: async ({ ok }) => {
+              if (ok) {
+                await sendCard(client, chatId, {
+                  title: '✅ 飞书权限已生效，正在自动续跑',
+                  template: 'green',
+                  body: '平台已收到用户身份授权，正在自动重新执行刚才的任务；不用重新发送。',
+                })
+                await onAuthorized?.()
+              } else {
+                await sendCard(client, chatId, {
+                  title: '⚠️ 飞书权限授权未完成',
+                  template: 'orange',
+                  body: '授权链接已过期或未完成。平台会在下一次检测到缺权时重新生成申请卡。',
+                })
+              }
+            },
+          })
+          userAuthUrl = flow.url
+        } catch (authErr) {
+          log('permission user auth start fail', `uid=${ctx.uid}`, String(authErr.message || authErr).slice(0, 120))
+        }
+      }
       const card = buildPermissionCard(cls, {
         appId: cred.appId,
         brand: cred.brand,
         dashboardUrl: await dashboardUrl(),
+        userAuthUrl,
       })
       if (!card) return false
-      await sendActionCard(client, chatId, card)
-      log('permission card sent', cls.kind, cls.scopes.join(',') || `code=${cls.code}`)
+      const messageId = await sendActionCard(client, chatId, card)
+      log(
+        'permission card sent',
+        cls.kind,
+        cls.scopes.join(',') || `code=${cls.code}`,
+        `message_id=${messageId || '(missing)'}`,
+      )
       return true
     } catch (e) {
       log('permission card fail', String(e.message || e).slice(0, 120))
@@ -1999,6 +2040,41 @@ async function startApp(cred, ctx, shared) {
                 // 转后台后它继续在后台跑完，完成/失败卡照推、记账照做，
                 // **不抄第二份交付代码**（抄了必然漂移）。
                 const work = (async () => {
+                let authRetryStarted = false
+                const retryAfterAuth = async (reason = '飞书授权') => {
+                  if (authRetryStarted) return
+                  authRetryStarted = true
+                  const retrySessionKey = `${sessionKey}:auth-retry:${Date.now()}`
+                  try {
+                    const retryReply = await runTask(mergedBody, {
+                      sessionKey: retrySessionKey,
+                      chatId: taskChatId,
+                      cwd: taskCwd,
+                      mapStore,
+                      historyText: '',
+                      sessionRuntime,
+                      role: taskRole,
+                    })
+                    const messageId = await sendCard(client, taskChatId, {
+                      title: bt(taskBadge, '✅ 授权后任务已完成'),
+                      template: 'green',
+                      body: String(retryReply || '(无文本输出)').slice(0, 8000),
+                    })
+                    log('auth retry delivered', `uid=${ctx.uid}`, reason, `message_id=${messageId || '(missing)'}`)
+                  } catch (retryErr) {
+                    authRetryStarted = false
+                    const permissionAgain = await maybeSendPermissionCard(client, taskChatId, retryErr, {
+                      onAuthorized: () => retryAfterAuth('追加权限'),
+                    })
+                    if (!permissionAgain) {
+                      await sendCard(client, taskChatId, {
+                        title: bt(taskBadge, '⚠️ 授权后续跑失败'),
+                        template: 'red',
+                        body: presentTaskFailure(retryErr?.message, retryErr?.partialOutput).body,
+                      })
+                    }
+                  }
+                }
                 try {
                   const histLimit = Number(process.env.CHAT_HISTORY_LIMIT || 12)
                   const taskPreview =
@@ -2118,17 +2194,16 @@ async function startApp(cred, ctx, shared) {
                             userRoot: sandbox.userRootHost,
                             domains: ['contact'],
                             onComplete: async ({ ok }) => {
-                              await sendCard(client, taskChatId, {
-                                title: ok ? '✅ 通讯录授权已完成' : '⚠️ 通讯录授权未完成',
-                                template: ok ? 'green' : 'orange',
-                                body: ok
-                                  ? '用户身份已经登录。请重新发送刚才的通讯录查询。'
-                                  : '授权链接已过期或未完成，请重新发送通讯录查询获取新链接。',
+                              if (ok) await retryAfterAuth('通讯录授权')
+                              else await sendCard(client, taskChatId, {
+                                title: '⚠️ 通讯录授权未完成',
+                                template: 'orange',
+                                body: '授权链接已过期或未完成。平台会在下一次检测到缺权时重新生成申请卡。',
                               })
                             },
                           })
                           actionUrl = flow.url
-                          actionBody = '查询通讯录还需要单独登录一次用户身份。请点击下面按钮完成授权；完成后重新发送原任务。'
+                          actionBody = '查询通讯录还需要单独登录一次用户身份。请点击下面按钮完成授权；完成后平台会自动续跑原任务。'
                         } catch (err) {
                           log('lark auth broker start fail', `uid=${ctx.uid}`, String(err.message || err).slice(0, 120))
                         }
@@ -2345,6 +2420,11 @@ async function startApp(cred, ctx, shared) {
                       ),
                   })
                   streaming = failDelivery.streaming
+                  if (!stopped) {
+                    await maybeSendPermissionCard(client, taskChatId, err, {
+                      onAuthorized: () => retryAfterAuth('飞书权限'),
+                    })
+                  }
                   for (const id of ids) await dedupe.forget(id)
                 } finally {
                   clearInterval(heartbeat)

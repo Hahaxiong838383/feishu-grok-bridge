@@ -217,6 +217,8 @@ const SHELL_CSS = `
 }
 `
 
+const FEISHU_DEV_DOCS_URL = 'https://open.feishu.cn/document/home/index'
+
 /** 顶栏：品牌 + 标题 + 版本 + 主操作。次要操作放左栏底部，别挤顶栏。 */
 function shellTop(icon, title, actions = '') {
   return `<header class="topbar">
@@ -1176,7 +1178,8 @@ ${shellRail(
       { id: 'skills', label: 'Skills', icon: I.box, n: skills.length, dot: pendingSkills > 0 },
       { id: 'orgs', label: '部门', icon: I.org, n: orgs.length },
     ],
-    `<button class="navi" onclick="location.reload()"><span class="ico">${I.refresh}</span><span class="lb">刷新数据</span></button>
+    `<a class="navi" href="${FEISHU_DEV_DOCS_URL}" target="_blank" rel="noopener noreferrer"><span class="ico">${I.search}</span><span class="lb">飞书开发文档</span></a>
+<button class="navi" onclick="location.reload()"><span class="ico">${I.refresh}</span><span class="lb">刷新数据</span></button>
 <a class="navi" href="/admin/logout"><span class="ico">${I.out}</span><span class="lb">退出登录</span></a>`,
   )}
 <div class="panes">

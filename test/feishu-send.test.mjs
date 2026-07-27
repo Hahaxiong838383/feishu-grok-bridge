@@ -49,6 +49,24 @@ test('sendReply(forceCard) 回传 message_id', async () => {
   assert.equal(id, 'om_1')
 })
 
+test('sendActionCard 成功与降级都回传 message_id', async () => {
+  const s = createFeishuSender()
+  assert.equal(
+    await s.sendActionCard(stubClient(), 'oc_x', {
+      title: '授权',
+      body: '请授权',
+      buttons: [{ text: '去授权', url: 'https://open.feishu.cn/app/cli_x/auth' }],
+    }),
+    'om_1',
+  )
+  const fallback = await s.sendActionCard(stubClient({ failCard: true }), 'oc_x', {
+    title: '授权',
+    body: '请授权',
+    buttons: [{ text: '去授权', url: 'https://open.feishu.cn/app/cli_x/auth' }],
+  })
+  assert.match(fallback, /^om_/)
+})
+
 test('卡片失败降级成文本时，仍回传文本那条的 id', async () => {
   const c = stubClient({ failCard: true })
   const s = createFeishuSender()

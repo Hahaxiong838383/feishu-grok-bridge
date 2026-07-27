@@ -111,6 +111,12 @@ node archive-to-memory.mjs --dir ~/.grok/sessions-archive/<archived-dir> --reaso
 3. 仅白名单 openId（默认扫码授权者）
 4. 可发 **图片 / 文件**（私聊直接发；群需 @Bot），附带说明文字更佳
 
+### 飞书开放接口查证与权限闭环
+
+- 管理台左栏常驻[飞书开发文档](https://open.feishu.cn/document/home/index)入口。
+- Bot 对接口、字段、scope 或参数不确定时，先用用户身份运行 `lark-cli schema ... --as user` 查官方 schema；无 typed command 再查开发文档对应板块，并用 `lark-cli api ... --as user --dry-run` 核对。
+- Kimi/Grok/国产订阅在工具输出中遇到飞书缺权时，网关解析官方 scope/link，主动发送权限申请卡；授权完成后自动续跑原任务，不要求用户重发。
+
 ## 安全
 
 - App Secret 只在进程内存
