@@ -77,8 +77,8 @@ import {
 import { createDirectoryLookup } from './lib/directory-lookup.mjs'
 import { buildDigest, digestHash } from './lib/memory-digest.mjs'
 import { ensureUserMemory } from './lib/memory-provision.mjs'
-import { ensureAgentsBlocks, ensureOmpMemoryMcp } from './lib/omp-harness.mjs'
-import { ensureMemorySeed } from './lib/memory-seed.mjs'
+import { ensureAgentsBlocks, ensureOmpMemoryMcp, ensureKimiMemoryMcp } from './lib/omp-harness.mjs'
+import { ensureMemorySeed, ensureMemoryScaffold } from './lib/memory-seed.mjs'
 import { captureExchange } from './lib/memory-capture.mjs'
 import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
@@ -965,6 +965,30 @@ async function startApp(cred, ctx, shared) {
   if (sandbox) {
     if (sandbox.engine === 'kimi') {
       await ensureUserKimiScaffold(sandbox, { log })
+      // ②（2026-07-27）kimi 记忆+人设补齐——照 omp 成熟三件套：
+      // 实例 provision → MCP 注入 $KIMI_CODE_HOME/mcp.json → SOUL/方法论/记忆指引
+      // 进 workspace/AGENTS.md 托管块（kimi 原生读 cwd AGENTS.md）。
+      // 此前「kimi 无 MCP 机制」的断言已证伪：kimi-code 官方文档
+      // customization/mcp 明确支持 $KIMI_CODE_HOME/mcp.json（url+headers）。
+      // 失败不阻断连接——记忆/人设是增益能力，不该让用户连不上 Bot。
+      try {
+        if (process.env.H_USER_MEMORY !== '0') {
+          const mem = await ensureUserMemory(ctx.uid, { root: ROOT, log })
+          if (mem) {
+            await ensureKimiMemoryMcp(sandbox, { ...mem, log })
+            // 无 grok 同步腿 → wiki 记忆文件要自己建，否则捕获/播种 no-target 空转
+            await ensureMemoryScaffold(ctx.uid, mem, {
+              name: ctx.name || '',
+              org: ctx.orgLabel || ctx.org || '',
+              log,
+            }).catch((err) => log('memory scaffold fail', String(err.message || err).slice(0, 140)))
+          }
+        }
+        // 顺序：先 MCP 后托管块——h-mem 块按 mcp.json 是否存在决定要不要教工具
+        await ensureAgentsBlocks(sandbox, { log })
+      } catch (err) {
+        log('kimi harness fail', String(err.message || err).slice(0, 140))
+      }
     } else if (isOmpEngine(sandbox.engine)) {
       // omp（智谱/MiniMax）平台 harness（2026-07-26 川哥真机抓出欠账后补齐）：
       // SOUL 人格/方法论/记忆指引 → workspace/AGENTS.md 托管块（引擎无关层，
@@ -973,7 +997,16 @@ async function startApp(cred, ctx, shared) {
       try {
         if (process.env.H_USER_MEMORY !== '0') {
           const mem = await ensureUserMemory(ctx.uid, { root: ROOT, log })
-          if (mem) await ensureOmpMemoryMcp(sandbox, { ...mem, log })
+          if (mem) {
+            await ensureOmpMemoryMcp(sandbox, { ...mem, log })
+            // ②（2026-07-27）omp 同款缺口一并补：无 grok 同步腿则 wiki 记忆
+            // 文件不存在，captureExchange 恒 no-target——scaffold 建出来才有落点
+            await ensureMemoryScaffold(ctx.uid, mem, {
+              name: ctx.name || '',
+              org: ctx.orgLabel || ctx.org || '',
+              log,
+            }).catch((err) => log('memory scaffold fail', String(err.message || err).slice(0, 140)))
+          }
         }
         await ensureAgentsBlocks(sandbox, { log })
       } catch (err) {
@@ -984,7 +1017,7 @@ async function startApp(cred, ctx, shared) {
       // H-P3.5：存量用户 config 的 [memory] enabled=false → true（写侧管线）。
       await ensureGrokMemoryEnabled(sandbox, { log })
       // H-P3.1：拉起该用户专属的 ai-memory 实例并挂成沙箱内 MCP。
-      // 失败不阻断——记忆是增益能力，不该让用户连不上 Bot（kimi 无 MCP 机制，跳过）。
+      // 失败不阻断——记忆是增益能力，不该让用户连不上 Bot。
       if (process.env.H_USER_MEMORY !== '0') {
         const mem = await ensureUserMemory(ctx.uid, { root: ROOT, log })
         if (mem) {

@@ -930,6 +930,7 @@ async function main() {
               ? {
                   wired: r.memory.wired !== false, // 老执行面不发此字段 → 视为已接
                   note: cap(r.memory.note, 160),
+                  nativeNa: cap(r.memory.nativeNa, 80),
                   mcpConfigured: r.memory.mcpConfigured == null ? null : Boolean(r.memory.mcpConfigured),
                   memoryEnabled: r.memory.memoryEnabled == null ? null : Boolean(r.memory.memoryEnabled),
                   vectors: r.memory.vectors && typeof r.memory.vectors === 'object'

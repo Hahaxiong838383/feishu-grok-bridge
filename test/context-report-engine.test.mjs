@@ -58,17 +58,29 @@ async function seedUser(uid, { engine } = {}) {
   return root
 }
 
-test('kimi：按 kimi 装配面出报告，未接入能力标 wired:false', async () => {
-  await seedUser('u-kimi1', { engine: 'kimi' })
+test('kimi：按 kimi 装配面出报告（② 后：SOUL 经托管块、记忆走 MCP 探针）', async () => {
+  const root = await seedUser('u-kimi1', { engine: 'kimi' })
   const r = await buildContextReport('u-kimi1', { engine: 'kimi' })
   assert.equal(r.engine.name, 'kimi')
   assert.match(r.engine.bin, /kimi/, 'engine.bin 必须指向 kimi 二进制，不是 grok')
-  assert.equal(r.systemPrompt.wired, false, 'kimi 没接 SOUL——不承认就是骗用户人设生效了')
-  assert.equal(r.memory.wired, false, 'kimi 没接记忆')
-  assert.equal(r.conversationHead.agentsWorkspace.total > 0, true)
+  assert.equal(r.systemPrompt.wired, true, '② 起 SOUL 经 workspace/AGENTS.md 托管块注入')
+  assert.match(r.systemPrompt.via, /AGENTS\.md/)
+  assert.equal(r.memory.mcpConfigured, null, '无 mcp.json → null（读不到），不是 false')
+  assert.ok(r.memory.nativeNa, 'kimi 无引擎原生记忆概念，要标不适用')
+  // 托管块落在 workspace/AGENTS.md → splitManaged 形状
+  assert.equal(typeof r.conversationHead.agentsWorkspace.managedChars, 'number')
   assert.ok(r.conversationHead.agentsGlobalNa, '托管全局块要标不适用，不是「不存在」')
   assert.match(r.skills.via, /--skills-dir/)
   assert.match(r.scopeNote, /kimi/, 'scopeNote 不能再写死 grok')
+
+  // 写入 mcp.json 后探针翻真
+  await fs.mkdir(path.join(root, '.kimi-code'), { recursive: true })
+  await fs.writeFile(
+    path.join(root, '.kimi-code', 'mcp.json'),
+    JSON.stringify({ mcpServers: { 'ai-memory': { url: 'http://127.0.0.1:1/mcp' } } }),
+  )
+  const r2 = await buildContextReport('u-kimi1', { engine: 'kimi' })
+  assert.equal(r2.memory.mcpConfigured, true, 'mcp.json 有 ai-memory → 探针必须翻真')
 })
 
 test('trace-layer：任务解析正确，且正文一个字不出境（隐私锁）', async () => {
@@ -109,17 +121,41 @@ test('grok 缺省：老调用方不传 engine，形状不回归', async () => {
   assert.notEqual(r.trace?.source, 'trace-layer')
 })
 
-test('omp(minimax)：SOUL 经 AGENTS.md 托管块（已接线），记忆未接', async () => {
-  await seedUser('u-omp1', { engine: 'minimax' })
+test('omp(minimax)：SOUL 经 AGENTS.md 托管块，记忆探 .omp/agent/mcp.json', async () => {
+  const root = await seedUser('u-omp1', { engine: 'minimax' })
   const r = await buildContextReport('u-omp1', { engine: 'minimax' })
   assert.equal(r.engine.name, 'minimax')
   assert.equal(r.systemPrompt.wired, true, 'omp 的人设是接了的（ensureAgentsBlocks），别谎报没接')
   assert.match(r.systemPrompt.via, /AGENTS\.md/)
-  assert.equal(r.memory.wired, false)
+  assert.equal(r.memory.mcpConfigured, null, '无 mcp.json → null')
+  assert.ok(r.memory.nativeNa)
   // omp 的托管块落在 workspace/AGENTS.md → 必须给 splitManaged 拆分形状
   assert.equal(typeof r.conversationHead.agentsWorkspace.managedChars, 'number')
   assert.match(r.skills.via, /overlay/)
   assert.equal(r.trace.source, 'trace-layer')
+
+  await fs.mkdir(path.join(root, '.omp', 'agent'), { recursive: true })
+  await fs.writeFile(
+    path.join(root, '.omp', 'agent', 'mcp.json'),
+    JSON.stringify({ mcpServers: { 'ai-memory': { url: 'http://127.0.0.1:1/mcp' } } }),
+  )
+  const r2 = await buildContextReport('u-omp1', { engine: 'minimax' })
+  assert.equal(r2.memory.mcpConfigured, true, 'omp 探针必须探 .omp/agent/mcp.json')
+})
+
+test('托管块计入 splitManaged：h-soul 块存在时 managedChars > 0 且标 [有]', async () => {
+  const root = await seedUser('u-kimi3', { engine: 'kimi' })
+  const soulBlock = [
+    '<!-- h-soul:begin -->',
+    '## 助手人格与固定信息（用户在平台后台配置，以此为准）',
+    '叫我测试员。',
+    '<!-- h-soul:end -->',
+  ].join('\n')
+  await fs.appendFile(path.join(root, 'workspace', 'AGENTS.md'), `\n${soulBlock}\n`)
+  const r = await buildContextReport('u-kimi3', { engine: 'kimi' })
+  const aw = r.conversationHead.agentsWorkspace
+  assert.ok(aw.managedChars > 0, 'h-soul 托管块必须计入 managedChars——恒 0 就是 ① 的标记清单漏了')
+  assert.equal(aw.blocks['h-soul'], true)
 })
 
 test('未知 engine 值走 sanitizeEngine 兜底成 grok（不炸不猜）', async () => {

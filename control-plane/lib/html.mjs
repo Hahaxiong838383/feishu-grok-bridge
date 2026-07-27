@@ -1469,13 +1469,14 @@ async function ctxView(uid){
     L.push('')
     L.push('── 记忆通道 ──')
     const mm=c.memory||{}
-    if(mm.wired===false){
+    if(mm.wired===false){ // 旧报告兼容（v1.21.0 短暂存在过的形状）
       L.push('  '+(mm.note||'记忆系统尚未接入该引擎'))
       const v0=mm.vectors
       if(v0) L.push('  （检测到记忆实例：'+v0.withVector+'/'+v0.total+' —— 接线状态与实例不一致，值得查）')
     }else{
       L.push('  MCP 已挂进沙箱      '+(mm.mcpConfigured===null?'读不到':(mm.mcpConfigured?'是':'否 <- agent 完全没有记忆能力')))
-      L.push('  引擎原生记忆已开    '+(mm.memoryEnabled===null?'读不到':(mm.memoryEnabled?'是':'否 <- 不会产出记忆')))
+      // kimi/omp 无引擎原生记忆概念（nativeNa），别显示成「读不到」吓人
+      L.push('  引擎原生记忆已开    '+(mm.nativeNa?mm.nativeNa:(mm.memoryEnabled===null?'读不到':(mm.memoryEnabled?'是':'否 <- 不会产出记忆'))))
       const v=mm.vectors
       L.push('  语义索引覆盖        '+(v?(v.withVector+'/'+v.total+(v.missing?('   <- 有 '+v.missing+' 条检索不到'):'')):'读不到'))
     }
@@ -1542,10 +1543,8 @@ async function memView(uid){
   }
   const m=d.mirror
   const lines=['【'+uid+' 记忆概览】']
-  // kimi / omp 引擎的记忆管线尚未接入：为空是预期不是故障，界面必须说破。
-  // 人设两码事：kimi 完全没接；omp（zhipu/minimax）已经走 AGENTS.md 托管块。
-  if(d.engine==='kimi')lines.push('注：该用户绑定 kimi 引擎——记忆与人设（SOUL.md）尚未接入该引擎（补齐规划中），下方为空是预期。')
-  else if(d.engine&&d.engine!=='grok')lines.push('注：该用户绑定 '+d.engine+' 引擎——记忆管线尚未接入（补齐规划中），记忆为空是预期；人设经 AGENTS.md 托管块注入、正常生效。')
+  // v1.22.0：三引擎记忆/人设已拉平（grok=MCP+原生同步；kimi/omp=MCP+网关捕获，
+  // SOUL 经 workspace/AGENTS.md 托管块）——不再需要按引擎打「为空是预期」补丁。
   if(!m){lines.push('（执行面尚未推送镜像——该用户还没有记忆内容）')}
   else{
     lines.push('条目 '+m.totals.pages+' · '+(m.totals.bytes/1024).toFixed(1)+'KB · 更新 '+hWhen(m.generatedAt,true))
