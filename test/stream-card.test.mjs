@@ -162,7 +162,9 @@ test('finish 后 push 不再产生写操作', async () => {
 })
 
 test('收尾可追加横排按钮组（分栏 direction=horizontal）', async () => {
-  const { buildCommandButtonsV2, COMMANDS } = await import('../lib/feishu-card.mjs')
+  // F5.1：按钮排源换成 PANEL_COMMANDS（比气泡多一个「任务历史」；
+  // 气泡 FOLLOW_UP_CONTENTS 仍锁 3 个——平台上限，别动）
+  const { buildCommandButtonsV2, PANEL_COMMANDS } = await import('../lib/feishu-card.mjs')
   const c = stub()
   const s = mk(c)
   await s.start('a')
@@ -173,10 +175,15 @@ test('收尾可追加横排按钮组（分栏 direction=horizontal）', async ()
   assert.equal(cs.columns.length, 1)
   assert.equal(cs.columns[0].direction, 'horizontal', '横排的关键属性')
   const btns = cs.columns[0].elements
-  assert.equal(btns.length, COMMANDS.length)
-  assert.deepEqual(btns.map((b) => b.text.content), COMMANDS.map((c2) => c2.text))
+  assert.equal(btns.length, PANEL_COMMANDS.length)
+  assert.deepEqual(btns.map((b) => b.text.content), PANEL_COMMANDS.map((c2) => c2.text))
   // 回调协议必须与 bridge 的 card.action.trigger 处理器对齐
   assert.deepEqual(btns[0].behaviors, [{ type: 'callback', value: { cmd: 'config', sk: 'SK-123' } }])
+  // 任务历史按钮：cmd 复用 bg_progress（任务面板回调），必须是 callback 型
+  const hist = btns.find((b) => b.text.content.includes('任务历史'))
+  assert.ok(hist, '完成卡按钮排必须有任务历史入口（川哥 2026-07-27）')
+  assert.equal(hist.behaviors[0].type, 'callback')
+  assert.equal(hist.behaviors[0].value.cmd, 'bg_progress')
   assert.ok(btns.every((b) => b.tag === 'button'))
 })
 
