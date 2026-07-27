@@ -39,9 +39,14 @@ test('ensureKimiMemoryMcp：新建 mcp.json，0600，字段只有 url/headers', 
   assert.equal(entry.headers.Authorization, 'Bearer tok-abc')
   assert.deepEqual(
     Object.keys(entry).sort(),
-    ['headers', 'url'],
-    'kimi 条目不许带 enabled 等 schema 外字段',
+    ['enabledTools', 'headers', 'url'],
+    '字段固定三件：url/headers/enabledTools',
   )
+  // Moonshot 严格 schema 事故锁（2026-07-27）：白名单必须排除 memory_read_page
+  //（root 层 anyOf+type 同级，一个工具 400 拒掉整包 tools）
+  assert.ok(!entry.enabledTools.includes('memory_read_page'), 'memory_read_page 会毒死整包 tools')
+  assert.ok(entry.enabledTools.includes('memory_query'), '检索主力工具必须在白名单')
+  assert.ok(entry.enabledTools.includes('memory_write_page'), '写入工具必须在白名单')
   // 幂等：同参重跑不写盘
   assert.equal(await ensureKimiMemoryMcp(spec, { port: 18299, token: 'tok-abc' }), false)
 })
@@ -99,6 +104,14 @@ test('ensureAgentsBlocks：h-mem 块认 kimi 的 mcp.json 位；SOUL 进 h-soul 
     1,
     'h-soul 块不许重复',
   )
+
+  // 摘除后（文件在但 mcpServers 空）→ h-mem 块必须撤下，不许教不存在的工具
+  //（2026-07-27 止血实况：只看文件存在会留下幽灵指引）
+  await fs.writeFile(path.join(root, '.kimi-code', 'mcp.json'), '{"mcpServers":{}}')
+  await ensureAgentsBlocks(spec, {})
+  const text3 = await fs.readFile(agents, 'utf8')
+  assert.ok(!text3.includes('<!-- h-mem:begin -->'), '空 mcpServers 时 h-mem 块要撤下')
+  assert.ok(text3.includes('叫我暗号手'), 'SOUL 块不受影响')
 })
 
 test('ensureMemoryScaffold：经 MCP 建两页骨架；已有布局或缺参不动', async () => {
