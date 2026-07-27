@@ -2110,6 +2110,17 @@ async function startApp(cred, ctx, shared) {
                   // 收尾失败 → delivered=false → 照旧补发一张普通完成卡，
                   // 宁可多一张卡，也不能把回复弄丢。
                   let delivered = false
+                  // F5.2：转过后台的任务，流式卡在 N 屏之上——原地改完 ≠ 送达
+                  //（不产生新消息、不推通知；#86a6 901s 真机实锤「感觉没有结果
+                  // 输出」）。旧卡只封口指路，结果走下面 sendReply 发新卡到会话
+                  // 底部，delivered 保持 false。
+                  if (streaming && bgHandle) {
+                    await streamCard.finish({
+                      heading: bt(taskBadge, `✅ 完成 · 后台 #${bgHandle} · ${sec}s`),
+                      body: '任务已完成，结果见下方新消息 ⬇️',
+                    })
+                    streaming = false
+                  }
                   if (streaming) {
                     // 按钮里直接嵌免登链接 → 一次点击直达后台（否则"点按钮→
                     // 机器人回一张卡→再点链接"两跳，且配置/记忆两个按钮弹出的
@@ -2259,12 +2270,24 @@ async function startApp(cred, ctx, shared) {
                   // 出错时那张流式卡还开着 —— 不收尾就会永远「生成中」，而且
                   // 流式模式下卡片回调无法更新卡片（常用命令按钮会哑）。
                   // 有 partialOutput 就一并留在卡上，别让用户白等一场。
+                  const partial = String(err?.partialOutput || '').trim()
+                  const failFull = partial
+                    ? `${failBody}\n\n---\n\n**已产出的部分**\n\n${partial}`
+                    : failBody
                   let failDelivered = false
+                  // F5.2：同成功路径——转过后台的失败也必须落新消息，旧卡只封口
+                  if (streaming && bgHandle) {
+                    await streamCard.finish({
+                      heading: failTitle,
+                      body: '任务已结束，详情见下方新消息 ⬇️',
+                      template: stopped ? 'orange' : 'red',
+                    })
+                    streaming = false
+                  }
                   if (streaming) {
-                    const partial = String(err?.partialOutput || '').trim()
                     failDelivered = await streamCard.finish({
                       heading: failTitle,
-                      body: partial ? `${failBody}\n\n---\n\n**已产出的部分**\n\n${partial}` : failBody,
+                      body: failFull,
                       template: stopped ? 'orange' : 'red',
                     })
                     streaming = false
@@ -2273,7 +2296,7 @@ async function startApp(cred, ctx, shared) {
                     await sendCard(client, taskChatId, {
                       title: failTitle,
                       template: stopped ? 'orange' : 'red',
-                      body: failBody,
+                      body: failFull.slice(0, 8000),
                     }).catch(() =>
                       sendText(
                         client,

@@ -51,6 +51,8 @@ test('任务面板：停止/召回按钮按状态给；无结果不给召回；�
       { handle: 'bbbb', status: 'ended', promptPreview: '完成的', result: { ok: true, sec: 163, digest: 'done-F5 全文…' } },
       { handle: 'cccc', status: 'orphaned', promptPreview: '重启丢的' }, // 无 result
       { handle: 'dddd', status: 'stopped', promptPreview: '被停的', result: { ok: false, sec: 20, digest: 'partial' } },
+      // F5.2：失败收场的 ended（#86a6 kimi 901s 超时真机案例）
+      { handle: 'eeee', status: 'ended', promptPreview: '超时的', result: { ok: false, sec: 901, digest: '超时前的部分产出' } },
     ],
   }
   const card = buildBgTasksPanel(view, { now })
@@ -59,11 +61,13 @@ test('任务面板：停止/召回按钮按状态给；无结果不给召回；�
   assert.ok(!md.includes('\n换行'), '预览换行必须压平')
   assert.ok(!md.includes('`和'), '预览反引号必须剥掉')
   assert.match(md, /#cccc.*已中断/)
+  assert.match(md, /#bbbb.*✅ 已结束/, 'ok:true 的 ended 保持绿勾')
+  assert.match(md, /#eeee.*⚠️ 已结束（失败）/, 'ok:false 的 ended 绝不能顶绿勾（86a6 教训）')
   const btns = allButtons(card)
   const stops = btns.filter((b) => b.value.cmd === 'bg_stop')
   const recalls = btns.filter((b) => b.value.cmd === 'bg_recall')
   assert.deepEqual(stops.map((b) => b.value.h), ['aaaa'], '只有在跑的给停止按钮')
-  assert.deepEqual(recalls.map((b) => b.value.h).sort(), ['bbbb', 'dddd'], '有结果摘要的才给召回')
+  assert.deepEqual(recalls.map((b) => b.value.h).sort(), ['bbbb', 'dddd', 'eeee'], '有结果摘要的才给召回')
 
   // 空面板不炸、无按钮行
   const empty = buildBgTasksPanel({ running: [], recent: [] })
