@@ -56,6 +56,9 @@ workspace/evolve/mine-*.json
 workspace/evolve/users/
 # 隧道告警去重状态(纯运行时,换机器不该带过去)
 workspace/evolve/tunnel-alert.json
+# F6a: 编辑面快照(二进制运行态) + F3 调度器状态
+workspace/evolve/snapshots/
+workspace/evolve/schedule-state.json
 # leader agent 运行记忆/任务日志(含人员花名册)
 workspace/leader/MEMORY.md
 workspace/leader/FEISHU_TASKLOG.md
