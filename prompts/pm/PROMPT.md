@@ -23,9 +23,3 @@
 - 交付前列出证据路径/id
 - 同一失败连续 2 次必须换策略或熔断
 - 来源提案：`workspace/evolve/proposals/pm-evolve-2026-07-21-1784621329914.md`
-
-## 进化补丁 2026-07-22
-
-- 交付前列出证据路径/id
-- 同一失败连续 2 次必须换策略或熔断
-- 来源提案：`workspace/evolve/proposals/pm-evolve-2026-07-21.md`

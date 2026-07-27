@@ -854,7 +854,9 @@ async function startApp(cred, ctx, shared) {
       const pending = []
       for (const { f } of stats) {
         const text = await fs.readFile(f, 'utf8')
-        if (/status:\s*applied/i.test(text)) continue
+        // 跳过一切非 pending 终态：applied（已生效）与 duplicate（被内容去重
+        // 拦下，F6a）。只看 applied 会让重复提案永远占住待应用窗口。
+        if (!/status:\s*pending/i.test(text)) continue
         pending.push(f)
         if (pending.length >= 3) break
       }
@@ -878,7 +880,16 @@ async function startApp(cred, ctx, shared) {
           f,
           '--yes',
         ])
-        results.push({ file: path.basename(f), ok: r.ok, out: (r.out || '').slice(0, 400) })
+        // 从 apply 的 stdout JSON 里取 error 码，让卡片能区分「真失败」与
+        // 「被去重拦下」——同样是 FAIL，处置方式完全不同
+        let why = ''
+        try {
+          const parsed = JSON.parse(r.out || '{}')
+          if (parsed?.error) why = String(parsed.error)
+        } catch {
+          /* 非 JSON 输出（脚本异常）：留空，下面按普通 FAIL 显示 */
+        }
+        results.push({ file: path.basename(f), ok: r.ok, why, out: (r.out || '').slice(0, 400) })
       }
       // eval always
       const ev = await runEvolveScript('eval-skills.mjs', [])
@@ -889,7 +900,19 @@ async function startApp(cred, ctx, shared) {
         title: '进化应用结果',
         template: results.every((x) => x.ok) && ev.ok ? 'green' : 'orange',
         body: [
-          ...results.map((x) => `- ${x.file}: ${x.ok ? 'OK' : 'FAIL'}`),
+          ...results.map((x) => {
+            if (x.ok) return `- ${x.file}: OK`
+            const label = {
+              duplicate_content: 'FAIL（内容重复，已应用过 → 跳过）',
+              eval_failed_rolled_back: 'FAIL（回归检查未过，已自动回滚）',
+              eval_failed_rolled_back_partial: 'FAIL（已回滚，但记账未完全撤销，需人工对齐）',
+              eval_failed_rollback_failed: '⚠️ 回滚失败（补丁仍在生效，需人工处置）',
+              no_trusted_baseline: 'FAIL（无可信回滚点，未改动任何配置）',
+              unknown_role: 'FAIL（提案 role 不合法）',
+              busy: 'FAIL（另一个 apply 正在运行）',
+            }[x.why]
+            return `- ${x.file}: ${label || `FAIL${x.why ? `（${x.why}）` : ''}`}`
+          }),
           '',
           `eval-skills: ${ev.ok ? 'PASS' : 'FAIL'}`,
           '```',

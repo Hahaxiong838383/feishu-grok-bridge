@@ -284,11 +284,19 @@ async function applyProposalFile(file, yes) {
   if (dupe && has('allow-duplicate')) {
     console.error('duplicate detected but --allow-duplicate given, proceeding:', dupe)
   } else if (dupe) {
+    // 标终态 duplicate（不冒充 applied）：否则这份提案 status 还是 pending，
+    // 会永远占住 bridge「最近 3 份待应用」的窗口，把真正待办的挤出去。
+    const markErr = await fs
+      .writeFile(file, text.replace(/status:\s*pending/, 'status: duplicate'), 'utf8')
+      .then(() => null)
+      .catch((e) => String(e?.message || e).slice(0, 120))
     console.log(
       JSON.stringify(
         {
           ok: false,
           error: 'duplicate_content',
+          markedAs: markErr ? null : 'duplicate',
+          markError: markErr,
           role,
           contentHash,
           detectedBy: dupeByHash ? 'applied-record' : 'target-file',

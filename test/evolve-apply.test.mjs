@@ -124,7 +124,10 @@ test('去重：同内容提案二次 apply 被拒（exit 2），编辑面逐字�
   assert.equal(out.error, 'duplicate_content')
   assert.ok(out.appliedAs, '应指出首次 applied 记录')
   assert.equal(await md5(path.join(root, 'workspace/leader/PROMPT.md')), before, 'PROMPT 被重复追加了')
-  assert.ok((await fs.readFile(prop2, 'utf8')).includes('status: pending'), '被拒提案不该标 applied')
+  // 被去重拦下 → 标终态 duplicate（既不冒充 applied，也不留在 pending 占窗口）
+  const p2after = await fs.readFile(prop2, 'utf8')
+  assert.ok(p2after.includes('status: duplicate'), '被拒提案应标终态 duplicate')
+  assert.ok(!p2after.includes('status: applied'), '不能冒充 applied')
 })
 
 test('eval 不过自动回滚：编辑面复原 + 提案回 pending + applied 标 rolledback + exit 1', async () => {
@@ -376,4 +379,20 @@ test('回归锁·critical：活体去重——补丁已在目标 PROMPT 里就�
   const r2 = runApply(root, ['--file', prop, '--yes', '--allow-duplicate'])
   assert.equal(r2.status, 0, `--allow-duplicate 应放行: ${r2.stdout}`)
   assert.notEqual(await md5(promptFile), before, '强推后应真的追加')
+})
+
+test('回归锁·major：被去重拦下的提案标终态 duplicate（不再占住 bridge 待应用窗口）', async () => {
+  const root = await mkRoot('t-dupe-terminal')
+  const prop = path.join(root, 'workspace/evolve/proposals/p1.md')
+  await fs.writeFile(prop, proposal('p1', ['- 只此一条']))
+  assert.equal(runApply(root, ['--file', prop, '--yes']).status, 0)
+  const prop2 = path.join(root, 'workspace/evolve/proposals/p2.md')
+  await fs.writeFile(prop2, proposal('p2', ['- 只此一条']))
+  const r = runApply(root, ['--file', prop2, '--yes'])
+  assert.equal(r.status, 2)
+  assert.equal(JSON.parse(r.stdout).markedAs, 'duplicate')
+  const after = await fs.readFile(prop2, 'utf8')
+  assert.ok(after.includes('status: duplicate'), '被拒提案应标终态')
+  assert.ok(!after.includes('status: pending'), '不能还留在 pending')
+  assert.ok(!after.includes('status: applied'), '也不能冒充 applied')
 })
