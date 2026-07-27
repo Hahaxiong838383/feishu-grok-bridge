@@ -80,6 +80,8 @@ import { ensureUserMemory } from './lib/memory-provision.mjs'
 import { ensureAgentsBlocks, ensureOmpMemoryMcp, ensureKimiMemoryMcp } from './lib/omp-harness.mjs'
 import { ensureMemorySeed, ensureMemoryScaffold } from './lib/memory-seed.mjs'
 import { captureExchange } from './lib/memory-capture.mjs'
+import { backfillMemoryFromHistory } from './lib/memory-history-backfill.mjs'
+import { createMemoryRefreshScheduler } from './lib/memory-refresh.mjs'
 import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { buildContextReport } from './lib/context-report.mjs'
@@ -206,12 +208,14 @@ async function runMemorySync(uid, org) {
   // 真相是 bootPush 带、30 分钟兜底定时器和 memory-ops 那两条都漏了。
   // 教训已固化成 test/context-org-passing.test.mjs —— 注释不算数，测试才算。
   await pushMirror(uid, org)
+  await pushMemoryDigest(uid)
 }
 
 // ── H-P1 全文镜像上行（用户后台查看/编辑的数据源）。memCtl 由 main() 启动时
 // 指向 controlClient（模块级函数与 main 定时器共用）。hash 门控防重复推。──
 let memCtl = null
 const mirrorSent = new Map()
+const digestSent = new Map()
 // uid → engine。给 pushContext 用：上下文报告必须按引擎出（2026-07-27 尉鸿轩
 // 事故：kimi 用户被 grok 尺子量出满屏「不存在」）。不走参数透传——org 就是
 // 三条调用路径漏了两条的前科（见上），改为 startApp 登记单点、这里查表。
@@ -242,6 +246,21 @@ async function pushMirror(uid, org) {
     }
   }
   await pushContext(uid, org)
+}
+
+async function pushMemoryDigest(uid) {
+  if (!memCtl?.enabled || process.env.H_MEMORY_DIGEST === '0') return
+  try {
+    const d = await buildDigest(uid)
+    if (!d) return
+    const hash = digestHash(d)
+    if (digestSent.get(uid) === hash) return
+    await memCtl.pushMemoryDigest(uid, d)
+    digestSent.set(uid, hash)
+    log('memory digest pushed', uid, `pages=${d.totals.pages}`, `projects=${d.totals.projects}`)
+  } catch (e) {
+    log('memory digest fail', uid, String(e.message || e).slice(0, 120))
+  }
 }
 
 /**
@@ -279,6 +298,13 @@ function scheduleMemorySync(uid, org) {
   t.unref?.()
   memSyncTimers.set(uid, t)
 }
+
+const capturedMemoryRefresh = createMemoryRefreshScheduler({
+  delayMs: Number(process.env.MEMORY_CAPTURE_SYNC_DEBOUNCE_MS || 2_000),
+  run: runMemorySync,
+  onError: (uid, err) =>
+    log('memory capture sync fail', uid, String(err?.message || err).slice(0, 140)),
+})
 
 // ─── helpers ─────────────────────────────────────────────────
 
@@ -2279,7 +2305,15 @@ async function startApp(cred, ctx, shared) {
                       userText: mergedBody,
                       replyText: reply,
                       log,
-                    })
+                    }).then((result) => {
+                      if (result?.written > 0) {
+                        capturedMemoryRefresh.schedule(ctx.uid, ctx.org)
+                      } else if (result?.skipped) {
+                        log('memory capture skipped', ctx.uid, result.skipped)
+                      }
+                    }).catch((err) =>
+                      log('memory capture fail', ctx.uid, String(err?.message || err).slice(0, 140)),
+                    )
                   }
 
                   // H-P5：回复下方挂常用命令气泡。点一下 = 用户发出该文本命令，
@@ -2703,6 +2737,7 @@ async function main() {
     'control client',
     controlClient.enabled ? `enabled url=${process.env.H_CONTROL_URL}` : 'disabled',
   )
+  memCtl = controlClient
 
   // 目录 Bot：按 union_id 查用户真实姓名/部门。默认用 owner Bot（权限最全），
   // 可用 H_DIRECTORY_APP_ID 指定别的。**凭据只在执行面**——控制面既有铁律是
@@ -3337,23 +3372,12 @@ async function main() {
    * 只推元数据（标题/路径/字节/时间），**正文永不出 dev198**；标题过 secret 洗刷；
    * 摘要 hash 没变就不发。控制面在公网，能少给一个字节就少给一个字节。
    */
-  const digestSent = new Map() // uid -> hash
   async function pushMemoryDigests() {
     if (!controlClient?.enabled) return
     for (const h of handles) {
       const uid = h.ctx?.uid
       if (h.ctx?.kind !== 'user' || !uid) continue
-      try {
-        const d = await buildDigest(uid)
-        if (!d) continue
-        const hash = digestHash(d)
-        if (digestSent.get(uid) === hash) continue
-        await controlClient.pushMemoryDigest(uid, d)
-        digestSent.set(uid, hash)
-        log('memory digest pushed', uid, `pages=${d.totals.pages}`, `projects=${d.totals.projects}`)
-      } catch (e) {
-        log('memory digest fail', uid, String(e.message || e).slice(0, 120))
-      }
+      await pushMemoryDigest(uid)
     }
   }
 
@@ -3367,9 +3391,48 @@ async function main() {
     dgTimer.unref?.()
   }
 
+  // 历史增量补偿：首次播种只会回填一次，bridge 停机、旧版捕获过严或任务在
+  // 捕获链路上线前完成时，聊天历史可能领先记忆数天。正文只在本机读取；ledger
+  // 只存事件哈希。启动先补一次，之后每 30 分钟巡检，实时任务仍走上面的 2 秒快通道。
+  async function backfillAllUserMemory() {
+    for (const h of handles) {
+      if (h.ctx?.kind !== 'user' || !h.ctx.uid) continue
+      const uid = h.ctx.uid
+      try {
+        const result = await backfillMemoryFromHistory(uid, {
+          capture: captureExchange,
+          limit: Number(process.env.MEMORY_HISTORY_BACKFILL_LIMIT || 30),
+          log,
+        })
+        if (result.checked) {
+          log('memory history backfill', uid, `checked=${result.checked}`, `written=${result.written}`)
+        }
+        // capture 直接改 wiki 文件，ai-memory 文件监听器需要一个短暂落库窗口；
+        // 立即 embed 会抢在新版本入库前，重启后就暴露为“最新页缺向量”。统一走
+        // 与实时捕获相同的 2 秒合并刷新，既等监听器稳定，也避免连续用户阻塞。
+        if (result.written > 0) capturedMemoryRefresh.schedule(uid, h.ctx.org)
+      } catch (e) {
+        log('memory history backfill fail', uid, String(e.message || e).slice(0, 140))
+      }
+    }
+  }
+
+  if (process.env.H_MEMORY_HISTORY_BACKFILL !== '0') {
+    const backfillKick = setTimeout(() => {
+      backfillAllUserMemory().catch((e) =>
+        log('memory history backfill error', String(e.message || e).slice(0, 140)),
+      )
+    }, Number(process.env.MEMORY_HISTORY_BACKFILL_DELAY_MS || 5_000))
+    backfillKick.unref?.()
+    const backfillTimer = setInterval(
+      () => backfillAllUserMemory().catch(() => {}),
+      Number(process.env.MEMORY_HISTORY_BACKFILL_INTERVAL_MS || 30 * 60 * 1000),
+    )
+    backfillTimer.unref?.()
+  }
+
   // ── H-P1 记忆管理：镜像上行 + 操作下行（控制面排队 → 这里轮询执行）──
   if (controlClient?.enabled && process.env.H_MEMORY_OPS !== '0') {
-    memCtl = controlClient
     const bootPush = setTimeout(() => {
       for (const h of handles) {
         if (h.ctx?.kind === 'user' && h.ctx.uid) void pushMirror(h.ctx.uid, h.ctx.org)
@@ -3391,6 +3454,7 @@ async function main() {
             await controlClient.reportMemoryOpResults(uid, results)
             mirrorSent.delete(uid) // 操作后强制重推镜像（含 soul 变化）
             await pushMirror(uid, h.ctx.org)
+            await pushMemoryDigest(uid)
           } catch (e) {
             log('memory ops fail', uid, String(e.message || e).slice(0, 120))
           }
