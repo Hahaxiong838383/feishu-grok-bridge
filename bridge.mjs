@@ -91,6 +91,8 @@ import {
   buildCommandButtonsV2,
   buildSnapshotListCard,
   buildSnapshotConfirmCard,
+  buildBgYieldCard,
+  buildBgTasksPanel,
   FOLLOW_UP_CONTENTS,
 } from './lib/feishu-card.mjs'
 import { maybeSnapshot, listSnapshots, restoreSnapshot } from './lib/config-snapshot.mjs'
@@ -1239,6 +1241,56 @@ async function startApp(cred, ctx, shared) {
         }
       }
 
+      // F5.1：后台任务按钮三件（进度面板 / 按句柄停止 / 召回结果）。
+      // bg_stop 是杀伤面 → fail-closed（拿不到操作者或不在 allow 名单就拒）；
+      // 面板与召回是纯读/重发，宽松处理。回调 3s 限期：停止是同步 kill（快），
+      // 发卡走异步。
+      if (cmd === 'bg_progress') {
+        const view = bgTasks.listByChat(chatId)
+        void sendRawCard(client, chatId, buildBgTasksPanel(view)).catch((e) =>
+          log('bg panel card fail', String(e?.message || e).slice(0, 100)),
+        )
+        return { toast: { type: 'info', content: '已发送任务面板' } }
+      }
+      if (cmd === 'bg_stop') {
+        if (!openId || (allow.size && !allow.has(openId))) {
+          log('card action deny', cmd, `by=${String(openId).slice(0, 12) || '(none)'}`)
+          return { toast: { type: 'error', content: '没有权限停止该任务' } }
+        }
+        const h = String(data?.action?.value?.h || '')
+        if (!h) return { toast: { type: 'error', content: '句柄参数缺失' } }
+        const r = await bgTasks.stopByHandle(h)
+        if (r.ok) {
+          void sendCard(client, chatId, {
+            title: `⏹ 已停止 · 任务 #${h}`,
+            template: 'orange',
+            body: `后台任务 #${h} 已发送停止信号。`,
+          }).catch(() => {})
+          return { toast: { type: 'success', content: `⏹ 已停止 #${h}` } }
+        }
+        return {
+          toast: {
+            type: 'warning',
+            content: r.reason === 'not_found' ? '没有找到该任务' : '任务已经结束，无需再停',
+          },
+        }
+      }
+      if (cmd === 'bg_recall') {
+        const h = String(data?.action?.value?.h || '')
+        const rec = bgTasks.get(h)
+        if (!rec?.result?.digest) {
+          return { toast: { type: 'warning', content: '该任务没有可召回的结果（可能因重启丢失）' } }
+        }
+        void sendCard(client, chatId, {
+          title: rec.result.ok
+            ? `🔁 召回 · 任务 #${h}${rec.result.sec != null ? ` · 当时耗时 ${rec.result.sec}s` : ''}`
+            : `🔁 召回 · 任务 #${h}（当时执行失败）`,
+          template: rec.result.ok ? 'green' : 'red',
+          body: rec.result.digest,
+        }).catch((e) => log('bg recall card fail', String(e?.message || e).slice(0, 100)))
+        return { toast: { type: 'success', content: '已重新发送该任务结果' } }
+      }
+
       // F4：快照恢复三跳——列表卡按钮(snap_restore) → 确认卡(snap_confirm/取消)。
       // 版本号全程钉在按钮 value 里，不经用户打字。
       //
@@ -1756,31 +1808,18 @@ async function startApp(cred, ctx, shared) {
         // 带进按钮（回调里不重算，见 feishu-card.buildCommandCard 注释）。
         // 命令探针统一走 lib/command-probe.mjs（含剥包裹符号，教训见该文件注释）。
         if (matchCommand(resolved.body || roleSource || cleaned || '') === 'progress') {
-          // F5：「进度」网关代答（不进引擎）。**纯读**——查进度绝不影响任务。
+          // F5.1：「进度/任务历史」→ 任务面板（网关代答，不进引擎，**纯读**）。
+          // 在跑的带【停止】按钮、有结果的带【召回】按钮——结构化回调零打字。
           const view = bgTasks.listByChat(chatId)
-          const fg = sessionRuntime.depth(sessionKey)
-          const statusCn = { ended: '已结束', stopped: '已停止', orphaned: '已中断（服务重启）' }
-          const lines = []
-          if (fg.running || fg.children) lines.push(`**前台**：当前会话有任务在跑（说「停」可中止）。`)
-          if (view.running.length) {
-            lines.push('**后台任务**')
-            for (const r of view.running) {
-              lines.push(`- #${r.handle} · 在跑 ${fmtElapsed(Date.now() - r.startedAt)} · ${r.promptPreview.slice(0, 60)}${r.promptPreview.length > 60 ? '…' : ''}`)
-            }
-            lines.push('', '发「停 #句柄」可停止指定任务；完成后会自动送达。')
-          }
-          if (view.recent.length) {
-            lines.push('', '**最近结束**')
-            for (const r of view.recent.slice(0, 3)) {
-              lines.push(`- #${r.handle} · ${statusCn[r.status] || r.status} · ${r.promptPreview.slice(0, 48)}${r.promptPreview.length > 48 ? '…' : ''}`)
-            }
-          }
-          if (!lines.length) lines.push('当前没有在跑或最近结束的后台任务。')
-          await sendCard(client, chatId, {
-            title: bt(badge, '📋 任务进度'),
-            template: 'blue',
-            body: lines.join('\n'),
-          }).catch(() => sendText(client, chatId, lines.join('\n')))
+          await sendRawCard(client, chatId, buildBgTasksPanel(view)).catch(() =>
+            sendText(
+              client,
+              chatId,
+              view.running.length
+                ? `在跑：${view.running.map((r) => `#${r.handle}`).join(' ')}（发「停 #句柄」停止）`
+                : '当前没有在跑或最近结束的后台任务。',
+            ),
+          )
           await dedupe.commit(messageId)
           return 'ok'
         }
@@ -2064,6 +2103,8 @@ async function startApp(cred, ctx, shared) {
                     onProgress: streaming ? (text) => streamCard.push(text) : null,
                   })
                   const sec = Math.round((Date.now() - started) / 1000)
+                  // F5.1：后台任务把结果摘要记进注册表——任务面板「召回」按钮的数据源
+                  if (bgHandle) bgTasks.recordResult(bgHandle, { ok: true, sec, reply })
                   // 流式：收尾一次性落定标题 + 正文 + 关流式（关不掉的后果见
                   // stream-card.mjs 注释：聊天栏卡在「生成中」且按钮点了不响应）。
                   // 收尾失败 → delivered=false → 照旧补发一张普通完成卡，
@@ -2201,6 +2242,13 @@ async function startApp(cred, ctx, shared) {
                     promptChars: String(mergedBody || '').length,
                   })
                   const stopped = /stopped by user/i.test(msg)
+                  // F5.1：失败/被停也记摘要（召回时如实显示当时的失败信息）
+                  if (bgHandle)
+                    bgTasks.recordResult(bgHandle, {
+                      ok: false,
+                      sec: Math.round((Date.now() - started) / 1000),
+                      reply: String(err?.partialOutput || msg),
+                    })
                   const bgTag = bgHandle ? ` · 后台 #${bgHandle}` : ''
                   const failTitle = stopped
                     ? bt(taskBadge, `⏹ 已停止${bgTag}`)
@@ -2291,17 +2339,13 @@ async function startApp(cred, ctx, shared) {
                   void bgTasks.end(bgHandle)
                 })
                 log('bg yield', `#${bgHandle}`, `sk=${sessionKey.slice(0, 40)}`)
-                await sendCard(client, taskChatId, {
-                  title: bt(taskBadge, `⏳ 已转后台 · 任务 #${bgHandle}`),
-                  template: 'turquoise',
-                  body: [
-                    '任务跑得比较久，已转入后台继续执行，**完成后自动送达**。',
-                    '',
-                    `- 发「**进度**」查看后台任务`,
-                    `- 发「**停 #${bgHandle}**」停止这个任务`,
-                    '- 现在可以继续发新消息，不用等它',
-                  ].join('\n'),
-                }).catch(() =>
+                // F5.1：带按钮的转后台卡（进度/停止都是结构化回调，不靠用户打字
+                // ——打字形态两次真机翻车后按钮化）。发卡失败退纯文本。
+                await sendRawCard(
+                  client,
+                  taskChatId,
+                  buildBgYieldCard({ handle: bgHandle, sessionKey }),
+                ).catch(() =>
                   sendText(
                     client,
                     taskChatId,
