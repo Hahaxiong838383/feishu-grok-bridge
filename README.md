@@ -116,6 +116,8 @@ node archive-to-memory.mjs --dir ~/.grok/sessions-archive/<archived-dir> --reaso
 - 管理台左栏常驻[飞书开发文档](https://open.feishu.cn/document/home/index)入口。
 - Bot 对接口、字段、scope 或参数不确定时，先用用户身份运行 `lark-cli schema ... --as user` 查官方 schema；无 typed command 再查开发文档对应板块，并用 `lark-cli api ... --as user --dry-run` 核对。
 - Kimi/Grok/国产订阅在工具输出中遇到飞书缺权时，网关解析官方 scope/link，主动发送权限申请卡；授权完成后自动续跑原任务，不要求用户重发。
+- lark-cli 用户身份 device-flow 约 600 秒，不能在用户离线时提前生成授权链接。延迟补发必须在用户活跃事件发生后现开新流程，避免“卡片已送达、点击时已过期”。
+- “某时间后首次对话再执行”是 `notBefore AND nextInbound`，不是纯 cron。现有 F3 调度器只表达时间触发；一次性运维可在 notBefore 到达后挂只读入站监听，首次单聊命中再开授权流。长期应使用声明式 deferred-action 队列，并保持用户标识只在生产实例内。
 
 ## 安全
 
