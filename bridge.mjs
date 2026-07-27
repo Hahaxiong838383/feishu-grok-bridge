@@ -104,6 +104,8 @@ import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
 import { createBackgroundRegistry, fmtElapsed } from './lib/background-tasks.mjs'
 import { deliverFinalResult } from './lib/task-delivery.mjs'
+import { createLarkAuthBroker } from './lib/lark-auth-broker.mjs'
+import { presentTaskFailure } from './lib/task-failure.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
 import { appendUserFriction, classifyFailure } from './lib/user-friction.mjs'
 import { recordAlertTarget, loadAlertTarget } from './lib/alert-target.mjs'
@@ -406,6 +408,7 @@ async function startApp(cred, ctx, shared) {
     healthRef,
     controlClient,
     bgTasks,
+    larkAuthBroker,
   } = shared
   const { sendText, sendCard, sendActionCard, sendRawCard, sendReply, pushFollowUp } = sender
 
@@ -2106,23 +2109,46 @@ async function startApp(cred, ctx, shared) {
                     // 只留在两分钟前的旧流式卡里，更不能等 15 分钟超时后才送达：
                     // 一发现链接就发会话底部新卡，runner 保持运行等待授权完成。
                     onUserActionRequired: async (request) => {
+                      let actionUrl = request.url || ''
+                      let actionBody = request.message || '任务正在等待你的操作，完成后会自动继续。'
+                      if (request.kind === 'feishu_cli_auth' && sandbox?.userRootHost && larkAuthBroker) {
+                        try {
+                          const flow = await larkAuthBroker.start({
+                            uid: ctx.uid,
+                            userRoot: sandbox.userRootHost,
+                            domains: ['contact'],
+                            onComplete: async ({ ok }) => {
+                              await sendCard(client, taskChatId, {
+                                title: ok ? '✅ 通讯录授权已完成' : '⚠️ 通讯录授权未完成',
+                                template: ok ? 'green' : 'orange',
+                                body: ok
+                                  ? '用户身份已经登录。请重新发送刚才的通讯录查询。'
+                                  : '授权链接已过期或未完成，请重新发送通讯录查询获取新链接。',
+                              })
+                            },
+                          })
+                          actionUrl = flow.url
+                          actionBody = '查询通讯录还需要单独登录一次用户身份。请点击下面按钮完成授权；完成后重新发送原任务。'
+                        } catch (err) {
+                          log('lark auth broker start fail', `uid=${ctx.uid}`, String(err.message || err).slice(0, 120))
+                        }
+                      }
                       const actionTitle = bt(taskBadge, `🔐 ${request.title || '需要你操作'}`)
                       await sendActionCard(client, taskChatId, {
                         title: actionTitle,
                         template: 'orange',
-                        body: request.message || '任务正在等待你的操作，完成后会自动继续。',
-                        buttons: request.url
-                          ? [{ text: '去完成授权', url: request.url, primary: true }]
+                        body: actionBody,
+                        buttons: actionUrl
+                          ? [{ text: '去完成授权', url: actionUrl, primary: true }]
                           : [],
                       }).catch(() =>
                         sendText(
                           client,
                           taskChatId,
-                          request.url
-                            ? `${request.message || '任务需要你操作'}\n${request.url}`
-                            : request.message || '任务需要你操作，完成后会自动继续。',
+                          actionUrl ? `${actionBody}\n${actionUrl}` : actionBody,
                         ),
                       )
+                      log('user action delivered', request.kind, `uid=${ctx.uid}`)
                     },
                   })
                   const sec = Math.round((Date.now() - started) / 1000)
@@ -2279,14 +2305,15 @@ async function startApp(cred, ctx, shared) {
                   const failTitle = stopped
                     ? bt(taskBadge, `⏹ 已停止${bgTag}`)
                     : bt(taskBadge, `⚠️ 执行失败${bgTag}`)
+                  const presented = presentTaskFailure(msg, err?.partialOutput)
                   const failBody = stopped
                     ? '任务已被「停」/ `/stop` 中止。'
-                    : msg
+                    : presented.body
                   // 出错时那张流式卡还开着 —— 不收尾就会永远「生成中」，而且
                   // 流式模式下卡片回调无法更新卡片（常用命令按钮会哑）。
                   // 有 partialOutput 就一并留在卡上，别让用户白等一场。
                   const partial = String(err?.partialOutput || '').trim()
-                  const failFull = partial
+                  const failFull = partial && presented.includePartial
                     ? `${failBody}\n\n---\n\n**已产出的部分**\n\n${partial}`
                     : failBody
                   const failDelivery = await deliverFinalResult({
@@ -2554,6 +2581,7 @@ async function main() {
     log,
   })
   const sender = createFeishuSender({ limiter: sendLimiter, log })
+  const larkAuthBroker = createLarkAuthBroker({ log })
 
   const sessionRuntime = createSessionRuntime()
   const inboundDebounce = createInboundDebounce({
@@ -2625,6 +2653,7 @@ async function main() {
     healthRef: { handle: null },
     controlClient,
     bgTasks,
+    larkAuthBroker,
   }
 
   const handles = []

@@ -1,0 +1,27 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { presentTaskFailure } from '../lib/task-failure.mjs'
+
+test('lark-cli 用户授权错误不再把内部 JSON 和路径发给用户', () => {
+  const out = presentTaskFailure(
+    'kimi exit 1: --user-ids: "me" requires a logged-in user with a resolvable open_id',
+    'lark-cli auth qrcode unsafe output path /tmp/feishu_auth_qrcode.png',
+  )
+  assert.equal(out.kind, 'feishu_cli_auth')
+  assert.equal(out.includePartial, false)
+  assert.match(out.body, /单独完成一次用户身份登录/)
+  assert.match(out.body, /若未看到授权卡/)
+  assert.doesNotMatch(out.body, /open_id|\/tmp|invalid_argument/)
+})
+
+test('Kimi 401 引导重新绑定，不展示底层错误', () => {
+  const out = presentTaskFailure('provider.auth_error: 401 The API Key appears to be invalid')
+  assert.equal(out.kind, 'provider_auth')
+  assert.equal(out.includePartial, false)
+  assert.match(out.body, /重新绑定 Kimi Code/)
+})
+
+test('普通错误保留既有展示语义', () => {
+  const out = presentTaskFailure('ECONNRESET', '已经完成一半')
+  assert.deepEqual(out, { kind: 'generic', body: 'ECONNRESET', includePartial: true })
+})
