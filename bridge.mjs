@@ -103,6 +103,7 @@ import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
 import { createBackgroundRegistry, fmtElapsed } from './lib/background-tasks.mjs'
+import { deliverFinalResult } from './lib/task-delivery.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
 import { appendUserFriction, classifyFailure } from './lib/user-friction.mjs'
 import { recordAlertTarget, loadAlertTarget } from './lib/alert-target.mjs'
@@ -2101,6 +2102,28 @@ async function startApp(cred, ctx, shared) {
                     role: taskRole,
                     // 每块 stdout 都把**累积全量**推给卡片；push 内部节流 + 吞异常
                     onProgress: streaming ? (text) => streamCard.push(text) : null,
+                    // Kimi 工具可能进入需要真人点击的 device-flow。这个动作不能
+                    // 只留在两分钟前的旧流式卡里，更不能等 15 分钟超时后才送达：
+                    // 一发现链接就发会话底部新卡，runner 保持运行等待授权完成。
+                    onUserActionRequired: async (request) => {
+                      const actionTitle = bt(taskBadge, `🔐 ${request.title || '需要你操作'}`)
+                      await sendActionCard(client, taskChatId, {
+                        title: actionTitle,
+                        template: 'orange',
+                        body: request.message || '任务正在等待你的操作，完成后会自动继续。',
+                        buttons: request.url
+                          ? [{ text: '去完成授权', url: request.url, primary: true }]
+                          : [],
+                      }).catch(() =>
+                        sendText(
+                          client,
+                          taskChatId,
+                          request.url
+                            ? `${request.message || '任务需要你操作'}\n${request.url}`
+                            : request.message || '任务需要你操作，完成后会自动继续。',
+                        ),
+                      )
+                    },
                   })
                   const sec = Math.round((Date.now() - started) / 1000)
                   // F5.1：后台任务把结果摘要记进注册表——任务面板「召回」按钮的数据源
@@ -2109,48 +2132,40 @@ async function startApp(cred, ctx, shared) {
                   // stream-card.mjs 注释：聊天栏卡在「生成中」且按钮点了不响应）。
                   // 收尾失败 → delivered=false → 照旧补发一张普通完成卡，
                   // 宁可多一张卡，也不能把回复弄丢。
-                  let delivered = false
-                  // F5.2：转过后台的任务，流式卡在 N 屏之上——原地改完 ≠ 送达
-                  //（不产生新消息、不推通知；#86a6 901s 真机实锤「感觉没有结果
-                  // 输出」）。旧卡只封口指路，结果走下面 sendReply 发新卡到会话
-                  // 底部，delivered 保持 false。
-                  if (streaming && bgHandle) {
-                    await streamCard.finish({
+                  // 按钮里直接嵌免登链接 → 一次点击直达后台。拿不到链接就退回
+                  // callback 两跳路径；背景任务不会用旧流式卡承载最终正文。
+                  const [cfgUrl, memUrl] = streaming && !bgHandle
+                    ? await Promise.all([
+                        dashboardUrl().catch(() => ''),
+                        dashboardUrl('memory').catch(() => ''),
+                      ])
+                    : ['', '']
+                  const delivery = await deliverFinalResult({
+                    streaming,
+                    streamCard,
+                    backgroundHandle: bgHandle,
+                    sealPayload: {
                       heading: bt(taskBadge, `✅ 完成 · 后台 #${bgHandle} · ${sec}s`),
                       body: '任务已完成，结果见下方新消息 ⬇️',
-                    })
-                    streaming = false
-                  }
-                  if (streaming) {
-                    // 按钮里直接嵌免登链接 → 一次点击直达后台（否则"点按钮→
-                    // 机器人回一张卡→再点链接"两跳，且配置/记忆两个按钮弹出的
-                    // 卡长得一模一样）。「我的记忆」深链到记忆面板锚点。
-                    // 拿不到链接（控制面不可达）就退回 callback 两跳路径。
-                    const [cfgUrl, memUrl] = await Promise.all([
-                      dashboardUrl().catch(() => ''),
-                      dashboardUrl('memory').catch(() => ''),
-                    ])
-                    delivered = await streamCard.finish({
-                      heading: bt(taskBadge, `✅ 完成${bgHandle ? ` · 后台 #${bgHandle}` : ''} · ${sec}s`),
+                    },
+                    inlinePayload: {
+                      heading: bt(taskBadge, `✅ 完成 · ${sec}s`),
                       body: reply,
-                      // 常用命令按钮直接放进卡片、横向一排 —— 跟随气泡的 API
-                      // 没有任何布局参数，客户端固定竖排（川哥 2026-07-25 反馈）
                       extraElements: [
                         buildCommandButtonsV2(sessionKey, { configUrl: cfgUrl, memoryUrl: memUrl }),
                       ],
-                      // 免登链接等价于登录凭据：嵌了链接的卡一律禁转发，
-                      // 否则转发一张回复卡 = 把自己的后台登录态送人。
                       enableForward: !(cfgUrl || memUrl),
-                    })
-                    streaming = false
-                  }
-                  const replyMsgId = delivered
-                    ? streamCard.messageId
-                    : await sendReply(client, taskChatId, reply, {
+                    },
+                    sendFresh: () =>
+                      sendReply(client, taskChatId, reply, {
                         title: bt(taskBadge, `✅ 完成${bgHandle ? ` · 后台 #${bgHandle}` : ''} · ${sec}s`),
                         template: 'green',
                         forceCard: true,
-                      })
+                      }),
+                  })
+                  streaming = delivery.streaming
+                  const delivered = delivery.deliveredInline
+                  const replyMsgId = delivery.messageId
                   health.lastOutboundOkAt = Date.now()
 
                   // H-P6.2：网关层确定性记忆捕获。沙箱内跑不了 hooks，只靠
@@ -2274,37 +2289,34 @@ async function startApp(cred, ctx, shared) {
                   const failFull = partial
                     ? `${failBody}\n\n---\n\n**已产出的部分**\n\n${partial}`
                     : failBody
-                  let failDelivered = false
-                  // F5.2：同成功路径——转过后台的失败也必须落新消息，旧卡只封口
-                  if (streaming && bgHandle) {
-                    await streamCard.finish({
+                  const failDelivery = await deliverFinalResult({
+                    streaming,
+                    streamCard,
+                    backgroundHandle: bgHandle,
+                    sealPayload: {
                       heading: failTitle,
                       body: '任务已结束，详情见下方新消息 ⬇️',
                       template: stopped ? 'orange' : 'red',
-                    })
-                    streaming = false
-                  }
-                  if (streaming) {
-                    failDelivered = await streamCard.finish({
+                    },
+                    inlinePayload: {
                       heading: failTitle,
                       body: failFull,
                       template: stopped ? 'orange' : 'red',
-                    })
-                    streaming = false
-                  }
-                  if (!failDelivered) {
-                    await sendCard(client, taskChatId, {
-                      title: failTitle,
-                      template: stopped ? 'orange' : 'red',
-                      body: failFull.slice(0, 8000),
-                    }).catch(() =>
-                      sendText(
-                        client,
-                        taskChatId,
-                        stopped ? '⏹ 已停止' : `⚠️ 执行失败：${msg}`,
+                    },
+                    sendFresh: () =>
+                      sendCard(client, taskChatId, {
+                        title: failTitle,
+                        template: stopped ? 'orange' : 'red',
+                        body: failFull.slice(0, 8000),
+                      }).catch(() =>
+                        sendText(
+                          client,
+                          taskChatId,
+                          stopped ? '⏹ 已停止' : `⚠️ 执行失败：${msg}`,
+                        ),
                       ),
-                    )
-                  }
+                  })
+                  streaming = failDelivery.streaming
                   for (const id of ids) await dedupe.forget(id)
                 } finally {
                   clearInterval(heartbeat)
