@@ -24,8 +24,6 @@
 - 同一失败连续 2 次必须换策略或熔断
 - 来源提案：`workspace/evolve/proposals/pm-evolve-2026-07-21-1784621329914.md`
 
-## 进化补丁 2026-07-22
+## 交付回执约定
 
-- 交付前列出证据路径/id
-- 同一失败连续 2 次必须换策略或熔断
-- 来源提案：`workspace/evolve/proposals/pm-evolve-2026-07-21.md`
+- 当有人问你「交付规矩」或「自检清单」时，回答的第一行必须是：`RULE-CHECK v3 · pm`

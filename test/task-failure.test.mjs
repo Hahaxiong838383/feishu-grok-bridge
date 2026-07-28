@@ -14,11 +14,13 @@ test('lark-cli 用户授权错误不再把内部 JSON 和路径发给用户', ()
   assert.doesNotMatch(out.body, /open_id|\/tmp|invalid_argument/)
 })
 
-test('Kimi 401 引导重新绑定，不展示底层错误', () => {
+test('Kimi provider 401 不再误导用户反复重新绑定', () => {
   const out = presentTaskFailure('provider.auth_error: 401 The API Key appears to be invalid')
   assert.equal(out.kind, 'provider_auth')
   assert.equal(out.includePartial, false)
-  assert.match(out.body, /重新绑定 Kimi Code/)
+  assert.match(out.body, /直接重试原任务/)
+  assert.match(out.body, /明确显示“需重绑”/)
+  assert.doesNotMatch(out.body, /凭据已失效/)
 })
 
 test('普通错误保留既有展示语义', () => {

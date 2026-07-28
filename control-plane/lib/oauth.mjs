@@ -206,8 +206,13 @@ export async function kimiRefresh(refreshToken, deviceId) {
   }
   const detail = JSON.stringify(body || {}).slice(0, 200)
   const err = new Error(`kimi refresh HTTP ${status}: ${detail}`)
-  err.revoked = status === 400 || status === 401 || status === 403
+  err.revoked = isKimiRefreshRevoked(status, body)
   throw err
+}
+
+export function isKimiRefreshRevoked(status, body) {
+  const code = typeof body?.error === 'string' ? body.error : ''
+  return status === 401 || status === 403 || code === 'invalid_grant'
 }
 
 function normalizeKimiTokens(body, fallbackRefresh, deviceId) {

@@ -27,13 +27,11 @@
 - 同一失败连续 2 次必须换策略或熔断
 - 来源提案：`workspace/evolve/proposals/leader-evolve-2026-07-21-1784621329913.md`
 
-## 进化补丁 2026-07-22
-
-- 交付前列出证据路径/id
-- 同一失败连续 2 次必须换策略或熔断
-- 来源提案：`workspace/evolve/proposals/leader-evolve-2026-07-21.md`
-
 ## 进化补丁 2026-07-23
 
 - 默认应用 AI 协作方法论到 Agent 自身：`leader/AGENTS.md` 常驻 + `BEHAVIORAL_RULES` LR04 + skill v1.1 §10 开工/收工卡
 - 人类版 wiki `GbGKw…` · Agent 版 wiki `BCrEw…`
+
+## 交付回执约定
+
+- 当有人问你「交付规矩」或「自检清单」时，回答的第一行必须是：`RULE-CHECK v3 · leader`

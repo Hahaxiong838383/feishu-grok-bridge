@@ -1,5 +1,5 @@
 {
-  "at": "2026-07-22T08:58:12.962Z",
+  "at": "2026-07-27T04:37:17.122Z",
   "passed": 8,
   "total": 8,
   "failedRequired": [],
@@ -8,19 +8,19 @@
       "id": "prompt.leader.exists",
       "required": true,
       "ok": true,
-      "detail": "len=748"
+      "detail": "len=952"
     },
     {
       "id": "prompt.pm.exists",
       "required": true,
       "ok": true,
-      "detail": "len=639"
+      "detail": "len=587"
     },
     {
       "id": "prompt.ai.exists",
       "required": true,
       "ok": true,
-      "detail": "len=921"
+      "detail": "len=621"
     },
     {
       "id": "skill.prompt-skill-evolve",
@@ -32,7 +32,7 @@
       "id": "skill.agent-self-improve",
       "required": true,
       "ok": true,
-      "detail": "len=3214"
+      "detail": "len=3589"
     },
     {
       "id": "no.secrets.in.prompts",

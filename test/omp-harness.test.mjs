@@ -61,6 +61,22 @@ test('SOUL 改动后下一次 ensure 即更新（块替换，不叠加）', asyn
   assert.equal(out.match(/h-soul:begin/g).length, 1, 'soul 块重复注入')
 })
 
+test('行为规则改动后下一次 ensure 同步给 Kimi/OMP，用户内容不被覆盖', async () => {
+  const spec = mkSpec('u-rules')
+  await fs.mkdir(path.join(spec.userRootHost, 'workspace'), { recursive: true })
+  await fs.writeFile(path.join(spec.userRootHost, 'workspace', 'AGENTS.md'), '# 用户约定\n- 保留我\n')
+  const rulesPath = path.join(spec.userRootHost, 'workspace', 'BEHAVIORAL_RULES.md')
+  await fs.writeFile(rulesPath, '# 规则 v1\n- 先回读\n')
+  await ensureAgentsBlocks(spec)
+  await fs.writeFile(rulesPath, '# 规则 v2\n- 先验收\n')
+  assert.equal(await ensureAgentsBlocks(spec), true)
+  const out = await fs.readFile(path.join(spec.userRootHost, 'workspace', 'AGENTS.md'), 'utf8')
+  assert.ok(out.includes('- 保留我'))
+  assert.ok(out.includes('规则 v2'))
+  assert.ok(!out.includes('规则 v1'))
+  assert.equal(out.match(/h-rules:begin/g).length, 1)
+})
+
 test('mcp.json：注入 ai-memory、保留用户自配 server、幂等；注入后记忆指引块出现', async () => {
   const spec = mkSpec('u3')
   const dir = path.join(spec.userRootHost, '.omp', 'agent')

@@ -40,6 +40,27 @@ async function testDebounce() {
   assert.equal(flushes[0], 'one|two')
   assert.equal(r[0], 2)
   ok('rapid messages merge into one flush')
+
+  let mergedMeta = null
+  const d2 = createInboundDebounce({ delayMs: 80, maxBatch: 10 })
+  const m1 = d2.push(
+    'media',
+    { text: '看附件', meta: { hasMedia: true, mediaFiles: ['/tmp/a.png'] } },
+    async (batch) => {
+      mergedMeta = batch.meta
+    },
+  )
+  const m2 = d2.push(
+    'media',
+    { text: '再分析', meta: { hasMedia: false, mediaFiles: [] } },
+    async (batch) => {
+      mergedMeta = batch.meta
+    },
+  )
+  await Promise.all([m1, m2])
+  assert.equal(mergedMeta.hasMedia, true)
+  assert.deepEqual(mergedMeta.mediaFiles, ['/tmp/a.png'])
+  ok('debounce keeps media flag across rapid messages')
 }
 
 async function testSendRate() {
