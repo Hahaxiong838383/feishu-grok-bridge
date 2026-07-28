@@ -22,6 +22,7 @@ import {
   MAX_SKILL_BYTES,
   parseFrontmatter,
   parseLayer,
+  scanSharedSkillContent,
   scanSkillContent,
   validateSkillName,
   validateSkillUrl,
@@ -29,7 +30,7 @@ import {
 
 const MAX_USER_SKILLS = 50
 
-export function createSkillsStore(file, { log = () => {} } = {}) {
+export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns = [] } = {}) {
   // skills 用 null 原型：key 由外部可控，普通对象会把 '__proto__'/'constructor'
   // 当成「已存在的 skill」（setSummary 写 __proto__ = 进程级原型污染，审查抓出）
   let data = { skills: Object.create(null) }
@@ -101,13 +102,21 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     origin = null,
     summaryZh = '',
     createdBy = null,
+    replace = false,
   }) {
     if (!validateSkillName(name)) {
       return { ok: false, error: '名称须为小写字母、数字、连字符（≤40 字符）' }
     }
     const lay = parseLayer(layer)
     if (!lay.ok) return { ok: false, error: lay.error }
-    if (lay.kind === 'user') {
+    const layerNorm =
+      lay.kind === 'org' ? `org:${lay.org}` : lay.kind === 'user' ? `user:${lay.uid}` : 'platform'
+    const key = storeKey(name, layerNorm)
+    const current = has(key) ? data.skills[key] : null
+    if (current && replace && current.layer !== layerNorm) {
+      return { ok: false, error: `同名 skill「${name}」已存在于其它层，禁止跨层覆盖` }
+    }
+    if (lay.kind === 'user' && !current) {
       const mine = Object.keys(data.skills).filter((k) => k.startsWith(`user:${lay.uid}/`))
       if (mine.length >= MAX_USER_SKILLS) {
         return { ok: false, error: `个人 skills 已达上限 ${MAX_USER_SKILLS} 个，先移除一些` }
@@ -120,11 +129,14 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     }
     const scan = scanSkillContent(content)
     if (!scan.ok) return { ok: false, error: `安全扫描未通过：${scan.hits.join('、')}` }
+    if (lay.kind !== 'user') {
+      const privacy = scanSharedSkillContent(content, sharedPrivacyPatterns)
+      if (!privacy.ok) {
+        return { ok: false, error: `共享层隐私扫描未通过：${privacy.hits.join('、')}` }
+      }
+    }
 
-    const layerNorm =
-      lay.kind === 'org' ? `org:${lay.org}` : lay.kind === 'user' ? `user:${lay.uid}` : 'platform'
-    const key = storeKey(name, layerNorm)
-    if (has(key)) {
+    if (current && !replace) {
       return { ok: false, error: `同名 skill「${name}」已存在（先移除再装）` }
     }
     let finalContent = content
@@ -159,10 +171,17 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       installedAt: null,
       installedSha: null,
     }
+    const unchanged = Boolean(current && current.sha256 === skill.sha256)
+    if (current) {
+      skill.addedAt = current.addedAt || skill.addedAt
+      skill.installedAt = unchanged ? current.installedAt || null : null
+      skill.installedSha = unchanged ? current.installedSha || null : null
+      skill.updatedAt = new Date().toISOString()
+    }
     data.skills[key] = skill
     await save()
-    log('skill added', key, status, `${buf.length}B`, skill.sha256.slice(0, 8))
-    return { ok: true, skill, key }
+    log(current ? 'skill replaced' : 'skill added', key, status, `${buf.length}B`, skill.sha256.slice(0, 8))
+    return { ok: true, skill, key, changed: !unchanged }
   }
 
   /**
@@ -223,6 +242,32 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
       body = `---\nname: ${name}\ndescription: ${desc}\n---\n\n${body}\n`
     }
     return intake({ name, content: body, layer, url: '', origin, summaryZh, createdBy })
+  }
+
+  async function upsertContent({
+    name,
+    content,
+    layer,
+    origin = null,
+    summaryZh = '',
+    createdBy = null,
+  }) {
+    let body = String(content || '').replace(/\r\n/g, '\n').trim()
+    if (!body) return { ok: false, error: '内容为空' }
+    if (!/^---\r?\n/.test(body)) {
+      const desc = String(summaryZh || '').slice(0, 200) || `${name} skill`
+      body = `---\nname: ${name}\ndescription: ${desc}\n---\n\n${body}\n`
+    }
+    return intake({
+      name,
+      content: body,
+      layer,
+      url: '',
+      origin,
+      summaryZh,
+      createdBy,
+      replace: true,
+    })
   }
 
   /**
@@ -555,5 +600,5 @@ export function createSkillsStore(file, { log = () => {} } = {}) {
     return { ok: true }
   }
 
-  return { load, list, get, add, addContent, fork, remove, markInstalled, approve, setSummary, resolveMarketUrl, resolveImportUrl, claudeSkillsCatalog, verifyClaudeSkill }
+  return { load, list, get, add, addContent, upsertContent, fork, remove, markInstalled, approve, setSummary, resolveMarketUrl, resolveImportUrl, claudeSkillsCatalog, verifyClaudeSkill }
 }

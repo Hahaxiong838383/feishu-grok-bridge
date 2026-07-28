@@ -146,6 +146,20 @@ node archive-to-memory.mjs --dir ~/.grok/sessions-archive/<archived-dir> --reaso
 - lark-cli 用户身份 device-flow 约 600 秒，不能在用户离线时提前生成授权链接。延迟补发必须在用户活跃事件发生后现开新流程，避免“卡片已送达、点击时已过期”。
 - “某时间后首次对话再执行”是 `notBefore AND nextInbound`，不是纯 cron。现有 F3 调度器只表达时间触发；一次性运维可在 notBefore 到达后挂只读入站监听，首次单聊命中再开授权流。长期应使用声明式 deferred-action 队列，并保持用户标识只在生产实例内。
 
+### L0 全局 Skill 发布
+
+- `workspace/.grok/skills` 和 `workspace/leader/skills` 都是 owner 私有层，不代表用户平台 L0。
+- L0 的唯一真源是控制面 `skills.json`；owner Skill 必须通过服务鉴权的 `POST /internal/skills-publish` 发布，固定写入 `platform` 层。
+- 发布会经过危险扫描与共享隐私扫描；邮箱、飞书标识符、内部资源、内网地址、个人路径和本地敏感词命中即拒。L2 个人 Skill 不受共享层隐私规则影响。
+- 执行面同步前再次扫描；只有控制面记录、`.skills-manifest.json`、`shared/skills/<name>/SKILL.md` 三方 sha256 一致，才允许声称“已同步用户平台”。
+
+```bash
+set -a; source .env; set +a
+npm run publish:l0 -- \
+  --file control-plane/builtin-skills/lark-schedule-collab/SKILL.md \
+  --summary "飞书代约协作日程：查人、冲突检查、创建或更新、回读验收"
+```
+
 ## 安全
 
 - App Secret 只在进程内存

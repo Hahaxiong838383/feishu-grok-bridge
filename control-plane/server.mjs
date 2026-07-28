@@ -50,6 +50,7 @@ import {
 } from './lib/feishu-identity.mjs'
 import { createRegisterFlows } from './lib/register-flows.mjs'
 import { createSessions } from './lib/session.mjs'
+import { publishPlatformSkill } from './lib/skills-publish.mjs'
 import { createSkillsStore } from './lib/skills-store.mjs'
 import { createStore } from './lib/store.mjs'
 import { createTokenManager } from './lib/token-manager.mjs'
@@ -76,6 +77,23 @@ async function loadEnvFile(file) {
     }
   } catch (err) {
     if (err.code !== 'ENOENT') throw err
+  }
+}
+
+async function loadSharedPrivacyPatterns(file) {
+  try {
+    const raw = JSON.parse(await fs.readFile(file, 'utf8'))
+    return (Array.isArray(raw?.leakPatterns) ? raw.leakPatterns : []).flatMap((entry) => {
+      if (!Array.isArray(entry) || entry.length < 3) return []
+      try {
+        return [[new RegExp(String(entry[0]), String(entry[1] || '')), String(entry[2]).slice(0, 80)]]
+      } catch {
+        return []
+      }
+    })
+  } catch (err) {
+    if (err.code !== 'ENOENT') log('shared skill privacy terms load fail', String(err.message || err).slice(0, 120))
+    return []
   }
 }
 
@@ -525,8 +543,15 @@ async function main() {
   const memoryDigests = createDigestStore(path.join(DATA_DIR, 'memory-digests'), { log })
   // H-P1：全文镜像 + 操作队列（用户后台记忆管理；隐私姿态变化见 memory-manage-store.mjs）
   const memoryManage = createMemoryManageStore(path.join(DATA_DIR, 'memory-manage'), { log })
-  const skillsStore = createSkillsStore(path.join(DATA_DIR, 'skills.json'), { log })
+  const sharedPrivacyPatterns = await loadSharedPrivacyPatterns(
+    process.env.SKILL_PRIVACY_TERMS_FILE || path.join(__dirname, 'scripts', 'scrub-terms.local.json'),
+  )
+  const skillsStore = createSkillsStore(path.join(DATA_DIR, 'skills.json'), {
+    log,
+    sharedPrivacyPatterns,
+  })
   await skillsStore.load()
+  log('shared skill privacy gate ready', `extraPatterns=${sharedPrivacyPatterns.length}`)
   /**
    * 显示名补齐：注册当时 Bot 可能尚未就绪导致 app_name 取不到（真机遇到过），
    * 这里对「name 仍等于账号名」的已关联用户补抓一次，最终一致。
@@ -1451,6 +1476,14 @@ async function main() {
               size: s.size,
             }))
           return json(res, 200, { ok: true, skills })
+        }
+        if (req.method === 'POST' && p === '/internal/skills-publish') {
+          // owner 私有目录不是 L0 真源。发布必须走控制面固定 platform 层，经过
+          // 危险扫描 + 共享隐私扫描，再由执行面同步器落盘并回报 installedSha。
+          const body = await readBody(req, 160 * 1024)
+          const result = await publishPlatformSkill(skillsStore, body)
+          if (result.ok) log('platform skill published', result.key, result.sha256.slice(0, 8))
+          return json(res, result.ok ? 200 : 400, result)
         }
         if (req.method === 'GET' && p === '/internal/skill') {
           // 正文按 key 取（query 传参——user 层 key 含 '/'，路径段解析不动它）
