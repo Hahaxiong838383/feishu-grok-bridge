@@ -1,0 +1,15 @@
+[Unit]
+Description=Feishu Grok Bridge (WebSocket and delivery plane)
+After=network-online.target feishu-grok-runner-worker.service
+Wants=network-online.target feishu-grok-runner-worker.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/feishu-grok-bridge
+ExecStart=%h/.local/node/bin/node %h/feishu-grok-bridge/bridge.mjs
+Restart=on-failure
+RestartSec=5
+Environment=PATH=%h/.grok/bin:%h/.local/node/bin:%h/.local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

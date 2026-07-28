@@ -20,7 +20,11 @@
   未开跑 follow-up；ACK 已落盘但 terminal event 缺失时只补记终态，不重发消息或外部副作用。
   已 ACK 的计算仍只标 orphan，禁止盲目重放外部副作用。
 - RunnerAdapter + durable RPC：三引擎共享 run/resume/cancel/status；请求、ACK、结果、错误和取消
-  落盘，具备背压、超时、坏尾恢复与重启 orphan 检测。当前 worker 仍与 Bridge 同进程。
+  落盘，具备背压、超时、坏尾恢复与重启 orphan 检测。
+- 独立 Runner worker：真实 Runner、凭据同步、sticky map、子进程与取消域迁入独立
+  `feishu-grok-runner-worker.service`；Bridge 只保留 WS、任务编排、耐久日志与送达。Unix
+  socket 使用 `0700` 目录与 `0600` 文件；心跳、租约进入匿名 health。worker ACK 后掉线
+  保留 RPC orphan，不写失败终态，也不自动重放外部副作用。
 - SQLite：TaskSessionLog、Outbox、follow-up、RPC 共用事务库，同时保留 `0600` JSONL 回滚镜像；
   `H_DURABLE_STORE=jsonl` 可回退。
 - Session compaction/fork：Bridge 历史可生成 checkpoint、分叉和归并，不修改 Runner sticky session。
@@ -54,9 +58,10 @@
 |---|---|---|---|
 | P1 | Delivery Outbox v1 | 完成结果不再依赖单次网络发送；支持 ACK 审计、重启补发和幂等请求 | 已通过进程断点 chaos、生产重启补发与飞书稳定 UUID 真机验收；真实 429 注入仍不主动污染生产 |
 | P1 | Task reducer + Recovery Planner | 从“有日志”升级为“知道该补发、等待授权或标孤儿” | 计算恢复仍保守，不自动重放已 ACK Runner |
-| P1 | RunnerAdapter contract | Grok/Kimi/OMP 生命周期差异收敛到适配层 | 进程隔离尚未完成 |
+| P1 | RunnerAdapter contract | Grok/Kimi/OMP 生命周期差异收敛到适配层 | 已迁入独立 worker，Bridge 仅保留远端代理 |
 | P2 | Durable steer/follow-up | 新任务、继续和改方向可去重并在开跑前崩溃后恢复 | 已 applied 的项只标 orphan |
-| P2 | Durable Runner RPC | 有 request ID、ACK、结果、错误、取消、超时、背压和 orphan 检测 | worker 当前同进程 |
+| P2 | Durable Runner RPC | 有 request ID、ACK、结果、错误、取消、超时、背压和 orphan 检测 | ACK 后 worker 掉线保留 orphan，不自动重放 |
+| P1 | 独立 Runner worker | Runner 卡死、泄漏、重启和升级不再拖死 Bridge | 本地进程 kill/restart、心跳、租约、回调、远端 child 取消与自动重注册已覆盖；生产验收见发布证据 |
 | P2 | SQLite 事务存储 | 单机多进程写入有事务真源，JSONL 保留回滚通道 | 不代表跨主机数据库 |
 | P3 | Session compaction/fork | 降低 Bridge 历史体积，支持并行探索与可追溯归并 | 摘要当前为确定性提取，不是 AI 语义摘要 |
 | P3 | Native Kimi shadow | 可无用户影响收集替换决策指标 | 默认关闭，尚无灰度看板和阈值闸门 |
@@ -67,7 +72,7 @@
 |---|---|---|---|
 | P0 | 生产部署与主动真机验收 | 把代码正确性变成用户可见可靠性，避免“单测全绿但飞书无卡” | 备份后部署；长任务 >120s 新完成卡；一慢一快并发；权限卡自动续跑；重启补发 |
 | P0 | Outbox/Recovery chaos 验收 | 已完成：证明崩溃、429、断网、坏尾、磁盘异常下不会丢结果或重复副作用 | 进程断点、退避、稳定 UUID、terminal gap 补记、RPC orphan 与生产两次重启均通过 |
-| P1 | 独立 Runner worker 进程 | 隔离 Runner 卡死、内存泄漏和升级风险；Bridge 可持续收消息与发状态 | Bridge/worker 独立 systemd 单元；心跳、租约、优雅取消、滚动升级通过 |
+| P1 | 独立 Runner worker 进程 | 已完成：隔离 Runner 卡死、内存泄漏和升级风险；Bridge 可持续收消息与发状态 | Bridge/worker 独立 systemd 单元；心跳、租约、远端 child 取消、worker kill/restart 与自动重注册通过 |
 | P1 | 公平容量调度 | 降低长任务占槽的尾延迟，避免单 App/会话/引擎饥饿 | 按 App/会话/引擎加权公平；容量释放显式唤醒；等待时长和原因可观测 |
 | P1 | orphan 人工恢复面 | 对已 applied/RPC ACK 的任务安全决策，避免自动重放写操作 | 管理台展示匿名 orphan；支持探测、确认重跑、标完成/取消和审计 |
 | P1 | SQLite 运维闭环 | 降低单机状态损坏和长期膨胀风险 | 定时 integrity_check、在线备份、checkpoint/compact、恢复演练与容量告警 |
@@ -77,12 +82,11 @@
 
 ## 推荐顺序
 
-1. 独立 Runner worker 进程。
-2. 公平容量调度 + orphan 人工恢复面。
-3. SQLite 运维闭环。
-4. 跨主机事务层。
-5. AI 语义 compaction/fork UI。
-6. Native Kimi 影子看板与灰度闸门。
+1. 公平容量调度 + orphan 人工恢复面。
+2. SQLite 运维闭环。
+3. 跨主机事务层。
+4. AI 语义 compaction/fork UI。
+5. Native Kimi 影子看板与灰度闸门。
 
 前两项先证明“完成必送达、崩溃可恢复且 Bridge 不被 Runner 拖死”；中间三项解决公平性、
 可运营性和水平扩展；最后两项优化长期 token 成本并降低新 Runner 切换风险。

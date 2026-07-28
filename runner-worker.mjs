@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { createControlClient, makeCredentialSync } from './lib/control-client.mjs'
+import { createGrokRunner } from './lib/grok-runner.mjs'
+import { createLiveSessionTracker, createArchiveHelpers } from './lib/grok-session.mjs'
+import { createKimiRunner } from './lib/kimi-runner.mjs'
+import { createOmpRunner } from './lib/omp-runner.mjs'
+import { createRunnerAdapter } from './lib/runner-adapter.mjs'
+import { createRunnerRpcWorker } from './lib/runner-rpc.mjs'
+import { createRunnerWorkerServer } from './lib/runner-worker-ipc.mjs'
+import { isOmpEngine } from './lib/sandbox.mjs'
+import { SessionMapStore } from './lib/session-map.mjs'
+import { createSessionRuntime } from './lib/session-runtime.mjs'
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url))
+const privateLabels = new Set()
+
+async function loadEnvFile(filePath) {
+  try {
+    const text = await fs.readFile(filePath, 'utf8')
+    for (const line of text.split('\n')) {
+      const trimmed = line.trim()
+      if (!trimmed || trimmed.startsWith('#')) continue
+      const index = trimmed.indexOf('=')
+      if (index <= 0) continue
+      const key = trimmed.slice(0, index).trim()
+      let value = trimmed.slice(index + 1).trim()
+      if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+        value = value.slice(1, -1)
+      }
+      if (process.env[key] === undefined) process.env[key] = value
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') throw error
+  }
+}
+
+function log(...args) {
+  const line = args.map(String).join(' ')
+  let safe = line
+    .replace(/uid=[^\s]+/gi, 'uid=[redacted]')
+    .replace(/(?:https?|file):\/\/\S+/gi, '[redacted-url]')
+  for (const label of privateLabels) safe = safe.replaceAll(label, '[redacted-id]')
+  console.log(`[${new Date().toISOString()}] runner-worker ${safe}`)
+}
+
+await loadEnvFile(path.join(ROOT, '.env'))
+
+const controlClient = createControlClient({
+  baseUrl: process.env.H_CONTROL_URL,
+  token: process.env.H_CONTROL_TOKEN,
+  log,
+})
+
+async function createAppExecutor(config = {}) {
+  if (config.uid) privateLabels.add(String(config.uid))
+  const engine = String(config.engine || 'grok')
+  const sandbox = config.sandbox || null
+  const sessionRuntime = createSessionRuntime()
+  const mapStore = new SessionMapStore(String(config.sessionMapPath || path.join(ROOT, 'workspace', '.session-map.json')), { log })
+  const liveTracker = createLiveSessionTracker()
+  const syncCredentials = sandbox && controlClient.enabled
+    ? makeCredentialSync({
+        client: controlClient,
+        spec: sandbox,
+        engine,
+        uid: String(config.uid || sandbox.uid || ''),
+        log,
+      })
+    : null
+  const archiveSessionDir = createArchiveHelpers({
+    root: ROOT,
+    log,
+    grokHomeDir: sandbox?.grokHomeHost,
+    memorySink: !sandbox,
+  }).archiveSessionDir
+  const runner = sandbox && engine === 'kimi'
+    ? createKimiRunner({ log, liveTracker, sandbox, extraEnv: config.extraEnv || {}, syncCredentials })
+    : sandbox && isOmpEngine(engine)
+      ? createOmpRunner({ log, liveTracker, sandbox, extraEnv: config.extraEnv || {}, syncCredentials })
+      : createGrokRunner({
+          log,
+          liveTracker,
+          archiveSessionDir,
+          extraEnv: config.extraEnv || {},
+          engine,
+          sandbox,
+          syncCredentials,
+        })
+  const adapter = createRunnerAdapter({ engine, runner, sessionRuntime, log })
+  const worker = createRunnerRpcWorker({ adapter, defaultOptions: { sessionRuntime, mapStore } })
+  return {
+    execute: worker.execute,
+    dispose: async () => {
+      for (const key of sessionRuntime.listKeys()) sessionRuntime.stop(key)
+    },
+  }
+}
+
+const socketPath = process.env.H_RUNNER_WORKER_SOCKET || path.join(ROOT, 'workspace', '.runner-worker', 'worker.sock')
+const server = await createRunnerWorkerServer({
+  socketPath,
+  createAppExecutor,
+  heartbeatMs: Number(process.env.H_RUNNER_WORKER_HEARTBEAT_MS || 1_000),
+  callbackTimeoutMs: Number(process.env.H_RUNNER_WORKER_CALLBACK_TIMEOUT_MS || 30_000),
+  log,
+})
+
+log('ready', `socket=${socketPath}`, `pid=${process.pid}`)
+
+let shuttingDown = false
+async function shutdown(signal) {
+  if (shuttingDown) return
+  shuttingDown = true
+  log('shutdown', signal)
+  await server.close().catch((error) => log('close fail', String(error?.message || error).slice(0, 160)))
+}
+
+process.on('SIGINT', () => shutdown('SIGINT').finally(() => process.exit(0)))
+process.on('SIGTERM', () => shutdown('SIGTERM').finally(() => process.exit(0)))

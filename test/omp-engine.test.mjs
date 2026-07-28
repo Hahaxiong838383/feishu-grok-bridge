@@ -70,9 +70,10 @@ test('secrets payload：envVar 动态键成形，空值被剔除', () => {
   assert.deepEqual(parts, ['--setenv', 'ZHIPU_API_KEY', 'sk-x'])
 })
 
-test('bridge 分发与 scaffold：omp 引擎有自己的分支，不落 grok 管线', async () => {
+test('worker 分发与 bridge scaffold：omp 引擎有自己的分支，不落 grok 管线', async () => {
+  const worker = await readFile(new URL('../runner-worker.mjs', import.meta.url), 'utf8')
+  assert.ok(/isOmpEngine\(engine\)[\s\S]*?createOmpRunner/.test(worker), 'worker 分发缺 omp 分支')
   const src = await readFile(new URL('../bridge.mjs', import.meta.url), 'utf8')
-  assert.ok(/isOmpEngine\(sandbox\.engine\)\s*\?\s*createOmpRunner/s.test(src.replace(/\n\s*/g, ' ')), '分发缺 omp 分支')
   // scaffold 三分支：omp 分支必须存在（否则 zhipu 用户会被灌 grok 的 memory 管线）
   assert.ok(/else if \(isOmpEngine\(sandbox\.engine\)\)/.test(src), 'scaffold 缺 omp 分支')
 })

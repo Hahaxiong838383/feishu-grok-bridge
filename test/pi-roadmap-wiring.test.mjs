@@ -12,6 +12,7 @@ test('Bridge 主路径统一经过 follow-up、Runner RPC、SQLite 与 Kimi shad
   assert.match(source, /followUpQueue\.markApplied\(deliveryScope/)
   assert.match(source, /followUpQueue\.ack\(deliveryScope/)
   assert.match(source, /runnerRpc\.call\(/)
+  assert.match(source, /createRunnerWorkerClient\(/)
   assert.match(source, /runnerTaskId: taskJournal\.taskId/)
   assert.match(source, /kimiShadow\.run\(\{/)
   assert.doesNotMatch(source, /runnerRpc:\s*Object\.fromEntries/, 'health 不得按 appId 暴露 RPC 状态')
@@ -29,6 +30,7 @@ test('durable 私有运行态目录不会进入 Git', async () => {
     'workspace/.delivery-outbox/',
     'workspace/.follow-ups/',
     'workspace/.runner-rpc/',
+    'workspace/.runner-worker/',
   ]) {
     assert.match(source, new RegExp(`^${directory.replaceAll('.', '\\.')}$`, 'm'))
   }

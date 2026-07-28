@@ -108,3 +108,52 @@ test('Runner RPC 提供超时、背压和取消语义', async () => {
   const state = await rpc.cancel('scope', 'missing')
   assert.equal(state, null)
 })
+
+test('独立 worker ACK 后掉线保留 running orphan，不误写 rpc_error', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-worker-loss-'))
+  const worker = {
+    supportsAck: true,
+    async execute(_method, _args, { onAck }) {
+      onAck()
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      const error = new Error('worker lost')
+      error.code = 'RUNNER_WORKER_LOST_AFTER_ACK'
+      error.uncertainOutcome = true
+      throw error
+    },
+  }
+  const rpc = createRunnerRpc({ root, worker })
+  await assert.rejects(
+    () => rpc.call('scope', { requestId: 'lost', taskId: 'task', method: 'runText', args: { prompt: '任务' } }),
+    (error) => error.code === 'RUNNER_WORKER_LOST_AFTER_ACK',
+  )
+  assert.deepEqual(await rpc.inspect('scope'), {
+    requested: 0,
+    running: 1,
+    orphaned: 1,
+    inflight: 0,
+    maxPending: 32,
+  })
+  const journal = await fs.readFile(rpc.fileOf('scope'), 'utf8')
+  assert.match(journal, /rpc_acked/)
+  assert.doesNotMatch(journal, /rpc_error/)
+})
+
+test('独立 worker ACK 后 RPC 外层超时同样只留 orphan', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-worker-timeout-'))
+  const worker = {
+    supportsAck: true,
+    async execute(_method, _args, { onAck }) {
+      onAck()
+      return new Promise(() => {})
+    },
+  }
+  const rpc = createRunnerRpc({ root, worker, timeoutMs: 20 })
+  await assert.rejects(
+    () => rpc.call('scope', { requestId: 'timeout', taskId: 'task', method: 'runText', args: { prompt: '任务' } }),
+    (error) => error.code === 'RUNNER_RPC_TIMEOUT_AFTER_ACK' && error.uncertainOutcome,
+  )
+  assert.equal((await rpc.inspect('scope')).orphaned, 1)
+  const journal = await fs.readFile(rpc.fileOf('scope'), 'utf8')
+  assert.doesNotMatch(journal, /rpc_error/)
+})

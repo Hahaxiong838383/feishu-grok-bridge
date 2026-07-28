@@ -18,6 +18,7 @@ test('共享机制契约有单一版本和明确边界', () => {
   })
   for (const mechanism of [
     'task_mode',
+    'isolated_runner_worker',
     'self_background_guard',
     'direct_message_background_yield',
     'new_task_forced_background_yield',
@@ -42,7 +43,7 @@ test('初始启动和热加载共用唯一 startApp', async () => {
 
 test('引擎只做适配，之后统一进入守卫和送达', async () => {
   const source = await fs.readFile(bridgeUrl, 'utf8')
-  const runnerBranch = source.indexOf('const runnerApi =')
+  const runnerBranch = source.indexOf('const runnerAdapter = runnerWorkerClient.forApp')
   const sharedRun = source.indexOf('runWithSelfBackgroundGuard({')
   const sharedDelivery = source.indexOf('deliverFinalResult({')
   assert.ok(runnerBranch > 0)
@@ -76,6 +77,17 @@ test('health 对所有 App 暴露相同共享契约版本', async () => {
   assert.match(source, /BOT_BEHAVIOR_CONTRACT_VERSION/)
   assert.match(source, /appsSection\[h\.appId\][\s\S]+behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION/)
   assert.match(source, /extra:\s*\{[\s\S]+behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION/)
+  assert.match(source, /runnerWorker: runnerWorkerClient\.snapshot\(\)/)
+})
+
+test('所有 Bot 共用独立 Runner worker，Bridge 不再直接创建引擎 Runner', async () => {
+  const source = await fs.readFile(bridgeUrl, 'utf8')
+  assert.match(source, /createRunnerWorkerClient\(/)
+  assert.match(source, /runnerWorkerClient\.registerApp\(runnerWorkerKey/)
+  assert.match(source, /runnerWorkerClient\.forApp\(runnerWorkerKey\)/)
+  assert.doesNotMatch(source, /create(?:Grok|Kimi|Omp)Runner\(/)
+  assert.doesNotMatch(source, /createRunnerAdapter\(/)
+  assert.doesNotMatch(source, /createRunnerRpcWorker\(/)
 })
 
 test('共享行为代码禁止固化具体用户或 App 标识', async () => {

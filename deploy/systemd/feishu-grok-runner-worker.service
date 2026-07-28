@@ -1,0 +1,17 @@
+[Unit]
+Description=Feishu Grok isolated Runner worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/feishu-grok-bridge
+ExecStart=%h/.local/node/bin/node %h/feishu-grok-bridge/runner-worker.mjs
+Restart=always
+RestartSec=2
+KillMode=control-group
+TimeoutStopSec=8
+Environment=PATH=%h/.grok/bin:%h/.local/node/bin:%h/.local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

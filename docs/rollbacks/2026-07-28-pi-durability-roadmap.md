@@ -18,6 +18,18 @@
 1. Native Kimi shadow 默认关闭；确认 `H_KIMI_NATIVE_SHADOW=0` 或删除变量。
 2. SQLite 异常但 JSONL 正常时，设 `H_DURABLE_STORE=jsonl` 并重启，保留现有 SQLite 文件供取证。
 3. Outbox、follow-up 与 RPC 没有独立关闭开关；若其主链异常，必须回滚本次 Git 提交，不能绕过 durable enqueue 假装完成。
+4. 独立 Runner worker 没有同进程兼容开关。worker/IPC 异常时先保留 socket、journal 与
+   `.runner-rpc` 取证，再 `git revert` 独立 worker 提交，同时恢复旧 Bridge unit；禁止临时
+   在 Bridge 内复制一套 Runner 分叉。
+
+## 独立 Runner worker 回滚
+
+1. 停止并禁用用户级 `feishu-grok-runner-worker.service`。
+2. 恢复发布前保存的 `feishu-grok-bridge.service`，或部署仓库上一提交里的 unit。
+3. `git revert <独立 worker 提交>`，运行语法检查和全量测试后重启 Bridge。
+4. 保留 `workspace/.runner-worker/`、`.runner-rpc/` 与服务 journal 做取证；确认没有存活
+   Runner 子进程后才清理 stale socket。
+5. 验收全部 Bot 在线、短任务成功、停止按钮有效、长任务后台完成卡与权限卡自动续跑。
 
 ## Git 回滚
 

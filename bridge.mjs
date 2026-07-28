@@ -12,7 +12,7 @@
  * L: 身份通道 leader 默认 · 产品/AI 短粘滞 · 自然前缀
  * H-P1: 多 App 连接池（owner + 内测 user）· users.json 注册表 · 显式 owner 锚定
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,18 +33,10 @@ import {
   loadHistory,
 } from './lib/chat-history.mjs'
 import { MessageDedupe } from './lib/dedupe.mjs'
-import { createGrokRunner } from './lib/grok-runner.mjs'
-import { createKimiRunner } from './lib/kimi-runner.mjs'
-import { createOmpRunner } from './lib/omp-runner.mjs'
-import {
-  createControlClient,
-  makeCredentialSync,
-} from './lib/control-client.mjs'
+import { createControlClient } from './lib/control-client.mjs'
 import { createSkillsSync } from './lib/skills-sync.mjs'
 import {
   classifyMode,
-  createArchiveHelpers,
-  createLiveSessionTracker,
   parseCwdDirective,
 } from './lib/grok-session.mjs'
 import {
@@ -114,8 +106,8 @@ import { runWithSelfBackgroundGuard } from './lib/self-background-guard.mjs'
 import { createTaskSessionLog } from './lib/task-session-log.mjs'
 import { createDeliveryOutbox } from './lib/delivery-outbox.mjs'
 import { createRecoveryPlanner } from './lib/recovery-planner.mjs'
-import { createRunnerAdapter } from './lib/runner-adapter.mjs'
-import { createRunnerRpc, createRunnerRpcWorker } from './lib/runner-rpc.mjs'
+import { createRunnerRpc } from './lib/runner-rpc.mjs'
+import { createRunnerWorkerClient } from './lib/runner-worker-ipc.mjs'
 import { classifyFollowUp, createDurableFollowUpQueue } from './lib/durable-follow-up.mjs'
 import { createSqliteEventStore } from './lib/sqlite-event-store.mjs'
 import { createNativeKimiShadow } from './lib/kimi-native-shadow.mjs'
@@ -438,8 +430,6 @@ async function startApp(cred, ctx, shared) {
     inboundDebounce,
     sessionQueue,
     foregroundYields,
-    liveTracker,
-    archiveSessionDir,
     maxParallel,
     debounceMs,
     healthPort,
@@ -454,6 +444,7 @@ async function startApp(cred, ctx, shared) {
     followUpQueue,
     kimiShadow,
     larkAuthBroker,
+    runnerWorkerClient,
   } = shared
   const { sendText, sendCard, sendActionCard, sendRawCard, sendReply } = sender
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
@@ -1263,8 +1254,6 @@ async function startApp(cred, ctx, shared) {
       log('auto snapshot fail', String(err?.message || err).slice(0, 140)),
     )
   }
-  // H-P1.4：user app 的 BYOS 凭据同步闭包（每次跑前从控制面拉 access 写入沙箱）。
-  let syncCredentials = null
   if (sandbox) {
     // 所有 BYOS 用户共用同一套可编辑配置契约，不再按引擎补一部分：
     // SOUL / 全局约定 / 工作区约定 / 行为规则缺一不可，且只补缺失不覆盖人工编辑。
@@ -1350,72 +1339,26 @@ async function startApp(cred, ctx, shared) {
       `bwrap=${sandbox.bwrapBin}`,
       `userRoot=${sandbox.userRootHost}`,
     )
-    if (controlClient?.enabled) {
-      syncCredentials = makeCredentialSync({
-        client: controlClient,
-        spec: sandbox,
-        engine: sandbox.engine,
-        uid: ctx.uid,
-        log,
-      })
-    } else {
+    if (!controlClient?.enabled) {
       log(
         'control client disabled',
         'H_CONTROL_URL/H_CONTROL_TOKEN 未配置 — user app 无 BYOS 凭据来源',
       )
     }
   }
-  // user app 的 session 归档落自己 .grok/sessions-archive，且不进 owner memory
-  const appArchiveSessionDir = sandbox
-    ? createArchiveHelpers({
-        root: ROOT,
-        log,
-        grokHomeDir: sandbox.grokHomeHost,
-        memorySink: false,
-      }).archiveSessionDir
-    : archiveSessionDir
-  // 引擎分发：kimi → kimi runner（直连、bwrap）；zhipu/minimax → omp 通用
-  // runner（直连、bwrap、key 走 --args FD）；其余走 grok runner。
-  // owner 恒 grok（engine='grok', sandbox=null）→ 逐字节零变化。
-  const runnerApi =
-    sandbox && sandbox.engine === 'kimi'
-      ? createKimiRunner({
-          log,
-          liveTracker,
-          sandbox,
-          extraEnv: runnerExtraEnv,
-          syncCredentials,
-        })
-      : sandbox && isOmpEngine(sandbox.engine)
-        ? createOmpRunner({
-            log,
-            liveTracker,
-            sandbox,
-            extraEnv: runnerExtraEnv,
-            syncCredentials,
-          })
-        : createGrokRunner({
-          log,
-          liveTracker,
-          archiveSessionDir: appArchiveSessionDir,
-          extraEnv: runnerExtraEnv,
-          engine: ctx.engine,
-          sandbox,
-          syncCredentials,
-        })
-  const runnerAdapter = createRunnerAdapter({
+  const runnerWorkerKey = createHash('sha256').update(deliveryScope).digest('hex')
+  await runnerWorkerClient.registerApp(runnerWorkerKey, {
     engine: ctx.engine,
-    runner: runnerApi,
-    sessionRuntime,
-    log,
+    uid: ctx.kind === 'user' ? ctx.uid : '',
+    sandbox,
+    extraEnv: runnerExtraEnv,
+    sessionMapPath: ctx.sessionMapPath,
   })
+  const runnerAdapter = runnerWorkerClient.forApp(runnerWorkerKey)
   const runnerRpc = createRunnerRpc({
     root: process.env.H_RUNNER_RPC_ROOT || path.join(ROOT, 'workspace', '.runner-rpc'),
     eventStore: durableEventStore,
-    worker: createRunnerRpcWorker({
-      adapter: runnerAdapter,
-      defaultOptions: { sessionRuntime, mapStore },
-    }),
+    worker: runnerAdapter,
     maxPending: Number(process.env.H_RUNNER_RPC_MAX_PENDING || Math.max(8, maxParallel * 4)),
     timeoutMs: Number(process.env.H_RUNNER_RPC_TIMEOUT_MS || 40 * 60_000),
     log,
@@ -3106,6 +3049,7 @@ async function startApp(cred, ctx, shared) {
     runScheduledTask: (prompt, opts = {}) => runTask(prompt, { mapStore, cwd: ctx.cwd, ...opts }),
     runnerAdapter,
     runnerRpc,
+    runnerWorkerKey,
     lockPath,
     lockRelease,
     client,
@@ -3315,8 +3259,6 @@ async function main() {
     },
   })
 
-  const liveTracker = createLiveSessionTracker()
-  const { archiveSessionDir } = createArchiveHelpers({ root: ROOT, log })
   const dedupe = new MessageDedupe(dedupePath(), { log })
   // 单实例：多个 App 共享同一份落盘状态（key 已含 appId 区分），
   // 两个实例写同一个文件会互相覆盖条目 → 必须只建一个。
@@ -3353,6 +3295,16 @@ async function main() {
   log('directory lookup', directory.enabled ? `enabled app=${directoryAppId}` : 'disabled (无可用凭据)')
 
   const healthPort = Number(process.env.HEALTH_PORT ?? 18765)
+  const runnerWorkerClient = createRunnerWorkerClient({
+    socketPath:
+      process.env.H_RUNNER_WORKER_SOCKET ||
+      path.join(ROOT, 'workspace', '.runner-worker', 'worker.sock'),
+    connectTimeoutMs: Number(process.env.H_RUNNER_WORKER_CONNECT_TIMEOUT_MS || 3_000),
+    heartbeatTimeoutMs: Number(process.env.H_RUNNER_WORKER_HEARTBEAT_TIMEOUT_MS || 6_000),
+    requestTimeoutMs: Number(process.env.H_RUNNER_RPC_TIMEOUT_MS || 40 * 60_000),
+    reconnectMs: Number(process.env.H_RUNNER_WORKER_RECONNECT_MS || 1_000),
+    log,
+  })
   const shared = {
     dedupe,
     greetingState,
@@ -3361,8 +3313,6 @@ async function main() {
     inboundDebounce,
     sessionQueue,
     foregroundYields,
-    liveTracker,
-    archiveSessionDir,
     maxParallel,
     debounceMs,
     healthPort,
@@ -3377,6 +3327,7 @@ async function main() {
     followUpQueue,
     kimiShadow,
     larkAuthBroker,
+    runnerWorkerClient,
   }
 
   const handles = []
@@ -3406,6 +3357,7 @@ async function main() {
     } catch {
       /* ignore */
     }
+    if (h.runnerWorkerKey) void runnerWorkerClient.unregisterApp(h.runnerWorkerKey)
     const i = handles.indexOf(h)
     if (i >= 0) handles.splice(i, 1)
   }
@@ -3455,7 +3407,7 @@ async function main() {
           health: primary.health,
           sessionQueue,
           sessionRuntime,
-          liveGrokSessions: liveTracker.liveGrokSessions,
+          liveGrokSessions: Number(runnerWorkerClient.snapshot().active || 0),
           maxParallel,
           extra: {
             behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
@@ -3472,6 +3424,7 @@ async function main() {
             durableStore: durableEventStore?.snapshot() || { enabled: false, backend: 'jsonl' },
             kimiShadow: kimiShadow.snapshot(),
             runnerRpc: rpcAggregate,
+            runnerWorker: runnerWorkerClient.snapshot(),
             queueStats: sessionQueue.stats(),
             runtime: sessionRuntime.snapshot(),
             appCount: handles.length,
@@ -3508,6 +3461,7 @@ async function main() {
       /* ignore */
     }
     durableEventStore?.close?.()
+    await runnerWorkerClient.close().catch(() => {})
     for (const h of handles) {
       if (h.lockRelease) {
         try {
