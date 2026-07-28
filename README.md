@@ -64,6 +64,7 @@ curl -fsS http://127.0.0.1:18765/health | jq '.apps'
   `GROK_MAX_PARALLEL` 后才进入队列。
 - `/health` 顶层和每个 App 都暴露 `behaviorContractVersion`；全量一致才算发布完成。
 - 详细规则与验收门禁见 `docs/all-bot-behavior-contract.md`。
+- 基于 Pi 源码对照得到的可靠性路线、收益与不采用项见 `docs/pi-inspired-roadmap.md`。
 
 ## P0/P1 能力
 
