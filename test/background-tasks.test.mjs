@@ -89,3 +89,18 @@ test('fmtElapsed 人话', () => {
   assert.equal(fmtElapsed(150_000), '2 分 30s')
   assert.equal(fmtElapsed(600_000), '10 分')
 })
+
+test('F5.3 attachChild：在跑句柄可追加（停止够得着续跑轮）；已结束返回 false', async () => {
+  const { reg } = await mkRegistry()
+  const h = await reg.register({ uid: 'u1', chatId: 'oc_1', prompt: '长任务' })
+  const round2 = { kills: [], kill(sig) { this.kills.push(sig) } }
+  assert.equal(reg.attachChild(h, round2), true, '在跑句柄必须接收续跑轮 child')
+  await reg.stopByHandle(h)
+  assert.equal(round2.hStopRequested, true, '停止必须打到续跑轮 child 上')
+  assert.ok(round2.kills.includes('SIGTERM'), '停止要真发信号')
+  // 已结束/不存在 → false（调用方回落 sessionRuntime 注册）
+  const h2 = await reg.register({ uid: 'u1', chatId: 'oc_1', prompt: 'x' })
+  await reg.end(h2)
+  assert.equal(reg.attachChild(h2, { kill() {} }), false)
+  assert.equal(reg.attachChild('nope', { kill() {} }), false)
+})

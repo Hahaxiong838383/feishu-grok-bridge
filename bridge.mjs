@@ -86,7 +86,10 @@ import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { buildContextReport } from './lib/context-report.mjs'
 import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
-import { DEFAULT_WORKSPACE_AGENTS } from './lib/profile-files.mjs'
+import {
+  DEFAULT_WORKSPACE_AGENTS,
+  ensureProfileScaffold,
+} from './lib/profile-files.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
 import {
   buildCommandCard,
@@ -1052,6 +1055,9 @@ async function startApp(cred, ctx, shared) {
   // H-P1.4：user app 的 BYOS 凭据同步闭包（每次跑前从控制面拉 access 写入沙箱）。
   let syncCredentials = null
   if (sandbox) {
+    // 所有 BYOS 用户共用同一套可编辑配置契约，不再按引擎补一部分：
+    // SOUL / 全局约定 / 工作区约定 / 行为规则缺一不可，且只补缺失不覆盖人工编辑。
+    await ensureProfileScaffold(ctx.uid, { log })
     if (sandbox.engine === 'kimi') {
       await ensureUserKimiScaffold(sandbox, { log })
       // ②（2026-07-27）kimi 记忆+人设补齐——照 omp 成熟三件套：
@@ -1943,7 +1949,8 @@ async function startApp(cred, ctx, shared) {
           }
         }
 
-        const modeHint = classifyMode(body)
+        const hasMedia = resources.length > 0 || (mediaResult.files || []).length > 0
+        const modeHint = classifyMode(body, { hasMedia })
         log(
           'inbound',
           chatType || '?',
@@ -1975,6 +1982,7 @@ async function startApp(cred, ctx, shared) {
                 chatType,
                 modeHint,
                 mediaFiles: mediaResult.files || [],
+                hasMedia,
                 role,
                 badge,
                 fromSticky,
@@ -1996,7 +2004,8 @@ async function startApp(cred, ctx, shared) {
                     stickyRemainingMs: meta.stickyRemainingMs || 0,
                   })
                 : ''
-              const taskMode = classifyMode(mergedBody)
+              const taskHasMedia = Boolean(meta.hasMedia || meta.mediaFiles?.length)
+              const taskMode = classifyMode(mergedBody, { hasMedia: taskHasMedia })
 
               const busy = sessionRuntime.isBusy(sessionKey)
               const qDepth = sessionQueue.depth(sessionKey)
@@ -2067,8 +2076,30 @@ async function startApp(cred, ctx, shared) {
                 // **不抄第二份交付代码**（抄了必然漂移）。
                 const work = (async () => {
                 let authRetryStarted = false
+                // F5.3：主跑是否已收场/成功 + 半成品 + 「主跑期间授权完成」的
+                // 补偿闩（对抗审查：门闸只 return 会把已完成的授权永久丢弃）
+                let mainRunSettled = false
+                let mainRunOk = false
+                let mainRunPartial = ''
+                let userActionSeen = false
+                let pendingAuthRetry = null
                 const retryAfterAuth = async (reason = '飞书授权') => {
                   if (authRetryStarted) return
+                  // F5.3 门闸：原任务还在跑就不重跑——授权一完成，原进程里的
+                  // lark-cli 轮询自己就通了；从零再起一份=双倍额度+撞同一堵墙
+                  //（尉鸿轩 07-28 实锤：原任务与授权重跑并行，双双 12min 超时）。
+                  // 但**只推迟不丢弃**：记进 pendingAuthRetry，主跑失败收场时
+                  // 在 catch 尾部补触发（授权卡承诺过「完成后自动续跑」）。
+                  if (!mainRunSettled) {
+                    pendingAuthRetry = reason
+                    log('auth retry deferred: original still running', `uid=${ctx.uid}`, reason)
+                    return
+                  }
+                  // 主跑没撞过授权墙且已成功 → 没有要补的活，别白烧一遍额度
+                  if (mainRunOk && !userActionSeen) {
+                    log('auth retry skipped: task already succeeded', `uid=${ctx.uid}`, reason)
+                    return
+                  }
                   authRetryStarted = true
                   const retrySessionKey = `${sessionKey}:auth-retry:${Date.now()}`
                   try {
@@ -2077,9 +2108,19 @@ async function startApp(cred, ctx, shared) {
                       chatId: taskChatId,
                       cwd: taskCwd,
                       mapStore,
-                      historyText: '',
+                      // F5.3：把主跑的半成品带上衔接，别让引擎从零重做
+                      historyText: mainRunPartial
+                        ? `（权限已补齐，这是上一轮未完成的输出片段，请衔接推进）\n${mainRunPartial.slice(-3000)}`
+                        : '',
                       sessionRuntime,
                       role: taskRole,
+                      hasMedia: taskHasMedia,
+                      taskMode,
+                      // F5.3：重跑 child 挂原会话键（用户的「停」够得着，不然
+                      // 这条链对用户完全不可停）；停止判定同前台语义
+                      onChildSpawn: (child) =>
+                        sessionRuntime.registerChild(sessionKey, child),
+                      isStopped: () => sessionRuntime.wasStopRequested(sessionKey),
                     })
                     const messageId = await sendCard(client, taskChatId, {
                       title: bt(taskBadge, '✅ 授权后任务已完成'),
@@ -2205,12 +2246,45 @@ async function startApp(cred, ctx, shared) {
                     historyText,
                     sessionRuntime,
                     role: taskRole,
+                    hasMedia: taskHasMedia,
+                    taskMode,
+                    // F5.3：child 注册按任务当前归属路由——转过后台的任务，
+                    // 续跑轮新 spawn 的 child 挂进同一后台句柄（停止按钮才够
+                    // 得着）。attach 失败=句柄已被停止/结束：任务已被用户终结，
+                    // 新轮立即按停止收场，**绝不回落前台注册**（会被前台「停」
+                    // 误伤、抹掉停止旗标、isBusy 虚高——对抗审查 major）。
+                    onChildSpawn: (child) => {
+                      if (!bgHandle) {
+                        sessionRuntime.registerChild(sessionKey, child)
+                        return
+                      }
+                      if (!bgTasks.attachChild(bgHandle, child)) {
+                        child.hStopRequested = true
+                        try {
+                          child.kill('SIGTERM')
+                        } catch {
+                          /* ignore */
+                        }
+                      }
+                    },
+                    // F5.3：任务级停止 oracle——后台任务看句柄状态（stopByHandle
+                    // 不设键级旗标），前台任务才看键级旗标。续跑轮据此判停，
+                    // 绝不读裸「停」/「/new」污染的 session 级 stopRequested。
+                    isStopped: () =>
+                      bgHandle
+                        ? bgTasks.get(bgHandle)?.status !== 'running'
+                        : sessionRuntime.wasStopRequested(sessionKey),
+                    // 群聊不转后台（bgYieldMsFor=0），续跑会把会话队列占到
+                    // 36 分钟——群聊维持单轮旧语义（对抗审查 minor）
+                    maxContinueRounds:
+                      (meta.chatType || chatType) === 'p2p' ? undefined : 0,
                     // 每块 stdout 都把**累积全量**推给卡片；push 内部节流 + 吞异常
                     onProgress: streaming ? (text) => streamCard.push(text) : null,
                     // Kimi 工具可能进入需要真人点击的 device-flow。这个动作不能
                     // 只留在两分钟前的旧流式卡里，更不能等 15 分钟超时后才送达：
                     // 一发现链接就发会话底部新卡，runner 保持运行等待授权完成。
                     onUserActionRequired: async (request) => {
+                      userActionSeen = true
                       let actionUrl = request.url || ''
                       let actionBody = request.message || '任务正在等待你的操作，完成后会自动继续。'
                       if (request.kind === 'feishu_cli_auth' && sandbox?.userRootHost && larkAuthBroker) {
@@ -2252,6 +2326,8 @@ async function startApp(cred, ctx, shared) {
                       log('user action delivered', request.kind, `uid=${ctx.uid}`)
                     },
                   })
+                  mainRunSettled = true
+                  mainRunOk = true
                   const sec = Math.round((Date.now() - started) / 1000)
                   // F5.1：后台任务把结果摘要记进注册表——任务面板「召回」按钮的数据源
                   if (bgHandle) bgTasks.recordResult(bgHandle, { ok: true, sec, reply })
@@ -2380,6 +2456,8 @@ async function startApp(cred, ctx, shared) {
                       : '',
                   )
                 } catch (err) {
+                  mainRunSettled = true
+                  mainRunPartial = String(err?.partialOutput || '').trim()
                   const msg = String(err.message || err).slice(0, 800)
                   health.lastError = msg
                   log('handle error', msg)
@@ -2460,6 +2538,13 @@ async function startApp(cred, ctx, shared) {
                     })
                   }
                   for (const id of ids) await dedupe.forget(id)
+                  // F5.3：主跑期间完成的授权在这里补触发（门闸只推迟不丢弃）。
+                  // fire-and-forget：重跑自己发卡自己收场，不拖住 work settle。
+                  if (pendingAuthRetry) {
+                    const pendingReason = pendingAuthRetry
+                    pendingAuthRetry = null
+                    void retryAfterAuth(pendingReason)
+                  }
                 } finally {
                   clearInterval(heartbeat)
                   // 兜底：正常/异常两条路都该已收尾；万一有逃逸路径，这里强制关掉
@@ -3460,7 +3545,7 @@ async function main() {
           }
         }
       },
-      Number(process.env.MEMORY_OPS_INTERVAL_MS || 60_000),
+      Number(process.env.MEMORY_OPS_INTERVAL_MS || 10_000),
     )
     opsTimer.unref?.()
   }
