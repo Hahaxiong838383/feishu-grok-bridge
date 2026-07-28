@@ -11,6 +11,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { atomicWriteJson, withFileMutationQueue } from './file-mutation-queue.mjs'
 
 const MAX_PENDING = 20
 const MAX_DONE = 50
@@ -31,9 +32,12 @@ export function createMemoryManageStore(dir, { log = () => {} } = {}) {
       return fallback
     }
   }
-  async function writeJson(file, obj) {
+  async function writeJsonUnlocked(file, obj) {
     await ready
-    await fs.writeFile(file, JSON.stringify(obj), { mode: 0o600 })
+    await atomicWriteJson(file, obj, { mode: 0o600 })
+  }
+  async function writeJson(file, obj) {
+    return withFileMutationQueue(file, () => writeJsonUnlocked(file, obj))
   }
 
   async function saveMirror(uid, mirror) {
@@ -54,61 +58,66 @@ export function createMemoryManageStore(dir, { log = () => {} } = {}) {
     return readJson(safeUidFile(dir, uid, 'context'), null)
   }
 
-  async function opsState(uid) {
-    return readJson(safeUidFile(dir, uid, 'ops'), { pending: [], done: [] })
-  }
-
   /** 入队。返回 op（含 id）；队列满则拒绝（防执行面失联时无限积压）。 */
   async function enqueueOp(uid, op) {
-    const st = await opsState(uid)
-    if (st.pending.length >= MAX_PENDING) {
-      return { ok: false, error: '待执行操作过多，请稍后（执行面可能暂时离线）' }
-    }
-    const item = { ...op, id: crypto.randomUUID().slice(0, 8), at: new Date().toISOString() }
-    st.pending.push(item)
-    await writeJson(safeUidFile(dir, uid, 'ops'), st)
-    log('memory op queued', uid, op.kind, String(op.path || op.profileKey || 'SOUL.md'))
-    return { ok: true, id: item.id }
+    const file = safeUidFile(dir, uid, 'ops')
+    return withFileMutationQueue(file, async () => {
+      const st = await readJson(file, { pending: [], done: [] })
+      if (st.pending.length >= MAX_PENDING) {
+        return { ok: false, error: '待执行操作过多，请稍后（执行面可能暂时离线）' }
+      }
+      const item = { ...op, id: crypto.randomUUID().slice(0, 8), at: new Date().toISOString() }
+      st.pending.push(item)
+      await writeJsonUnlocked(file, st)
+      log('memory op queued', uid, op.kind, String(op.path || op.profileKey || 'SOUL.md'))
+      return { ok: true, id: item.id }
+    })
   }
 
   async function pendingOps(uid) {
-    const st = await opsState(uid)
-    return st.pending
+    const file = safeUidFile(dir, uid, 'ops')
+    return withFileMutationQueue(file, async () => (await readJson(file, { pending: [], done: [] })).pending)
   }
 
   /** 执行面回报结果：pending → done（带 ok/error），done 封顶滚动。 */
   async function applyResults(uid, results) {
-    const st = await opsState(uid)
-    const byId = new Map(results.map((r) => [String(r.id), r]))
-    const still = []
-    for (const op of st.pending) {
-      const r = byId.get(String(op.id))
-      if (r) {
-        st.done.unshift({
-          id: op.id,
-          kind: op.kind,
-          path: op.path || op.profileKey || 'SOUL.md',
-          ok: Boolean(r.ok),
-          error: r.ok ? undefined : String(r.error || '').slice(0, 160),
-          doneAt: new Date().toISOString(),
-        })
-      } else {
-        still.push(op)
+    const file = safeUidFile(dir, uid, 'ops')
+    return withFileMutationQueue(file, async () => {
+      const st = await readJson(file, { pending: [], done: [] })
+      const byId = new Map(results.map((r) => [String(r.id), r]))
+      const still = []
+      for (const op of st.pending) {
+        const r = byId.get(String(op.id))
+        if (r) {
+          st.done.unshift({
+            id: op.id,
+            kind: op.kind,
+            path: op.path || op.profileKey || 'SOUL.md',
+            ok: Boolean(r.ok),
+            error: r.ok ? undefined : String(r.error || '').slice(0, 160),
+            doneAt: new Date().toISOString(),
+          })
+        } else {
+          still.push(op)
+        }
       }
-    }
-    st.pending = still
-    st.done = st.done.slice(0, MAX_DONE)
-    await writeJson(safeUidFile(dir, uid, 'ops'), st)
-    return { applied: results.length, pending: still.length }
+      st.pending = still
+      st.done = st.done.slice(0, MAX_DONE)
+      await writeJsonUnlocked(file, st)
+      return { applied: results.length, pending: still.length }
+    })
   }
 
   /** 用户/管理台展示用的队列概览。 */
   async function status(uid) {
-    const st = await opsState(uid)
-    return {
-      pending: st.pending.map((o) => ({ id: o.id, kind: o.kind, path: o.path || o.profileKey || 'SOUL.md', at: o.at })),
-      done: st.done.slice(0, 10),
-    }
+    const file = safeUidFile(dir, uid, 'ops')
+    return withFileMutationQueue(file, async () => {
+      const st = await readJson(file, { pending: [], done: [] })
+      return {
+        pending: st.pending.map((o) => ({ id: o.id, kind: o.kind, path: o.path || o.profileKey || 'SOUL.md', at: o.at })),
+        done: st.done.slice(0, 10),
+      }
+    })
   }
 
   return {

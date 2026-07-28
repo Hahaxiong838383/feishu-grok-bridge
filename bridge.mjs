@@ -109,6 +109,7 @@ import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
 import { createBackgroundRegistry, fmtElapsed } from './lib/background-tasks.mjs'
 import { deliverFinalResult } from './lib/task-delivery.mjs'
+import { createTaskSessionLog } from './lib/task-session-log.mjs'
 import { createLarkAuthBroker } from './lib/lark-auth-broker.mjs'
 import { presentTaskFailure } from './lib/task-failure.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
@@ -437,6 +438,7 @@ async function startApp(cred, ctx, shared) {
     healthRef,
     controlClient,
     bgTasks,
+    taskSessionLog,
     larkAuthBroker,
   } = shared
   const { sendText, sendCard, sendActionCard, sendRawCard, sendReply, pushFollowUp } = sender
@@ -2006,6 +2008,14 @@ async function startApp(cred, ctx, shared) {
                 : ''
               const taskHasMedia = Boolean(meta.hasMedia || meta.mediaFiles?.length)
               const taskMode = classifyMode(mergedBody, { hasMedia: taskHasMedia })
+              const taskJournal = await taskSessionLog.accept({
+                uid: ctx.kind === 'user' ? ctx.uid : '',
+                engine: ctx.engine,
+                taskMode,
+                promptChars: mergedBody.length,
+                hasMedia: taskHasMedia,
+                mergedCount: batch.texts.length,
+              })
 
               const busy = sessionRuntime.isBusy(sessionKey)
               const qDepth = sessionQueue.depth(sessionKey)
@@ -2122,10 +2132,27 @@ async function startApp(cred, ctx, shared) {
                         sessionRuntime.registerChild(sessionKey, child),
                       isStopped: () => sessionRuntime.wasStopRequested(sessionKey),
                     })
+                    const retryDeliveryId = randomUUID()
+                    await taskJournal.event('delivery_started', {
+                      deliveryId: retryDeliveryId,
+                      channel: 'feishu',
+                      kind: 'auth_retry_success',
+                      background: Boolean(bgHandle),
+                    })
                     const messageId = await sendCard(client, taskChatId, {
                       title: bt(taskBadge, '✅ 授权后任务已完成'),
                       template: 'green',
                       body: String(retryReply || '(无文本输出)').slice(0, 8000),
+                    })
+                    await taskJournal.event('delivery_acked', {
+                      deliveryId: retryDeliveryId,
+                      messageId,
+                    })
+                    await taskJournal.event('task_completed', {
+                      durationMs: Date.now() - started,
+                      replyChars: String(retryReply || '').length,
+                      background: Boolean(bgHandle),
+                      authRetry: true,
                     })
                     log('auth retry delivered', `uid=${ctx.uid}`, reason, `message_id=${messageId || '(missing)'}`)
                   } catch (retryErr) {
@@ -2134,6 +2161,12 @@ async function startApp(cred, ctx, shared) {
                       onAuthorized: () => retryAfterAuth('追加权限'),
                     })
                     if (!permissionAgain) {
+                      await taskJournal.event('task_failed', {
+                        durationMs: Date.now() - started,
+                        background: Boolean(bgHandle),
+                        authRetry: true,
+                        retryable: false,
+                      })
                       await sendCard(client, taskChatId, {
                         title: bt(taskBadge, '⚠️ 授权后续跑失败'),
                         template: 'red',
@@ -2343,6 +2376,13 @@ async function startApp(cred, ctx, shared) {
                         dashboardUrl('memory').catch(() => ''),
                       ])
                     : ['', '']
+                  const deliveryId = randomUUID()
+                  await taskJournal.event('delivery_started', {
+                    deliveryId,
+                    channel: 'feishu',
+                    kind: 'success',
+                    background: Boolean(bgHandle),
+                  })
                   const delivery = await deliverFinalResult({
                     streaming,
                     streamCard,
@@ -2369,6 +2409,11 @@ async function startApp(cred, ctx, shared) {
                   streaming = delivery.streaming
                   const delivered = delivery.deliveredInline
                   const replyMsgId = delivery.messageId
+                  await taskJournal.event('delivery_acked', {
+                    deliveryId,
+                    messageId: replyMsgId,
+                    inline: delivered,
+                  })
                   health.lastOutboundOkAt = Date.now()
                   health.lastError = null
 
@@ -2445,6 +2490,11 @@ async function startApp(cred, ctx, shared) {
                   // H-P3.5：user 会话收尾后延迟同步 grok 原生记忆 → ai-memory
                   //（debounce 90s，等 grok 进程把记忆落盘）。owner 不走。
                   if (ctx.kind === 'user' && ctx.uid) scheduleMemorySync(ctx.uid, ctx.org)
+                  await taskJournal.event('task_completed', {
+                    durationMs: Date.now() - started,
+                    replyChars: reply.length,
+                    background: Boolean(bgHandle),
+                  })
                   log(
                     'outbound ok',
                     'chars=',
@@ -2504,6 +2554,19 @@ async function startApp(cred, ctx, shared) {
                   const failFull = partial && presented.includePartial
                     ? `${failBody}\n\n---\n\n**已产出的部分**\n\n${partial}`
                     : failBody
+                  await taskJournal.event(stopped ? 'task_cancelled' : 'task_failed', {
+                    durationMs: Date.now() - started,
+                    background: Boolean(bgHandle),
+                    partialChars: partial.length,
+                    retryable: Boolean(userActionSeen || pendingAuthRetry),
+                  })
+                  const failDeliveryId = randomUUID()
+                  await taskJournal.event('delivery_started', {
+                    deliveryId: failDeliveryId,
+                    channel: 'feishu',
+                    kind: stopped ? 'cancelled' : 'failed',
+                    background: Boolean(bgHandle),
+                  })
                   const failDelivery = await deliverFinalResult({
                     streaming,
                     streamCard,
@@ -2532,6 +2595,11 @@ async function startApp(cred, ctx, shared) {
                       ),
                   })
                   streaming = failDelivery.streaming
+                  await taskJournal.event('delivery_acked', {
+                    deliveryId: failDeliveryId,
+                    messageId: failDelivery.messageId,
+                    inline: failDelivery.deliveredInline,
+                  })
                   if (!stopped) {
                     await maybeSendPermissionCard(client, taskChatId, err, {
                       onAuthorized: () => retryAfterAuth('飞书权限'),
@@ -2593,6 +2661,10 @@ async function startApp(cred, ctx, shared) {
                   chatId: taskChatId,
                   sessionKey,
                   prompt: mergedBody,
+                })
+                await taskJournal.event('background_yielded', {
+                  handle: bgHandle,
+                  elapsedMs: Date.now() - started,
                 })
                 // child 移交：本会话的「停」/isBusy 从此不涉及它——停新任务
                 // 绝不误杀后台任务（close 判定认 child 级标记，见 session-runtime）
@@ -2791,6 +2863,10 @@ async function main() {
   })
   // F5：长任务后台句柄注册表（跨 App 单例——句柄唯一性与「进度」列表都靠它）
   const bgTasks = createBackgroundRegistry({ log })
+  const taskSessionLog = createTaskSessionLog({
+    usersRoot: usersRootPath(process.env),
+    log,
+  })
   const sessionQueue = createSessionQueue({
     maxParallel,
     taskTimeoutMs: queueTimeoutMs,
@@ -2854,6 +2930,7 @@ async function main() {
     healthRef: { handle: null },
     controlClient,
     bgTasks,
+    taskSessionLog,
     larkAuthBroker,
   }
 
