@@ -23,6 +23,7 @@ test('启动和周期重试都会重放 pending，health 只暴露聚合', () =>
   assert.match(bridge, /void replayPendingDeliveries\(\)/)
   assert.match(bridge, /setInterval\(\(\) => \{[\s\S]{0,300}replayPendingDeliveries/)
   assert.match(bridge, /deliveryOutbox: deliveryOutbox\.snapshot\(\)/)
+  assert.match(bridge, /recoveryPlanner\.recoverTerminalEvents\(/)
   assert.doesNotMatch(bridge, /deliveryOutbox:\s*\{[^}]*uid/)
 })
 

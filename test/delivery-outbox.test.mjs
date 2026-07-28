@@ -55,6 +55,17 @@ test('ack 后不再重放，同 deliveryId enqueue 幂等', async () => {
   assert.equal(text.match(/"type":"delivery_enqueued"/g)?.length, 1)
 })
 
+test('list 可读取 ACK 记录供 terminal gap 恢复，且不改变 pending 语义', async () => {
+  const root = await tempRoot()
+  const outbox = createDeliveryOutbox({ root })
+  await outbox.enqueue('scope', record())
+  await outbox.ack('scope', 'delivery-1', 'message-1')
+  assert.deepEqual(await outbox.pending('scope'), [])
+  const [acked] = await outbox.list('scope', { statuses: ['acked'] })
+  assert.equal(acked.deliveryId, 'delivery-1')
+  assert.equal(acked.messageId, 'message-1')
+})
+
 test('terminalEvent 只保留状态指标，不落正文或任意字段', async () => {
   const root = await tempRoot()
   const outbox = createDeliveryOutbox({ root })
@@ -119,6 +130,14 @@ test('坏尾行可恢复续写，未知敏感字段和原 prompt 不落盘', asy
   assert.deepEqual(pending.map((item) => item.deliveryId), ['delivery-1', 'delivery-2'])
   const text = await fs.readFile(file, 'utf8')
   assert.doesNotMatch(text, /must-not-land/)
+})
+
+test('持久化目录不可写时 enqueue 必须失败，禁止绕过 durable boundary', async () => {
+  const root = await tempRoot()
+  const blocker = path.join(root, 'not-a-directory')
+  await fs.writeFile(blocker, 'block')
+  const outbox = createDeliveryOutbox({ root: path.join(blocker, 'outbox') })
+  await assert.rejects(outbox.enqueue('scope', record()), /ENOTDIR|not a directory/i)
 })
 
 test('恢复发送成功后触发 onAck，health 聚合不暴露 scope', async () => {

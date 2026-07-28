@@ -17,7 +17,8 @@
 - Delivery Outbox：结果先 durable enqueue，再发送；飞书 ACK 后才写 terminal event；稳定
   request UUID 支持幂等补发。
 - Recovery Planner：聚合 TaskSessionLog、Outbox、follow-up、后台孤儿与 RPC；安全恢复待送达和
-  未开跑 follow-up，已 ACK 的计算只标 orphan，禁止盲目重放外部副作用。
+  未开跑 follow-up；ACK 已落盘但 terminal event 缺失时只补记终态，不重发消息或外部副作用。
+  已 ACK 的计算仍只标 orphan，禁止盲目重放外部副作用。
 - RunnerAdapter + durable RPC：三引擎共享 run/resume/cancel/status；请求、ACK、结果、错误和取消
   落盘，具备背压、超时、坏尾恢复与重启 orphan 检测。当前 worker 仍与 Bridge 同进程。
 - SQLite：TaskSessionLog、Outbox、follow-up、RPC 共用事务库，同时保留 `0600` JSONL 回滚镜像；
@@ -51,7 +52,7 @@
 
 | 原优先级 | 已完成 | 已获得价值 | 当前边界 |
 |---|---|---|---|
-| P1 | Delivery Outbox v1 | 完成结果不再依赖单次网络发送；支持 ACK 审计、重启补发和幂等请求 | 尚需生产 kill/restart + 飞书 429 真机验收 |
+| P1 | Delivery Outbox v1 | 完成结果不再依赖单次网络发送；支持 ACK 审计、重启补发和幂等请求 | 已通过进程断点 chaos、生产重启补发与飞书稳定 UUID 真机验收；真实 429 注入仍不主动污染生产 |
 | P1 | Task reducer + Recovery Planner | 从“有日志”升级为“知道该补发、等待授权或标孤儿” | 计算恢复仍保守，不自动重放已 ACK Runner |
 | P1 | RunnerAdapter contract | Grok/Kimi/OMP 生命周期差异收敛到适配层 | 进程隔离尚未完成 |
 | P2 | Durable steer/follow-up | 新任务、继续和改方向可去重并在开跑前崩溃后恢复 | 已 applied 的项只标 orphan |
@@ -65,7 +66,7 @@
 | 优先级 | TODO | 预期收益 / 价值 | 完成判据 |
 |---|---|---|---|
 | P0 | 生产部署与主动真机验收 | 把代码正确性变成用户可见可靠性，避免“单测全绿但飞书无卡” | 备份后部署；长任务 >120s 新完成卡；一慢一快并发；权限卡自动续跑；重启补发 |
-| P0 | Outbox/Recovery chaos 验收 | 证明崩溃、429、断网、坏尾、磁盘异常下不会丢结果或重复副作用 | 在 enqueue/send/ACK/terminal 各断点 kill；稳定 UUID 无重复卡；失败有匿名告警 |
+| P0 | Outbox/Recovery chaos 验收 | 已完成：证明崩溃、429、断网、坏尾、磁盘异常下不会丢结果或重复副作用 | 进程断点、退避、稳定 UUID、terminal gap 补记、RPC orphan 与生产两次重启均通过 |
 | P1 | 独立 Runner worker 进程 | 隔离 Runner 卡死、内存泄漏和升级风险；Bridge 可持续收消息与发状态 | Bridge/worker 独立 systemd 单元；心跳、租约、优雅取消、滚动升级通过 |
 | P1 | 公平容量调度 | 降低长任务占槽的尾延迟，避免单 App/会话/引擎饥饿 | 按 App/会话/引擎加权公平；容量释放显式唤醒；等待时长和原因可观测 |
 | P1 | orphan 人工恢复面 | 对已 applied/RPC ACK 的任务安全决策，避免自动重放写操作 | 管理台展示匿名 orphan；支持探测、确认重跑、标完成/取消和审计 |
@@ -76,13 +77,12 @@
 
 ## 推荐顺序
 
-1. 生产部署 + 主动真机/chaos 验收。
-2. 独立 Runner worker 进程。
-3. 公平容量调度 + orphan 人工恢复面。
-4. SQLite 运维闭环。
-5. 跨主机事务层。
-6. AI 语义 compaction/fork UI。
-7. Native Kimi 影子看板与灰度闸门。
+1. 独立 Runner worker 进程。
+2. 公平容量调度 + orphan 人工恢复面。
+3. SQLite 运维闭环。
+4. 跨主机事务层。
+5. AI 语义 compaction/fork UI。
+6. Native Kimi 影子看板与灰度闸门。
 
 前两项先证明“完成必送达、崩溃可恢复且 Bridge 不被 Runner 拖死”；中间三项解决公平性、
 可运营性和水平扩展；最后两项优化长期 token 成本并降低新 Runner 切换风险。

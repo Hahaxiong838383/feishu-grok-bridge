@@ -31,6 +31,7 @@ test('planner 分类 pending delivery、待授权、孤儿与 terminal', () => {
   })
   assert.deepEqual(plan.summary, {
     replayDelivery: 1,
+    reconcileTerminal: 0,
     awaitAuthorization: 1,
     orphanedCompute: 1,
     replayFollowUp: 0,
@@ -43,6 +44,22 @@ test('planner 分类 pending delivery、待授权、孤儿与 terminal', () => {
   assert.ok(plan.actions.some((action) => action.type === 'orphaned_compute' && action.chatId === 'chat-1'))
 })
 
+test('planner 识别 ACK 已落盘但 terminal event 缺失的安全补记', () => {
+  const plan = buildRecoveryPlan({
+    taskEvents: [event(1, 't1', 'task_accepted')],
+    deliveries: [{
+      deliveryId: 'd1',
+      taskId: 't1',
+      status: 'acked',
+      messageId: 'm1',
+      terminalEvent: { type: 'task_completed', payload: { durationMs: 12, replyChars: 3 } },
+    }],
+  })
+  assert.equal(plan.summary.reconcileTerminal, 1)
+  assert.ok(plan.actions.some((action) => action.type === 'reconcile_terminal' && action.needsDeliveryAck))
+  assert.equal(plan.summary.orphanedCompute, 0)
+})
+
 test('planner 纳入 durable follow-up 与 orphaned RPC', () => {
   const plan = buildRecoveryPlan({
     pendingFollowUps: [{ requestId: 'r1', taskId: 't1', kind: 'follow_up' }],
@@ -50,6 +67,7 @@ test('planner 纳入 durable follow-up 与 orphaned RPC', () => {
     rpcSnapshot: { orphaned: 2 },
   })
   assert.equal(plan.summary.replayFollowUp, 1)
+  assert.equal(plan.summary.reconcileTerminal, 0)
   assert.equal(plan.summary.orphanedFollowUp, 1)
   assert.equal(plan.summary.orphanedRpc, 2)
   assert.ok(plan.actions.some((action) => action.type === 'replay_follow_up'))
@@ -83,4 +101,28 @@ test('recoverDeliveries 发送后写 delivery_acked 与 terminal event', async (
   assert.equal(events.at(-2).type, 'delivery_acked')
   assert.equal(events.at(-1).type, 'task_completed')
   assert.equal(planner.snapshot().lastPlannedAt, null)
+})
+
+test('recoverTerminalEvents 幂等补齐 delivery_acked 与 task_completed，不重发消息', async () => {
+  const usersRoot = await tempRoot('h-recovery-terminal-users-')
+  const outboxRoot = await tempRoot('h-recovery-terminal-outbox-')
+  const taskSessionLog = createTaskSessionLog({ usersRoot })
+  const task = await taskSessionLog.accept({ uid: 'u1', engine: 'grok' })
+  const deliveryOutbox = createDeliveryOutbox({ root: outboxRoot })
+  await deliveryOutbox.enqueue('scope', {
+    deliveryId: 'd1',
+    taskId: task.taskId,
+    runId: task.runId,
+    engine: 'grok',
+    receiveId: 'chat-1',
+    payload: { kind: 'card', title: '完成', body: '正文' },
+    terminalEvent: { type: 'task_completed', payload: { durationMs: 10, replyChars: 2 } },
+  })
+  await deliveryOutbox.ack('scope', 'd1', 'message-1')
+  const planner = createRecoveryPlanner({ taskSessionLog, deliveryOutbox })
+  assert.equal((await planner.recoverTerminalEvents({ uid: 'u1', scope: 'scope' })).length, 1)
+  assert.equal((await planner.recoverTerminalEvents({ uid: 'u1', scope: 'scope' })).length, 0)
+  const events = await taskSessionLog.read('u1')
+  assert.equal(events.filter((item) => item.type === 'delivery_acked').length, 1)
+  assert.equal(events.filter((item) => item.type === 'task_completed').length, 1)
 })

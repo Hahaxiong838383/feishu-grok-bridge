@@ -536,6 +536,7 @@ async function startApp(cred, ctx, shared) {
       log(
         'recovery plan',
         `delivery=${plan.summary.replayDelivery}`,
+        `terminal=${plan.summary.reconcileTerminal}`,
         `auth=${plan.summary.awaitAuthorization}`,
         `orphan=${plan.summary.orphanedCompute}`,
         `followup=${plan.summary.replayFollowUp}`,
@@ -543,6 +544,7 @@ async function startApp(cred, ctx, shared) {
         `rpc=${plan.summary.orphanedRpc}`,
       )
     }
+    await recoveryPlanner.recoverTerminalEvents({ uid: ctx.uid || '', scope: deliveryScope })
     await replayPendingDeliveries()
     return plan
   }
