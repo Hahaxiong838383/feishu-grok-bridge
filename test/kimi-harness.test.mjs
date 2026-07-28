@@ -7,7 +7,7 @@
  *  ② 条目字段只有 url/headers —— 不带 omp 版的 `enabled`（kimi schema 未列，
  *     未知字段有被整体拒收的风险）。
  *  ③ ensureAgentsBlocks 的 h-mem 块认 kimi 的 mcp.json 位（hasAnyMemoryMcp）。
- *  ④ SOUL.md 存在时 h-soul 块进 workspace/AGENTS.md，用户自写内容保留。
+ *  ④ SOUL/全局/积累规则进入 workspace/AGENTS.md 运行镜像，用户正文保留。
  *
  * 跑：node --test test/kimi-harness.test.mjs
  */
@@ -73,11 +73,14 @@ test('ensureKimiMemoryMcp：合并写保留用户自配 server；换 port 更新
   assert.equal(await ensureKimiMemoryMcp(spec, { port: 0, token: '' }), false)
 })
 
-test('ensureAgentsBlocks：h-mem 块认 kimi 的 mcp.json 位；SOUL 进 h-soul 块；用户内容保留', async () => {
+test('ensureAgentsBlocks：Kimi 获得四源运行镜像；h-mem 认 kimi mcp.json；用户内容保留', async () => {
   const root = await tmpUserRoot()
   const agents = path.join(root, 'workspace', 'AGENTS.md')
   await fs.writeFile(agents, '# 我的约定\n- 用户自己写的规矩，一个字不能丢。\n')
   await fs.writeFile(path.join(root, 'SOUL.md'), '叫我暗号手，说话简短。\n')
+  await fs.mkdir(path.join(root, '.grok'), { recursive: true })
+  await fs.writeFile(path.join(root, '.grok', 'AGENTS.md'), '所有任务都先验收。\n')
+  await fs.writeFile(path.join(root, 'workspace', 'BEHAVIORAL_RULES.md'), '被纠正后不要再犯。\n')
   const spec = { uid: 'u-test', userRootHost: root }
 
   // 没有任何 mcp.json → 不该有 h-mem 块
@@ -85,7 +88,12 @@ test('ensureAgentsBlocks：h-mem 块认 kimi 的 mcp.json 位；SOUL 进 h-soul 
   let text = await fs.readFile(agents, 'utf8')
   assert.ok(text.includes('用户自己写的规矩，一个字不能丢'), '用户内容必须保留')
   assert.ok(text.includes('<!-- h-soul:begin -->'), 'SOUL 块要注入')
+  assert.ok(text.includes('<!-- h-global:begin -->'), '全局约定镜像要注入')
+  assert.ok(text.includes('<!-- h-rules:begin -->'), '积累规则镜像要注入')
   assert.ok(text.includes('叫我暗号手'), 'SOUL 正文要在')
+  assert.ok(text.includes('所有任务都先验收'), '全局约定正文要在')
+  assert.ok(text.includes('被纠正后不要再犯'), '积累规则正文要在')
+  assert.ok(text.includes('h-profile-index:start'), '工作区必须有配置索引')
   assert.ok(!text.includes('<!-- h-mem:begin -->'), '无 MCP 时不该教模型用记忆工具')
 
   // 写 kimi 位 mcp.json → h-mem 块出现（③ 的关键：不能只认 omp 位）

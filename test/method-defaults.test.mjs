@@ -26,6 +26,7 @@ import path from 'node:path'
 import { ensureMemoryRouting } from '../lib/memory-routing.mjs'
 import {
   DEFAULT_BEHAVIORAL_RULES,
+  MANAGED_MARKERS,
   PROFILE_FILES,
   defaultContentFor,
   profileByKey,
@@ -109,10 +110,15 @@ const read = () => fs.readFile(path.join(grokHomeHost, 'AGENTS.md'), 'utf8')
   // 恢复默认只清用户部分，托管块（含 h-method）要原样留下
   const restored = await defaultContentFor(spec.uid, 'agents-global')
   // defaultContentFor 读的是 USERS_ROOT 下的真实路径，测试环境没有 → 只有用户部分。
-  // 真正要锁的是"marker 在受保护清单里"，用 profile-files 的行为间接验：
-  const { readFile } = await import('node:fs/promises')
-  const src = await readFile(new URL('../lib/profile-files.mjs', import.meta.url), 'utf8')
-  assert.ok(src.includes("'<!-- h-method:start -->'"), 'h-method 不在 MANAGED_MARKERS 里')
+  // 真正要锁的是 marker 与 reset 共用同一份受保护清单。
+  assert.ok(
+    MANAGED_MARKERS.some(([begin]) => begin === '<!-- h-method:start -->'),
+    'h-method 不在 MANAGED_MARKERS 里',
+  )
+  assert.ok(
+    MANAGED_MARKERS.some(([begin]) => begin === '<!-- h-profile-index:start -->'),
+    '配置索引不在 MANAGED_MARKERS 里',
+  )
   assert.ok(restored.includes('我的通用约定'), '恢复默认没给用户部分模板')
   ok('「恢复默认」保住 h-method 托管块')
 }

@@ -15,6 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   OMP_SKILLS_OVERLAY,
+  buildSystemAppend,
   ensureAgentsBlocks,
   ensureOmpMemoryMcp,
   ensureOmpSkillsConfig,
@@ -28,10 +29,12 @@ function mkSpec(name) {
   return { uid: name, userRootHost: root }
 }
 
-test('首次注入：SOUL+方法论块就位，用户内容保留；无 mcp.json 不出记忆块', async () => {
+test('首次注入：四源镜像+方法论块就位，用户内容保留；无 mcp.json 不出记忆块', async () => {
   const spec = mkSpec('u1')
   await fs.mkdir(path.join(spec.userRootHost, 'workspace'), { recursive: true })
-  await fs.writeFile(path.join(spec.userRootHost, 'SOUL.md'), '# 人格\n称呼：老板\n')
+  await fs.mkdir(path.join(spec.userRootHost, '.grok'), { recursive: true })
+  await fs.writeFile(path.join(spec.userRootHost, 'SOUL.md'), '# 人格\n称呼：暗号手\n')
+  await fs.writeFile(path.join(spec.userRootHost, '.grok', 'AGENTS.md'), '## 通用\n- 全局规则\n')
   await fs.writeFile(
     path.join(spec.userRootHost, 'workspace', 'AGENTS.md'),
     '# 约定\n- 用户自己写的规矩\n',
@@ -40,7 +43,9 @@ test('首次注入：SOUL+方法论块就位，用户内容保留；无 mcp.json
   assert.equal(changed, true)
   const out = await fs.readFile(path.join(spec.userRootHost, 'workspace', 'AGENTS.md'), 'utf8')
   assert.ok(out.includes('- 用户自己写的规矩'), '用户内容被吃了')
-  assert.ok(out.includes('称呼：老板'), 'SOUL 正文没进托管块')
+  assert.ok(out.includes('称呼：暗号手'), 'SOUL 正文没进托管块')
+  assert.ok(out.includes('全局规则'), '全局约定没进 h-global 镜像')
+  assert.equal(out.match(/h-global:begin/g).length, 1, 'global 块重复注入')
   assert.ok(out.includes('平台默认工作方法'), '方法论块缺失')
   assert.ok(out.includes('用户自写规则优先'), '没讲清覆盖关系')
   assert.ok(!out.includes('ai-memory MCP'), '没有 mcp.json 却注入了记忆指引')
@@ -75,6 +80,21 @@ test('行为规则改动后下一次 ensure 同步给 Kimi/OMP，用户内容不
   assert.ok(out.includes('规则 v2'))
   assert.ok(!out.includes('规则 v1'))
   assert.equal(out.match(/h-rules:begin/g).length, 1)
+})
+
+test('system append 确定性包含四类用户配置和冲突路由', async () => {
+  const spec = mkSpec('u-runtime')
+  await fs.mkdir(path.join(spec.userRootHost, '.grok'), { recursive: true })
+  await fs.mkdir(path.join(spec.userRootHost, 'workspace'), { recursive: true })
+  await fs.writeFile(path.join(spec.userRootHost, 'SOUL.md'), '# 人格\n- 称呼我：川哥\n')
+  await fs.writeFile(path.join(spec.userRootHost, '.grok', 'AGENTS.md'), '## 全局\n- 所有任务先验收\n')
+  await fs.writeFile(path.join(spec.userRootHost, 'workspace', 'AGENTS.md'), '# 工作区\n- 只改当前仓库\n')
+  await fs.writeFile(path.join(spec.userRootHost, 'workspace', 'BEHAVIORAL_RULES.md'), '# 规则\n- 不重复犯错\n')
+  const out = await buildSystemAppend(spec)
+  for (const needle of ['称呼我：川哥', '所有任务先验收', '只改当前仓库', '不重复犯错']) {
+    assert.ok(out.includes(needle), `system append 缺少：${needle}`)
+  }
+  assert.ok(out.includes('身份、称呼、语气和做事偏好只认 SOUL.md'))
 })
 
 test('mcp.json：注入 ai-memory、保留用户自配 server、幂等；注入后记忆指引块出现', async () => {

@@ -112,7 +112,7 @@ test('grok 缺省：老调用方不传 engine，形状不回归', async () => {
   )
   const r = await buildContextReport(uid) // 不传 engine
   assert.equal(r.engine.name, 'grok')
-  assert.equal(r.systemPrompt.via, '--rules')
+  assert.match(r.systemPrompt.via, /--rules 四源配置/)
   assert.equal(r.systemPrompt.wired, true)
   assert.equal(r.memory.wired, true)
   assert.equal(r.memory.mcpConfigured, true, 'grok 记忆探针必须还在探 .grok/config.toml')
@@ -126,7 +126,7 @@ test('omp(minimax)：SOUL 经 AGENTS.md 托管块，记忆探 .omp/agent/mcp.jso
   const r = await buildContextReport('u-omp1', { engine: 'minimax' })
   assert.equal(r.engine.name, 'minimax')
   assert.equal(r.systemPrompt.wired, true, 'omp 的人设是接了的（ensureAgentsBlocks），别谎报没接')
-  assert.match(r.systemPrompt.via, /AGENTS\.md/)
+  assert.match(r.systemPrompt.via, /append-system-prompt/)
   assert.equal(r.memory.mcpConfigured, null, '无 mcp.json → null')
   assert.ok(r.memory.nativeNa)
   // omp 的托管块落在 workspace/AGENTS.md → 必须给 splitManaged 拆分形状
