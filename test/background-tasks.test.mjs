@@ -6,7 +6,8 @@
  *     且只杀自己的 child（**轮询绝不杀任务** 的另一半：停 A 不碰 B）。
  *  ② child 级停止标记：stopByHandle 给 child 打 hStopRequested——runner close
  *     判定靠它走「⏹ 已停止」交付。
- *  ③ 落盘 + 重启恢复：register 没 end 的 → orphaned，且恢复幂等（不重报）。
+ *  ③ 落盘 + 重启恢复：已结束历史重新进面板；register 没 end 的 → orphaned，
+ *     且恢复幂等（不重报）。
  *  ④ listByChat 纯读：调用前后任务状态零变化。
  */
 import test from 'node:test'
@@ -69,7 +70,8 @@ test('listByChat 纯读且按 chat 隔离；running 升序 recent 按结束倒�
 test('落盘+重启恢复：没 end 的标 orphaned，恢复幂等', async () => {
   const { reg, root } = await mkRegistry()
   const hDone = await reg.register({ uid: 'u1', chatId: 'oc_1', prompt: '会完成的' })
-  await reg.register({ uid: 'u1', chatId: 'oc_1', prompt: '会被重启杀掉的长任务' })
+  const hOrphan = await reg.register({ uid: 'u1', chatId: 'oc_1', prompt: '会被重启杀掉的长任务' })
+  reg.recordResult(hDone, { ok: true, sec: 12, reply: '已完成结果' })
   await reg.end(hDone)
 
   // 模拟重启：新注册表实例读同一份落盘
@@ -78,8 +80,18 @@ test('落盘+重启恢复：没 end 的标 orphaned，恢复幂等', async () =>
   assert.equal(orphans.length, 1)
   assert.match(orphans[0].promptPreview, /长任务/)
   assert.ok(orphans[0].chatId, '孤儿记录必须带 chatId，不然没法通知用户')
+  const restored = reg2.listByChat('oc_1')
+  assert.deepEqual(restored.running, [], '重启后的 open 任务必须转 orphan，不得继续显示在跑')
+  assert.deepEqual(
+    new Set(restored.recent.map((r) => r.originalHandle)),
+    new Set([hDone, hOrphan]),
+    '已结束与 orphan 都必须恢复进最近历史',
+  )
+  assert.equal(restored.recent.find((r) => r.originalHandle === hDone).result.digest, '已完成结果')
+  assert.equal(restored.recent.find((r) => r.originalHandle === hOrphan).status, 'orphaned')
   // 幂等：再恢复一次不重报
   assert.deepEqual(await reg2.recoverOrphans('u1'), [])
+  assert.equal(reg2.listByChat('oc_1').recent.length, 2, '重复恢复不能复制历史记录')
   // 无落盘用户（owner 内存态）恢复为空
   assert.deepEqual(await reg2.recoverOrphans(''), [])
 })

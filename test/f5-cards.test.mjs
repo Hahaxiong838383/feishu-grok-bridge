@@ -72,6 +72,8 @@ test('任务面板：停止/召回按钮按状态给；无结果不给召回；�
   // 空面板不炸、无按钮行
   const empty = buildBgTasksPanel({ running: [], recent: [] })
   assert.match(empty.elements[0].content, /没有在跑/)
+  assert.match(empty.elements.at(-1).elements[0].content, /平台任务账本/)
+  assert.match(empty.elements.at(-1).elements[0].content, /临时进程不算平台任务/)
   assert.equal(allButtons(empty).length, 0)
 })
 

@@ -25,6 +25,7 @@ test('共享机制契约有单一版本和明确边界', () => {
     'final_delivery',
     'permission_recovery',
     'task_session_log',
+    'authoritative_task_history',
     'memory_capture',
     'error_redaction',
   ]) {
