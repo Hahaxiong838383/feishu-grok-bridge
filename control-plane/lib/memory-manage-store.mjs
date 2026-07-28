@@ -67,7 +67,7 @@ export function createMemoryManageStore(dir, { log = () => {} } = {}) {
     const item = { ...op, id: crypto.randomUUID().slice(0, 8), at: new Date().toISOString() }
     st.pending.push(item)
     await writeJson(safeUidFile(dir, uid, 'ops'), st)
-    log('memory op queued', uid, op.kind, String(op.path || 'SOUL.md'))
+    log('memory op queued', uid, op.kind, String(op.path || op.profileKey || 'SOUL.md'))
     return { ok: true, id: item.id }
   }
 
@@ -87,7 +87,7 @@ export function createMemoryManageStore(dir, { log = () => {} } = {}) {
         st.done.unshift({
           id: op.id,
           kind: op.kind,
-          path: op.path || 'SOUL.md',
+          path: op.path || op.profileKey || 'SOUL.md',
           ok: Boolean(r.ok),
           error: r.ok ? undefined : String(r.error || '').slice(0, 160),
           doneAt: new Date().toISOString(),
@@ -106,7 +106,7 @@ export function createMemoryManageStore(dir, { log = () => {} } = {}) {
   async function status(uid) {
     const st = await opsState(uid)
     return {
-      pending: st.pending.map((o) => ({ id: o.id, kind: o.kind, path: o.path || 'SOUL.md', at: o.at })),
+      pending: st.pending.map((o) => ({ id: o.id, kind: o.kind, path: o.path || o.profileKey || 'SOUL.md', at: o.at })),
       done: st.done.slice(0, 10),
     }
   }

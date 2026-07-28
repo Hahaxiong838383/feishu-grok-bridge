@@ -1913,7 +1913,7 @@ async function main() {
           if (!['edit', 'delete', 'soul', 'profile', 'profile-reset'].includes(kind)) {
             return json(res, 400, { ok: false, error: 'bad action' })
           }
-          const PROFILE_KEYS = ['soul', 'agents-global', 'agents-workspace']
+          const PROFILE_KEYS = ['soul', 'agents-global', 'agents-workspace', 'rules']
           const op = { kind }
           if (kind === 'soul') {
             op.content = String(body.content || '').slice(0, 16_000)

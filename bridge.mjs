@@ -86,7 +86,10 @@ import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { buildContextReport } from './lib/context-report.mjs'
 import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
-import { DEFAULT_WORKSPACE_AGENTS } from './lib/profile-files.mjs'
+import {
+  DEFAULT_WORKSPACE_AGENTS,
+  ensureProfileScaffold,
+} from './lib/profile-files.mjs'
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
 import {
   buildCommandCard,
@@ -1052,6 +1055,9 @@ async function startApp(cred, ctx, shared) {
   // H-P1.4：user app 的 BYOS 凭据同步闭包（每次跑前从控制面拉 access 写入沙箱）。
   let syncCredentials = null
   if (sandbox) {
+    // 所有 BYOS 用户共用同一套可编辑配置契约，不再按引擎补一部分：
+    // SOUL / 全局约定 / 工作区约定 / 行为规则缺一不可，且只补缺失不覆盖人工编辑。
+    await ensureProfileScaffold(ctx.uid, { log })
     if (sandbox.engine === 'kimi') {
       await ensureUserKimiScaffold(sandbox, { log })
       // ②（2026-07-27）kimi 记忆+人设补齐——照 omp 成熟三件套：
@@ -1943,7 +1949,8 @@ async function startApp(cred, ctx, shared) {
           }
         }
 
-        const modeHint = classifyMode(body)
+        const hasMedia = resources.length > 0 || (mediaResult.files || []).length > 0
+        const modeHint = classifyMode(body, { hasMedia })
         log(
           'inbound',
           chatType || '?',
@@ -1975,6 +1982,7 @@ async function startApp(cred, ctx, shared) {
                 chatType,
                 modeHint,
                 mediaFiles: mediaResult.files || [],
+                hasMedia,
                 role,
                 badge,
                 fromSticky,
@@ -1996,7 +2004,8 @@ async function startApp(cred, ctx, shared) {
                     stickyRemainingMs: meta.stickyRemainingMs || 0,
                   })
                 : ''
-              const taskMode = classifyMode(mergedBody)
+              const taskHasMedia = Boolean(meta.hasMedia || meta.mediaFiles?.length)
+              const taskMode = classifyMode(mergedBody, { hasMedia: taskHasMedia })
 
               const busy = sessionRuntime.isBusy(sessionKey)
               const qDepth = sessionQueue.depth(sessionKey)
@@ -2080,6 +2089,8 @@ async function startApp(cred, ctx, shared) {
                       historyText: '',
                       sessionRuntime,
                       role: taskRole,
+                      hasMedia: taskHasMedia,
+                      taskMode,
                     })
                     const messageId = await sendCard(client, taskChatId, {
                       title: bt(taskBadge, '✅ 授权后任务已完成'),
@@ -2205,6 +2216,8 @@ async function startApp(cred, ctx, shared) {
                     historyText,
                     sessionRuntime,
                     role: taskRole,
+                    hasMedia: taskHasMedia,
+                    taskMode,
                     // 每块 stdout 都把**累积全量**推给卡片；push 内部节流 + 吞异常
                     onProgress: streaming ? (text) => streamCard.push(text) : null,
                     // Kimi 工具可能进入需要真人点击的 device-flow。这个动作不能
@@ -3460,7 +3473,7 @@ async function main() {
           }
         }
       },
-      Number(process.env.MEMORY_OPS_INTERVAL_MS || 60_000),
+      Number(process.env.MEMORY_OPS_INTERVAL_MS || 10_000),
     )
     opsTimer.unref?.()
   }

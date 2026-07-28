@@ -1763,6 +1763,7 @@ function memoryPaneBody() {
     <div style="margin-top:8px;display:flex;gap:8px">
       <button class="btn sm" id="memSaveBtn" onclick="memSave()" disabled>保存修改</button>
       <button class="btn danger sm" id="memDelBtn" onclick="memDel()" disabled>删除此条</button>
+      <span id="memStatus" class="tiny" style="color:var(--text-3);align-self:center"></span>
     </div>
   </div>
 </div>
@@ -1808,8 +1809,9 @@ function profilePaneBody() {
 <div id="profDesc" class="tiny" style="margin:0 0 8px;line-height:1.7"></div>
 <textarea id="profBody" spellcheck="false" class="code" style="width:100%;height:300px"></textarea>
 <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-  <button class="btn sm" onclick="profSave()">保存</button>
-  <button class="btn ghost sm" onclick="profReset()">恢复默认</button>
+  <button class="btn sm" id="profSaveBtn" onclick="profSave()">保存</button>
+  <button class="btn ghost sm" id="profResetBtn" onclick="profReset()">恢复默认</button>
+  <span id="profStatus" class="tiny" style="color:var(--text-3)"></span>
   <span id="profPath" class="tiny mono" style="color:var(--text-3)"></span>
 </div>
 </div>`
@@ -1992,11 +1994,49 @@ async function rtLoad(){
   box.append(row('版本', (c.engine&&c.engine.version)||'读不到', false, '出问题时报给管理员用得上。'))
 }
 
-let MEM = null, MEM_SEL = -1
+let MEM = null, MEM_SEL = -1, MEM_PENDING = null
 function memEl(tag, cls, text){ const e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e }
+function memTextEqual(actual, expected){
+  const a = String(actual||''), e = String(expected||'')
+  if(a===e) return true
+  const m = /^---\\n([\\s\\S]*?)\\n---\\n?/.exec(a)
+  return Boolean(m && /^tier\\s*:/m.test(m[1]) && a.slice(m[0].length)===e)
+}
+function memBusy(on, text){
+  const memSave = document.getElementById('memSaveBtn')
+  const memDel = document.getElementById('memDelBtn')
+  const profSave = document.getElementById('profSaveBtn')
+  const profReset = document.getElementById('profResetBtn')
+  if(memSave) memSave.disabled = on || MEM_SEL < 0
+  if(memDel) memDel.disabled = on || MEM_SEL < 0
+  if(profSave) profSave.disabled = on
+  if(profReset) profReset.disabled = on
+  const status = document.getElementById('profStatus')
+  if(status) status.textContent = text || ''
+  const memStatus = document.getElementById('memStatus')
+  if(memStatus) memStatus.textContent = text || ''
+}
 async function memLoad(){
   const r = await fetch('/api/memory'); const d = await r.json().catch(()=>null)
   if(!d || !d.ok) return
+  if(MEM_PENDING){
+    const done = ((d.ops && d.ops.done) || []).find(x=>x.id===MEM_PENDING.id)
+    if(done && !done.ok){
+      const label = MEM_PENDING.label
+      MEM_PENDING = null; memBusy(false, label+'失败，编辑内容已保留')
+      alert(done.error || '保存失败')
+      return
+    }
+    if(done && !MEM_PENDING.doneSeenAt) MEM_PENDING.doneSeenAt = Date.now()
+    const verified = done && MEM_PENDING.verify(d.mirror)
+    const settled = done && MEM_PENDING.acceptDone && Date.now()-MEM_PENDING.doneSeenAt>=1500
+    if(!verified && !settled){
+      memBusy(true, MEM_PENDING.label+'中，等待执行机确认…')
+      return
+    }
+    const label = MEM_PENDING.label
+    MEM_PENDING = null; memBusy(false, label+'成功')
+  }
   MEM = d.mirror
   const cnt = document.getElementById('memCnt')
   const list = document.getElementById('memList'); list.replaceChildren()
@@ -2050,7 +2090,7 @@ async function memLoad(){
   const pend = document.getElementById('memPend'); pend.replaceChildren()
   const po = (d.ops && d.ops.pending) || []
   const dn = ((d.ops && d.ops.done) || []).filter(x=>!x.ok)
-  if(po.length) pend.append(memEl('span','badge b-pend', po.length+' 个改动待下发（约 1 分钟）'))
+  if(po.length) pend.append(memEl('span','badge b-pend', po.length+' 个改动待下发（通常十几秒）'))
   dn.slice(0,3).forEach(x=>pend.append(memEl('span','badge b-warn',(x.path||'')+' 失败：'+(x.error||''))))
   profRender()
   const q = document.getElementById('memQuar'); q.replaceChildren()
@@ -2102,23 +2142,47 @@ function memPick(i){
   document.getElementById('memDelBtn').disabled = false
   document.querySelectorAll('#memList .memitem').forEach((e,j)=>{ e.classList.toggle('on', j===i) })
 }
-async function memOp(body){
+async function memOp(body, options){
+  if(MEM_PENDING) return false
   const r = await fetch('/api/memory-op',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   const d = await r.json().catch(()=>({}))
   if(!d.ok){ alert(d.error||'操作失败'); return false }
-  memLoad(); return true
+  if(options && options.applyLocal) options.applyLocal()
+  MEM_PENDING = {
+    id:d.id,
+    label:(options&&options.label)||'保存',
+    verify:(options&&options.verify)||(()=>true),
+    acceptDone:Boolean(options&&options.acceptDone),
+    doneSeenAt:0,
+  }
+  memBusy(true, MEM_PENDING.label+'中，等待执行机确认…')
+  for(let i=0;i<120 && MEM_PENDING;i++){
+    await new Promise(resolve=>setTimeout(resolve,1500))
+    await memLoad()
+  }
+  if(MEM_PENDING) memBusy(true, '仍在排队，页面会继续自动核对；请勿重复提交')
+  return !MEM_PENDING
 }
 function memSave(){
   const p = MEM && MEM.pages[MEM_SEL]; if(!p) return
-  memOp({action:'edit',path:p.path,workspace:p.workspace,project:p.project,content:document.getElementById('memBody').value,pinned:p.pinned})
+  const content = document.getElementById('memBody').value
+  memOp({action:'edit',path:p.path,workspace:p.workspace,project:p.project,content,pinned:p.pinned},{
+    label:'保存记忆',
+    applyLocal:()=>{ p.content=content },
+    verify:(mirror)=>Boolean((mirror&&mirror.pages||[]).some(x=>x.path===p.path&&x.workspace===p.workspace&&x.project===p.project&&memTextEqual(x.content,content))),
+  })
 }
 function memDel(){
   const p = MEM && MEM.pages[MEM_SEL]; if(!p) return
   if(!confirm('确认删除「'+p.title+'」？执行机侧有 git 快照可由管理员找回。')) return
-  MEM_SEL = -1
-  memOp({action:'delete',path:p.path,workspace:p.workspace,project:p.project})
-  document.getElementById('memBody').value=''; document.getElementById('memBody').disabled=true
-  document.getElementById('memSaveBtn').disabled=true; document.getElementById('memDelBtn').disabled=true
+  memOp({action:'delete',path:p.path,workspace:p.workspace,project:p.project},{
+    label:'删除记忆',
+    applyLocal:()=>{
+      MEM.pages.splice(MEM_SEL,1); MEM_SEL=-1
+      document.getElementById('memBody').value=''; document.getElementById('memBody').disabled=true
+    },
+    verify:(mirror)=>!(mirror&&mirror.pages||[]).some(x=>x.path===p.path&&x.workspace===p.workspace&&x.project===p.project),
+  })
 }
 // ── 助手配置文件（SOUL.md + 两个 AGENTS.md）────────────────────
 let PROF_SEL = 'soul'
@@ -2148,12 +2212,22 @@ function profRender(){
 }
 function profSave(){
   const cur = profList().find(f=>f.key===PROF_SEL); if(!cur) return
-  memOp({action:'profile',profileKey:cur.key,content:document.getElementById('profBody').value})
+  const content = document.getElementById('profBody').value
+  memOp({action:'profile',profileKey:cur.key,content},{
+    label:'保存配置',
+    applyLocal:()=>{ cur.content=content; cur.exists=true },
+    verify:(mirror)=>Boolean((mirror&&mirror.profiles||[]).some(x=>x.key===cur.key&&x.content===content)),
+  })
 }
 function profReset(){
   const cur = profList().find(f=>f.key===PROF_SEL); if(!cur) return
   if(!confirm('把「'+cur.label+'」恢复成默认模板？\\n当前内容会先备份成 '+cur.rel+'.bak')) return
-  memOp({action:'profile-reset',profileKey:cur.key})
+  const before = MEM && MEM.generatedAt
+  memOp({action:'profile-reset',profileKey:cur.key},{
+    label:'恢复默认',
+    acceptDone:true,
+    verify:(mirror)=>Boolean(mirror && (mirror.generatedAt!==before || (mirror.profiles||[]).some(x=>x.key===cur.key&&x.content!==cur.content))),
+  })
 }
 memLoad(); setInterval(memLoad, 45000)
 rtLoad()
@@ -2375,13 +2449,13 @@ ${shellPane('overview', {
 
 ${shellPane('memory', {
     title: '我的记忆',
-    desc: '助手会按会话节奏自动沉淀记忆，不是即时的。这里可以查看、修改、删除；改完排队下发到执行机，约 1 分钟生效。内容仅你本人与平台管理员可见。',
+    desc: '助手会按会话节奏自动沉淀记忆，不是即时的。这里可以查看、修改、删除；改完排队下发到执行机，通常十几秒生效。内容仅你本人与平台管理员可见。',
     body: memoryPaneBody(),
   })}
 
 ${shellPane('profile', {
     title: '人格与规则',
-    desc: '这几份文件决定助手的说话方式和行为规矩，可以直接改。保存后下一轮对话生效（约 1 分钟下发）。改坏了点「恢复默认」还原，每次保存前系统也会自动留一份 .bak。',
+    desc: '这几份文件决定助手的说话方式和行为规矩，可以直接改。保存后下一轮对话生效（通常十几秒下发）。改坏了点「恢复默认」还原，每次保存前系统也会自动留一份 .bak。',
     body: profilePaneBody(),
   })}
 
