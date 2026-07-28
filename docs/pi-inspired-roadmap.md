@@ -14,6 +14,16 @@
   记忆与错误脱敏；差异仅限凭据、沙箱、隐私和 Runner 协议适配。
 - 同会话有限并发：私聊有新任务且真实容量未满时，旧任务转后台并释放会话链，但旧 Runner
   直到真实结束前仍占并发名额。
+- Delivery Outbox：结果先 durable enqueue，再发送；飞书 ACK 后才写 terminal event；稳定
+  request UUID 支持幂等补发。
+- Recovery Planner：聚合 TaskSessionLog、Outbox、follow-up、后台孤儿与 RPC；安全恢复待送达和
+  未开跑 follow-up，已 ACK 的计算只标 orphan，禁止盲目重放外部副作用。
+- RunnerAdapter + durable RPC：三引擎共享 run/resume/cancel/status；请求、ACK、结果、错误和取消
+  落盘，具备背压、超时、坏尾恢复与重启 orphan 检测。当前 worker 仍与 Bridge 同进程。
+- SQLite：TaskSessionLog、Outbox、follow-up、RPC 共用事务库，同时保留 `0600` JSONL 回滚镜像；
+  `H_DURABLE_STORE=jsonl` 可回退。
+- Session compaction/fork：Bridge 历史可生成 checkpoint、分叉和归并，不修改 Runner sticky session。
+- Native Kimi shadow：默认关闭，只记录匿名延迟/Token/字符数/相似度，不保存输入输出，不重复送达。
 
 ## 经验与踩坑
 
@@ -37,32 +47,45 @@
 10. **第三方实验能力不能直接进生产**：Pi Durable Harness 的关键队列仍含进程内状态，必须
     先抽象和补齐恢复语义，再逐步借鉴。
 
+## 已完成路线项
+
+| 原优先级 | 已完成 | 已获得价值 | 当前边界 |
+|---|---|---|---|
+| P1 | Delivery Outbox v1 | 完成结果不再依赖单次网络发送；支持 ACK 审计、重启补发和幂等请求 | 尚需生产 kill/restart + 飞书 429 真机验收 |
+| P1 | Task reducer + Recovery Planner | 从“有日志”升级为“知道该补发、等待授权或标孤儿” | 计算恢复仍保守，不自动重放已 ACK Runner |
+| P1 | RunnerAdapter contract | Grok/Kimi/OMP 生命周期差异收敛到适配层 | 进程隔离尚未完成 |
+| P2 | Durable steer/follow-up | 新任务、继续和改方向可去重并在开跑前崩溃后恢复 | 已 applied 的项只标 orphan |
+| P2 | Durable Runner RPC | 有 request ID、ACK、结果、错误、取消、超时、背压和 orphan 检测 | worker 当前同进程 |
+| P2 | SQLite 事务存储 | 单机多进程写入有事务真源，JSONL 保留回滚通道 | 不代表跨主机数据库 |
+| P3 | Session compaction/fork | 降低 Bridge 历史体积，支持并行探索与可追溯归并 | 摘要当前为确定性提取，不是 AI 语义摘要 |
+| P3 | Native Kimi shadow | 可无用户影响收集替换决策指标 | 默认关闭，尚无灰度看板和阈值闸门 |
+
 ## 后续 TODO 与预期价值
 
 | 优先级 | TODO | 预期收益 / 价值 | 完成判据 |
 |---|---|---|---|
-| P1 | Delivery Outbox v1 | 消除“Runner 已完成但用户没收到卡”；支持重启补发、幂等重试和送达审计 | 发送前 durable enqueue；ACK 后终结；重启可重放 pending；健康页只暴露匿名聚合 |
-| P1 | Task reducer + Recovery Planner | 把 TaskSessionLog 从可查日志升级为可执行恢复状态 | 可归约 pending delivery、待授权续跑、孤儿 running 与 terminal；首版只自动恢复交付 |
-| P1 | RunnerAdapter contract | 收敛 Grok/Kimi/OMP 的 run/resume/cancel/progress/usage/session 差异 | Bridge 主流程不识别具体引擎内部状态；三引擎通过同一契约测试 |
-| P1 | 容量唤醒与公平调度 | 降低长任务占槽造成的尾延迟，避免会话或引擎饥饿 | 容量释放后显式唤醒；有界并发；可观测等待时长与调度原因 |
-| P2 | Durable steer / follow-up queue | 重启不丢“继续、补充、改方向”，减少误判新任务与重复执行 | durable 区分 new task、steer、follow-up，并可重放/去重 |
-| P2 | JSONL RPC worker boundary | 隔离 Runner 卡死，形成背压并支持独立升级与多机 worker | Bridge/worker 生命周期分离；RPC 有请求 ID、ACK、超时、取消和恢复语义 |
-| P2 | SQLite 事务存储 | 消除多进程 lost-update，为水平扩展提供单一事务真源 | Outbox/task/follow-up 迁移有兼容读写和回滚；并发测试无丢写 |
-| P3 | Session compaction + fork | 降低长会话 token/延迟成本，支持并行方案探索 | checkpoint 可追溯；压缩不破坏 sticky session；fork 结果可归并 |
-| P3 | Native Kimi Runner 影子测试 | 无用户影响比较成功率、延迟、工具兼容和成本，降低替换风险 | 同输入影子运行但不重复送达；指标达标后才灰度 |
+| P0 | 生产部署与主动真机验收 | 把代码正确性变成用户可见可靠性，避免“单测全绿但飞书无卡” | 备份后部署；长任务 >120s 新完成卡；一慢一快并发；权限卡自动续跑；重启补发 |
+| P0 | Outbox/Recovery chaos 验收 | 证明崩溃、429、断网、坏尾、磁盘异常下不会丢结果或重复副作用 | 在 enqueue/send/ACK/terminal 各断点 kill；稳定 UUID 无重复卡；失败有匿名告警 |
+| P1 | 独立 Runner worker 进程 | 隔离 Runner 卡死、内存泄漏和升级风险；Bridge 可持续收消息与发状态 | Bridge/worker 独立 systemd 单元；心跳、租约、优雅取消、滚动升级通过 |
+| P1 | 公平容量调度 | 降低长任务占槽的尾延迟，避免单 App/会话/引擎饥饿 | 按 App/会话/引擎加权公平；容量释放显式唤醒；等待时长和原因可观测 |
+| P1 | orphan 人工恢复面 | 对已 applied/RPC ACK 的任务安全决策，避免自动重放写操作 | 管理台展示匿名 orphan；支持探测、确认重跑、标完成/取消和审计 |
+| P1 | SQLite 运维闭环 | 降低单机状态损坏和长期膨胀风险 | 定时 integrity_check、在线备份、checkpoint/compact、恢复演练与容量告警 |
+| P2 | 跨主机事务层 | 为多 Bridge/多 worker 水平扩展提供一致 lease 与去重 | PostgreSQL/等价事务库；租约续期、主备切换、跨节点幂等测试通过 |
+| P2 | AI 语义 compaction + 管理台 fork/merge | 更低 token 成本、更好的长期上下文与可视化探索 | 摘要可追溯到原 turn；人工可审阅/编辑；fork 归并不污染父会话 |
+| P2 | Native Kimi 影子看板与灰度闸门 | 用真实成功率、延迟、工具兼容和成本决定是否替换 Runner | 指标匿名聚合；阈值自动停影子；小流量灰度可一键回退 |
 
 ## 推荐顺序
 
-1. Delivery Outbox v1。
-2. Task reducer + Recovery Planner。
-3. RunnerAdapter contract 与容量公平性。
-4. Durable follow-up + JSONL RPC worker。
-5. SQLite 事务迁移。
-6. Session compaction/fork。
-7. Native Kimi Runner 影子测试。
+1. 生产部署 + 主动真机/chaos 验收。
+2. 独立 Runner worker 进程。
+3. 公平容量调度 + orphan 人工恢复面。
+4. SQLite 运维闭环。
+5. 跨主机事务层。
+6. AI 语义 compaction/fork UI。
+7. Native Kimi 影子看板与灰度闸门。
 
-前 3 项直接提升用户可感知的“完成必送达、重启可恢复、三引擎一致”；中间 3 项解决扩展性与
-故障隔离；最后 2 项优化长期成本并降低新 Runner 切换风险。
+前两项先证明“完成必送达、崩溃可恢复且 Bridge 不被 Runner 拖死”；中间三项解决公平性、
+可运营性和水平扩展；最后两项优化长期 token 成本并降低新 Runner 切换风险。
 
 ## 明确不采用
 

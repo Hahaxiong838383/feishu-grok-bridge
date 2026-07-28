@@ -33,12 +33,17 @@ journalctl --user -u feishu-grok-bridge -f
 | `CHAT_HISTORY_LIMIT` | `12` | 注入 prompt 的近期对话条数 |
 | `HEALTH_PORT` | `18765` | 本机 health 探针端口（`0` 关闭） |
 | `MEDIA_MAX_BYTES` | `26214400` | 入站单附件大小上限 |
+| `H_DURABLE_STORE` | `sqlite` | Node 22+ 使用 SQLite 事务主存；`jsonl` 回退；`sqlite-required` 不可用即拒绝启动 |
+| `H_SQLITE_STATE_FILE` | `workspace/.state/h-state.v1.sqlite` | Task/Outbox/follow-up/RPC 共用事务库 |
+| `H_DELIVERY_OUTBOX_RETRY_MS` | `15000` | 待送达结果重放周期 |
+| `H_RUNNER_RPC_MAX_PENDING` | `max(8, parallel×4)` | Runner RPC 背压上限 |
+| `H_KIMI_NATIVE_SHADOW` | `0` | Native Kimi 影子流量开关；默认关闭且永不送达飞书 |
 
 见 `.env.example`。配套 `session-gc.sh` / `grok-session-gc.timer` 做日扫。
 
 ## Kimi Code 模型契约
 
-- 开放平台 API 与 Kimi Code 订阅不是同一套模型命名：开放平台使用 `kimi-k3`；本项目的订阅通道使用 CLI alias `kimi-code/k3`，映射服务端模型 `k3`。
+- Native 开放平台 API 与 Kimi Code 订阅不是同一套模型命名：截至 2026-07-28，Native API 文档列出的最新模型是 `kimi-k2.6`；本项目正式订阅通道仍使用 CLI alias `kimi-code/k3`，映射服务端模型 `k3`。
 - managed provider 固定为 `https://api.kimi.com/coding/v1`，上下文 `1048576`。
 - 模型常量只在 `lib/kimi-model.mjs` 定义；配置生成和 Runner 共用，禁止各写一份字符串。
 - Runner 每次显式传 `--model kimi-code/k3`，不依赖 CLI 的历史默认模型。
@@ -65,6 +70,15 @@ curl -fsS http://127.0.0.1:18765/health | jq '.apps'
 - `/health` 顶层和每个 App 都暴露 `behaviorContractVersion`；全量一致才算发布完成。
 - 详细规则与验收门禁见 `docs/all-bot-behavior-contract.md`。
 - 基于 Pi 源码对照得到的可靠性路线、收益与不采用项见 `docs/pi-inspired-roadmap.md`。
+
+## Pi 路线可靠性链
+
+- **Delivery Outbox**：最终结果先持久入队，飞书 ACK 后才写任务终态；请求 UUID 稳定复用，重启可补发 pending。
+- **Recovery Planner**：聚合 TaskSessionLog、Outbox、follow-up、后台孤儿和 RPC 状态；自动恢复安全的待送达与未开跑 follow-up，已 ACK 计算只标 orphan，不盲目重放副作用。
+- **RunnerAdapter + RPC**：三引擎共享 `run/resume/cancel/status` 契约；RPC 具备 request ID、ACK、结果、超时、取消、背压和坏尾恢复。目前 worker 与 Bridge 同进程，独立进程仍是后续项。
+- **SQLite + JSONL 回滚镜像**：Node 22+ 默认 SQLite `BEGIN IMMEDIATE`/WAL/FULL；每条事件同时保留 `0600` JSONL 镜像。`H_DURABLE_STORE=jsonl` 可退回旧持久层。
+- **历史 compaction/fork**：只压缩 Bridge 注入历史，不改 Runner sticky session；checkpoint 可追溯，分叉可归并。
+- **Native Kimi shadow**：只在 Kimi 主引擎按稳定采样影子调用，记录匿名指标，不记录 prompt/回答/API Key，不接飞书发送函数。
 
 ## P0/P1 能力
 

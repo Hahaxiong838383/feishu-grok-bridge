@@ -112,6 +112,13 @@ import { createBackgroundRegistry, fmtElapsed } from './lib/background-tasks.mjs
 import { deliverFinalResult } from './lib/task-delivery.mjs'
 import { runWithSelfBackgroundGuard } from './lib/self-background-guard.mjs'
 import { createTaskSessionLog } from './lib/task-session-log.mjs'
+import { createDeliveryOutbox } from './lib/delivery-outbox.mjs'
+import { createRecoveryPlanner } from './lib/recovery-planner.mjs'
+import { createRunnerAdapter } from './lib/runner-adapter.mjs'
+import { createRunnerRpc, createRunnerRpcWorker } from './lib/runner-rpc.mjs'
+import { classifyFollowUp, createDurableFollowUpQueue } from './lib/durable-follow-up.mjs'
+import { createSqliteEventStore } from './lib/sqlite-event-store.mjs'
+import { createNativeKimiShadow } from './lib/kimi-native-shadow.mjs'
 import { BOT_BEHAVIOR_CONTRACT_VERSION } from './lib/bot-behavior-contract.mjs'
 import { createLarkAuthBroker } from './lib/lark-auth-broker.mjs'
 import { presentTaskFailure } from './lib/task-failure.mjs'
@@ -441,9 +448,207 @@ async function startApp(cred, ctx, shared) {
     controlClient,
     bgTasks,
     taskSessionLog,
+    deliveryOutbox,
+    recoveryPlanner,
+    durableEventStore,
+    followUpQueue,
+    kimiShadow,
     larkAuthBroker,
   } = shared
   const { sendText, sendCard, sendActionCard, sendRawCard, sendReply } = sender
+  const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
+  const outboxRetryMs = Math.max(1_000, Number(process.env.H_DELIVERY_OUTBOX_RETRY_MS || 15_000))
+  let outboxRetryTimer = null
+
+  async function runDurableDelivery({
+    taskJournal,
+    deliveryId,
+    receiveId,
+    kind,
+    background,
+    payload,
+    terminalEvent = null,
+    deliver,
+    throwPending = true,
+  }) {
+    const outboxRecord = await deliveryOutbox.enqueue(deliveryScope, {
+      deliveryId,
+      taskId: taskJournal.taskId,
+      runId: taskJournal.runId,
+      engine: ctx.engine,
+      receiveId,
+      receiveIdType: 'chat_id',
+      payload,
+      terminalEvent,
+    })
+    await taskJournal.event('delivery_started', {
+      deliveryId,
+      channel: 'feishu',
+      kind,
+      background: Boolean(background),
+    })
+    await deliveryOutbox.markAttempt(deliveryScope, deliveryId)
+    try {
+      const result = await deliver(outboxRecord)
+      const messageId = typeof result === 'string' ? result : result?.messageId
+      if (!messageId) throw new Error('final delivery returned no message id')
+      await deliveryOutbox.ack(deliveryScope, deliveryId, messageId)
+      await taskJournal.event('delivery_acked', {
+        deliveryId,
+        messageId,
+        inline: Boolean(result?.deliveredInline),
+      })
+      return { pending: false, result, messageId }
+    } catch (err) {
+      await deliveryOutbox.markFailed(deliveryScope, deliveryId, err)
+      if (!throwPending) return { pending: true, error: err }
+      const pendingError = new Error('任务已完成，结果进入可靠补发队列')
+      pendingError.code = 'DELIVERY_PENDING'
+      pendingError.cause = err
+      throw pendingError
+    }
+  }
+
+  async function replayPendingDeliveries() {
+    const results = await recoveryPlanner.recoverDeliveries({
+      uid: ctx.uid || '',
+      scope: deliveryScope,
+      send: (delivery) => sender.sendStoredDelivery(client, delivery),
+    })
+    const delivered = results.filter((result) => result.ok).length
+    if (delivered) {
+      health.lastOutboundOkAt = Date.now()
+      health.lastError = null
+      log('delivery outbox replayed', `count=${delivered}`, `app=${cred.appId}`)
+    }
+    return results
+  }
+
+  async function runRecoveryCycle(backgroundOrphans = []) {
+    const rpcSnapshot = await runnerRpc.inspect(deliveryScope)
+    const plan = await recoveryPlanner.plan({
+      uid: ctx.uid || '',
+      scope: deliveryScope,
+      backgroundOrphans,
+      rpcSnapshot,
+    })
+    if (plan.actions.length) {
+      log(
+        'recovery plan',
+        `delivery=${plan.summary.replayDelivery}`,
+        `auth=${plan.summary.awaitAuthorization}`,
+        `orphan=${plan.summary.orphanedCompute}`,
+        `followup=${plan.summary.replayFollowUp}`,
+        `followup_orphan=${plan.summary.orphanedFollowUp}`,
+        `rpc=${plan.summary.orphanedRpc}`,
+      )
+    }
+    await replayPendingDeliveries()
+    return plan
+  }
+
+  async function replayPendingFollowUps() {
+    const pending = (await followUpQueue.pending(deliveryScope)).slice(
+      0,
+      Math.max(1, Number(process.env.H_FOLLOW_UP_RECOVERY_LIMIT || 8)),
+    )
+    const results = []
+    for (const record of pending) {
+      const taskJournal = {
+        taskId: record.taskId,
+        runId: null,
+        event: (type, payload = {}) => taskSessionLog.append(ctx.kind === 'user' ? ctx.uid : '', {
+          taskId: record.taskId,
+          engine: record.engine || ctx.engine,
+          type,
+          payload,
+        }),
+      }
+      await followUpQueue.markApplied(deliveryScope, record.requestId, record.taskId)
+      const started = Date.now()
+      try {
+        const taskMode = classifyMode(record.prompt, { hasMedia: false })
+        const reply = await runTask(record.prompt, {
+          runnerTaskId: record.taskId,
+          runnerRpcRequestId: `${record.requestId}:startup-recovery`,
+          sessionKey: record.sessionKey || `recovery:${record.taskId}`,
+          chatId: record.receiveId,
+          cwd: defaultCwd,
+          mapStore,
+          sessionRuntime,
+          taskMode,
+          onChildSpawn: (child) => sessionRuntime.registerChild(record.sessionKey || record.taskId, child),
+          isStopped: () => sessionRuntime.wasStopRequested(record.sessionKey || record.taskId),
+        })
+        const terminalEvent = {
+          type: 'task_completed',
+          payload: { durationMs: Date.now() - started, replyChars: reply.length, background: true },
+        }
+        await runDurableDelivery({
+          taskJournal,
+          deliveryId: `recovery-${record.requestId}`.slice(0, 128),
+          receiveId: record.receiveId,
+          kind: 'success',
+          background: true,
+          payload: {
+            kind: 'card',
+            title: '✅ 恢复任务已完成',
+            body: reply,
+            template: 'green',
+          },
+          terminalEvent,
+          deliver: (delivery) => sendCard(client, record.receiveId, {
+            title: '✅ 恢复任务已完成',
+            template: 'green',
+            body: reply,
+          }, 'chat_id', delivery.requestUuid),
+        })
+        await taskJournal.event(terminalEvent.type, terminalEvent.payload)
+        await followUpQueue.ack(deliveryScope, record.requestId, 'completed')
+        results.push({ requestId: record.requestId, ok: true })
+      } catch (err) {
+        if (err?.code === 'DELIVERY_PENDING') {
+          await followUpQueue.ack(deliveryScope, record.requestId, 'delivery_pending')
+          results.push({ requestId: record.requestId, ok: true, deliveryPending: true })
+          continue
+        }
+        const terminalEvent = {
+          type: 'task_failed',
+          payload: {
+            durationMs: Date.now() - started,
+            partialChars: String(err?.partialOutput || '').length,
+            background: true,
+            retryable: Boolean(err?.retryable),
+          },
+        }
+        await runDurableDelivery({
+          taskJournal,
+          deliveryId: `recovery-fail-${record.requestId}`.slice(0, 128),
+          receiveId: record.receiveId,
+          kind: 'failed',
+          background: true,
+          payload: {
+            kind: 'card',
+            title: '⚠️ 恢复任务执行失败',
+            body: presentTaskFailure(err?.message, err?.partialOutput).body,
+            template: 'red',
+          },
+          terminalEvent,
+          throwPending: false,
+          deliver: (delivery) => sendCard(client, record.receiveId, {
+            title: '⚠️ 恢复任务执行失败',
+            template: 'red',
+            body: presentTaskFailure(err?.message, err?.partialOutput).body,
+          }, 'chat_id', delivery.requestUuid),
+        })
+        await taskJournal.event(terminalEvent.type, terminalEvent.payload)
+        await followUpQueue.ack(deliveryScope, record.requestId, 'failed')
+        results.push({ requestId: record.requestId, ok: false })
+      }
+    }
+    if (results.length) log('follow-up recovery processed', `count=${results.length}`, `app=${cred.appId}`)
+    return results
+  }
 
   // owner ctx.cwd = 现有 GROK_CWD 解析值；user ctx.cwd = /srv/h-platform/users/<uid>/workspace
   const defaultCwd = ctx.cwd
@@ -1196,7 +1401,37 @@ async function startApp(cred, ctx, shared) {
           sandbox,
           syncCredentials,
         })
-  const runTask = runnerApi.runGrok || runnerApi.run
+  const runnerAdapter = createRunnerAdapter({
+    engine: ctx.engine,
+    runner: runnerApi,
+    sessionRuntime,
+    log,
+  })
+  const runnerRpc = createRunnerRpc({
+    root: process.env.H_RUNNER_RPC_ROOT || path.join(ROOT, 'workspace', '.runner-rpc'),
+    eventStore: durableEventStore,
+    worker: createRunnerRpcWorker({
+      adapter: runnerAdapter,
+      defaultOptions: { sessionRuntime, mapStore },
+    }),
+    maxPending: Number(process.env.H_RUNNER_RPC_MAX_PENDING || Math.max(8, maxParallel * 4)),
+    timeoutMs: Number(process.env.H_RUNNER_RPC_TIMEOUT_MS || 40 * 60_000),
+    log,
+  })
+  const runTask = (prompt, options = {}) => {
+    const runnerTaskId = String(options.runnerTaskId || randomUUID()).slice(0, 128)
+    const requestId = String(options.runnerRpcRequestId || randomUUID()).slice(0, 128)
+    return runnerRpc.call(
+      deliveryScope,
+      {
+        requestId,
+        taskId: runnerTaskId,
+        method: 'runText',
+        args: { prompt, options: { ...options, runnerTaskId } },
+      },
+      { volatileArgs: { prompt, options: { ...options, runnerTaskId } } },
+    )
+  }
 
   const dispatcher = new Lark.EventDispatcher({
     encryptKey: process.env.FEISHU_ENCRYPT_KEY || '',
@@ -2010,6 +2245,12 @@ async function startApp(cred, ctx, shared) {
                 : ''
               const taskHasMedia = Boolean(meta.hasMedia || meta.mediaFiles?.length)
               const taskMode = classifyMode(mergedBody, { hasMedia: taskHasMedia })
+              const activeRunner = runnerAdapter.active(sessionKey)
+              const backgroundRunner = bgTasks.listByChat(taskChatId).running.at(-1) || null
+              const followUpIntent = classifyFollowUp(mergedBody, {
+                activeTaskId: activeRunner?.taskId || '',
+                backgroundTaskId: backgroundRunner?.taskId || '',
+              })
               const taskJournal = await taskSessionLog.accept({
                 uid: ctx.kind === 'user' ? ctx.uid : '',
                 engine: ctx.engine,
@@ -2017,6 +2258,19 @@ async function startApp(cred, ctx, shared) {
                 promptChars: mergedBody.length,
                 hasMedia: taskHasMedia,
                 mergedCount: batch.texts.length,
+                intent: followUpIntent.kind,
+                parentTaskId: followUpIntent.parentTaskId,
+              })
+              await followUpQueue.enqueue(deliveryScope, {
+                requestId: taskJournal.taskId,
+                taskId: taskJournal.taskId,
+                parentTaskId: followUpIntent.parentTaskId,
+                kind: followUpIntent.kind,
+                prompt: mergedBody,
+                receiveId: taskChatId,
+                sessionKey,
+                taskMode: taskMode.mode,
+                engine: ctx.engine,
               })
 
               const busy = sessionRuntime.isBusy(sessionKey)
@@ -2067,6 +2321,7 @@ async function startApp(cred, ctx, shared) {
                   maxActive: maxParallel,
                 })
                 sessionRuntime.unmarkQueued(sessionKey)
+                await followUpQueue.markApplied(deliveryScope, taskJournal.taskId, taskJournal.taskId)
                 sessionRuntime.clearStop(sessionKey)
                 const started = Date.now()
                 let beat = 0
@@ -2107,6 +2362,7 @@ async function startApp(cred, ctx, shared) {
                 // **不抄第二份交付代码**（抄了必然漂移）。
                 const work = (async () => {
                 let authRetryStarted = false
+                let followUpOutcome = 'failed'
                 // F5.3：主跑是否已收场/成功 + 半成品 + 「主跑期间授权完成」的
                 // 补偿闩（对抗审查：门闸只 return 会把已完成的授权永久丢弃）
                 let mainRunSettled = false
@@ -2135,6 +2391,8 @@ async function startApp(cred, ctx, shared) {
                   const retrySessionKey = `${sessionKey}:auth-retry:${Date.now()}`
                   try {
                     const retryReply = await runTask(mergedBody, {
+                      runnerTaskId: `${taskJournal.taskId}:auth-retry`,
+                      runnerRpcRequestId: `${taskJournal.runId}:auth-retry`,
                       sessionKey: retrySessionKey,
                       chatId: taskChatId,
                       cwd: taskCwd,
@@ -2154,45 +2412,82 @@ async function startApp(cred, ctx, shared) {
                       isStopped: () => sessionRuntime.wasStopRequested(sessionKey),
                     })
                     const retryDeliveryId = randomUUID()
-                    await taskJournal.event('delivery_started', {
+                    const retryTitle = bt(taskBadge, '✅ 授权后任务已完成')
+                    const retryBody = String(retryReply || '(无文本输出)').slice(0, 8000)
+                    const retryTerminal = {
+                      type: 'task_completed',
+                      payload: {
+                        durationMs: Date.now() - started,
+                        replyChars: String(retryReply || '').length,
+                        background: Boolean(bgHandle),
+                        authRetry: true,
+                      },
+                    }
+                    const retryDelivery = await runDurableDelivery({
+                      taskJournal,
                       deliveryId: retryDeliveryId,
-                      channel: 'feishu',
+                      receiveId: taskChatId,
                       kind: 'auth_retry_success',
                       background: Boolean(bgHandle),
+                      payload: {
+                        kind: 'card',
+                        title: retryTitle,
+                        body: retryBody,
+                        template: 'green',
+                      },
+                      terminalEvent: retryTerminal,
+                      deliver: (record) => sendCard(client, taskChatId, {
+                        title: retryTitle,
+                        template: 'green',
+                        body: retryBody,
+                      }, 'chat_id', record.requestUuid),
                     })
-                    const messageId = await sendCard(client, taskChatId, {
-                      title: bt(taskBadge, '✅ 授权后任务已完成'),
-                      template: 'green',
-                      body: String(retryReply || '(无文本输出)').slice(0, 8000),
-                    })
-                    await taskJournal.event('delivery_acked', {
-                      deliveryId: retryDeliveryId,
-                      messageId,
-                    })
-                    await taskJournal.event('task_completed', {
-                      durationMs: Date.now() - started,
-                      replyChars: String(retryReply || '').length,
-                      background: Boolean(bgHandle),
-                      authRetry: true,
-                    })
-                    log('auth retry delivered', `uid=${ctx.uid}`, reason, `message_id=${messageId || '(missing)'}`)
+                    await taskJournal.event(retryTerminal.type, retryTerminal.payload)
+                    log('auth retry delivered', `uid=${ctx.uid}`, reason, `message_id=${retryDelivery.messageId || '(missing)'}`)
                   } catch (retryErr) {
+                    if (retryErr?.code === 'DELIVERY_PENDING') {
+                      log('auth retry result pending delivery', `uid=${ctx.uid}`, reason)
+                      return
+                    }
                     authRetryStarted = false
                     const permissionAgain = await maybeSendPermissionCard(client, taskChatId, retryErr, {
                       onAuthorized: () => retryAfterAuth('追加权限'),
                     })
                     if (!permissionAgain) {
-                      await taskJournal.event('task_failed', {
-                        durationMs: Date.now() - started,
+                      const retryFailure = {
+                        type: 'task_failed',
+                        payload: {
+                          durationMs: Date.now() - started,
+                          background: Boolean(bgHandle),
+                          authRetry: true,
+                          retryable: false,
+                        },
+                      }
+                      const retryFailureTitle = bt(taskBadge, '⚠️ 授权后续跑失败')
+                      const retryFailureBody = presentTaskFailure(retryErr?.message, retryErr?.partialOutput).body
+                      const retryFailureDelivery = await runDurableDelivery({
+                        taskJournal,
+                        deliveryId: randomUUID(),
+                        receiveId: taskChatId,
+                        kind: 'auth_retry_failed',
                         background: Boolean(bgHandle),
-                        authRetry: true,
-                        retryable: false,
+                        payload: {
+                          kind: 'card',
+                          title: retryFailureTitle,
+                          body: retryFailureBody,
+                          template: 'red',
+                        },
+                        terminalEvent: retryFailure,
+                        throwPending: false,
+                        deliver: (record) => sendCard(client, taskChatId, {
+                          title: retryFailureTitle,
+                          template: 'red',
+                          body: retryFailureBody,
+                        }, 'chat_id', record.requestUuid),
                       })
-                      await sendCard(client, taskChatId, {
-                        title: bt(taskBadge, '⚠️ 授权后续跑失败'),
-                        template: 'red',
-                        body: presentTaskFailure(retryErr?.message, retryErr?.partialOutput).body,
-                      })
+                      if (!retryFailureDelivery.pending) {
+                        await taskJournal.event(retryFailure.type, retryFailure.payload)
+                      }
                     }
                   }
                 }
@@ -2293,6 +2588,7 @@ async function startApp(cred, ctx, shared) {
                   const [, historyText] = await Promise.all([startCardP, prepP])
 
                   const runOptions = {
+                    runnerTaskId: taskJournal.taskId,
                     sessionKey,
                     chatId: taskChatId,
                     cwd: taskCwd,
@@ -2380,9 +2676,13 @@ async function startApp(cred, ctx, shared) {
                       log('user action delivered', request.kind, `uid=${ctx.uid}`)
                     },
                   }
+                  let runnerAttempt = 0
                   const reply = await runWithSelfBackgroundGuard({
                     prompt: mergedBody,
-                    execute: (nextPrompt) => runTask(nextPrompt, runOptions),
+                    execute: (nextPrompt) => runTask(nextPrompt, {
+                      ...runOptions,
+                      runnerRpcRequestId: `${taskJournal.runId}:main:${runnerAttempt++}`,
+                    }),
                     log,
                   })
                   mainRunSettled = true
@@ -2403,47 +2703,64 @@ async function startApp(cred, ctx, shared) {
                       ])
                     : ['', '']
                   const deliveryId = randomUUID()
-                  await taskJournal.event('delivery_started', {
+                  const successTitle = bt(
+                    taskBadge,
+                    `✅ 完成${bgHandle ? ` · 后台 #${bgHandle}` : ''} · ${sec}s`,
+                  )
+                  const completionEvent = {
+                    type: 'task_completed',
+                    payload: {
+                      durationMs: Date.now() - started,
+                      replyChars: reply.length,
+                      background: Boolean(bgHandle),
+                    },
+                  }
+                  const durableDelivery = await runDurableDelivery({
+                    taskJournal,
                     deliveryId,
-                    channel: 'feishu',
+                    receiveId: taskChatId,
                     kind: 'success',
                     background: Boolean(bgHandle),
-                  })
-                  const delivery = await deliverFinalResult({
-                    streaming,
-                    streamCard,
-                    backgroundHandle: bgHandle,
-                    sealPayload: {
-                      heading: bt(taskBadge, `✅ 完成 · 后台 #${bgHandle} · ${sec}s`),
-                      body: '任务已完成，结果见下方新消息 ⬇️',
-                    },
-                    inlinePayload: {
-                      heading: bt(taskBadge, `✅ 完成 · ${sec}s`),
+                    payload: {
+                      kind: 'card',
+                      title: successTitle,
                       body: reply,
-                      extraElements: [
-                        buildCommandButtonsV2(sessionKey, { configUrl: cfgUrl, memoryUrl: memUrl }),
-                      ],
+                      template: 'green',
                       enableForward: !(cfgUrl || memUrl),
                     },
-                    sendFresh: () =>
-                      sendReply(client, taskChatId, reply, {
-                        title: bt(taskBadge, `✅ 完成${bgHandle ? ` · 后台 #${bgHandle}` : ''} · ${sec}s`),
-                        template: 'green',
-                        forceCard: true,
+                    terminalEvent: completionEvent,
+                    deliver: (record) => deliverFinalResult({
+                      streaming,
+                      streamCard,
+                      backgroundHandle: bgHandle,
+                      sealPayload: {
+                        heading: bt(taskBadge, `✅ 完成 · 后台 #${bgHandle} · ${sec}s`),
+                        body: '任务已完成，结果见下方新消息 ⬇️',
+                      },
+                      inlinePayload: {
+                        heading: bt(taskBadge, `✅ 完成 · ${sec}s`),
+                        body: reply,
                         extraElements: [
-                          buildCommandButtonsV1(sessionKey, { configUrl: cfgUrl, memoryUrl: memUrl }),
+                          buildCommandButtonsV2(sessionKey, { configUrl: cfgUrl, memoryUrl: memUrl }),
                         ],
                         enableForward: !(cfgUrl || memUrl),
-                      }),
+                      },
+                      sendFresh: () =>
+                        sendReply(client, taskChatId, reply, {
+                          title: successTitle,
+                          template: 'green',
+                          forceCard: true,
+                          extraElements: [
+                            buildCommandButtonsV1(sessionKey, { configUrl: cfgUrl, memoryUrl: memUrl }),
+                          ],
+                          enableForward: !(cfgUrl || memUrl),
+                        }, 'chat_id', record.requestUuid),
+                    }),
                   })
+                  const delivery = durableDelivery.result
                   streaming = delivery.streaming
                   const delivered = delivery.deliveredInline
                   const replyMsgId = delivery.messageId
-                  await taskJournal.event('delivery_acked', {
-                    deliveryId,
-                    messageId: replyMsgId,
-                    inline: delivered,
-                  })
                   health.lastOutboundOkAt = Date.now()
                   health.lastError = null
 
@@ -2512,11 +2829,16 @@ async function startApp(cred, ctx, shared) {
                   // H-P3.5：user 会话收尾后延迟同步 grok 原生记忆 → ai-memory
                   //（debounce 90s，等 grok 进程把记忆落盘）。owner 不走。
                   if (ctx.kind === 'user' && ctx.uid) scheduleMemorySync(ctx.uid, ctx.org)
-                  await taskJournal.event('task_completed', {
-                    durationMs: Date.now() - started,
-                    replyChars: reply.length,
-                    background: Boolean(bgHandle),
-                  })
+                  await taskJournal.event(completionEvent.type, completionEvent.payload)
+                  followUpOutcome = 'completed'
+                  void kimiShadow.run({
+                    scope: deliveryScope,
+                    taskId: taskJournal.taskId,
+                    prompt: mergedBody,
+                    sourceEngine: ctx.engine,
+                    primaryText: reply,
+                    primaryDurationMs: Date.now() - started,
+                  }).catch(() => {})
                   log(
                     'outbound ok',
                     'chars=',
@@ -2531,6 +2853,13 @@ async function startApp(cred, ctx, shared) {
                   mainRunSettled = true
                   mainRunPartial = String(err?.partialOutput || '').trim()
                   const msg = String(err.message || err).slice(0, 800)
+                  if (err?.code === 'DELIVERY_PENDING') {
+                    followUpOutcome = 'delivery_pending'
+                    health.lastError = 'result delivery pending retry'
+                    log('result pending durable delivery', `task=${taskJournal.taskId}`)
+                    for (const id of ids) await dedupe.commit(id)
+                    return
+                  }
                   health.lastError = msg
                   log('handle error', msg)
                   // 失败归类的梯子提到 lib/user-friction.mjs 两边共用：
@@ -2554,6 +2883,7 @@ async function startApp(cred, ctx, shared) {
                     promptChars: String(mergedBody || '').length,
                   })
                   const stopped = /stopped by user/i.test(msg)
+                  followUpOutcome = stopped ? 'cancelled' : 'failed'
                   // F5.1：失败/被停也记摘要（召回时如实显示当时的失败信息）
                   if (bgHandle)
                     bgTasks.recordResult(bgHandle, {
@@ -2576,52 +2906,64 @@ async function startApp(cred, ctx, shared) {
                   const failFull = partial && presented.includePartial
                     ? `${failBody}\n\n---\n\n**已产出的部分**\n\n${partial}`
                     : failBody
-                  await taskJournal.event(stopped ? 'task_cancelled' : 'task_failed', {
-                    durationMs: Date.now() - started,
-                    background: Boolean(bgHandle),
-                    partialChars: partial.length,
-                    retryable: Boolean(userActionSeen || pendingAuthRetry),
-                  })
+                  const failureTerminal = {
+                    type: stopped ? 'task_cancelled' : 'task_failed',
+                    payload: {
+                      durationMs: Date.now() - started,
+                      background: Boolean(bgHandle),
+                      partialChars: partial.length,
+                      retryable: Boolean(userActionSeen || pendingAuthRetry),
+                    },
+                  }
                   const failDeliveryId = randomUUID()
-                  await taskJournal.event('delivery_started', {
+                  const durableFailure = await runDurableDelivery({
+                    taskJournal,
                     deliveryId: failDeliveryId,
-                    channel: 'feishu',
+                    receiveId: taskChatId,
                     kind: stopped ? 'cancelled' : 'failed',
                     background: Boolean(bgHandle),
-                  })
-                  const failDelivery = await deliverFinalResult({
-                    streaming,
-                    streamCard,
-                    backgroundHandle: bgHandle,
-                    sealPayload: {
-                      heading: failTitle,
-                      body: '任务已结束，详情见下方新消息 ⬇️',
+                    payload: {
+                      kind: 'card',
+                      title: failTitle,
+                      body: failFull.slice(0, 8000),
                       template: stopped ? 'orange' : 'red',
                     },
-                    inlinePayload: {
-                      heading: failTitle,
-                      body: failFull,
-                      template: stopped ? 'orange' : 'red',
-                    },
-                    sendFresh: () =>
-                      sendCard(client, taskChatId, {
-                        title: failTitle,
+                    terminalEvent: failureTerminal,
+                    throwPending: false,
+                    deliver: (record) => deliverFinalResult({
+                      streaming,
+                      streamCard,
+                      backgroundHandle: bgHandle,
+                      sealPayload: {
+                        heading: failTitle,
+                        body: '任务已结束，详情见下方新消息 ⬇️',
                         template: stopped ? 'orange' : 'red',
-                        body: failFull.slice(0, 8000),
-                      }).catch(() =>
-                        sendText(
-                          client,
-                          taskChatId,
-                          stopped ? '⏹ 已停止' : `⚠️ 执行失败：${msg}`,
+                      },
+                      inlinePayload: {
+                        heading: failTitle,
+                        body: failFull,
+                        template: stopped ? 'orange' : 'red',
+                      },
+                      sendFresh: () =>
+                        sendCard(client, taskChatId, {
+                          title: failTitle,
+                          template: stopped ? 'orange' : 'red',
+                          body: failFull.slice(0, 8000),
+                        }, 'chat_id', record.requestUuid).catch(() =>
+                          sendText(
+                            client,
+                            taskChatId,
+                            stopped ? '⏹ 已停止' : `⚠️ 执行失败：${msg}`,
+                            'chat_id',
+                            record.requestUuid,
+                          ),
                         ),
-                      ),
+                    }),
                   })
-                  streaming = failDelivery.streaming
-                  await taskJournal.event('delivery_acked', {
-                    deliveryId: failDeliveryId,
-                    messageId: failDelivery.messageId,
-                    inline: failDelivery.deliveredInline,
-                  })
+                  if (!durableFailure.pending) streaming = durableFailure.result.streaming
+                  if (!durableFailure.pending) {
+                    await taskJournal.event(failureTerminal.type, failureTerminal.payload)
+                  }
                   if (!stopped) {
                     await maybeSendPermissionCard(client, taskChatId, err, {
                       onAuthorized: () => retryAfterAuth('飞书权限'),
@@ -2646,6 +2988,9 @@ async function startApp(cred, ctx, shared) {
                       .catch(() => {})
                   }
                   sessionRuntime.clearStop(sessionKey)
+                  await followUpQueue.ack(deliveryScope, taskJournal.taskId, followUpOutcome).catch((err) =>
+                    log('follow-up ack fail', String(err?.message || err).slice(0, 120)),
+                  )
                 }
                 })()
                 void work.finally(() => {
@@ -2695,6 +3040,7 @@ async function startApp(cred, ctx, shared) {
                   chatId: taskChatId,
                   sessionKey,
                   prompt: mergedBody,
+                  taskId: taskJournal.taskId,
                 })
                 await taskJournal.event('background_yielded', {
                   handle: bgHandle,
@@ -2756,6 +3102,8 @@ async function startApp(cred, ctx, shared) {
     // F3 · 调度器触发入口：绑定本 App 的 mapStore/cwd，走与用户消息完全
     // 相同的任务链路（runner 级——轨迹/harness/凭据同步全套生效）。
     runScheduledTask: (prompt, opts = {}) => runTask(prompt, { mapStore, cwd: ctx.cwd, ...opts }),
+    runnerAdapter,
+    runnerRpc,
     lockPath,
     lockRelease,
     client,
@@ -2772,30 +3120,44 @@ async function startApp(cred, ctx, shared) {
       health.startedAt = Date.now()
       await handle.wsClient.start({ eventDispatcher: dispatcher })
       health.connected = true
-      // F5：重启诚实——上个进程「转后台没跑完」的任务随重启死了，
-      // 找出来逐个告知（幂等：补记 orphaned 后再扫不会重报）。失败不阻断连接。
+      let recoveredBackgroundOrphans = []
       if (ctx.kind === 'user' && ctx.uid && bgTasks) {
-        void bgTasks
-          .recoverOrphans(ctx.uid)
-          .then(async (orphans) => {
-            for (const o of orphans) {
-              if (!o.chatId) continue
-              await sendCard(client, o.chatId, {
-                title: '⚠️ 后台任务已中断',
-                template: 'orange',
-                body: [
-                  `任务 #${o.handle} 因服务维护被中断，结果未能送达。`,
-                  o.promptPreview ? `任务：${o.promptPreview}` : '',
-                  '',
-                  '抱歉——请把这个任务**重新发一次**。',
-                ]
-                  .filter(Boolean)
-                  .join('\n'),
-              }).catch(() => {})
-            }
-          })
-          .catch((e) => log('bg orphan notify fail', String(e?.message || e).slice(0, 100)))
+        try {
+          recoveredBackgroundOrphans = await bgTasks.recoverOrphans(ctx.uid)
+        } catch (err) {
+          log('bg orphan scan fail', String(err?.message || err).slice(0, 100))
+        }
       }
+      void runRecoveryCycle(recoveredBackgroundOrphans)
+        .then(async (plan) => {
+          for (const action of plan.actions) {
+            if (action.type !== 'orphaned_compute' || !action.chatId) continue
+            await sendCard(client, action.chatId, {
+              title: '⚠️ 后台任务已中断',
+              template: 'orange',
+              body: [
+                action.backgroundHandle ? `任务 #${action.backgroundHandle} 因服务维护被中断。` : '任务因服务维护被中断。',
+                '',
+                '平台已保存恢复记录，**无需重复发送任务**。当前版本会保留该恢复项，待持久 Worker 恢复链处理。',
+              ].join('\n'),
+            }).catch(() => {})
+          }
+        })
+        .catch((err) => {
+          health.lastError = 'recovery planner failed'
+          log('recovery planner fail', String(err?.message || err).slice(0, 160))
+        })
+      void replayPendingFollowUps().catch((err) => {
+        health.lastError = 'follow-up recovery failed'
+        log('follow-up recovery fail', String(err?.message || err).slice(0, 160))
+      })
+      if (outboxRetryTimer) clearInterval(outboxRetryTimer)
+      outboxRetryTimer = setInterval(() => {
+        void replayPendingDeliveries().catch((err) =>
+          log('delivery outbox retry fail', String(err?.message || err).slice(0, 160)),
+        )
+      }, outboxRetryMs)
+      outboxRetryTimer.unref?.()
       const healthHandle = healthRef.handle
       log(
         'WS started — agent mode ready',
@@ -2805,6 +3167,10 @@ async function startApp(cred, ctx, shared) {
         healthHandle?.port ? `health=:${healthHandle.port}` : 'health=off',
         ...(tag ? [tag.trim()] : []),
       )
+    },
+    dispose: () => {
+      if (outboxRetryTimer) clearInterval(outboxRetryTimer)
+      outboxRetryTimer = null
     },
   }
   return handle
@@ -2903,8 +3269,39 @@ async function main() {
   })
   // F5：长任务后台句柄注册表（跨 App 单例——句柄唯一性与「进度」列表都靠它）
   const bgTasks = createBackgroundRegistry({ log })
+  const durableStoreMode = String(process.env.H_DURABLE_STORE || 'sqlite').toLowerCase()
+  const durableEventStore = ['0', 'off', 'false', 'jsonl'].includes(durableStoreMode)
+    ? null
+    : await createSqliteEventStore({
+        file:
+          process.env.H_SQLITE_STATE_FILE ||
+          path.join(ROOT, 'workspace', '.state', 'h-state.v1.sqlite'),
+        required: durableStoreMode === 'sqlite-required',
+        log,
+      })
   const taskSessionLog = createTaskSessionLog({
     usersRoot: usersRootPath(process.env),
+    eventStore: durableEventStore,
+    log,
+  })
+  const deliveryOutbox = createDeliveryOutbox({
+    root:
+      process.env.H_DELIVERY_OUTBOX_ROOT ||
+      path.join(ROOT, 'workspace', '.delivery-outbox'),
+    eventStore: durableEventStore,
+    log,
+  })
+  await deliveryOutbox.prime()
+  const followUpQueue = createDurableFollowUpQueue({
+    root: process.env.H_FOLLOW_UP_ROOT || path.join(ROOT, 'workspace', '.follow-ups'),
+    eventStore: durableEventStore,
+    log,
+  })
+  const kimiShadow = createNativeKimiShadow({ eventStore: durableEventStore, log })
+  const recoveryPlanner = createRecoveryPlanner({
+    taskSessionLog,
+    deliveryOutbox,
+    followUpQueue,
     log,
   })
   const sessionQueue = createSessionQueue({
@@ -2972,6 +3369,11 @@ async function main() {
     controlClient,
     bgTasks,
     taskSessionLog,
+    deliveryOutbox,
+    recoveryPlanner,
+    durableEventStore,
+    followUpQueue,
+    kimiShadow,
     larkAuthBroker,
   }
 
@@ -2988,6 +3390,7 @@ async function main() {
   // 停止一个 App（close ws + 释放锁 + 从 handles 移除）。B1 热加载停用/切引擎用。
   async function stopHandle(h) {
     h.health.connected = false
+    h.dispose?.()
     try {
       if (h.wsClient && typeof h.wsClient.close === 'function') {
         h.wsClient.close({ force: true })
@@ -3018,6 +3421,17 @@ async function main() {
       log,
       getSnapshot: () => {
         const primary = handles.find((h) => h.ctx.kind === 'owner') || handles[0]
+        const rpcSnapshots = handles.map((handle) => handle.runnerRpc?.snapshot?.()).filter(Boolean)
+        const rpcAggregate = rpcSnapshots.reduce(
+          (total, snapshot) => ({
+            apps: total.apps + 1,
+            requested: total.requested + Number(snapshot.requested || 0),
+            running: total.running + Number(snapshot.running || 0),
+            orphaned: total.orphaned + Number(snapshot.orphaned || 0),
+            inflight: total.inflight + Number(snapshot.inflight || 0),
+          }),
+          { apps: 0, requested: 0, running: 0, orphaned: 0, inflight: 0 },
+        )
         const appsSection = {}
         for (const h of handles) {
           appsSection[h.appId] = {
@@ -3050,6 +3464,12 @@ async function main() {
               waiting: foregroundYields.waitingCount(),
               max: maxParallel,
             },
+            deliveryOutbox: deliveryOutbox.snapshot(),
+            recoveryPlanner: recoveryPlanner.snapshot(),
+            followUps: followUpQueue.snapshot(),
+            durableStore: durableEventStore?.snapshot() || { enabled: false, backend: 'jsonl' },
+            kimiShadow: kimiShadow.snapshot(),
+            runnerRpc: rpcAggregate,
             queueStats: sessionQueue.stats(),
             runtime: sessionRuntime.snapshot(),
             appCount: handles.length,
@@ -3071,6 +3491,7 @@ async function main() {
     log('shutdown', signal || 'exit')
     for (const h of handles) {
       h.health.connected = false
+      h.dispose?.()
       try {
         if (h.wsClient && typeof h.wsClient.close === 'function') {
           h.wsClient.close({ force: true })
@@ -3084,6 +3505,7 @@ async function main() {
     } catch {
       /* ignore */
     }
+    durableEventStore?.close?.()
     for (const h of handles) {
       if (h.lockRelease) {
         try {
