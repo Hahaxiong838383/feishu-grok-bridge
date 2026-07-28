@@ -25,6 +25,7 @@ test('TaskSessionLog v1 同用户并发 append 保持连续 seq 且可重启续�
   )
   const first = await log1.read('u1')
   assert.deepEqual(first.map((e) => e.seq), Array.from({ length: 21 }, (_, i) => i + 1))
+  assert.equal((await fs.stat(log1.fileOf('u1'))).mode & 0o777, 0o600)
 
   const log2 = createTaskSessionLog({ usersRoot: root })
   await log2.append('u1', {
