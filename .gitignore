@@ -32,6 +32,10 @@ workspace/.greeting-state.json
 workspace/.msg-dedupe.json
 workspace/.session-map.json
 workspace/.tmp*/
+workspace/.state/
+workspace/.delivery-outbox/
+workspace/.follow-ups/
+workspace/.runner-rpc/
 
 # 隐私墙:leader 工作区含人事数据(360 brief/人员records),绝不入库
 workspace/leader/exports/

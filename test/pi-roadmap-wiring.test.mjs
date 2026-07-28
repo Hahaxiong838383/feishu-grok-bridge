@@ -21,3 +21,15 @@ test('Native Kimi shadow 模块没有任何飞书送达依赖', async () => {
   const source = await fs.readFile(new URL('../lib/kimi-native-shadow.mjs', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /sendCard|sendText|sendReply|lark|feishu/i)
 })
+
+test('durable 私有运行态目录不会进入 Git', async () => {
+  const source = await fs.readFile(new URL('../.gitignore', import.meta.url), 'utf8')
+  for (const directory of [
+    'workspace/.state/',
+    'workspace/.delivery-outbox/',
+    'workspace/.follow-ups/',
+    'workspace/.runner-rpc/',
+  ]) {
+    assert.match(source, new RegExp(`^${directory.replaceAll('.', '\\.')}$`, 'm'))
+  }
+})
