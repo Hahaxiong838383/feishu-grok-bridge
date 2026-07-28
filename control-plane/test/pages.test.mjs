@@ -75,11 +75,33 @@ test('每个页面的每个 <script> 块都能解析（模板字符串拼装最�
   }
 })
 
-test('管理台四个面板齐全，且 tab 与面板一一对应', () => {
-  for (const t of ['overview', 'users', 'skills', 'orgs']) {
+test('管理台五个面板齐全，且 tab 与面板一一对应', () => {
+  for (const t of ['overview', 'recovery', 'users', 'skills', 'orgs']) {
     assert.ok(ADMIN.includes(`id="pane-${t}"`), `缺面板 ${t}`)
     assert.ok(ADMIN.includes(`data-tab="${t}"`), `缺导航项 ${t}`)
   }
+})
+
+test('恢复面只显示匿名引用，重跑必须二次确认并明确由原 Bot 执行', () => {
+  const html = adminPage({
+    users: [], skills: [], orgs: [], unlinkedBots: [],
+    orphanRecovery: {
+      report: {
+        summary: { total: 1, replayable: 1 },
+        orphans: [{
+          orphanId: 'abcdef1234567890', kind: 'rpc', engine: 'kimi', status: 'acked',
+          appRef: 'appref123456', taskRef: 'taskref123456', replayAvailable: true,
+        }],
+        sqliteOps: { integrity: 'ok', alert: false },
+      },
+      pending: [], audit: [],
+    },
+  })
+  const pane = html.slice(html.indexOf('id="pane-recovery"'), html.indexOf('id="pane-users"'))
+  assert.match(pane, /原 Bot 使用真实 Runner/)
+  assert.match(html, /confirm\('确认由原 Bot/)
+  assert.match(pane, /abcdef1234567890/)
+  assert.doesNotMatch(pane, /prompt|receiveId|sessionKey|open_id/)
 })
 
 test('管理台保留飞书开发文档入口，且新窗口安全打开', () => {

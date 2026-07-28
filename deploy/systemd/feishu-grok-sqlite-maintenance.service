@@ -1,0 +1,11 @@
+[Unit]
+Description=Feishu Grok SQLite integrity, backup and restore drill
+After=feishu-grok-bridge.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/feishu-grok-bridge
+Environment=PATH=%h/.local/node/bin:%h/.local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/feishu-grok-bridge/.env
+ExecStart=%h/.local/node/bin/node scripts/sqlite-maintenance.mjs
+Nice=10

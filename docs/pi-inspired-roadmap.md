@@ -63,6 +63,9 @@
 | P2 | Durable Runner RPC | 有 request ID、ACK、结果、错误、取消、超时、背压和 orphan 检测 | ACK 后 worker 掉线保留 orphan，不自动重放 |
 | P1 | 独立 Runner worker | Runner 卡死、泄漏、重启和升级不再拖死 Bridge | 本地进程 kill/restart、心跳、租约、回调、远端 child 取消与自动重注册已覆盖；生产验收见发布证据 |
 | P2 | SQLite 事务存储 | 单机多进程写入有事务真源，JSONL 保留回滚通道 | 不代表跨主机数据库 |
+| P1 | 加权公平容量 | App、引擎、会话按归一化服务量选下一个等待者；容量释放显式唤醒 | 单机全局容量；权重来自环境变量，管理台只见匿名聚合 |
+| P1 | orphan 人工恢复面 | 已 applied / RPC ACK 的任务可探测、确认重跑、标完成或取消 | 重跑必须二次确认；原 Bot + 真实 Runner + 新 session + Outbox；管理台不接触正文 |
+| P1 | SQLite 运维闭环 | 每日完整性检查、在线压缩备份、恢复演练、轮换与容量告警 | `0600` 状态进入 health 与管理台；多主机仍需外部事务层 |
 | P3 | Session compaction/fork | 降低 Bridge 历史体积，支持并行探索与可追溯归并 | 摘要当前为确定性提取，不是 AI 语义摘要 |
 | P3 | Native Kimi shadow | 可无用户影响收集替换决策指标 | 默认关闭，尚无灰度看板和阈值闸门 |
 
@@ -70,23 +73,19 @@
 
 | 优先级 | TODO | 预期收益 / 价值 | 完成判据 |
 |---|---|---|---|
-| P0 | 生产部署与主动真机验收 | 把代码正确性变成用户可见可靠性，避免“单测全绿但飞书无卡” | 备份后部署；长任务 >120s 新完成卡；一慢一快并发；权限卡自动续跑；重启补发 |
+| P0 | 多 App 公平顺序主动验收 | 证明生产权重和等待顺序符合预期，而不只依赖模块测试与 health 接线 | 两个测试 Bot 同时制造超容量等待；按归一化服务量交替获批；不占用真实用户 Bot |
 | P0 | Outbox/Recovery chaos 验收 | 已完成：证明崩溃、429、断网、坏尾、磁盘异常下不会丢结果或重复副作用 | 进程断点、退避、稳定 UUID、terminal gap 补记、RPC orphan 与生产两次重启均通过 |
 | P1 | 独立 Runner worker 进程 | 已完成：隔离 Runner 卡死、内存泄漏和升级风险；Bridge 可持续收消息与发状态 | Bridge/worker 独立 systemd 单元；心跳、租约、远端 child 取消、worker kill/restart 与自动重注册通过 |
-| P1 | 公平容量调度 | 降低长任务占槽的尾延迟，避免单 App/会话/引擎饥饿 | 按 App/会话/引擎加权公平；容量释放显式唤醒；等待时长和原因可观测 |
-| P1 | orphan 人工恢复面 | 对已 applied/RPC ACK 的任务安全决策，避免自动重放写操作 | 管理台展示匿名 orphan；支持探测、确认重跑、标完成/取消和审计 |
-| P1 | SQLite 运维闭环 | 降低单机状态损坏和长期膨胀风险 | 定时 integrity_check、在线备份、checkpoint/compact、恢复演练与容量告警 |
 | P2 | 跨主机事务层 | 为多 Bridge/多 worker 水平扩展提供一致 lease 与去重 | PostgreSQL/等价事务库；租约续期、主备切换、跨节点幂等测试通过 |
 | P2 | AI 语义 compaction + 管理台 fork/merge | 更低 token 成本、更好的长期上下文与可视化探索 | 摘要可追溯到原 turn；人工可审阅/编辑；fork 归并不污染父会话 |
 | P2 | Native Kimi 影子看板与灰度闸门 | 用真实成功率、延迟、工具兼容和成本决定是否替换 Runner | 指标匿名聚合；阈值自动停影子；小流量灰度可一键回退 |
 
 ## 推荐顺序
 
-1. 公平容量调度 + orphan 人工恢复面。
-2. SQLite 运维闭环。
-3. 跨主机事务层。
-4. AI 语义 compaction/fork UI。
-5. Native Kimi 影子看板与灰度闸门。
+1. 用两个自有测试 Bot 补做多 App 公平顺序主动验收；本轮生产部署、管理员探测、二次确认重跑、真实 Grok、Outbox ACK 与新完成卡已通过。
+2. 跨主机事务层。
+3. AI 语义 compaction/fork UI。
+4. Native Kimi 影子看板与灰度闸门。
 
 前两项先证明“完成必送达、崩溃可恢复且 Bridge 不被 Runner 拖死”；中间三项解决公平性、
 可运营性和水平扩展；最后两项优化长期 token 成本并降低新 Runner 切换风险。

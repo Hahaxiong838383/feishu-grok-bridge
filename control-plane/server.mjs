@@ -20,6 +20,7 @@ import QRCode from 'qrcode'
 import { createBotStore } from './lib/bot-store.mjs'
 import { createDigestStore } from './lib/digest-store.mjs'
 import { createMemoryManageStore } from './lib/memory-manage-store.mjs'
+import { createOrphanRecoveryStore } from './lib/orphan-recovery-store.mjs'
 import { createFlows } from './lib/flows.mjs'
 import {
   adminLoginPage,
@@ -543,6 +544,7 @@ async function main() {
   const memoryDigests = createDigestStore(path.join(DATA_DIR, 'memory-digests'), { log })
   // H-P1：全文镜像 + 操作队列（用户后台记忆管理；隐私姿态变化见 memory-manage-store.mjs）
   const memoryManage = createMemoryManageStore(path.join(DATA_DIR, 'memory-manage'), { log })
+  const orphanRecovery = createOrphanRecoveryStore(path.join(DATA_DIR, 'orphan-recovery'), { log })
   const sharedPrivacyPatterns = await loadSharedPrivacyPatterns(
     process.env.SKILL_PRIVACY_TERMS_FILE || path.join(__dirname, 'scripts', 'scrub-terms.local.json'),
   )
@@ -1032,6 +1034,23 @@ async function main() {
           })
           log('context report', who, `engine=${cap(r.engine?.version, 40)}`)
           return json(res, 200, { ok: true })
+        }
+        if (req.method === 'POST' && p === '/internal/orphan-report') {
+          const body = await readBody(req, 512 * 1024)
+          if (!body.report || typeof body.report !== 'object') {
+            return json(res, 400, { ok: false, error: 'bad report' })
+          }
+          const report = await orphanRecovery.saveReport(body.report)
+          log('orphan report', `total=${report.summary.total}`, `replayable=${report.summary.replayable}`)
+          return json(res, 200, { ok: true })
+        }
+        if (req.method === 'GET' && p === '/internal/orphan-ops') {
+          return json(res, 200, { ok: true, ops: await orphanRecovery.pendingOps() })
+        }
+        if (req.method === 'POST' && p === '/internal/orphan-ops-result') {
+          const body = await readBody(req, 256 * 1024)
+          const results = Array.isArray(body.results) ? body.results.slice(0, 50) : []
+          return json(res, 200, { ok: true, ...(await orphanRecovery.applyResults(results)) })
         }
         if (req.method === 'GET' && p === '/internal/tunnel-status') {
           // bridge 拉这个决定要不要给管理员推「隧道断了」的卡片。
@@ -1689,9 +1708,21 @@ async function main() {
             addonsRev: H_ADDONS_REV,
             // Phase C：person 视角（绑定状态真源 + 一人多 Bot 聚簇/归属标注）
             persons: store.listPersons(),
+            orphanRecovery: await orphanRecovery.view(),
           }))
         }
         if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })
+        if (req.method === 'GET' && p === '/admin/api/orphans') {
+          return json(res, 200, { ok: true, ...(await orphanRecovery.view()) })
+        }
+        if (req.method === 'POST' && p === '/admin/api/orphan') {
+          const body = await readBody(req)
+          const orphanId = String(body.orphanId || '')
+          const action = String(body.action || '')
+          const result = await orphanRecovery.enqueue(orphanId, action, { confirm: String(body.confirm || '') })
+          log('admin orphan op', action, orphanId.slice(0, 16), result.ok ? 'queued' : 'rejected')
+          return json(res, result.ok ? 200 : 400, result)
+        }
         if (req.method === 'POST' && p === '/admin/api/user') {
           const body = await readBody(req)
           const uid = String(body.uid || '')

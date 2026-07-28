@@ -29,13 +29,19 @@ journalctl --user -u feishu-grok-bridge -f
 | `GROK_SESSION_RESUME_MAX_BYTES` | `5242880` | ≥5MB 跳过 `-r` 换新 id |
 | `GROK_EXTRA_ARGS` | — | 仅 **full** 模式附加（如 `--experimental-memory`） |
 | `GROK_MAX_PARALLEL` | `3` | 不同 session 并行上限 |
+| `GROK_QUEUE_INTAKE_PARALLEL` | `max(16, parallel×8)` | 进入公平调度器前的接单容量，避免 FIFO 遮住其他 App |
+| `H_SCHEDULER_APP_WEIGHTS` | — | 可选 App 权重，格式 `appId:weight,...` |
+| `H_SCHEDULER_ENGINE_WEIGHTS` | — | 可选引擎权重，格式 `grok:1,kimi:1,...` |
 | `GROUP_SESSIONS_PER_USER` | `true` | 群内按发送者隔离会话 |
 | `CHAT_HISTORY_LIMIT` | `12` | 注入 prompt 的近期对话条数 |
 | `HEALTH_PORT` | `18765` | 本机 health 探针端口（`0` 关闭） |
 | `MEDIA_MAX_BYTES` | `26214400` | 入站单附件大小上限 |
 | `H_DURABLE_STORE` | `sqlite` | Node 22+ 使用 SQLite 事务主存；`jsonl` 回退；`sqlite-required` 不可用即拒绝启动 |
 | `H_SQLITE_STATE_FILE` | `workspace/.state/h-state.v1.sqlite` | Task/Outbox/follow-up/RPC 共用事务库 |
+| `H_SQLITE_MAINT_STATUS_FILE` | `workspace/.state/maintenance-status.v1.json` | SQLite 运维匿名状态，管理台只读该摘要 |
+| `H_SQLITE_BACKUP_DIR` | `workspace/.state/backups` | `VACUUM INTO` 在线压缩备份目录 |
 | `H_DELIVERY_OUTBOX_RETRY_MS` | `15000` | 待送达结果重放周期 |
+| `H_ORPHAN_RECOVERY_INTERVAL_MS` | `15000` | 匿名 orphan 上报与管理员操作轮询周期 |
 | `H_RUNNER_RPC_MAX_PENDING` | `max(8, parallel×4)` | Runner RPC 背压上限 |
 | `H_KIMI_NATIVE_SHADOW` | `0` | Native Kimi 影子流量开关；默认关闭且永不送达飞书 |
 
@@ -77,6 +83,9 @@ curl -fsS http://127.0.0.1:18765/health | jq '.apps'
 - **Recovery Planner**：聚合 TaskSessionLog、Outbox、follow-up、后台孤儿和 RPC 状态；自动恢复安全的待送达与未开跑 follow-up，已 ACK 计算只标 orphan，不盲目重放副作用。
 - **RunnerAdapter + RPC**：三引擎共享 `run/resume/cancel/status` 契约；RPC 具备 request ID、ACK、结果、超时、取消、背压和坏尾恢复。目前 worker 与 Bridge 同进程，独立进程仍是后续项。
 - **SQLite + JSONL 回滚镜像**：Node 22+ 默认 SQLite `BEGIN IMMEDIATE`/WAL/FULL；每条事件同时保留 `0600` JSONL 镜像。`H_DURABLE_STORE=jsonl` 可退回旧持久层。
+- **加权公平容量**：全 Bot 共享 App → 引擎 → 会话三级公平调度；长任务不会因同一 App 的 FIFO 接单把其他 Bot 永久挡住，health 暴露匿名等待时长与原因。
+- **orphan 人工恢复面**：管理台只看匿名恢复 ID，可先探测，再二次确认重跑、标完成或取消；正文、chatId、scope 只留执行面内存，重跑固定走原 Bot、真实 Runner、公平容量与 Delivery Outbox。
+- **SQLite 运维闭环**：`feishu-grok-sqlite-maintenance.timer` 每日执行 `integrity_check`、WAL checkpoint、`PRAGMA optimize`、`VACUUM INTO`、恢复副本演练、备份轮换与容量阈值告警；状态和备份均为 `0600`。
 - **历史 compaction/fork**：只压缩 Bridge 注入历史，不改 Runner sticky session；checkpoint 可追溯，分叉可归并。
 - **Native Kimi shadow**：只在 Kimi 主引擎按稳定采样影子调用，记录匿名指标，不记录 prompt/回答/API Key，不接飞书发送函数。
 

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Feishu Grok SQLite maintenance
+
+[Timer]
+OnCalendar=*-*-* 04:20:00
+Persistent=true
+RandomizedDelaySec=300
+Unit=feishu-grok-sqlite-maintenance.service
+
+[Install]
+WantedBy=timers.target

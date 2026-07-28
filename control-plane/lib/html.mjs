@@ -940,6 +940,17 @@ export function adminPage(data) {
   const staleCount = users.filter(needUpgrade).length
   const pendingSkills = skills.filter((s) => (s.status || 'active') === 'pending').length
   const totalUsage = users.reduce((n, u) => n + (u.usageCount || 0), 0)
+  const orphanView = data.orphanRecovery || { report: { summary: {}, orphans: [], sqliteOps: {} }, pending: [], audit: [] }
+  const orphanReport = orphanView.report || { summary: {}, orphans: [], sqliteOps: {} }
+  const orphanRows = (orphanReport.orphans || []).map((item) => `<tr>
+<td class="mono">${escapeHtml(item.orphanId)}</td>
+<td>${escapeHtml(item.kind || 'compute')} · ${escapeHtml(item.engine || 'unknown')}</td>
+<td>${escapeHtml(item.status || 'orphaned')}</td>
+<td>${item.replayAvailable ? '<span class="badge b-ok">可确认重跑</span>' : '<span class="badge b-mute">仅处置</span>'}</td>
+<td>${item.probe?.state ? `<span class="badge b-info">${escapeHtml(item.probe.state)}</span>` : '<span class="tiny">未探测</span>'}</td>
+<td style="white-space:nowrap"><button class="btn ghost sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','probe')">探测</button> ${item.replayAvailable ? `<button class="btn sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','rerun')">确认重跑</button>` : ''} <button class="btn ghost sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','complete')">标完成</button> <button class="btn danger sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','cancel')">取消</button></td>
+</tr>`).join('')
+  const sqliteOps = orphanReport.sqliteOps || {}
 
   // v1.23.0 · 同一人合并显示：姓名列一组只渲染一次（rowspan），组内每个 Bot
   // 从 appId 列起各占一行——分组依据与用户后台助手切换器同源（personId，
@@ -1174,6 +1185,7 @@ ${shellTop(I.mark(22), 'H 平台 · 控制台', `<button class="btn sm" onclick=
 ${shellRail(
     [
       { id: 'overview', label: '总览', icon: I.grid },
+      { id: 'recovery', label: '恢复', icon: I.shield, n: orphanReport.summary?.total || 0, dot: (orphanReport.summary?.total || 0) > 0 || sqliteOps.alert },
       { id: 'users', label: '用户', icon: I.users, n: users.length },
       { id: 'skills', label: 'Skills', icon: I.box, n: skills.length, dot: pendingSkills > 0 },
       { id: 'orgs', label: '部门', icon: I.org, n: orgs.length },
@@ -1207,6 +1219,28 @@ ${(data.unlinkedBots || []).length ? `<div class="card">
   ${unlinked}
 </div>` : `<div class="card"><div class="sect-t">${I.bot()} 待关联 Bot</div>
   <p class="tiny sect-d" style="margin:0">没有待关联的 Bot——扫码开通的用户会自动成号并出现在「用户」里。</p></div>`}`,
+  })}
+
+${shellPane('recovery', {
+    title: `恢复与持久化（${orphanReport.summary?.total || 0}）`,
+    desc: '这里只显示匿名恢复项。探测不执行任务；重新执行必须二次确认，并由原 Bot 使用真实 Runner 主动交付。所有操作保留审计。',
+    body: `<div class="statbar">
+  <div><div class="tiny">Orphan</div><div class="mono statnum">${orphanReport.summary?.total || 0}</div></div>
+  <div class="sep"><div class="tiny">可安全确认重跑</div><div class="mono statnum">${orphanReport.summary?.replayable || 0}</div></div>
+  <div class="sep"><div class="tiny">SQLite</div><div class="mono statnum" style="font-size:16px">${escapeHtml(sqliteOps.integrity || 'unknown')}</div></div>
+  <div class="sep"><div class="tiny">容量告警</div><div class="mono statnum" style="font-size:16px">${sqliteOps.alert ? 'WARN' : 'OK'}</div></div>
+</div>
+<div class="card" style="padding:14px 20px">
+  <div class="sect-t">待人工决策</div>
+  <div style="overflow-x:auto;margin:8px -20px 0;padding:0 20px"><table>
+  <thead><tr><th>恢复 ID</th><th>类型 / 引擎</th><th>状态</th><th>重跑条件</th><th>探测</th><th>操作</th></tr></thead>
+  <tbody>${orphanRows || '<tr><td colspan="6" style="text-align:center;padding:24px"><span class="muted">没有待处理 orphan</span></td></tr>'}</tbody>
+  </table></div>
+</div>
+<div class="card"><div class="sect-t">SQLite 运维状态</div>
+  <div class="tiny" style="line-height:1.9">完整性：<b>${escapeHtml(sqliteOps.integrity || 'unknown')}</b> · 数据库 ${(Number(sqliteOps.databaseBytes || 0) / 1024 / 1024).toFixed(2)} MB · WAL ${(Number(sqliteOps.walBytes || 0) / 1024 / 1024).toFixed(2)} MB<br>
+  最近检查：${escapeHtml(sqliteOps.checkedAt || '尚无')} · 最近备份：${escapeHtml(sqliteOps.backupAt || '尚无')} · 恢复演练：${escapeHtml(sqliteOps.restoreDrillAt || '尚无')}${sqliteOps.alertReason ? `<br><span class="warn">${escapeHtml(sqliteOps.alertReason)}</span>` : ''}</div>
+</div>`,
   })}
 
 ${shellPane('users', {
@@ -1613,9 +1647,23 @@ async function rmSkill(key){
   const r=await api('/admin/api/skill',{action:'remove',key})
   if(r.ok)location.reload();else alert(r.error||'失败')
 }
+async function orphanOp(orphanId,action){
+  let confirmValue=''
+  if(action==='rerun'){
+    if(!confirm('确认由原 Bot 使用真实 Runner 重新执行？写操作可能重复产生外部副作用，请先点“探测”并核对。'))return
+    confirmValue='RERUN'
+  }else if(action==='complete'){
+    if(!confirm('确认只把该项标记为已完成？这不会重新发送结果。'))return
+  }else if(action==='cancel'){
+    if(!confirm('确认取消该恢复项？这不会自动删除审计记录。'))return
+  }
+  const r=await api('/admin/api/orphan',{orphanId,action,confirm:confirmValue})
+  if(r.ok){alert('操作已排队，执行面通常 15 秒内处理。');location.reload()}
+  else alert(r.error||'操作失败')
+}
 ${SKILLS_TABLE_JS}
 ${TIME_JS}
-${shellTabJs(['overview', 'users', 'skills', 'orgs'])}
+${shellTabJs(['overview', 'recovery', 'users', 'skills', 'orgs'])}
 </script>`
   return page('管理台 · H 平台', body, { shell: true })
 }

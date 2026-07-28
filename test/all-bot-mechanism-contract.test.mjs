@@ -66,10 +66,12 @@ test('同会话新任务在容量允许时立即触发前台转后台，而不�
   const source = await fs.readFile(bridgeUrl, 'utf8')
   assert.match(source, /foregroundYields\.activeCount\(\) < maxParallel/)
   assert.match(source, /foregroundYields\.request\(yieldControlKey, 'new_task'\)/)
+  assert.match(source, /appKey: cred\.appId/)
+  assert.match(source, /engine: ctx\.engine/)
+  assert.match(source, /workConcurrency: foregroundYields\.snapshot\(\)/)
   assert.match(source, /foregroundYields\.open\(yieldControlKey/)
   assert.match(source, /yieldLease\.signal\.then/)
   assert.match(source, /reason=\$\{outcome\.reason\}/)
-  assert.match(source, /workConcurrency:\s*\{[\s\S]+active: foregroundYields\.activeCount\(\)/)
 })
 
 test('health 对所有 App 暴露相同共享契约版本', async () => {

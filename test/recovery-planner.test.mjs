@@ -60,6 +60,21 @@ test('planner 识别 ACK 已落盘但 terminal event 缺失的安全补记', () 
   assert.equal(plan.summary.orphanedCompute, 0)
 })
 
+test('owner 未启用 TaskSessionLog 时不产生无法收敛的 terminal 补记', () => {
+  const plan = buildRecoveryPlan({
+    taskSessionsEnabled: false,
+    deliveries: [{
+      deliveryId: 'd-owner',
+      taskId: 't-owner',
+      status: 'acked',
+      messageId: 'm-owner',
+      terminalEvent: { type: 'task_completed', payload: { durationMs: 12, replyChars: 3 } },
+    }],
+  })
+  assert.equal(plan.summary.reconcileTerminal, 0)
+  assert.equal(plan.actions.length, 0)
+})
+
 test('planner 纳入 durable follow-up 与 orphaned RPC', () => {
   const plan = buildRecoveryPlan({
     pendingFollowUps: [{ requestId: 'r1', taskId: 't1', kind: 'follow_up' }],

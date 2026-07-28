@@ -100,6 +100,7 @@ import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
 import { createForegroundYieldController } from './lib/foreground-yield-controller.mjs'
+import { parseWeightMap } from './lib/fair-capacity-scheduler.mjs'
 import { createBackgroundRegistry, fmtElapsed } from './lib/background-tasks.mjs'
 import { deliverFinalResult } from './lib/task-delivery.mjs'
 import { runWithSelfBackgroundGuard } from './lib/self-background-guard.mjs'
@@ -108,8 +109,10 @@ import { createDeliveryOutbox } from './lib/delivery-outbox.mjs'
 import { createRecoveryPlanner } from './lib/recovery-planner.mjs'
 import { createRunnerRpc } from './lib/runner-rpc.mjs'
 import { createRunnerWorkerClient } from './lib/runner-worker-ipc.mjs'
+import { createOrphanRecoveryCoordinator } from './lib/orphan-recovery-coordinator.mjs'
 import { classifyFollowUp, createDurableFollowUpQueue } from './lib/durable-follow-up.mjs'
 import { createSqliteEventStore } from './lib/sqlite-event-store.mjs'
+import { readSqliteMaintenanceStatus } from './lib/sqlite-maintenance.mjs'
 import { createNativeKimiShadow } from './lib/kimi-native-shadow.mjs'
 import { BOT_BEHAVIOR_CONTRACT_VERSION } from './lib/bot-behavior-contract.mjs'
 import { createLarkAuthBroker } from './lib/lark-auth-broker.mjs'
@@ -445,6 +448,7 @@ async function startApp(cred, ctx, shared) {
     kimiShadow,
     larkAuthBroker,
     runnerWorkerClient,
+    orphanRecovery,
   } = shared
   const { sendText, sendCard, sendActionCard, sendRawCard, sendReply } = sender
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
@@ -516,12 +520,170 @@ async function startApp(cred, ctx, shared) {
   }
 
   async function runRecoveryCycle(backgroundOrphans = []) {
-    const rpcSnapshot = await runnerRpc.inspect(deliveryScope)
+    const [rpcSnapshot, rpcOrphans, followUpState] = await Promise.all([
+      runnerRpc.inspect(deliveryScope),
+      runnerRpc.orphans(deliveryScope),
+      followUpQueue.inspect(deliveryScope),
+    ])
     const plan = await recoveryPlanner.plan({
       uid: ctx.uid || '',
       scope: deliveryScope,
       backgroundOrphans,
       rpcSnapshot,
+    })
+    orphanRecovery.updateApp({
+      appKey: cred.appId,
+      scope: deliveryScope,
+      engine: ctx.engine,
+      plan,
+      followUpState,
+      rpcOrphans,
+      handler: {
+        probe: async ({ identity }) => {
+          const [pendingDeliveries, currentRpcOrphans] = await Promise.all([
+            deliveryOutbox.pending(deliveryScope),
+            runnerRpc.orphans(deliveryScope),
+          ])
+          return {
+            ok: true,
+            code: 'PROBE_OK',
+            probe: {
+              state: 'orphaned',
+              checkedAt: new Date().toISOString(),
+              workerConnected: Boolean(runnerWorkerClient.snapshot().connected),
+              deliveryPending: pendingDeliveries.some((delivery) => delivery.taskId === identity) ||
+                currentRpcOrphans.some((rpc) => rpc.requestId === identity || rpc.taskId === identity),
+            },
+          }
+        },
+        rerun: async ({ replayRecord, rpcRecord, identity }) => {
+          if (!replayRecord?.prompt || !replayRecord?.receiveId) {
+            return { ok: false, code: 'REPLAY_UNAVAILABLE', message: '缺少私有任务重放胶囊' }
+          }
+          const taskMode = replayRecord.taskMode
+            ? { mode: replayRecord.taskMode, reason: 'orphan_recovery' }
+            : classifyMode(replayRecord.prompt, { hasMedia: false })
+          const taskJournal = await taskSessionLog.accept({
+            uid: ctx.kind === 'user' ? ctx.uid : '',
+            engine: replayRecord.engine || ctx.engine,
+            taskMode,
+            promptChars: replayRecord.prompt.length,
+            hasMedia: false,
+            mergedCount: 1,
+            intent: 'new_task',
+          })
+          const recoverySessionKey = `orphan-recovery:${identity}:${randomUUID()}`
+          const lease = await foregroundYields.open(`${cred.appId}:${recoverySessionKey}`, {
+            yieldable: false,
+            maxActive: maxParallel,
+            appKey: cred.appId,
+            sessionKey: recoverySessionKey,
+            engine: replayRecord.engine || ctx.engine,
+            reason: 'orphan_recovery',
+          })
+          const started = Date.now()
+          let runnerCompleted = false
+          try {
+            const reply = await runTask(replayRecord.prompt, {
+              runnerTaskId: taskJournal.taskId,
+              runnerRpcRequestId: `orphan:${taskJournal.runId}`,
+              sessionKey: recoverySessionKey,
+              chatId: replayRecord.receiveId,
+              cwd: defaultCwd,
+              mapStore,
+              sessionRuntime,
+              taskMode,
+              onChildSpawn: (child) => sessionRuntime.registerChild(recoverySessionKey, child),
+              isStopped: () => sessionRuntime.wasStopRequested(recoverySessionKey),
+            })
+            runnerCompleted = true
+            const terminalEvent = {
+              type: 'task_completed',
+              payload: { durationMs: Date.now() - started, replyChars: reply.length, background: true },
+            }
+            try {
+              await runDurableDelivery({
+                taskJournal,
+                deliveryId: `orphan-recovery-${taskJournal.taskId}`,
+                receiveId: replayRecord.receiveId,
+                kind: 'success',
+                background: true,
+                payload: {
+                  kind: 'card',
+                  title: '✅ 恢复任务已完成',
+                  body: reply,
+                  template: 'green',
+                },
+                terminalEvent,
+                deliver: (delivery) => sendCard(client, replayRecord.receiveId, {
+                  title: '✅ 恢复任务已完成',
+                  template: 'green',
+                  body: reply,
+                }, 'chat_id', delivery.requestUuid),
+              })
+              await taskJournal.event(terminalEvent.type, terminalEvent.payload)
+            } catch (error) {
+              if (error?.code !== 'DELIVERY_PENDING') throw error
+            }
+            if (replayRecord.requestId) {
+              await followUpQueue.ack(deliveryScope, replayRecord.requestId, 'recovered')
+            }
+            if (rpcRecord?.requestId) {
+              await runnerRpc.resolve(deliveryScope, rpcRecord.requestId, 'completed')
+            }
+            const originalTaskId = replayRecord.taskId || rpcRecord?.taskId || ''
+            if (originalTaskId) {
+              await taskSessionLog.append(ctx.kind === 'user' ? ctx.uid : '', {
+                taskId: originalTaskId,
+                engine: replayRecord.engine || ctx.engine,
+                type: 'task_completed',
+                payload: { durationMs: Date.now() - started, replyChars: reply.length, background: true },
+              })
+            }
+            return {
+              ok: true,
+              code: 'RERUN_DELIVERED',
+              message: '原 Bot 已通过真实 Runner 重跑，结果已送达或进入可靠补发队列',
+            }
+          } catch (error) {
+            if (!runnerCompleted) {
+              await taskJournal.event('task_failed', {
+                durationMs: Date.now() - started,
+                partialChars: String(error?.partialOutput || '').length,
+                background: true,
+                retryable: Boolean(error?.retryable),
+              })
+            }
+            throw error
+          } finally {
+            lease.finish()
+            sessionRuntime.clearStop(recoverySessionKey)
+          }
+        },
+        resolve: async ({ replayRecord, rpcRecord }, action) => {
+          if (replayRecord?.requestId) {
+            if (action === 'cancel') await followUpQueue.cancel(deliveryScope, replayRecord.requestId)
+            else await followUpQueue.ack(deliveryScope, replayRecord.requestId, 'operator_completed')
+          }
+          if (rpcRecord?.requestId) {
+            await runnerRpc.resolve(deliveryScope, rpcRecord.requestId, action === 'cancel' ? 'cancelled' : 'completed')
+          }
+          const originalTaskId = replayRecord?.taskId || rpcRecord?.taskId || ''
+          if (originalTaskId) {
+            await taskSessionLog.append(ctx.kind === 'user' ? ctx.uid : '', {
+              taskId: originalTaskId,
+              engine: replayRecord?.engine || ctx.engine,
+              type: action === 'cancel' ? 'task_cancelled' : 'task_completed',
+              payload: { durationMs: 0, replyChars: 0, background: true },
+            })
+          }
+          return {
+            ok: true,
+            code: action === 'cancel' ? 'ORPHAN_CANCELLED' : 'ORPHAN_COMPLETED',
+            message: action === 'cancel' ? '恢复项已取消并保留审计' : '恢复项已标记完成并保留审计',
+          }
+        },
+      },
     })
     if (plan.actions.length) {
       log(
@@ -2264,7 +2426,19 @@ async function startApp(cred, ctx, shared) {
                 const yieldLease = await foregroundYields.open(yieldControlKey, {
                   yieldable: yieldMs > 0,
                   maxActive: maxParallel,
+                  appKey: cred.appId,
+                  sessionKey,
+                  engine: ctx.engine,
+                  reason: 'runner_capacity',
                 })
+                if (yieldLease.waitedMs > 0) {
+                  log(
+                    'capacity granted',
+                    `wait=${yieldLease.waitedMs}ms`,
+                    `reason=${yieldLease.waitReason}`,
+                    `engine=${ctx.engine}`,
+                  )
+                }
                 sessionRuntime.unmarkQueued(sessionKey)
                 await followUpQueue.markApplied(deliveryScope, taskJournal.taskId, taskJournal.taskId)
                 sessionRuntime.clearStop(sessionKey)
@@ -3050,6 +3224,7 @@ async function startApp(cred, ctx, shared) {
     runnerAdapter,
     runnerRpc,
     runnerWorkerKey,
+    refreshOrphans: () => runRecoveryCycle(),
     lockPath,
     lockRelease,
     client,
@@ -3115,6 +3290,7 @@ async function startApp(cred, ctx, shared) {
       )
     },
     dispose: () => {
+      orphanRecovery.removeApp(cred.appId)
       if (outboxRetryTimer) clearInterval(outboxRetryTimer)
       outboxRetryTimer = null
     },
@@ -3193,6 +3369,10 @@ async function main() {
 
   // ─── 跨 App 共享单例（dedupe / 发送限速 / 全局并发闸门）───
   const maxParallel = Number(process.env.GROK_MAX_PARALLEL || 3)
+  const queueIntakeParallel = Math.max(
+    maxParallel,
+    Number(process.env.GROK_QUEUE_INTAKE_PARALLEL || Math.max(16, maxParallel * 8)),
+  )
   const queueTimeoutMs = Number(process.env.GROK_QUEUE_TIMEOUT_MS || 0)
   // Quicksilver: 默认 300ms（原 600），连发仍合并；INBOUND_DEBOUNCE_MS=0 关闭
   const debounceMs = Number(process.env.INBOUND_DEBOUNCE_MS ?? 300)
@@ -3207,7 +3387,12 @@ async function main() {
   const larkAuthBroker = createLarkAuthBroker({ log })
 
   const sessionRuntime = createSessionRuntime()
-  const foregroundYields = createForegroundYieldController()
+  const foregroundYields = createForegroundYieldController({
+    maxActive: maxParallel,
+    appWeights: parseWeightMap(process.env.H_SCHEDULER_APP_WEIGHTS),
+    engineWeights: parseWeightMap(process.env.H_SCHEDULER_ENGINE_WEIGHTS),
+    log,
+  })
   const inboundDebounce = createInboundDebounce({
     delayMs: debounceMs,
     maxBatch: Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH || 8),
@@ -3225,6 +3410,10 @@ async function main() {
         required: durableStoreMode === 'sqlite-required',
         log,
       })
+  const sqliteMaintenanceStatusFile = path.resolve(
+    process.env.H_SQLITE_MAINT_STATUS_FILE || path.join(ROOT, 'workspace', '.state', 'maintenance-status.v1.json'),
+  )
+  let sqliteOpsStatus = await readSqliteMaintenanceStatus(sqliteMaintenanceStatusFile)
   const taskSessionLog = createTaskSessionLog({
     usersRoot: usersRootPath(process.env),
     eventStore: durableEventStore,
@@ -3251,7 +3440,7 @@ async function main() {
     log,
   })
   const sessionQueue = createSessionQueue({
-    maxParallel,
+    maxParallel: queueIntakeParallel,
     taskTimeoutMs: queueTimeoutMs,
     log,
     onTaskTimeout: (key, ms) => {
@@ -3280,6 +3469,11 @@ async function main() {
     controlClient.enabled ? `enabled url=${process.env.H_CONTROL_URL}` : 'disabled',
   )
   memCtl = controlClient
+  const orphanRecovery = createOrphanRecoveryCoordinator({
+    controlClient,
+    eventStore: durableEventStore,
+    log,
+  })
 
   // 目录 Bot：按 union_id 查用户真实姓名/部门。默认用 owner Bot（权限最全），
   // 可用 H_DIRECTORY_APP_ID 指定别的。**凭据只在执行面**——控制面既有铁律是
@@ -3328,6 +3522,7 @@ async function main() {
     kimiShadow,
     larkAuthBroker,
     runnerWorkerClient,
+    orphanRecovery,
   }
 
   const handles = []
@@ -3413,18 +3608,16 @@ async function main() {
             behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
             debounceMs,
             groupScope: groupSessionScope(),
-            workConcurrency: {
-              active: foregroundYields.activeCount(),
-              waiting: foregroundYields.waitingCount(),
-              max: maxParallel,
-            },
+            workConcurrency: foregroundYields.snapshot(),
             deliveryOutbox: deliveryOutbox.snapshot(),
             recoveryPlanner: recoveryPlanner.snapshot(),
             followUps: followUpQueue.snapshot(),
             durableStore: durableEventStore?.snapshot() || { enabled: false, backend: 'jsonl' },
+            sqliteOps: sqliteOpsStatus,
             kimiShadow: kimiShadow.snapshot(),
             runnerRpc: rpcAggregate,
             runnerWorker: runnerWorkerClient.snapshot(),
+            orphanRecovery: orphanRecovery.snapshot(),
             queueStats: sessionQueue.stats(),
             runtime: sessionRuntime.snapshot(),
             appCount: handles.length,
@@ -3442,8 +3635,32 @@ async function main() {
   }
   shared.healthRef.handle = healthHandle
 
+  let orphanOpsTimer = null
+  let orphanOpsRunning = false
+
+  async function runOrphanOpsCycle() {
+    if (orphanOpsRunning || !controlClient?.enabled) return false
+    orphanOpsRunning = true
+    try {
+      for (const handle of [...handles]) await handle.refreshOrphans?.()
+      const context = {
+        workerConnected: Boolean(runnerWorkerClient.snapshot().connected),
+        scheduler: foregroundYields.snapshot(),
+        sqliteOps: await readSqliteMaintenanceStatus(sqliteMaintenanceStatusFile),
+      }
+      sqliteOpsStatus = context.sqliteOps
+      await orphanRecovery.publish(context)
+      await orphanRecovery.processOps(context)
+      return true
+    } finally {
+      orphanOpsRunning = false
+    }
+  }
+
   const shutdown = async (signal) => {
     log('shutdown', signal || 'exit')
+    if (orphanOpsTimer) clearInterval(orphanOpsTimer)
+    orphanOpsTimer = null
     for (const h of handles) {
       h.health.connected = false
       h.dispose?.()
@@ -3494,6 +3711,21 @@ async function main() {
 
   for (const h of handles) {
     await h.connect()
+  }
+
+  if (controlClient?.enabled && process.env.H_ORPHAN_RECOVERY !== '0') {
+    orphanOpsTimer = setInterval(() => {
+      runOrphanOpsCycle().catch((error) =>
+        log('orphan recovery cycle fail', String(error?.message || error).slice(0, 160)),
+      )
+    }, Math.max(5_000, Number(process.env.H_ORPHAN_RECOVERY_INTERVAL_MS || 15_000)))
+    orphanOpsTimer.unref?.()
+    const orphanOpsKick = setTimeout(() => {
+      runOrphanOpsCycle().catch((error) =>
+        log('orphan recovery boot fail', String(error?.message || error).slice(0, 160)),
+      )
+    }, Math.max(1_000, Number(process.env.H_ORPHAN_RECOVERY_BOOT_DELAY_MS || 5_000)))
+    orphanOpsKick.unref?.()
   }
 
   // ── B1 热加载：轮询 users.json mtime，免重启增删/切引擎 user App ──
