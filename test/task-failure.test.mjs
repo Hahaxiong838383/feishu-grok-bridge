@@ -23,6 +23,16 @@ test('Kimi provider 401 不再误导用户反复重新绑定', () => {
   assert.doesNotMatch(out.body, /凭据已失效/)
 })
 
+test('Grok 会话占用不向用户泄露内部 session ID', () => {
+  const out = presentTaskFailure(
+    'grok exit 1: Error: Session ID 6b1cad21-be25-49e3-8c87-4609dd935b04 is already in use.',
+  )
+  assert.equal(out.kind, 'session_conflict')
+  assert.equal(out.includePartial, false)
+  assert.match(out.body, /不需要重新绑定/)
+  assert.doesNotMatch(out.body, /6b1cad21|session id|already in use/i)
+})
+
 test('普通错误保留既有展示语义', () => {
   const out = presentTaskFailure('ECONNRESET', '已经完成一半')
   assert.deepEqual(out, { kind: 'generic', body: 'ECONNRESET', includePartial: true })

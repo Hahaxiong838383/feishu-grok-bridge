@@ -93,12 +93,12 @@ import {
 import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
 import {
   buildCommandCard,
+  buildCommandButtonsV1,
   buildCommandButtonsV2,
   buildSnapshotListCard,
   buildSnapshotConfirmCard,
   buildBgYieldCard,
   buildBgTasksPanel,
-  FOLLOW_UP_CONTENTS,
 } from './lib/feishu-card.mjs'
 import { maybeSnapshot, listSnapshots, restoreSnapshot } from './lib/config-snapshot.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
@@ -107,9 +107,12 @@ import { stickyMapKey } from './lib/session-key.mjs'
 import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
+import { createForegroundYieldController } from './lib/foreground-yield-controller.mjs'
 import { createBackgroundRegistry, fmtElapsed } from './lib/background-tasks.mjs'
 import { deliverFinalResult } from './lib/task-delivery.mjs'
+import { runWithSelfBackgroundGuard } from './lib/self-background-guard.mjs'
 import { createTaskSessionLog } from './lib/task-session-log.mjs'
+import { BOT_BEHAVIOR_CONTRACT_VERSION } from './lib/bot-behavior-contract.mjs'
 import { createLarkAuthBroker } from './lib/lark-auth-broker.mjs'
 import { presentTaskFailure } from './lib/task-failure.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
@@ -179,16 +182,14 @@ function log(...args) {
 
 /**
  * F5 · 两阶段 yield 的窗口时长。0 = 关（任务跑完才回，老行为）。
- * - user 单聊默认 120s（H_BG_YIELD_MS 可调）；
- * - owner 默认关（零影响铁律），H_BG_YIELD_OWNER=1 才开；
+ * - 所有 Bot 单聊默认 120s（H_BG_YIELD_MS 可调）；
  * - 群聊一律关：流式卡本就单聊 only，群里「转后台」多人语义混乱，单聊先行。
  */
-function bgYieldMsFor(ctx, chatType) {
+function bgYieldMsFor(_ctx, chatType) {
   if (chatType !== 'p2p') return 0
   const ms = Number(process.env.H_BG_YIELD_MS ?? 120_000)
   if (!(ms > 0)) return 0
-  if (ctx.kind === 'user') return ms
-  return process.env.H_BG_YIELD_OWNER === '1' ? ms : 0
+  return ms
 }
 
 // ─── H-P3.5 grok 原生记忆 → ai-memory 同步调度（写侧管线的桥）──────────
@@ -429,6 +430,7 @@ async function startApp(cred, ctx, shared) {
     sessionRuntime,
     inboundDebounce,
     sessionQueue,
+    foregroundYields,
     liveTracker,
     archiveSessionDir,
     maxParallel,
@@ -441,7 +443,7 @@ async function startApp(cred, ctx, shared) {
     taskSessionLog,
     larkAuthBroker,
   } = shared
-  const { sendText, sendCard, sendActionCard, sendRawCard, sendReply, pushFollowUp } = sender
+  const { sendText, sendCard, sendActionCard, sendRawCard, sendReply } = sender
 
   // owner ctx.cwd = 现有 GROK_CWD 解析值；user ctx.cwd = /srv/h-platform/users/<uid>/workspace
   const defaultCwd = ctx.cwd
@@ -2019,7 +2021,21 @@ async function startApp(cred, ctx, shared) {
 
               const busy = sessionRuntime.isBusy(sessionKey)
               const qDepth = sessionQueue.depth(sessionKey)
-              if (busy || qDepth > 0) {
+              const yieldControlKey = `${cred.appId}:${sessionKey}`
+              const canStartConcurrent =
+                (meta.chatType || chatType) === 'p2p' &&
+                foregroundYields.activeCount() < maxParallel
+              const forcedYield = canStartConcurrent
+                ? foregroundYields.request(yieldControlKey, 'new_task')
+                : false
+              if (forcedYield) {
+                log(
+                  'foreground yield requested',
+                  `active=${foregroundYields.activeCount()}`,
+                  `max=${maxParallel}`,
+                  `sk=${sessionKey.slice(0, 40)}`,
+                )
+              } else if (busy || qDepth > 0) {
                 const pos = qDepth + 1
                 await sendCard(client, taskChatId, {
                   title: bt(taskBadge, '📥 已入队'),
@@ -2045,6 +2061,11 @@ async function startApp(cred, ctx, shared) {
 
               sessionRuntime.markQueued(sessionKey)
               const job = sessionQueue.enqueue(sessionKey, async () => {
+                const yieldMs = bgYieldMsFor(ctx, meta.chatType || chatType)
+                const yieldLease = await foregroundYields.open(yieldControlKey, {
+                  yieldable: yieldMs > 0,
+                  maxActive: maxParallel,
+                })
                 sessionRuntime.unmarkQueued(sessionKey)
                 sessionRuntime.clearStop(sessionKey)
                 const started = Date.now()
@@ -2271,7 +2292,7 @@ async function startApp(cred, ctx, shared) {
 
                   const [, historyText] = await Promise.all([startCardP, prepP])
 
-                  const reply = await runTask(mergedBody, {
+                  const runOptions = {
                     sessionKey,
                     chatId: taskChatId,
                     cwd: taskCwd,
@@ -2358,6 +2379,11 @@ async function startApp(cred, ctx, shared) {
                       )
                       log('user action delivered', request.kind, `uid=${ctx.uid}`)
                     },
+                  }
+                  const reply = await runWithSelfBackgroundGuard({
+                    prompt: mergedBody,
+                    execute: (nextPrompt) => runTask(nextPrompt, runOptions),
+                    log,
                   })
                   mainRunSettled = true
                   mainRunOk = true
@@ -2370,7 +2396,7 @@ async function startApp(cred, ctx, shared) {
                   // 宁可多一张卡，也不能把回复弄丢。
                   // 按钮里直接嵌免登链接 → 一次点击直达后台。拿不到链接就退回
                   // callback 两跳路径；背景任务不会用旧流式卡承载最终正文。
-                  const [cfgUrl, memUrl] = streaming && !bgHandle
+                  const [cfgUrl, memUrl] = (meta.chatType || chatType) === 'p2p'
                     ? await Promise.all([
                         dashboardUrl().catch(() => ''),
                         dashboardUrl('memory').catch(() => ''),
@@ -2404,6 +2430,10 @@ async function startApp(cred, ctx, shared) {
                         title: bt(taskBadge, `✅ 完成${bgHandle ? ` · 后台 #${bgHandle}` : ''} · ${sec}s`),
                         template: 'green',
                         forceCard: true,
+                        extraElements: [
+                          buildCommandButtonsV1(sessionKey, { configUrl: cfgUrl, memoryUrl: memUrl }),
+                        ],
+                        enableForward: !(cfgUrl || memUrl),
                       }),
                   })
                   streaming = delivery.streaming
@@ -2437,16 +2467,8 @@ async function startApp(cred, ctx, shared) {
                     )
                   }
 
-                  // H-P5：回复下方挂常用命令气泡。点一下 = 用户发出该文本命令，
-                  // 三个词都在上面的命令探针里有落点（配置 / 新会话 / 我的记忆）。
-                  // 仅单聊（平台错误码 230003 明确限制），且必须是刚发出的**最新**
-                  // 那条（230006）—— 所以紧跟 sendReply，中间不插任何发送。
-                  // 纯锦上添花：pushFollowUp 内部吞掉全部异常，绝不影响正文。
-                  // 只有降级到普通卡片时才挂气泡：流式卡已经带了横排按钮，
-                  // 再挂一遍竖排气泡就是同一组命令出现两次。
-                  if (!delivered && (meta.chatType || chatType) === 'p2p' && replyMsgId) {
-                    void pushFollowUp(client, replyMsgId, FOLLOW_UP_CONTENTS)
-                  }
+                  // 完成卡统一在卡内放横排按钮。飞书 follow-up 气泡没有布局参数，
+                  // 客户端固定竖排；后台最终新卡若再挂气泡会出现截图中的错位。
                   // A2：user app 上报使用量到控制面（best-effort）
                   if (ctx.kind === 'user' && controlClient?.enabled) {
                     void controlClient.reportUsage(ctx.uid, true).catch(() => {})
@@ -2626,13 +2648,17 @@ async function startApp(cred, ctx, shared) {
                   sessionRuntime.clearStop(sessionKey)
                 }
                 })()
+                void work.finally(() => {
+                  yieldLease.finish()
+                })
 
                 // F5 · 两阶段 yield（penguin §7）：窗口内跑完 = 老路径零变化；
-                // 窗口到期仍在跑 → 发句柄、child 移交后台注册表、链条在此释放。
+                // 窗口到期或同会话新任务到达且仍有全局容量 → 发句柄、child
+                // 移交后台注册表、链条在此释放。实际 work 未结束前仍占并发名额。
                 // 纪律（红线）：本函数此后**绝不杀 work**——轮询/新消息不碰后台任务。
-                const yieldMs = bgYieldMsFor(ctx, meta.chatType || chatType)
                 if (!(yieldMs > 0)) {
                   await work
+                  yieldLease.closeSignal()
                   return
                 }
                 let yieldTimer
@@ -2643,17 +2669,25 @@ async function startApp(cred, ctx, shared) {
                 const outcome = await Promise.race([
                   // work 从不 reject（内部全 catch），双臂映射只为保险
                   work.then(
-                    () => 'done',
-                    () => 'done',
+                    () => ({ type: 'done', reason: 'completed' }),
+                    () => ({ type: 'done', reason: 'completed' }),
                   ),
                   new Promise((resolve) => {
-                    yieldTimer = setTimeout(() => resolve('yield'), yieldMs)
+                    yieldTimer = setTimeout(
+                      () => resolve({ type: 'yield', reason: 'timeout' }),
+                      yieldMs,
+                    )
                   }),
+                  yieldLease.signal.then((signal) => ({
+                    type: 'yield',
+                    reason: signal.reason || 'new_task',
+                  })),
                 ])
-                if (outcome !== 'yield' || workDone) {
+                clearTimeout(yieldTimer)
+                yieldLease.closeSignal()
+                if (outcome.type !== 'yield' || workDone) {
                   // workDone 兜住「完成与窗口同刻」的竞态——完成卡都发了
                   // 就别再补一张「已转后台」惹人困惑
-                  clearTimeout(yieldTimer)
                   return
                 }
                 bgHandle = await bgTasks.register({
@@ -2672,7 +2706,12 @@ async function startApp(cred, ctx, shared) {
                 void work.finally(() => {
                   void bgTasks.end(bgHandle)
                 })
-                log('bg yield', `#${bgHandle}`, `sk=${sessionKey.slice(0, 40)}`)
+                log(
+                  'bg yield',
+                  `#${bgHandle}`,
+                  `reason=${outcome.reason}`,
+                  `sk=${sessionKey.slice(0, 40)}`,
+                )
                 // F5.1：带按钮的转后台卡（进度/停止都是结构化回调，不靠用户打字
                 // ——打字形态两次真机翻车后按钮化）。发卡失败退纯文本。
                 await sendRawCard(
@@ -2856,6 +2895,7 @@ async function main() {
   const larkAuthBroker = createLarkAuthBroker({ log })
 
   const sessionRuntime = createSessionRuntime()
+  const foregroundYields = createForegroundYieldController()
   const inboundDebounce = createInboundDebounce({
     delayMs: debounceMs,
     maxBatch: Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH || 8),
@@ -2921,6 +2961,7 @@ async function main() {
     sessionRuntime,
     inboundDebounce,
     sessionQueue,
+    foregroundYields,
     liveTracker,
     archiveSessionDir,
     maxParallel,
@@ -2983,6 +3024,7 @@ async function main() {
             kind: h.ctx.kind,
             uid: h.ctx.uid,
             engine: h.ctx.engine,
+            behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
             connected: Boolean(h.health.connected),
             botOpenId: h.health.botOpenId || '',
             startedAt: h.health.startedAt,
@@ -3000,8 +3042,14 @@ async function main() {
           liveGrokSessions: liveTracker.liveGrokSessions,
           maxParallel,
           extra: {
+            behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
             debounceMs,
             groupScope: groupSessionScope(),
+            workConcurrency: {
+              active: foregroundYields.activeCount(),
+              waiting: foregroundYields.waitingCount(),
+              max: maxParallel,
+            },
             queueStats: sessionQueue.stats(),
             runtime: sessionRuntime.snapshot(),
             appCount: handles.length,

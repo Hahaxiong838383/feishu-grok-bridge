@@ -53,6 +53,18 @@ curl -fsS http://127.0.0.1:18765/health | jq '.apps'
 # 再用目标用户真实凭据经 createKimiRunner 发一个无工具短请求，核对 trace + 飞书送达
 ```
 
+## 全 Bot 运行机制契约
+
+- owner 与全部登记用户共用 Bridge 的任务分类、队列、后台移交、完成/失败送达、权限恢复、
+  TaskSessionLog、记忆触发与错误脱敏机制。
+- Grok/Kimi/OMP 只允许在 Runner 内保留协议、模型、凭据刷新与 session 适配差异；Runner
+  之后必须回到同一共享链路。
+- 禁止根据用户、App、测试账号或 Bot 名称写长期行为补丁。
+- 同一私聊的新任务会在容量允许时把当前任务立即转后台并并发执行；达到
+  `GROK_MAX_PARALLEL` 后才进入队列。
+- `/health` 顶层和每个 App 都暴露 `behaviorContractVersion`；全量一致才算发布完成。
+- 详细规则与验收门禁见 `docs/all-bot-behavior-contract.md`。
+
 ## P0/P1 能力
 
 - **进程锁**：同 App 禁止双开（`logs/bridge-<appId>.lock`）

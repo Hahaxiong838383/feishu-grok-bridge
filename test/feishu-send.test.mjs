@@ -8,6 +8,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createFeishuSender } from '../lib/feishu-send.mjs'
+import { buildCommandButtonsV1, PANEL_COMMANDS } from '../lib/feishu-card.mjs'
 
 /** 每次 create 返回递增 message_id，便于断言"取的是最后一条"。 */
 function stubClient({ failCard = false } = {}) {
@@ -47,6 +48,27 @@ test('sendReply(forceCard) 回传 message_id', async () => {
   const s = createFeishuSender()
   const id = await s.sendReply(c, 'oc_x', '正文', { forceCard: true })
   assert.equal(id, 'om_1')
+})
+
+test('sendReply 可在后台最终新卡内嵌横排按钮，不再依赖竖排 follow-up 气泡', async () => {
+  const c = stubClient()
+  const s = createFeishuSender()
+  const id = await s.sendReply(c, 'oc_x', '后台最终结果', {
+    title: '✅ 完成 · 后台 #fd15',
+    forceCard: true,
+    extraElements: [buildCommandButtonsV1('SK-123')],
+    enableForward: false,
+  })
+  assert.equal(id, 'om_1')
+  const card = JSON.parse(c.calls.create[0].data.content)
+  assert.equal(card.config.enable_forward, false)
+  const row = card.elements.find((element) => element.tag === 'action')
+  assert.ok(row, '最终新卡应内嵌横排按钮容器')
+  assert.deepEqual(
+    row.actions.map((button) => button.text.content),
+    PANEL_COMMANDS.map((command) => command.text),
+  )
+  assert.equal(c.calls.followUp.length, 0, '横排按钮不应调用原生 follow-up 气泡')
 })
 
 test('sendActionCard 成功与降级都回传 message_id', async () => {
