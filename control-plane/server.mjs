@@ -1614,6 +1614,11 @@ async function main() {
           })
         }
         const isAdmin = sessions.verifyAdminCookie(req.headers.cookie)
+        // F5.4 滑动续期：活跃管理员不再隔天被踢（原 12h 硬过期）
+        if (isAdmin) {
+          const renewed = sessions.renewAdminCookie(req.headers.cookie)
+          if (renewed) res.setHeader('Set-Cookie', renewed)
+        }
         if (req.method === 'GET' && p === '/admin') {
           if (!ADMIN_PASSWORD) return html(res, 503, errorPage('管理台未启用（ADMIN_PASSWORD 未配置）'))
           if (!isAdmin) return html(res, 200, adminLoginPage())
@@ -1793,8 +1798,23 @@ async function main() {
 
       // ── dashboard（cookie session）─────────────────────────
       const uid = sessions.verifyCookie(req.headers.cookie)
+      // F5.4 滑动续期：带有效 cookie 的任何 dashboard/api 请求都可能换发新
+      // cookie（每小时最多一次）。开着的页面每分钟轮询 → 自动续命不掉线。
+      if (uid) {
+        const renewed = sessions.renewCookie(req.headers.cookie)
+        if (renewed) res.setHeader('Set-Cookie', renewed)
+      }
       if (req.method === 'GET' && p === '/dashboard') {
-        if (!uid) return html(res, 302, '', { Location: '/' })
+        // F5.4：未登录不再无言跳首页——给明确的取链接指引（302 到 / 用户
+        // 只看到落地页，不知道自己为什么"登不上"，07-28 川哥实录）
+        if (!uid)
+          return html(
+            res,
+            401,
+            errorPage(
+              '登录已过期或尚未登录。回飞书对你的智能助手发「配置」，点击新链接即可进入（聊天记录里 30 天内的「打开我的后台」按钮也可以直接点）。',
+            ),
+          )
         const user = store.get(uid)
         if (!user) return html(res, 400, errorPage('账号不存在，请回飞书重新获取链接'))
         const all = skillsStore.list().filter((s) => s.status === 'active')

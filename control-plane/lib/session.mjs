@@ -1,13 +1,19 @@
 /**
- * h-control · magic links (one-time, 10 min) + HMAC session cookies (24 h).
+ * h-control · magic links (one-time, 10 min) + HMAC session cookies (sliding).
  * Magic links live in memory only — a restart voids pending links; the bot
  * simply issues a fresh one on the next 「配置」.
+ *
+ * F5.4（2026-07-28，川哥「登不上」驱动）：cookie 从硬过期改**滑动续期**——
+ * 每次带有效 cookie 的请求，若距上次签发超过 RENEW_AFTER，就换发一张全额
+ * TTL 的新 cookie。活跃用户（含开着的 dashboard 标签，每分钟轮询）永不掉线；
+ * 离开满一个 TTL 才需要重新走入口。续期**先验签后换发**，过期/伪造一律不续。
  */
 import crypto from 'node:crypto'
 import { sanitizeEngine } from './providers.mjs'
 
 const MAGIC_TTL_MS = 10 * 60 * 1000
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000 // 30 天，滑动
+const RENEW_AFTER_MS = 60 * 60 * 1000 // 最快每小时续一次，防 Set-Cookie 刷屏
 export const COOKIE_NAME = 'hsid'
 
 export function createSessions({ secret, baseUrl }) {
@@ -42,18 +48,18 @@ export function createSessions({ secret, baseUrl }) {
     return crypto.createHmac('sha256', secret).update(payload).digest('base64url')
   }
 
-  function issueCookie(uid) {
-    const exp = Date.now() + SESSION_TTL_MS
+  function issueCookie(uid, ttlMs = SESSION_TTL_MS) {
+    const exp = Date.now() + ttlMs
     const payload = Buffer.from(`${uid}.${exp}`).toString('base64url')
     const value = `${payload}.${sign(payload)}`
     return (
-      `${COOKIE_NAME}=${value}; Path=/; Max-Age=${SESSION_TTL_MS / 1000}; ` +
+      `${COOKIE_NAME}=${value}; Path=/; Max-Age=${Math.floor(ttlMs / 1000)}; ` +
       'HttpOnly; Secure; SameSite=Lax'
     )
   }
 
-  /** Verify a Cookie header; returns uid or null. */
-  function verifyCookie(cookieHeader) {
+  /** 内部：验签+过期检查，返回 {uid, exp} 或 null。 */
+  function parseUserCookie(cookieHeader) {
     const m = String(cookieHeader || '').match(
       new RegExp(`(?:^|;\\s*)${COOKIE_NAME}=([^;]+)`),
     )
@@ -70,7 +76,23 @@ export function createSessions({ secret, baseUrl }) {
     const uid = raw.slice(0, i)
     const exp = Number(raw.slice(i + 1))
     if (!uid || !Number.isFinite(exp) || exp < Date.now()) return null
-    return uid
+    return { uid, exp }
+  }
+
+  /** Verify a Cookie header; returns uid or null. */
+  function verifyCookie(cookieHeader) {
+    return parseUserCookie(cookieHeader)?.uid ?? null
+  }
+
+  /**
+   * F5.4 滑动续期：cookie 有效且距签发已超 RENEW_AFTER → 换发全额 TTL 新
+   * cookie（返回 Set-Cookie 串），否则 null。先验签：过期/伪造绝不续。
+   */
+  function renewCookie(cookieHeader) {
+    const v = parseUserCookie(cookieHeader)
+    if (!v) return null
+    if (v.exp - Date.now() > SESSION_TTL_MS - RENEW_AFTER_MS) return null
+    return issueCookie(v.uid)
   }
 
   function pendingCount() {
@@ -163,7 +185,9 @@ export function createSessions({ secret, baseUrl }) {
    * 本身；且只能进他自己的 dashboard（绑订阅 / 管自己的 skills），拿不到他人
    * 数据、进不了管理台。
    */
-  const AUTOLOGIN_TTL_MS = 7 * 24 * 60 * 60 * 1000
+  // F5.4：7 天 → 30 天，与 hsid 滑动 TTL 拉齐——聊天记录里的旧「打开我的
+  // 后台」按钮一个月内都能用（风险边界不变：只在用户自己的单聊里）。
+  const AUTOLOGIN_TTL_MS = 30 * 24 * 60 * 60 * 1000
   function issueAutoLogin(uid, ttlMs = AUTOLOGIN_TTL_MS) {
     const exp = Date.now() + ttlMs
     const payload = Buffer.from(JSON.stringify({ t: 'go', uid: String(uid), exp })).toString('base64url')
@@ -218,32 +242,44 @@ export function createSessions({ secret, baseUrl }) {
     return { uid: String(body.uid), appId: String(body.appId || '') }
   }
 
-  // 管理员会话（独立 cookie `hadm`，HMAC 签名，12h）。
+  // 管理员会话（独立 cookie `hadm`，HMAC 签名，7 天滑动——F5.4 前是 12h 硬
+  // 过期，川哥隔天就被踢）。密码仍是入口门槛，滑动只免「天天重输」。
   const ADMIN_COOKIE = 'hadm'
-  const ADMIN_TTL_MS = 12 * 60 * 60 * 1000
-  function issueAdminCookie() {
-    const exp = Date.now() + ADMIN_TTL_MS
+  const ADMIN_TTL_MS = 7 * 24 * 60 * 60 * 1000
+  function issueAdminCookie(ttlMs = ADMIN_TTL_MS) {
+    const exp = Date.now() + ttlMs
     const payload = Buffer.from(`admin.${exp}`).toString('base64url')
     const value = `${payload}.${sign(payload)}`
     return (
-      `${ADMIN_COOKIE}=${value}; Path=/; Max-Age=${ADMIN_TTL_MS / 1000}; ` +
+      `${ADMIN_COOKIE}=${value}; Path=/; Max-Age=${Math.floor(ttlMs / 1000)}; ` +
       'HttpOnly; Secure; SameSite=Lax'
     )
   }
-  function verifyAdminCookie(cookieHeader) {
+  /** 内部：验签+过期，返回 exp 或 0。 */
+  function parseAdminCookie(cookieHeader) {
     const m = String(cookieHeader || '').match(
       new RegExp(`(?:^|;\\s*)${ADMIN_COOKIE}=([^;]+)`),
     )
-    if (!m) return false
+    if (!m) return 0
     const [payload, mac] = m[1].split('.')
-    if (!payload || !mac) return false
+    if (!payload || !mac) return 0
     const a = Buffer.from(mac)
     const b = Buffer.from(sign(payload))
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return 0
     const raw = Buffer.from(payload, 'base64url').toString('utf8')
-    if (!raw.startsWith('admin.')) return false
+    if (!raw.startsWith('admin.')) return 0
     const exp = Number(raw.slice('admin.'.length))
-    return Number.isFinite(exp) && exp > Date.now()
+    return Number.isFinite(exp) && exp > Date.now() ? exp : 0
+  }
+  function verifyAdminCookie(cookieHeader) {
+    return parseAdminCookie(cookieHeader) > 0
+  }
+  /** F5.4 滑动续期（同 renewCookie 语义）。 */
+  function renewAdminCookie(cookieHeader) {
+    const exp = parseAdminCookie(cookieHeader)
+    if (!exp) return null
+    if (exp - Date.now() > ADMIN_TTL_MS - RENEW_AFTER_MS) return null
+    return issueAdminCookie()
   }
 
   return {
@@ -251,6 +287,8 @@ export function createSessions({ secret, baseUrl }) {
     consumeMagicLink,
     issueCookie,
     verifyCookie,
+    renewCookie,
+    renewAdminCookie,
     pendingCount,
     issueRegisterLink,
     verifyRegisterToken,
