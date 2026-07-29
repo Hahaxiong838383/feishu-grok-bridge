@@ -361,6 +361,7 @@ async function main() {
   const HOST = process.env.HOST || '127.0.0.1'
   const BASE_URL = (process.env.BASE_URL || 'https://ai.kidshub.cn').replace(/\/$/, '')
   const DATA_DIR = process.env.DATA_DIR || '/srv/h-control/data'
+  const ISSUE_TRACKER_URL = String(process.env.H_ISSUE_TRACKER_URL || '').trim()
   const SERVICE_TOKEN = process.env.SERVICE_TOKEN || ''
   const SESSION_SECRET = process.env.SESSION_SECRET || ''
   const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || ''
@@ -1709,6 +1710,7 @@ async function main() {
             // Phase C：person 视角（绑定状态真源 + 一人多 Bot 聚簇/归属标注）
             persons: store.listPersons(),
             orphanRecovery: await orphanRecovery.view(),
+            issueTrackerUrl: ISSUE_TRACKER_URL,
           }))
         }
         if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })

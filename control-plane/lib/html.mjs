@@ -920,6 +920,7 @@ export function adminPage(data) {
   const users = data.users || []
   const skills = data.skills || []
   const orgs = data.orgs || []
+  const issueTrackerUrl = String(data.issueTrackerUrl || '').trim()
   // Phase C：person 视角。绑定状态真源在 persons[pid].subs（孤账号回退 user 级）；
   // 同一人的多个 Bot 在表里聚簇排到一起并标「归属」。
   const personById = new Map((data.persons || []).map((p) => [p.personId, p]))
@@ -1190,7 +1191,8 @@ ${shellRail(
       { id: 'skills', label: 'Skills', icon: I.box, n: skills.length, dot: pendingSkills > 0 },
       { id: 'orgs', label: '部门', icon: I.org, n: orgs.length },
     ],
-    `<a class="navi" href="${FEISHU_DEV_DOCS_URL}" target="_blank" rel="noopener noreferrer"><span class="ico">${I.search}</span><span class="lb">飞书开发文档</span></a>
+    `${issueTrackerUrl ? `<a class="navi" href="${escapeHtml(issueTrackerUrl)}" target="_blank" rel="noopener noreferrer"><span class="ico">${I.grid}</span><span class="lb">需求与缺陷闭环</span></a>` : ''}
+<a class="navi" href="${FEISHU_DEV_DOCS_URL}" target="_blank" rel="noopener noreferrer"><span class="ico">${I.search}</span><span class="lb">飞书开发文档</span></a>
 <button class="navi" onclick="location.reload()"><span class="ico">${I.refresh}</span><span class="lb">刷新数据</span></button>
 <a class="navi" href="/admin/logout"><span class="ico">${I.out}</span><span class="lb">退出登录</span></a>`,
   )}

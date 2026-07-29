@@ -39,6 +39,7 @@ const skill = (name, layer, createdBy) => ({
 })
 
 const ADMIN = adminPage({
+  issueTrackerUrl: 'https://futurus.feishu.cn/base/test-issue-tracker',
   users: [
     { uid: 'u1', name: '甲', appId: 'cli_1', engine: 'grok', active: true, usageCount: 5, xai: {}, kimi: {} },
   ],
@@ -104,9 +105,11 @@ test('恢复面只显示匿名引用，重跑必须二次确认并明确由原 B
   assert.doesNotMatch(pane, /prompt|receiveId|sessionKey|open_id/)
 })
 
-test('管理台保留飞书开发文档入口，且新窗口安全打开', () => {
+test('管理台保留需求闭环和飞书开发文档入口，且新窗口安全打开', () => {
+  assert.match(ADMIN, /https:\/\/futurus\.feishu\.cn\/base\/test-issue-tracker/)
+  assert.match(ADMIN, /需求与缺陷闭环/)
   assert.match(ADMIN, /https:\/\/open\.feishu\.cn\/document\/home\/index/)
-  assert.match(ADMIN, /target="_blank" rel="noopener noreferrer"/)
+  assert.equal((ADMIN.match(/target="_blank" rel="noopener noreferrer"/g) || []).length, 2)
 })
 
 test('用户后台四个面板齐全；memory / skills 是飞书卡片深链的落点，不能改名', () => {
