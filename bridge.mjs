@@ -82,7 +82,11 @@ import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
 } from './lib/profile-files.mjs'
-import { buildPermissionCard, classifyThrown } from './lib/feishu-permission.mjs'
+import {
+  authorizationPlanForPermission,
+  buildPermissionCard,
+  classifyThrown,
+} from './lib/feishu-permission.mjs'
 import {
   buildCommandCard,
   buildCommandButtonsV1,
@@ -116,6 +120,7 @@ import { readSqliteMaintenanceStatus } from './lib/sqlite-maintenance.mjs'
 import { createNativeKimiShadow } from './lib/kimi-native-shadow.mjs'
 import { BOT_BEHAVIOR_CONTRACT_VERSION } from './lib/bot-behavior-contract.mjs'
 import { createLarkAuthBroker } from './lib/lark-auth-broker.mjs'
+import { ensureLarkCliConfig } from './lib/lark-cli-scaffold.mjs'
 import { presentTaskFailure } from './lib/task-failure.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
 import { appendUserFriction, classifyFailure } from './lib/user-friction.mjs'
@@ -1126,19 +1131,15 @@ async function startApp(cred, ctx, shared) {
       if (Date.now() - last < 30 * 60 * 1000) return true
       permNotifiedAt.set(key, Date.now())
       let userAuthUrl = ''
-      if (
-        cls.kind === 'scope' &&
-        cls.scopes.length &&
-        ctx.kind === 'user' &&
-        sandbox?.userRootHost &&
-        larkAuthBroker
-      ) {
+      const authPlan = authorizationPlanForPermission(cls)
+      if (authPlan && larkAuthTarget && larkAuthBroker) {
         try {
           const flow = await larkAuthBroker.start({
-            uid: ctx.uid,
-            userRoot: sandbox.userRootHost,
-            scopes: cls.scopes,
+            uid: larkAuthTarget.uid,
+            userRoot: larkAuthTarget.userRoot,
+            ...authPlan,
             onComplete: async ({ ok }) => {
+              permNotifiedAt.delete(key)
               if (ok) {
                 await sendCard(client, chatId, {
                   title: '✅ 飞书权限已生效，正在自动续跑',
@@ -1157,7 +1158,7 @@ async function startApp(cred, ctx, shared) {
           })
           userAuthUrl = flow.url
         } catch (authErr) {
-          log('permission user auth start fail', `uid=${ctx.uid}`, String(authErr.message || authErr).slice(0, 120))
+          log('permission user auth start fail', `uid=${larkAuthTarget.uid}`, String(authErr.message || authErr).slice(0, 120))
         }
       }
       const card = buildPermissionCard(cls, {
@@ -1409,6 +1410,27 @@ async function startApp(cred, ctx, shared) {
             : null,
         })
       : null
+  const larkAuthTarget = ctx.kind === 'user' && sandbox?.userRootHost
+    ? { uid: ctx.uid, userRoot: sandbox.userRootHost }
+    : ctx.kind === 'owner'
+      ? { uid: 'owner', userRoot: process.env.HOME || '/home/chuan' }
+      : null
+  let larkCliReady = false
+  if (larkAuthTarget) {
+    try {
+      const larkCli = await ensureLarkCliConfig({
+        userRoot: larkAuthTarget.userRoot,
+        appId: cred.appId,
+        appSecret: cred.appSecret,
+        brand: cred.brand,
+        log,
+      })
+      larkCliReady = larkCli.ready
+    } catch (err) {
+      larkCliReady = false
+      log('lark-cli config scaffold fail', `uid=${larkAuthTarget.uid}`, String(err?.message || err).slice(0, 160))
+    }
+  }
   // F4：装配即归档——ensure* 马上要改写托管块，先把「上一次会话结束时」的
   // 配置面存档（内容没变是 no-op，一次 hash 而已）。改坏了用户随时「快照」回退。
   if (sandbox) {
@@ -2754,27 +2776,34 @@ async function startApp(cred, ctx, shared) {
                     // 一发现链接就发会话底部新卡，runner 保持运行等待授权完成。
                     onUserActionRequired: async (request) => {
                       userActionSeen = true
-                      let actionUrl = request.url || ''
+                      let actionUrl = request.kind === 'feishu_cli_auth' ? '' : request.url || ''
                       let actionBody = request.message || '任务正在等待你的操作，完成后会自动继续。'
-                      if (request.kind === 'feishu_cli_auth' && sandbox?.userRootHost && larkAuthBroker) {
+                      if (request.kind === 'feishu_cli_auth' && larkAuthTarget && larkAuthBroker) {
                         try {
                           const flow = await larkAuthBroker.start({
-                            uid: ctx.uid,
-                            userRoot: sandbox.userRootHost,
-                            domains: ['contact'],
+                            uid: larkAuthTarget.uid,
+                            userRoot: larkAuthTarget.userRoot,
+                            domains: request.domains || [],
+                            scopes: request.scopes || [],
+                            recommend: Boolean(request.recommend),
                             onComplete: async ({ ok }) => {
-                              if (ok) await retryAfterAuth('通讯录授权')
+                              if (ok) await retryAfterAuth('飞书权限授权')
                               else await sendCard(client, taskChatId, {
-                                title: '⚠️ 通讯录授权未完成',
+                                title: '⚠️ 飞书授权未完成',
                                 template: 'orange',
                                 body: '授权链接已过期或未完成。平台会在下一次检测到缺权时重新生成申请卡。',
                               })
                             },
                           })
                           actionUrl = flow.url
-                          actionBody = '查询通讯录还需要单独登录一次用户身份。请点击下面按钮完成授权；完成后平台会自动续跑原任务。'
+                          const requested = request.scopes?.length
+                            ? `本次仅申请所需权限：\`${request.scopes.join('  ')}\`。`
+                            : request.domains?.length
+                              ? `本次按业务域申请：\`${request.domains.join('  ')}\`。`
+                              : '本次使用飞书官方推荐的最小可自动审批权限集合。'
+                          actionBody = `已锁定当前机器人。点击按钮只会授权当前机器人，不会让你选择已有机器人或创建新机器人；${requested}完成后平台会自动续跑原任务。`
                         } catch (err) {
-                          log('lark auth broker start fail', `uid=${ctx.uid}`, String(err.message || err).slice(0, 120))
+                          log('lark auth broker start fail', `uid=${larkAuthTarget.uid}`, String(err.message || err).slice(0, 120))
                         }
                       }
                       const actionTitle = bt(taskBadge, `🔐 ${request.title || '需要你操作'}`)
@@ -2783,7 +2812,7 @@ async function startApp(cred, ctx, shared) {
                         template: 'orange',
                         body: actionBody,
                         buttons: actionUrl
-                          ? [{ text: '去完成授权', url: actionUrl, primary: true }]
+                          ? [{ text: request.kind === 'feishu_cli_auth' ? '授权当前机器人' : '去完成授权', url: actionUrl, primary: true }]
                           : [],
                       }).catch(() =>
                         sendText(
@@ -3218,6 +3247,7 @@ async function startApp(cred, ctx, shared) {
     cred,
     ctx,
     health,
+    larkCliReady,
     // F3 · 调度器触发入口：绑定本 App 的 mapStore/cwd，走与用户消息完全
     // 相同的任务链路（runner 级——轨迹/harness/凭据同步全套生效）。
     runScheduledTask: (prompt, opts = {}) => runTask(prompt, { mapStore, cwd: ctx.cwd, ...opts }),
@@ -3588,6 +3618,7 @@ async function main() {
             uid: h.ctx.uid,
             engine: h.ctx.engine,
             behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
+            larkCliReady: Boolean(h.larkCliReady),
             connected: Boolean(h.health.connected),
             botOpenId: h.health.botOpenId || '',
             startedAt: h.health.startedAt,

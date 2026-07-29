@@ -4,17 +4,21 @@ import fs from 'node:fs/promises'
 import {
   BOT_BEHAVIOR_CONTRACT_VERSION,
   ENGINE_ADAPTER_BOUNDARIES,
+  SHARED_FIX_POLICY,
   SHARED_BOT_MECHANISMS,
   buildBotBehaviorContractSnapshot,
 } from '../lib/bot-behavior-contract.mjs'
 
 const bridgeUrl = new URL('../bridge.mjs', import.meta.url)
+const grokSessionUrl = new URL('../lib/grok-session.mjs', import.meta.url)
+const ompHarnessUrl = new URL('../lib/omp-harness.mjs', import.meta.url)
 
 test('共享机制契约有单一版本和明确边界', () => {
   assert.match(BOT_BEHAVIOR_CONTRACT_VERSION, /^\d{4}-\d{2}-\d{2}\.\d+$/)
   assert.deepEqual(buildBotBehaviorContractSnapshot(), {
     version: BOT_BEHAVIOR_CONTRACT_VERSION,
     sharedMechanismCount: SHARED_BOT_MECHANISMS.length,
+    fixScope: 'all_registered_bots',
   })
   for (const mechanism of [
     'task_mode',
@@ -24,14 +28,44 @@ test('共享机制契约有单一版本和明确边界', () => {
     'new_task_forced_background_yield',
     'final_delivery',
     'permission_recovery',
+    'current_bot_direct_authorization',
     'task_session_log',
     'authoritative_task_history',
     'memory_capture',
     'error_redaction',
+    'global_fix_propagation',
+    'proactive_acceptance_delivery',
   ]) {
     assert.ok(SHARED_BOT_MECHANISMS.includes(mechanism), `共享机制缺失: ${mechanism}`)
   }
+  assert.deepEqual(SHARED_FIX_POLICY, {
+    scope: 'all_registered_bots',
+    implementationBoundary: 'bridge_or_shared_lib',
+    acceptanceDelivery: 'every_registered_bot_proactively_messages_bound_user',
+    userRetestRequest: 'forbidden',
+    forbiddenSelectors: ['uid', 'appId', 'user_name', 'bot_name', 'test_account'],
+    requiredReleaseChecks: [
+      'contract_version_bump',
+      'full_test_suite',
+      'all_app_unique_version',
+      'cross_engine_real_runner_probe',
+      'every_bot_proactive_delivery',
+    ],
+  })
   assert.deepEqual(Object.keys(ENGINE_ADAPTER_BOUNDARIES).sort(), ['grok', 'kimi', 'omp'])
+})
+
+test('全引擎运行提示都禁止按用户打平台补丁', async () => {
+  const [grokSource, ompSource] = await Promise.all([
+    fs.readFile(grokSessionUrl, 'utf8'),
+    fs.readFile(ompHarnessUrl, 'utf8'),
+  ])
+  const rule = /平台机制缺陷禁止只给当前账号打补丁/g
+  assert.equal((grokSource.match(rule) || []).length, 2, 'Grok owner/user 必须各注入一次共享规则')
+  assert.equal((ompSource.match(rule) || []).length, 1, 'Kimi/OMP 托管提示必须注入共享规则')
+  const proactiveRule = /修复或优化完成后，禁止等待用户重发测试/g
+  assert.equal((grokSource.match(proactiveRule) || []).length, 2, 'Grok owner/user 必须主动闭环')
+  assert.equal((ompSource.match(proactiveRule) || []).length, 1, 'Kimi/OMP 必须主动闭环')
 })
 
 test('初始启动和热加载共用唯一 startApp', async () => {
@@ -81,6 +115,19 @@ test('health 对所有 App 暴露相同共享契约版本', async () => {
   assert.match(source, /appsSection\[h\.appId\][\s\S]+behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION/)
   assert.match(source, /extra:\s*\{[\s\S]+behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION/)
   assert.match(source, /runnerWorker: runnerWorkerClient\.snapshot\(\)/)
+})
+
+test('所有 Bot 的 lark-cli 授权只使用当前机器人直授权页', async () => {
+  const source = await fs.readFile(bridgeUrl, 'utf8')
+  assert.match(source, /ctx\.kind === 'owner'[\s\S]{0,160}uid: 'owner'/)
+  assert.match(source, /userRoot: process\.env\.HOME \|\| '\/home\/chuan'/)
+  assert.equal((source.match(/larkAuthTarget && larkAuthBroker/g) || []).length, 2)
+  assert.match(source, /request\.kind === 'feishu_cli_auth' \? '' : request\.url/)
+  assert.match(source, /domains: request\.domains \|\| \[\]/)
+  assert.match(source, /scopes: request\.scopes \|\| \[\]/)
+  assert.match(source, /recommend: Boolean\(request\.recommend\)/)
+  assert.match(source, /授权当前机器人/)
+  assert.match(source, /不会让你选择已有机器人或创建新机器人/)
 })
 
 test('所有 Bot 共用独立 Runner worker，Bridge 不再直接创建引擎 Runner', async () => {

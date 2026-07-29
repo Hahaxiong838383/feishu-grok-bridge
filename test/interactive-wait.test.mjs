@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createOutputPublisher, extractUserActionRequest } from '../lib/interactive-wait.mjs'
+import {
+  createOutputPublisher,
+  extractUserActionRequest,
+  inferLarkAuthorization,
+} from '../lib/interactive-wait.mjs'
 
 test('识别 901 秒真机根因并提取可送达的授权动作', () => {
   const samples = [
@@ -10,8 +14,10 @@ test('识别 901 秒真机根因并提取可送达的授权动作', () => {
   for (const sample of samples) {
     const request = extractUserActionRequest(sample)
     assert.equal(request.kind, 'feishu_cli_auth')
-    assert.match(request.url, /^https:\/\/open\.feishu\.cn\/page\/cli\?user_code=/)
-    assert.match(request.message, /后台任务会继续执行/)
+    assert.equal(request.url, '')
+    assert.equal(request.detectedLegacyUrl, true)
+    assert.match(request.message, /当前机器人/)
+    assert.equal(request.recommend, true)
   }
 })
 
@@ -19,6 +25,29 @@ test('普通 Kimi 输出不误杀', () => {
   for (const sample of ['正在读取文件', '已完成通讯录数据整理', 'OAuth 设计方案如下']) {
     assert.equal(extractUserActionRequest(sample), null)
   }
+})
+
+test('识别新版当前 Bot 直授权地址', () => {
+  const request = extractUserActionRequest(
+    'lark-cli 需要用户身份授权：https://accounts.feishu.cn/oauth/v1/device/verify?flow_id=flow&user_code=ABCD-EFGH',
+  )
+  assert.equal(request.kind, 'feishu_cli_auth')
+  assert.match(request.url, /^https:\/\/accounts\.feishu\.cn\/oauth\/v1\/device\/verify\?/)
+})
+
+test('从 lark-cli 命令与错误提示推断其他业务域和精确 scope', () => {
+  assert.deepEqual(
+    inferLarkAuthorization('lark-cli calendar +list --as user，需要 lark-cli auth login --domain calendar,task'),
+    { domains: ['calendar', 'task'], scopes: [], recommend: false },
+  )
+  assert.deepEqual(
+    inferLarkAuthorization('missing required scope: wiki:wiki:readonly；run lark-cli auth login --scope "wiki:wiki:readonly"'),
+    { domains: [], scopes: ['wiki:wiki:readonly'], recommend: false },
+  )
+  assert.deepEqual(
+    inferLarkAuthorization('需要访问多维表格，请完成授权'),
+    { domains: ['base'], scopes: [], recommend: false },
+  )
 })
 
 test('授权动作只推一次，stdout 进度可持续更新', async () => {
