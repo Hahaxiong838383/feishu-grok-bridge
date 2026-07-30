@@ -137,3 +137,26 @@ export function scanSharedSkillContent(content, extraPatterns = []) {
   }
   return { ok: hits.length === 0, hits: [...new Set(hits)] }
 }
+
+/**
+ * E3 · 附件（references/templates/scripts）文本的隐私门。
+ *
+ * 与 SKILL.md 的 scanSharedSkillContent 刻意不同：官方参考文档里合法存在
+ * 示例邮箱、示例资源 token（tbl1234…）、`/Users/...` 这类**示例形状**——用
+ * 基础模式扫附件会整类误杀（2026-07-30 实测现网 18 处命中全为假阳性），
+ * 「以保护隐私之名造成能力缺失」。附件门只拦**无歧义的真实标识**：
+ * 32 位 hex open_id、16+ 位 hex 会议室资源 id、平台租户根路径。
+ * 叙述层（SKILL.md）仍走严门；附件的人名/案例治理在种子/策展环节完成。
+ */
+export function scanSharedRefContent(content) {
+  const text = String(content)
+  const hits = []
+  for (const [re, label] of [
+    [/\bou_[0-9a-f]{32}\b/, '真实人员 open_id'],
+    [/\bomm_[0-9a-f]{16,}\b/, '真实会议室资源 id'],
+    [/\/srv\/h-platform\/users\//, '租户根绝对路径'],
+  ]) {
+    if (re.test(text)) hits.push(label)
+  }
+  return { ok: hits.length === 0, hits }
+}

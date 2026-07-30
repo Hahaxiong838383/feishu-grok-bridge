@@ -54,6 +54,7 @@ import { createRegisterFlows } from './lib/register-flows.mjs'
 import { createSessions } from './lib/session.mjs'
 import { publishPlatformSkill } from './lib/skills-publish.mjs'
 import { createSkillsStore } from './lib/skills-store.mjs'
+import { createSkillRefsStore, REFS_LIMITS } from './lib/skill-refs-store.mjs'
 import { createStore } from './lib/store.mjs'
 import { createTokenManager } from './lib/token-manager.mjs'
 import { createTunnelProbe } from './lib/tunnel-probe.mjs'
@@ -558,6 +559,9 @@ async function main() {
   })
   await skillsStore.load()
   log('shared skill privacy gate ready', `extraPatterns=${sharedPrivacyPatterns.length}`)
+  // E3：skill 附属文件（references/templates/scripts 子树）的 source of truth。
+  // 执行面按 refsSha 差异增量同步 + 本地自愈；详见 lib/skill-refs-store.mjs。
+  const skillRefs = createSkillRefsStore({ rootDir: path.join(DATA_DIR, 'skill-refs'), log })
   /**
    * 显示名补齐：注册当时 Bot 可能尚未就绪导致 app_name 取不到（真机遇到过），
    * 这里对「name 仍等于账号名」的已关联用户补抓一次，最终一致。
@@ -1529,6 +1533,8 @@ async function main() {
               layer: s.layer,
               sha256: s.sha256,
               size: s.size,
+              // E3：附件指纹；null=无附件。执行面据此决定要不要拉附件清单。
+              refsSha: skillRefs.refsSha(s.key),
             }))
           return json(res, 200, { ok: true, skills })
         }
@@ -1553,6 +1559,39 @@ async function main() {
           const body = await readBody(req)
           await skillsStore.markInstalled(String(body.key || body.name || ''), body.sha256)
           return json(res, 200, { ok: true })
+        }
+        if (req.method === 'GET' && p === '/internal/skill-refs') {
+          // E3：某 skill 的附件清单（path+sha+size）。key 走 query（user 层 key 含 '/'）。
+          const key = url.searchParams.get('key') || ''
+          if (!skillsStore.get(key)) return json(res, 404, { ok: false, error: 'unknown skill' })
+          return json(res, 200, { ok: true, refs: skillRefs.listRefs(key) })
+        }
+        if (req.method === 'GET' && p === '/internal/skill-ref') {
+          // E3：单个附件正文，base64（附件可为二进制，如模板渲染图）。
+          const key = url.searchParams.get('key') || ''
+          const refPath = url.searchParams.get('path') || ''
+          if (!skillsStore.get(key)) return json(res, 404, { ok: false, error: 'unknown skill' })
+          try {
+            const buf = skillRefs.readRef(key, refPath)
+            return json(res, 200, { ok: true, ref: { path: refPath, contentBase64: buf.toString('base64') } })
+          } catch (e) {
+            return json(res, 404, { ok: false, error: `unknown ref: ${String(e.message || e).slice(0, 80)}` })
+          }
+        }
+        if (req.method === 'POST' && p === '/internal/skill-refs-put') {
+          // E3：全量替换某 skill 的附件集合（种子脚本/管理入口）。安全门在 store 内：
+          // 路径白名单 + 上限 + 文本危险扫描 + 共享层基础隐私扫描。
+          const body = await readBody(req, Math.ceil(REFS_LIMITS.maxTotalBytes * 1.4))
+          const key = String(body.key || '').trim()
+          const rec = skillsStore.get(key)
+          if (!rec) return json(res, 404, { ok: false, error: 'unknown skill' })
+          try {
+            const result = skillRefs.replaceRefs(key, rec.layer, Array.isArray(body.files) ? body.files : [])
+            log('skill refs put', key, `files=${result.count}`)
+            return json(res, 200, { ok: true, ...result })
+          } catch (e) {
+            return json(res, 400, { ok: false, error: String(e.message || e).slice(0, 200) })
+          }
         }
         if (req.method === 'POST' && p === '/internal/register-link') {
           const body = await readBody(req)
