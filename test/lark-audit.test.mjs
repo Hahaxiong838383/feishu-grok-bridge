@@ -187,3 +187,61 @@ test('⑧ 降级门：挂载源缺失时自动关掉审计（绝不让 bwrap 起
   const joined = buildBwrapArgs(spec).join(' ')
   assert.doesNotMatch(joined, /lark-cli-real|lark-audit/, '降级后不得留下任何审计挂载')
 })
+
+test('⑨ 审计日志缺失时自动补建：新租户不再静默漏审计', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'h-audit-prov-'))
+  const nodeDir = path.join(dir, 'node')
+  const realBin = path.join(nodeDir, 'lib/node_modules/@larksuite/cli/bin')
+  await fs.mkdir(realBin, { recursive: true })
+  await fs.writeFile(path.join(realBin, 'lark-cli'), '#!/bin/sh\n')
+  const wrapper = path.join(dir, 'lark-cli-audit')
+  await fs.writeFile(wrapper, '#!/bin/sh\n')
+  // 日志连所在目录都不存在——这正是新租户的真实状态
+  const logPath = path.join(dir, 'audit', 'u-new.log')
+
+  const spec = await resolveSandboxSpec(CTX(), {
+    ...OPTS({ H_LARK_AUDIT: 'all' }),
+    nodeDirHost: nodeDir,
+    larkAuditWrapperHost: wrapper,
+    larkAuditLogHost: logPath,
+  })
+
+  assert.equal(spec.larkAudit, true, '日志能补建出来就不该降级')
+  assert.equal((await fs.stat(logPath)).size, 0, '补建的必须是空文件（不能截断已有日志）')
+  assert.ok(
+    buildBwrapArgs(spec).join(' ').includes(SANDBOX_LARK_AUDIT_LOG),
+    '补建后审计挂载必须出现在 bwrap 参数里',
+  )
+})
+
+test('⑩ 补建也失败时仍走降级门（挂载源不可创建）', async () => {
+  const spec = await resolveSandboxSpec(CTX(), {
+    ...OPTS({ H_LARK_AUDIT: 'all' }),
+    larkAuditLogHost: '/definitely/missing-root/u-1.log',
+  })
+  assert.equal(spec.larkAudit, false, '建不出来必须降级，绝不能让 bwrap 起不来')
+  assert.match(String(spec.larkAuditSkipReason), /^missing:/)
+})
+
+test('⑪ 已有日志不被补建动作截断（追加模式）', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'h-audit-keep-'))
+  const nodeDir = path.join(dir, 'node')
+  const realBin = path.join(nodeDir, 'lib/node_modules/@larksuite/cli/bin')
+  await fs.mkdir(realBin, { recursive: true })
+  await fs.writeFile(path.join(realBin, 'lark-cli'), '#!/bin/sh\n')
+  const wrapper = path.join(dir, 'lark-cli-audit')
+  await fs.writeFile(wrapper, '#!/bin/sh\n')
+  const logPath = path.join(dir, 'u-old.log')
+  await fs.writeFile(logPath, LINE('sheets +cells-get') + '\n')
+  const before = (await fs.stat(logPath)).size
+
+  const spec = await resolveSandboxSpec(CTX(), {
+    ...OPTS({ H_LARK_AUDIT: 'all' }),
+    nodeDirHost: nodeDir,
+    larkAuditWrapperHost: wrapper,
+    larkAuditLogHost: logPath,
+  })
+
+  assert.equal(spec.larkAudit, true)
+  assert.equal((await fs.stat(logPath)).size, before, '已有日志尺寸必须不变（否则偏移检测会误判 tampered）')
+})
