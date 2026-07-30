@@ -132,6 +132,44 @@ for (const u of users) {
     if (bodySha !== src.sha256) {
       lags.push(`${key}: fork 正文 ${bodySha.slice(0, 8)} ≠ 共享版 ${src.sha256.slice(0, 8)}（可能被冻结或用户已改，需人工判定）`)
     }
+    // E fork 的**附件**要跟随共享版：fork 只复制正文，附件属共享资源。
+    // 2026-07-30 实测某用户 144 个附件里有 1 个停在旧版（当晚重写过的模板），
+    // 只查正文发现不了——Bot 顺着链接读到旧模板，不报错、只是照旧版做。
+    const forkDir = path.join(USERS_ROOT, uid, '.grok', 'skills', s.name)
+    const sharedDir = path.join(SHARED, 'skills', s.name)
+    const walk = (dir, rel = '') => {
+      const out = []
+      let entries = []
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true })
+      } catch {
+        return out
+      }
+      for (const e of entries) {
+        const r = rel ? `${rel}/${e.name}` : e.name
+        if (e.isSymbolicLink()) continue
+        if (e.isDirectory()) out.push(...walk(path.join(dir, e.name), r))
+        else if (e.isFile() && r !== 'SKILL.md') out.push(r)
+      }
+      return out
+    }
+    for (const rel of walk(sharedDir)) {
+      let want
+      try {
+        want = sha256(fs.readFileSync(path.join(sharedDir, rel)))
+      } catch {
+        continue
+      }
+      let have = null
+      try {
+        have = sha256(fs.readFileSync(path.join(forkDir, rel)))
+      } catch {
+        have = null
+      }
+      if (have !== want) {
+        lags.push(`${key}: 附件 ${rel} ${have ? '内容落后' : '缺失'}（应随共享版更新）`)
+      }
+    }
   }
 
   if (lags.length) lagTotal += 1
