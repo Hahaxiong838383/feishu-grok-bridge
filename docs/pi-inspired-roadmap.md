@@ -91,7 +91,7 @@
 | 优先级 | TODO | 预期收益 / 价值 | 完成判据 |
 |---|---|---|---|
 | P0 | 签名 tenantContext 全链贯穿 | 防止 appId/uid/scope 由各模块自行拼装造成串租 | Bridge→Worker RPC→Tool/Memory→Outbox/TaskSessionLog 全部验证签名、过期和绑定关系；篡改 fail closed |
-| P0 | Tool Gateway + 短期凭据 | Runner 不再直接持有飞书/数据库/Connector 长期权限；权限卡和审计入口统一 | 飞书写操作和记忆写入先接入；缺权返回标准 user_action_required；日志和 Runner 环境无长期凭据 |
+| P0 | Mandatory Action Gateway + Gateway Hooks + 短期凭据 | Runner 没有 Hook、不读 Skill 或主动违规时仍无法绕过身份、权限、确认、回读、脱敏、审计、记忆和送达终态 | Mini 原生恶意 Runner POC 先通过；飞书写操作和记忆写入再接入；缺权返回结构化 user_action_required；日志和 Runner 环境无长期凭据 |
 | P0 | netns + systemd Slice/cgroup | 封锁宿主机 loopback并消除吵闹邻居 | 两租户资源竞争时互不拖垮；Tenant Cell 无法访问 Bridge/Worker/控制面本地端口 |
 | P1 | Rootless Tenant Cell + gVisor 风险档 | 将共享 Worker 的运行环境和故障域下沉到租户级 | Cell 可独立启停、升级、回滚；HOME/session 保持；高风险 Skill 进入 gVisor；主动完成卡链不变 |
 | P2 | PostgreSQL RLS / Tenant DB | 多 Bridge/多节点前建立数据库强制隔离和跨节点事务 | tenant_id+RLS 负向测试、跨节点 lease、Outbox/dedupe/终态同事务；企业租户可独立 Schema/DB |

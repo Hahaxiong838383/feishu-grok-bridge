@@ -119,6 +119,10 @@ Bridge 只生成一次租户上下文，后续 RPC、队列、工具、记忆、
 
 ### 4.2 Tool Gateway
 
+Gateway 的强制机制、Hook 生命周期、绕过边界和 Mini 原生恶意 Runner POC 单独记录在
+`docs/architecture/2026-07-30-mandatory-action-gateway-hooks.md`。该文档是 P0 实施和验收的
+直接规范；本节只保留总体架构职责。
+
 Agent 不直接持有飞书、数据库、记忆或 Connector 的长期凭据，而是提交结构化意图：
 
 ```json
