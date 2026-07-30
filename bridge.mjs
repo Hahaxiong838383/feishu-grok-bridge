@@ -50,6 +50,7 @@ import {
   resolveSandboxSpec,
 } from './lib/sandbox.mjs'
 import { auditLogPathFor, createLarkAudit } from './lib/lark-audit.mjs'
+import { appendGateEvent, collectGateStats, ensureGrokGates, judgeReadback } from './lib/grok-gates.mjs'
 import {
   buildHealthSnapshot,
   createHealthState,
@@ -1619,6 +1620,12 @@ async function startApp(cred, ctx, shared) {
       }
     } else {
       await ensureUserGrokScaffold(sandbox, { log })
+      // H-GATE：把动作门的 hooks 托管块写进该用户 config.toml。
+      // 放在 scaffold 之后、MCP 注入之前——两个托管块各有标记互不干扰。
+      // 失败不阻断：没有门只是回到今天的状态，不该让用户连不上 Bot。
+      await ensureGrokGates(sandbox, { log }).catch((err) =>
+        log('gates fail', String(err.message || err).slice(0, 140)),
+      )
       // H-P3.5：存量用户 config 的 [memory] enabled=false → true（写侧管线）。
       await ensureGrokMemoryEnabled(sandbox, { log })
       // H-P3.1：拉起该用户专属的 ai-memory 实例并挂成沙箱内 MCP。
@@ -3191,6 +3198,18 @@ async function startApp(cred, ctx, shared) {
                   let larkFacts = ''
                   if (larkAuditHandle) {
                     const audited = await larkAudit.collect(larkAuditHandle)
+                    // ③号门（写后回读）：audit 模式只记录，不改变任何结果。
+                    // 放这里是因为 audited 就是本轮的精确增量——沙箱内拿不到这个。
+                    if (audited && process.env.H_ACTION_GATES && process.env.H_ACTION_GATES !== '0') {
+                      const rb = judgeReadback(audited)
+                      if (rb.verdict !== 'skip') {
+                        void appendGateEvent(ctx.uid, {
+                          gate: 'readback',
+                          verdict: rb.verdict,
+                          reason: rb.reason,
+                        })
+                      }
+                    }
                     const line = audited && audited.calls.length > 0
                       ? larkAudit.formatFactLine(audited)
                       : null
@@ -4065,6 +4084,8 @@ async function main() {
     const pushRuntimeReport = async () => {
       try {
         const report = await metrics.sample(collectHealthSnapshot())
+        // 动作门统计并进同一份报告：只有计数与百分比，无 uid / 无命令内容
+        report.gates = await collectGateStats({ days: 7 }).catch(() => null)
         await controlClient.pushRuntimeReport(report)
         log(
           'runtime report pushed',
