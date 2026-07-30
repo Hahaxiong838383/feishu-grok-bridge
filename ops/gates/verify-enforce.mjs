@@ -46,11 +46,15 @@ const P = (sid, cmd) =>
   JSON.stringify({ sessionId: `${sid}-x`, toolName: 'run_terminal_command', toolInput: { command: cmd } })
 
 const CASES = [
-  ['① 一行流水账（应被拒 rc=2）', 'aa111111', 'lark-cli calendar +create --description "讨论排期" --start x'],
-  ['② 照做用 $(cat)（应放行 rc=0）', 'bb222222', 'lark-cli calendar +create --summary "【可删】x" --description "$(cat /tmp/d.md)" --start x'],
-  ['③ 内联完整骨架（应放行 rc=0）', 'cc333333', 'lark-cli calendar +create --summary "周会" --description "【交付】 B 背景：x R 诉求：y" --start x'],
-  ['④ 普通命令（不该被门碰）', 'dd444444', 'ls -la /home/agent'],
-  ['⑤ 显式豁免（应放行）', 'ee555555', 'lark-cli calendar +create --description "format-exempt 用户要求简短" --start x'],
+  ['① 一行流水账（应被拒）', 'aa111111', 'lark-cli calendar +create --description "讨论排期" --start x'],
+  ['② 照做用 $(cat)（应放行）', 'bb222222', 'lark-cli calendar +create --summary "【可删】x" --description "$(cat /tmp/d.md)" --start x'],
+  // ③ 用产品专家的真实写法：粗体多段 + 真换行。它不含【MODE】也不含「背景/诉求」，
+  //    川哥认可「没问题」——门必须放行，否则就是按我的词表误拦用户认可的产物。
+  ['③ 粗体多段真换行（产品专家写法，应放行）', 'cc333333', 'lark-cli calendar +create --summary "周会" --description "**议题**：动作门验证\n\n**目的**：验证流程\n\n**议程**：\n1. 建日程\n2. 回读校验" --start x'],
+  ['④ 内联【MODE】骨架多段（应放行）', 'gg777777', 'lark-cli calendar +create --summary "周会" --description "【交付】\n\nB 背景：x\nR 诉求：y" --start x'],
+  ['⑤ 字面反斜杠 n（应被拒）', 'hh888888', 'lark-cli calendar +create --description "测试\\n\\n**目的**：x" --start x'],
+  ['⑥ 普通命令（不该被门碰）', 'dd444444', 'ls -la /home/agent'],
+  ['⑦ 显式豁免（应放行）', 'ee555555', 'lark-cli calendar +create --description "format-exempt 用户要求简短" --start x'],
 ]
 
 for (const [name, sid, cmd] of CASES) {
