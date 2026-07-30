@@ -245,3 +245,32 @@ test('⑪ 已有日志不被补建动作截断（追加模式）', async () => {
   assert.equal(spec.larkAudit, true)
   assert.equal((await fs.stat(logPath)).size, before, '已有日志尺寸必须不变（否则偏移检测会误判 tampered）')
 })
+
+test('⑫ 回归：日程类读命令必须判 read（漏了就会变成回读门的误拒）', () => {
+  // 2026-07-31 真机误判：AI 专家建完日程确实跑了 calendar +get，
+  // 但 READ_RE 没收 +get → 落 other → 回读门判「写完没回读」。
+  // 对「事实清单」漏报只是少说一句话，对**门**漏报就是冤枉合规的 Bot。
+  for (const cmd of [
+    'calendar +get --as --calendar-id --event-id',
+    'calendar +search-event --as --query --start --end',
+    'calendar +room-find --as --min-capacity --slot',
+    'calendar +attendee-list --as --event-id',
+    'calendar +agenda --as',
+  ]) {
+    assert.equal(parseAuditLine(LINE(cmd)).kind, 'read', cmd)
+  }
+  // 写命令不能被误伤
+  for (const cmd of ['calendar +create --as --summary', 'sheets +cells-set --range']) {
+    assert.equal(parseAuditLine(LINE(cmd)).kind, 'write', cmd)
+  }
+})
+
+test('⑬ 回放 2026-07-31 真实序列：回读门不再误判', async () => {
+  const { judgeReadback } = await import('../lib/grok-gates.mjs')
+  // AI 专家 17:05 那一轮的真实调用（取自 /srv/h-platform/audit/gate 同期审计日志）
+  const real = ['calendar +create --as --summary --start --end', 'calendar +get --as --calendar-id --event-id']
+  const audited = { calls: real.map((c) => parseAuditLine(LINE(c))), tampered: false }
+  assert.equal(audited.calls[0].kind, 'write')
+  assert.equal(audited.calls[1].kind, 'read')
+  assert.equal(judgeReadback(audited).verdict, 'allow', '真实的写后回读必须判合规')
+})
