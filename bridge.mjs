@@ -46,8 +46,10 @@ import {
   ensureUserMemoryMcp,
   ensureUserKimiScaffold,
   isOmpEngine,
+  larkAuditEnabledFor,
   resolveSandboxSpec,
 } from './lib/sandbox.mjs'
+import { auditLogPathFor, createLarkAudit } from './lib/lark-audit.mjs'
 import {
   buildHealthSnapshot,
   createHealthState,
@@ -196,6 +198,13 @@ function log(...args) {
   const file = process.env.LOG_FILE
   if (file) fs.appendFile(file, `${line}\n`).catch(() => {})
 }
+
+/**
+ * lark-cli 调用审计（A 方案，2026-07-30）。无状态单例。
+ * 采集在沙箱内的 wrapper，这里只负责"任务前记偏移 / 任务后读增量 / 转成一行事实"。
+ * 灰度由 `H_LARK_AUDIT` 控制（首发只给 owner）。
+ */
+const larkAudit = createLarkAudit({ log })
 
 /**
  * F5 · 两阶段 yield 的窗口时长。0 = 关（任务跑完才回，老行为）。
@@ -2746,6 +2755,13 @@ async function startApp(cred, ctx, shared) {
                 await followUpQueue.markApplied(deliveryScope, taskJournal.taskId, taskJournal.taskId)
                 sessionRuntime.clearStop(sessionKey)
                 const started = Date.now()
+                // A 方案（2026-07-30）：记下 lark-cli 审计日志的当前偏移，任务结束读增量。
+                // 用偏移而非在日志里写标记——沙箱内 Bot 能读该日志，偏移只在 host 侧内存，
+                // 它无法感知也无法针对性伪造；顺带 newSize<offset 就是 truncate 信号。
+                const larkAuditHandle =
+                  ctx.kind === 'user' && larkAuditEnabledFor(ctx.uid)
+                    ? await larkAudit.begin(auditLogPathFor(ctx.uid))
+                    : null
                 let beat = 0
                 // 流式卡片自己在动，再发心跳卡就是刷屏 → 流式活着时跳过
                 let streaming = false
@@ -3117,6 +3133,29 @@ async function startApp(cred, ctx, shared) {
                   mainRunSettled = true
                   mainRunOk = true
                   const sec = Math.round((Date.now() - started) / 1000)
+                  // A 方案：把"本次真实执行了哪些飞书调用"作为事实附在结果末尾。
+                  // 刻意不做"你在撒谎"的判断——语义检测不可靠（"表格改好了"不含
+                  // "已写入"），机器替人下结论会误伤；把真实命令名摆出来，用户自己
+                  // 对照 Bot 的说法即可。零调用时不加（纯聊天不需要这行噪音）。
+                  // ⚠️ 只拼进**发送载荷**，绝不改 reply 本身——reply 还要喂记忆捕获
+                  // 与 replyChars 统计，平台附加信息不该混进用户记忆。
+                  let larkFacts = ''
+                  if (larkAuditHandle) {
+                    const audited = await larkAudit.collect(larkAuditHandle)
+                    const line = audited && audited.calls.length > 0
+                      ? larkAudit.formatFactLine(audited)
+                      : null
+                    if (line) {
+                      larkFacts = `\n\n---\n${line}`
+                      log(
+                        'lark-audit',
+                        `uid=${ctx.uid}`,
+                        `calls=${audited.calls.length}`,
+                        `writes=${audited.writes.length}`,
+                        audited.tampered ? 'TAMPERED' : '',
+                      )
+                    }
+                  }
                   // F5.1：后台任务把结果摘要记进注册表——任务面板「召回」按钮的数据源
                   if (bgHandle) bgTasks.recordResult(bgHandle, { ok: true, sec, reply })
                   // 流式：收尾一次性落定标题 + 正文 + 关流式（关不掉的后果见
@@ -3153,7 +3192,7 @@ async function startApp(cred, ctx, shared) {
                     payload: {
                       kind: 'card',
                       title: successTitle,
-                      body: reply,
+                      body: reply + larkFacts,
                       template: 'green',
                       enableForward: !(cfgUrl || memUrl),
                     },
@@ -3168,14 +3207,14 @@ async function startApp(cred, ctx, shared) {
                       },
                       inlinePayload: {
                         heading: bt(taskBadge, `✅ 完成 · ${sec}s`),
-                        body: reply,
+                        body: reply + larkFacts,
                         extraElements: [
                           buildCommandButtonsV2(sessionKey, { configUrl: cfgUrl, memoryUrl: memUrl }),
                         ],
                         enableForward: !(cfgUrl || memUrl),
                       },
                       sendFresh: () =>
-                        sendReply(client, taskChatId, reply, {
+                        sendReply(client, taskChatId, reply + larkFacts, {
                           title: successTitle,
                           template: 'green',
                           forceCard: true,

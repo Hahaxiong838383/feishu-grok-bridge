@@ -1,0 +1,45 @@
+#!/bin/sh
+# lark-cli 调用审计 wrapper（H 平台 · 2026-07-30）
+#
+# 为什么存在：Bot 会声称"已更新飞书表格"而实际一次写命令都没发过
+# （2026-07-30 实证：某用户 Bot 全天只跑了 wiki spaces + sheets +cells-get 两条读命令，
+# 却回复"已写入 A35 并标红 rgb(255,0,0)"）。平台需要一份不依赖 Bot 自述的调用事实。
+#
+# 挂载方式：ro-bind 覆盖 <cli>/bin/lark-cli（Go 二进制）本身。
+# run.js 用 path.join(__dirname,"..","bin","lark-cli") 调它，所以连"绕过 PATH
+# 直接调二进制"也会经过本 wrapper。真二进制被 ro-bind 到 $REAL。
+#
+# ⚠️ 铁律 fail-open：本脚本任何自身故障都不得阻断用户命令。
+#    记录部分整体包在 { } 2>/dev/null || true 里，主体只有最后一行 exec。
+#
+# 隐私：只记命令结构——遇到第一个 '-' 开头的参数后，不再记录任何位置参数。
+#    因此 `--cells '[{"value":"张三 绩效…"}]'` 这类载荷的**值永不进日志**，
+#    只留下 flag 名（--cells）。
+
+REAL="${H_LARK_REAL:-/opt/lark-cli-real}"
+LOG="${H_LARK_AUDIT_LOG:-/var/lark-audit}"
+
+{
+  _s=''
+  _seenflag=0
+  for _a in "$@"; do
+    case "$_a" in
+      -*)
+        _seenflag=1
+        # --flag=value → --flag（值丢弃）
+        _s="$_s ${_a%%=*}"
+        ;;
+      *)
+        # 位置参数只在尚未出现任何 flag 前记录（= 域/子命令/方法）
+        [ "$_seenflag" = 0 ] && _s="$_s $_a"
+        ;;
+    esac
+  done
+  printf '%s\tuid=%s\tpid=%s\tcmd=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "${H_AUDIT_UID:-unknown}" \
+    "$$" \
+    "${_s# }" >> "$LOG"
+} 2>/dev/null || true
+
+exec "$REAL" "$@"
