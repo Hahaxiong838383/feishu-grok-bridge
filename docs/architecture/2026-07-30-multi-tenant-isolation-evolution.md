@@ -71,7 +71,7 @@ Rootless/gVisor Tenant Cell，未来企业或任意代码场景再进入 microVM
 flowchart TD
     F["飞书 Bot / 用户后台"] --> G["共享 Gateway / Bridge"]
     G --> I["Tenant Identity\n签名 tenantContext"]
-    I --> P["Policy Engine\n权限/风险/额度"]
+    I --> P["Policy Engine\nRuleManifest/权限/风险/额度"]
     P --> R["Execution Router"]
 
     R --> N["L1 No-Shell Worker\n普通对话/结构化工具"]
@@ -117,13 +117,14 @@ Bridge 只生成一次租户上下文，后续 RPC、队列、工具、记忆、
 - tenantContext 过期、签名错误、appId 与用户绑定不一致时 fail closed。
 - 日志只记录哈希标识、策略版本和拒绝原因，不记录 open_id、Token 或任务正文。
 
-### 4.2 Tool Gateway
+### 4.2 Tool Gateway 与规则合规闭环
 
-Gateway 的强制机制、Hook 生命周期、绕过边界和 Mini 原生恶意 Runner POC 单独记录在
+Gateway 的规则合规闭环、Hook 生命周期、能力边界和 Mini 原生合规/对抗 Runner POC 单独记录在
 `docs/architecture/2026-07-30-mandatory-action-gateway-hooks.md`。该文档是 P0 实施和验收的
 直接规范；本节只保留总体架构职责。
 
-Agent 不直接持有飞书、数据库、记忆或 Connector 的长期凭据，而是提交结构化意图：
+每个任务先加载并确认版本化 RuleManifest，再提交规则映射后的计划和结构化意图。Agent 不直接持有
+飞书、数据库、记忆或 Connector 的长期凭据：
 
 ```json
 {
@@ -137,12 +138,18 @@ Agent 不直接持有飞书、数据库、记忆或 Connector 的长期凭据，
 
 Tool Gateway 负责：
 
+- 校验 Agent 已确认当前 RuleManifest，且计划覆盖全部 blocking 规则。
 - 校验 tenantContext 与资源归属。
 - 判断 app 权限、user 权限和是否需要人工确认。
 - 使用短期、最小 scope 凭据执行。
 - 权限不足时返回标准 `user_action_required`，由现有权限卡 Broker 自动续跑。
 - 对写操作统一加 idempotency key、审计和写后回读。
+- 在计划、动作、验证或完成任一阶段不合规时返回 rule ID 和纠正要求，要求 Agent 重新规划。
+- 多次纠正仍失败时写 `blocked_by_rule`，禁止执行剩余动作、送达成功结果或写 completed 终态。
 - 禁止 Runner 自行读取凭据文件、直连控制面数据库或绕过 Gateway 发飞书请求。
+
+目标是保证 Agent 的所有可观察行为必须遵守统一规则，而不是仅在 Agent 违规后拦截副作用。平台不
+宣称控制模型隐藏的内部思维；它强制计划、工具调用、持久写入、送达内容和完成状态具备合规证据。
 
 初期不要求一次迁移所有 CLI；优先收口飞书写操作、记忆写入、Connector 和高风险文件操作。
 
@@ -185,7 +192,7 @@ Tool Gateway 负责：
 ### P0：不改 Runner 的隔离补强
 
 1. 定义并贯穿 tenantContext；先覆盖 Bridge → Worker RPC → Outbox/TaskSessionLog。
-2. 抽象 Tool Gateway 接口，先代理飞书写操作与记忆写入。
+2. 定义 RuleManifest、Plan/Action/Verification/Completion Gate，再由 Tool Gateway 先代理飞书写操作与记忆写入。
 3. 每租户 systemd Slice/cgroup，增加 CPU、内存、TasksMax 和匿名资源观测。
 4. 设计独立 netns/强制出站代理，封锁宿主机 loopback。
 5. 凭据改为任务级短 Token 或 Gateway 代执行；Runner 不再读取长期凭据。
@@ -220,6 +227,10 @@ Tool Gateway 负责：
 | tenantContext 防伪 | 改 tenantId/appId/executionClass/过期时间均被拒绝，且不执行 Runner/工具 |
 | 跨租户文件 | A 读取 B/owner HOME 为不可见或权限拒绝 |
 | 跨租户工具 | A 使用 B 的日历、记忆、Bot 或 Connector 被 Tool Gateway 拒绝 |
+| 规则加载 | Agent 未加载本地 Hook/Skill 时仍收到 RuleManifest；无法确认 blocking 规则时任务不启动 |
+| 计划纠正 | 不合规计划/Action Intent 返回 rule ID 和纠正要求；重规划合规后才可执行 |
+| 完成合规 | 缺权限、确认、脱敏、审计、回读或 ACK 时不能送达成功结果或写 completed |
+| 规则阻断 | 达到最大纠正次数后状态为 `blocked_by_rule`，合规轨迹可审计 |
 | 凭据隔离 | Runner 环境、文件、日志、trace、TaskSessionLog 均无长期凭据 |
 | 网络隔离 | Tenant Cell 无法访问宿主机 loopback、Bridge health、Worker socket 和控制面内网端口 |
 | 资源隔离 | A 压满 CPU/内存/进程数时，B 的短任务仍可完成并主动送达 |
