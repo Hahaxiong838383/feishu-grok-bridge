@@ -29,6 +29,26 @@ import {
 } from './skills-scan.mjs'
 
 const MAX_USER_SKILLS = 50
+const FRONTMATTER_RE = /^---\r?\n[\s\S]*?\r?\n?---[ \t]*\r?\n?/
+
+function sha256Text(content) {
+  return crypto.createHash('sha256').update(Buffer.from(content, 'utf8')).digest('hex')
+}
+
+function stripForkNote(content) {
+  const source = String(content || '')
+  const frontmatter = source.match(FRONTMATTER_RE)?.[0] || ''
+  const rest = source.slice(frontmatter.length)
+  const note = rest.match(/^<!--\r?\n复制自 H 平台共享 skill[\s\S]*?-->\r?\n?/)
+  return note ? frontmatter + rest.slice(note[0].length) : source
+}
+
+function recordedForkSourceSha(skill) {
+  const metadata = String(skill?.origin?.sourceSha || '').toLowerCase()
+  if (/^[a-f0-9]{12,64}$/.test(metadata)) return metadata
+  const note = String(skill?.content || '').match(/原版 sha256:\s*([a-f0-9]{12,64})/i)
+  return String(note?.[1] || '').toLowerCase()
+}
 
 export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns = [] } = {}) {
   // skills 用 null 原型：key 由外部可控，普通对象会把 '__proto__'/'constructor'
@@ -87,6 +107,43 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
 
   function get(key) {
     return has(key) ? data.skills[key] : null
+  }
+
+  function refreshPristineForks(sourceKey, sourceSkill) {
+    let count = 0
+    for (const [forkKey, forkSkill] of Object.entries(data.skills)) {
+      if (forkSkill?.origin?.type !== 'fork' || forkSkill.origin.sourceUrl !== sourceKey) continue
+      const recordedSha = recordedForkSourceSha(forkSkill)
+      if (!recordedSha) continue
+      const bodySha = sha256Text(stripForkNote(forkSkill.content))
+      if (!bodySha.startsWith(recordedSha)) continue
+      const layerLabel = sourceSkill.layer === 'platform'
+        ? '系统全局层'
+        : sourceSkill.layer.startsWith('org:')
+          ? `公司部门层·${sourceSkill.layer.slice(4)}`
+          : '共享'
+      const content = buildForkContent(sourceSkill, layerLabel, {
+        copiedAt: forkSkill.addedAt,
+        syncedAt: new Date().toISOString(),
+      })
+      forkSkill.content = content
+      forkSkill.sha256 = sha256Text(content)
+      forkSkill.size = Buffer.byteLength(content, 'utf8')
+      forkSkill.description = sourceSkill.description || ''
+      forkSkill.summaryZh = sourceSkill.summaryZh || ''
+      forkSkill.url = sourceSkill.url || ''
+      forkSkill.origin = {
+        ...forkSkill.origin,
+        sourceSha: sourceSkill.sha256,
+        tracking: 'pristine',
+      }
+      forkSkill.updatedAt = new Date().toISOString()
+      forkSkill.installedAt = null
+      forkSkill.installedSha = null
+      count += 1
+      log('pristine fork followed upstream', sourceKey, '→', forkKey)
+    }
+    return count
   }
 
   /**
@@ -179,9 +236,12 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
       skill.updatedAt = new Date().toISOString()
     }
     data.skills[key] = skill
+    const followedForks = current && current.sha256 !== skill.sha256 && lay.kind !== 'user'
+      ? refreshPristineForks(key, skill)
+      : 0
     await save()
     log(current ? 'skill replaced' : 'skill added', key, status, `${buf.length}B`, skill.sha256.slice(0, 8))
-    return { ok: true, skill, key, changed: !unchanged }
+    return { ok: true, skill, key, changed: !unchanged, followedForks }
   }
 
   /**
@@ -276,16 +336,20 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
    * 后可在自己沙箱里随意调整。注释插在 frontmatter 之后——SKILL.md 的 `---`
    * 必须是文件第一行，HTML 注释放最前会破坏 frontmatter 解析。
    */
-  function buildForkContent(src, layerLabel) {
+  function buildForkContent(src, layerLabel, { copiedAt = new Date().toISOString(), syncedAt = '' } = {}) {
+    const copiedLabel = new Date(copiedAt).toISOString().slice(0, 16).replace('T', ' ')
+    const syncedLabel = syncedAt
+      ? ` · 最近同步: ${new Date(syncedAt).toISOString().slice(0, 16).replace('T', ' ')}`
+      : ''
     const note = `<!--
 复制自 H 平台共享 skill「${src.name}」（${layerLabel}）
-原版 sha256: ${src.sha256.slice(0, 12)} · 复制时间: ${new Date().toISOString().slice(0, 16).replace('T', ' ')}
-这是你的个人副本（可自行修改）；与共享版同名时，你的副本优先生效。
+原版 sha256: ${src.sha256.slice(0, 12)} · 复制时间: ${copiedLabel}${syncedLabel}
+这是你的个人副本：未修改时自动跟随共享版；一旦修改正文即停止自动同步。
 -->
 `
     // frontmatter 块：首行 ---，到闭合 --- 行（含 CRLF、空 frontmatter `---\n---`）。
     // 命中则注释插在其后；否则整体前置（无 frontmatter 的裸 SKILL.md）。
-    const m = src.content.match(/^---\r?\n[\s\S]*?\r?\n?---[ \t]*\r?\n?/)
+    const m = src.content.match(FRONTMATTER_RE)
     if (m) {
       const cut = m[0].length
       return src.content.slice(0, cut) + note + src.content.slice(cut)
@@ -317,7 +381,12 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
       status: 'active',
       description: src.description || '',
       summaryZh: src.summaryZh || '',
-      origin: { type: 'fork', sourceUrl: key },
+      origin: {
+        type: 'fork',
+        sourceUrl: key,
+        sourceSha: src.sha256,
+        tracking: 'pristine',
+      },
       createdBy: String(uid).slice(0, 64), // 复制出来的副本归复制人
       addedAt: new Date().toISOString(),
       installedAt: null,

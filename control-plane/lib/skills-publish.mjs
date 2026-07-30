@@ -18,5 +18,6 @@ export async function publishPlatformSkill(skillsStore, body = {}) {
     sha256: result.skill.sha256,
     size: result.skill.size,
     changed: result.changed,
+    followedForks: result.followedForks || 0,
   }
 }
