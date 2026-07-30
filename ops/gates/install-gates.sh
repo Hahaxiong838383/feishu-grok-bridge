@@ -7,7 +7,13 @@ REPO="$HOME/feishu-grok-bridge"
 mkdir -p "$SHARED/bin" "$SHARED/policy" /srv/h-platform/audit/gate
 
 install -m 0755 "$REPO/ops/gates/h-gate-pretool" "$SHARED/bin/h-gate-pretool"
-install -m 0644 "$REPO/ops/gates/gates.conf" "$SHARED/policy/gates.conf"
+# ⚠️ conf 是**运行态策略**（GATE_MODE 会被现场改），仓库那份只是初始模板。
+# 已存在就绝不覆盖——否则任何人重跑本脚本都会把 enforce 悄悄打回 audit。
+if [ -e "$SHARED/policy/gates.conf" ]; then
+  echo "  策略文件已存在，保持现状不覆盖：$(grep -E '^GATE_MODE' "$SHARED/policy/gates.conf")"
+else
+  install -m 0644 "$REPO/ops/gates/gates.conf" "$SHARED/policy/gates.conf"
+fi
 
 echo "=== 已装 ==="
 ls -la "$SHARED/bin/h-gate-pretool" "$SHARED/policy/gates.conf"

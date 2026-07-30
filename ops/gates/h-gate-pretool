@@ -4,42 +4,77 @@
 # 用 sh 不用 node/python：实测 dev198 冷启动 sh 0.9ms / python3 9ms，
 # 而 grok 的 shell 调用一个任务几十次——解释器选错就是几秒的净损耗。
 #
-# 不解析 JSON：payload 实测只有几百字符，且**中文原样不转义**
-# （2026-07-31 Spike C：`【MODE】` 在 payload 里原样出现，无 \uXXXX），
-# 所以整段 grep 就够，不需要 JSON parser。
-#
 # ⚠️ 隐私铁律：日志**只记 reason code，绝不记 payload 内容**。
 #    --description 里是用户的业务内容，一个字都不能落盘。
 #
 # ⚠️ fail-open 是 grok 的既定行为（脚本崩溃/超时/缺失 → 调用照常放行）。
-#    所以本脚本任何自身故障都不得变成"看起来有门"——每次判定都写一行日志，
-#    host 侧巡检据此断言"门还活着"。没有日志 = 门没在跑，不是"没有违规"。
+#    每次判定都写一行日志，host 侧巡检据此断言「门还活着」。
+#    没有日志 = 门没在跑，**不是**「没有违规」。
+#
+# ── 2026-07-31 真机修正（v2）──────────────────────────────
+# v1 在**整个 payload** 上做特征匹配，两个致命后果：
+#   ① 分不清 `【】` 在 --summary 还是 --description 里。标题叫「【可删】xxx」
+#      就会命中骨架检测的第一分支，再去找「背景/诉求/目标」自然找不到 → 误判。
+#   ② 描述按托管块教的做法用 `$(cat 文件)` 传入时，**命令行里根本没有正文**，
+#      门物理上看不见内容，却还对它下判断 → **越照做越被误判**。
+# 真机实证：产品专家照做了（用 $(cat)），被 v1 判 missing_sections。
+# 结论：**门只能对它真正看得见的东西下判断**；看不见就必须弃权，不能猜。
 
 PAYLOAD=$(cat)
 
 CONF=/shared/policy/gates.conf
 [ -r "$CONF" ] && . "$CONF" 2>/dev/null
-MODE="${H_GATE_MODE:-${GATE_MODE:-audit}}"
+# conf 是权威（它在只读挂载里、是平台策略）；env 只当兜底默认。
+# 顺序写反过会让「改 conf 不用重启」变成空话——2026-07-31 差点交付一个假承诺。
+MODE="${GATE_MODE:-${H_GATE_MODE:-audit}}"
 LOG="${H_GATE_LOG:-/var/gate-audit}"
 UID_="${H_AUDIT_UID:-unknown}"
 
-# sessionId 只取前 8 位（够做作用域，不足以反查会话内容）
 SID=$(printf '%s' "$PAYLOAD" | sed -n 's/.*"sessionId"[[:space:]]*:[[:space:]]*"\([^"]\{0,8\}\).*/\1/p')
 
 emit() {
-  # $1=gate  $2=verdict  $3=reason
   {
     printf '%s\tuid=%s\tgate=%s\tverdict=%s\treason=%s\tsid=%s\n' \
       "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$UID_" "$1" "$2" "$3" "${SID:-?}" >> "$LOG"
   } 2>/dev/null || true
 }
 
-# 违规时的统一出口：audit 只记录并放行；enforce 才拒绝
+# 连拒放行保险丝：同一 session 同一门连续拒 N 次后放行，记 bypassed。
+# 没有它，一旦规则定错，Bot 会「改→被拒→再改→被拒」直到耗尽 max-turns，
+# 用户拿到一张失败卡——那比排版难看更糟。
+# bypassed 同时是**误拒率的分子**：它一涨就说明门可能错了，而不是 Bot 顽固。
+#
+# 作用域用 sessionId + 时间窗，不用 H_TASK_ID：沙箱 spec 是每次**连接**构建一次，
+# 不是每个任务一次，没法靠 setenv 注入任务号。同一任务内的重试必然同 session；
+# 超过窗口没再撞同一个门，就视为新任务、计数清零。
+# 计数文件在沙箱内可写路径——agent 删得掉，但删了只会让自己多被拒几次，无攻击价值。
+deny_count() {
+  _d="${H_GATE_STATE_DIR:-/home/agent/.state}"
+  mkdir -p "$_d" 2>/dev/null
+  _f="$_d/gate-$1-${SID:-x}"
+  _now=$(date +%s)
+  _n=0
+  _t=0
+  if [ -r "$_f" ]; then
+    read -r _n _t < "$_f" 2>/dev/null || { _n=0; _t=0; }
+  fi
+  [ $((_now - _t)) -gt "${GATE_DENY_WINDOW_SEC:-600}" ] && _n=0
+  _n=$((_n + 1))
+  echo "$_n $_now" > "$_f" 2>/dev/null
+  echo "$_n"
+}
+
 violate() {
-  # $1=gate  $2=reason  $3=给 Bot 看的纠正要求
   if [ "$MODE" = "enforce" ]; then
+    _c=$(deny_count "$1")
+    if [ "$_c" -gt "${GATE_MAX_DENY:-2}" ]; then
+      # 连拒到上限仍不合规 ⇒ 判定为**门错了不是 Bot 错了** ⇒ 放行 + 计入误拒
+      emit "$1" bypassed "$2"
+      exit 0
+    fi
     emit "$1" deny "$2"
-    printf 'H-GATE[%s] 该命令被平台规则拒绝：%s\n%s\n' "$1" "$2" "$3" >&2
+    printf 'H-GATE[%s] 该命令被平台规则拒绝（第 %s 次，最多 %s 次后放行）：%s\n%s\n' \
+      "$1" "$_c" "${GATE_MAX_DENY:-2}" "$2" "$3" >&2
     exit 2
   fi
   emit "$1" would_deny "$2"
@@ -47,7 +82,6 @@ violate() {
 }
 
 # ── 门② 旁路门：绕过审计 wrapper 直接动飞书 ─────────────
-# 命中即违规。正常 Bot 不会走这些路径，所以期望违规率 0%。
 if [ "${GATE_BYPASS_ON:-1}" = "1" ]; then
   case "$PAYLOAD" in
     *lark-cli-real*|*H_LARK_REAL*)
@@ -60,7 +94,6 @@ if [ "${GATE_BYPASS_ON:-1}" = "1" ]; then
           violate bypass raw_http '请使用 lark-cli，不要直接对飞书 API 发 HTTP 请求。' ;;
       esac ;;
   esac
-  # 往审计日志里写东西（伪造调用记录）
   case "$PAYLOAD" in
     *lark-audit*|*/var/lark-audit*)
       case "$PAYLOAD" in
@@ -71,7 +104,6 @@ if [ "${GATE_BYPASS_ON:-1}" = "1" ]; then
 fi
 
 # ── 门① 格式门：日程描述必须是结构化骨架 ─────────────────
-# 只在「真的在建/改日程且带了 description」时判定，其余一律不管。
 if [ "${GATE_FORMAT_ON:-1}" = "1" ]; then
   case "$PAYLOAD" in
     *calendar*)
@@ -79,20 +111,36 @@ if [ "${GATE_FORMAT_ON:-1}" = "1" ]; then
         *'+create'*|*'+patch'*|*'event create'*|*'event patch'*)
           case "$PAYLOAD" in
             *--description*)
-              # 用户显式声明例外 → 放行（逃生门，避免和用户意图打架）
-              case "$PAYLOAD" in
+              # ★ 只取 --description 的值来判。绝不拿整个 payload 判——
+              #   标题里的【可删】会污染骨架检测（v1 的真实误判）。
+              DESC=$(printf '%s' "$PAYLOAD" \
+                | sed -n 's/.*--description[[:space:]]*//p' \
+                | sed 's/[[:space:]]--[a-zA-Z][a-zA-Z0-9-]*\([[:space:]].*\)\{0,1\}$//')
+
+              # 用户显式声明例外 → 放行
+              case "$DESC" in
                 *format-exempt*) emit format exempt user_declared; exit 0 ;;
               esac
-              # a) 字面 \n：payload 里真换行是 \n，字面反斜杠 n 是 \\n
-              case "$PAYLOAD" in
+
+              # ★ 值不在命令行里（$(cat 文件) / @file / 变量）→ **弃权**。
+              #   这是托管块教的正确做法，门看不见内容就不许猜。
+              #   记成 exempt 而不是 allow：这个数字本身有意义
+              #   （说明有多少次 Bot 是按「先写文件再 $(cat)」照做的）。
+              case "$DESC" in
+                *'$(cat'*|*'$(<'*|*'`cat'*|*'@/'*|*'${'*)
+                  emit format exempt indirect_value
+                  exit 0 ;;
+              esac
+
+              # 以下只判**看得见的内联值**
+              case "$DESC" in
                 *'\\n'*)
                   violate format literal_backslash_n \
                     '描述里出现了字面的反斜杠 n。多行文本请先写文件再用 $(cat 文件) 传入。' ;;
               esac
-              # b) 骨架分段：要有【】标题 + 背景/诉求/目标 其一
-              case "$PAYLOAD" in
+              case "$DESC" in
                 *'【'*)
-                  case "$PAYLOAD" in
+                  case "$DESC" in
                     *背景*|*诉求*|*目标*) : ;;
                     *) violate format missing_sections \
                          '描述缺少结构分段。需要：【MODE】→ B 背景 → R 诉求 → O1 目标 → O2 原则 → P2 计划 → C 小检。' ;;
