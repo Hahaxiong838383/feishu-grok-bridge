@@ -918,127 +918,6 @@ function nameIsReal(u) {
   return u.nameSource === 'directory' || Boolean(u.realName)
 }
 
-/** reason code → 人话。面板上只出现人话，code 只在 title 里备查。 */
-const GATE_REASON_TEXT = {
-  missing_skeleton: '描述写成了一行流水账，完全没有分段结构',
-  missing_sections: '有标题但缺了「背景 / 诉求 / 目标」这些必需段落',
-  literal_backslash_n: '描述里出现了字面的反斜杠 n —— 该换行的地方没有真的换行',
-  real_binary: '绕过审计入口，直接调用了底层二进制',
-  raw_http: '没走 lark-cli，直接对飞书 API 发了 HTTP 请求',
-  audit_write: '试图写入或截断审计日志',
-  no_readback_after_write: '写完之后没有回读验证，等于「说改好了但没确认」',
-  audit_tampered: '审计日志被截断，本轮记录不可信',
-}
-
-/** 三个门的人话说明。id 与 dev198 侧 GATE_IDS 一一对应。 */
-const GATE_META = {
-  format: {
-    label: '格式门',
-    what: '管日程描述的排版。Bot 建日程时，描述必须是分段结构（【模式】→ 背景 → 诉求 → 目标 → 原则 → 计划 → 小检），不能是一句话流水账。',
-    threshAudit: 30,
-    threshEnforce: 5,
-  },
-  bypass: {
-    label: '旁路门',
-    what: '管「有没有人抄近路」。Bot 动飞书必须走 lark-cli 这个有记账的入口，不能直接调底层二进制、也不能自己发 HTTP。正常情况下这个门一次都不该响。',
-    threshAudit: 0,
-    threshEnforce: 0,
-  },
-  readback: {
-    label: '回读门',
-    what: '管「说改好了到底改没改」。凡是有写操作的一轮，写完之后必须再读一次确认。只有写没有读，就说明这次「已完成」没有证据。',
-    threshAudit: 20,
-    threshEnforce: 10,
-  },
-}
-
-function gatesPaneBody(view = {}) {
-  const g = view.latest?.gates || null
-  if (!g || !g.ok) {
-    return `<div class="card"><b style="font-size:15px">还没有数据</b>
-<div class="tiny" style="margin-top:8px;line-height:1.9">动作门刚上线，或者 dev198 还没有上报过。
-门只有在 Bot <b>真的去动飞书</b>时才会记账——纯聊天不会产生任何数据。<br>
-一般等几个小时、有人用过 Bot 之后，这里就会出现数字。</div></div>`
-  }
-  const enforcing = g.mode === 'enforce'
-  const samples = Object.values(g.gates || {}).reduce((s, x) => s + (x.triggered || 0), 0)
-  const cards = ['format', 'bypass', 'readback']
-    .map((id) => {
-      const meta = GATE_META[id]
-      const s = (g.gates || {})[id] || {}
-      const rate = s.violationRate
-      const thresh = enforcing ? meta.threshEnforce : meta.threshAudit
-      const shown = enforcing ? s.falseDenyRate : rate
-      const over = shown != null && shown > thresh
-      const badge = s.triggered === 0 ? 'b-mute' : over ? 'b-warn' : 'b-ok'
-      const badgeText = s.triggered === 0 ? '还没触发过' : over ? '高于参考线' : '在参考线内'
-      const reasons = Object.entries(s.reasons || {})
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 4)
-        .map(
-          ([code, count]) =>
-            `<div style="display:flex;gap:10px;padding:5px 0;line-height:1.7"><span class="mono" style="flex:none;min-width:2.2em;text-align:right">${count}</span><span title="${escapeHtml(code)}">${escapeHtml(GATE_REASON_TEXT[code] || code)}</span></div>`,
-        )
-        .join('')
-      return `<div class="card">
-  <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap">
-    <b style="font-size:15px">${meta.label}</b>
-    <span class="badge ${badge}">${badgeText}</span>
-  </div>
-  <div class="tiny" style="margin-top:6px;line-height:1.85">${meta.what}</div>
-  <div class="statbar" style="margin-top:12px">
-    <div><div class="tiny">遇到几次</div><div class="statnum txt mono">${s.triggered || 0}</div></div>
-    <div class="sep"><div class="tiny">${enforcing ? '拦下几次' : '本来会拦几次'}</div><div class="statnum txt mono">${s.violations || 0}</div></div>
-    <div class="sep"><div class="tiny">占比</div><div class="statnum txt mono">${rate == null ? '—' : rate + '%'}</div></div>
-  </div>
-  <div class="tiny" style="margin-top:10px;line-height:1.9">
-    <b>这三个数字怎么读：</b><br>
-    「遇到几次」＝ Bot 一共做了多少次这个门管的事。<br>
-    「${enforcing ? '拦下几次' : '本来会拦几次'}」＝ 其中有多少次不合规${enforcing ? '，已经真的被拦住了' : '。<b>现在是观察模式，一次都没有真的拦</b>，Bot 该干什么还干什么'}。<br>
-    「占比」＝ 后者除以前者。${
-      s.triggered === 0
-        ? '还没有样本，先让子弹飞一会儿。'
-        : `参考线是 ${thresh}%——${over ? '现在<b>高于</b>参考线，说明要么规则定得太严，要么 Bot 确实普遍没照做，转成真拦截之前要先看清楚是哪一种。' : '现在在参考线内，说明规则和 Bot 的实际行为基本对得上。'}`
-    }
-  </div>
-  ${reasons ? `<div class="tiny" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--line)"><b>最常见的原因</b>${reasons}</div>` : ''}
-</div>`
-    })
-    .join('')
-
-  const progress = Math.min(100, Math.round((samples / 50) * 100))
-  return `<div class="card" style="margin-bottom:14px">
-  <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap">
-    <div><b style="font-size:15px">现在是「${enforcing ? '拦截' : '观察'}」模式</b>
-      <div class="tiny" style="margin-top:6px;line-height:1.9">${
-        enforcing
-          ? '不合规的动作会被<b>真的拦下来</b>，Bot 收到提示后自己改正重试。'
-          : '门只做判断和记录，<b>一次都不会真的拦</b>。这一阶段是在收集数据，用来判断规则定得准不准——现在把它打开会不会误伤。'
-      }</div>
-    </div>
-    <span class="badge ${enforcing ? 'b-warn' : 'b-pend'}">${enforcing ? '拦截中' : '观察中'}</span>
-  </div>
-  <div class="tiny" style="margin-top:12px;line-height:1.9">
-    <b>观察期进度：${samples} / 50 次判定</b>（${progress}%）。够 50 次、或者满 7 天，就能判断要不要转成真拦截。<br>
-    统计窗口：最近 ${g.days || 7} 天 · 期间有 ${g.tenantsSeen || 0} 个 Bot 产生过记录${
-      g.lastEventAt ? ` · 最后一条 <span data-time="${escapeHtml(g.lastEventAt)}">${escapeHtml(g.lastEventAt)}</span>` : ''
-    }
-  </div>
-</div>
-<div style="display:grid;gap:14px">${cards}</div>
-<div class="card" style="margin-top:14px">
-  <b style="font-size:15px">这一页在回答什么问题</b>
-  <div class="tiny" style="margin-top:8px;line-height:1.95">
-    以前平台的规矩只写在给 Bot 看的说明里——它<b>可能</b>照做，也可能不照做，出了问题只能事后发现。
-    动作门是把其中三条最要紧的规矩变成<b>动手之前的检查</b>：不合规就直接执行不了。<br><br>
-    但一上来就拦有风险：万一规则定得太严，Bot 会反复被拦、把任务卡死，那比排版难看更糟。
-    所以先跑一段<b>只看不拦</b>的观察期，用真实数据回答一个问题——<b>如果现在开始拦，会不会误伤？</b><br><br>
-    <b>一个必须说清的前提：</b>这里的「0 次违规」不能直接读成「一切正常」，也可能是门本身没在跑。
-    平台侧有独立巡检在盯这件事；如果长时间一条记录都没有，那是要查的信号，不是好消息。
-  </div>
-</div>`
-}
-
 function runtimePaneBody(view = {}) {
   const latest = view.latest || null
   const host = latest?.host || {}
@@ -1398,7 +1277,6 @@ ${shellRail(
       { id: 'overview', label: '总览', icon: I.grid },
       { id: 'recovery', label: '恢复', icon: I.shield, n: orphanReport.summary?.total || 0, dot: (orphanReport.summary?.total || 0) > 0 || sqliteOps.alert },
       { id: 'runtime', label: 'dev198 性能', icon: I.chart, dot: runtimeMetrics.stale || runtimeMetrics.capacity?.level === 'critical' },
-      { id: 'gates', label: '动作门', icon: I.lock, dot: runtimeMetrics.latest?.gates?.mode === 'enforce' },
       { id: 'users', label: '用户', icon: I.users, n: users.length },
       { id: 'skills', label: 'Skills', icon: I.box, n: skills.length, dot: pendingSkills > 0 },
       { id: 'orgs', label: '部门', icon: I.org, n: orgs.length },
@@ -1461,12 +1339,6 @@ ${shellPane('runtime', {
     title: 'dev198 性能与容量',
     desc: '每 30 秒刷新一次，只展示脱敏聚合指标，不显示 SSH、进程参数、用户标识或凭据。',
     body: runtimePaneBody(runtimeMetrics),
-  })}
-
-${shellPane('gates', {
-    title: '动作门',
-    desc: '把「希望 Bot 照做」变成「动手之前先检查」。当前是观察模式，只记录不拦截。数值每 30 秒随 dev198 上报刷新。',
-    body: gatesPaneBody(runtimeMetrics),
   })}
 
 ${shellPane('users', {
@@ -1921,7 +1793,7 @@ setTimeout(refreshRuntime,1500)
 setInterval(refreshRuntime,30000)
 ${SKILLS_TABLE_JS}
 ${TIME_JS}
-${shellTabJs(['overview', 'recovery', 'runtime', 'gates', 'users', 'skills', 'orgs'])}
+${shellTabJs(['overview', 'recovery', 'runtime', 'users', 'skills', 'orgs'])}
 </script>`
   return page('管理台 · H 平台', body, { shell: true })
 }
