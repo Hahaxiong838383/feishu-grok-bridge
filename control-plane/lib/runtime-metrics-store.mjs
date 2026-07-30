@@ -7,6 +7,46 @@ const iso = (value) => {
   return Number.isNaN(date.getTime()) ? '' : date.toISOString()
 }
 
+const GATE_IDS = ['format', 'bypass', 'readback']
+
+/**
+ * 动作门统计的清洗。**必须显式接住**——本文件是严格白名单，
+ * 不在这里列出的字段一律被静默丢弃（面板会永远空着且零报错）。
+ * 门统计只有计数与百分比，没有 uid、没有命令内容，符合本报告"不含用户标识"的约定。
+ */
+function sanitizeGates(input) {
+  if (!input || typeof input !== 'object') return null
+  const src = input.gates && typeof input.gates === 'object' ? input.gates : {}
+  const gates = {}
+  for (const id of GATE_IDS) {
+    const g = src[id] || {}
+    const reasons = {}
+    if (g.reasons && typeof g.reasons === 'object') {
+      for (const [k, v] of Object.entries(g.reasons).slice(0, 12)) {
+        reasons[String(k).slice(0, 40)] = clamp(v, 0, 10 ** 7)
+      }
+    }
+    gates[id] = {
+      triggered: clamp(g.triggered, 0, 10 ** 7),
+      violations: clamp(g.violations, 0, 10 ** 7),
+      bypassed: clamp(g.bypassed, 0, 10 ** 7),
+      exempt: clamp(g.exempt, 0, 10 ** 7),
+      allowed: clamp(g.allowed, 0, 10 ** 7),
+      violationRate: g.violationRate == null ? null : clamp(g.violationRate, 0, 100),
+      falseDenyRate: g.falseDenyRate == null ? null : clamp(g.falseDenyRate, 0, 100),
+      reasons,
+    }
+  }
+  return {
+    ok: input.ok === true,
+    mode: String(input.mode || 'audit').slice(0, 16),
+    days: clamp(input.days, 0, 3650),
+    tenantsSeen: clamp(input.tenantsSeen, 0, 10000),
+    lastEventAt: iso(input.lastEventAt),
+    gates,
+  }
+}
+
 function sanitizeReport(input = {}, receivedAt = new Date().toISOString()) {
   const host = input.host || {}
   const platform = input.platform || {}
@@ -51,6 +91,7 @@ function sanitizeReport(input = {}, receivedAt = new Date().toISOString()) {
       outboxPending: clamp(platform.outboxPending, 0, 10000),
       orphanedTasks: clamp(platform.orphanedTasks, 0, 10000),
     },
+    gates: sanitizeGates(input.gates),
   }
 }
 
