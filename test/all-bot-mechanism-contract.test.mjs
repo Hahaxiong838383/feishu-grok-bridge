@@ -129,7 +129,10 @@ test('所有 Bot 的 lark-cli 授权只使用当前机器人直授权页', async
   const source = await fs.readFile(bridgeUrl, 'utf8')
   assert.match(source, /ctx\.kind === 'owner'[\s\S]{0,160}uid: 'owner'/)
   assert.match(source, /userRoot: process\.env\.HOME \|\| '\/home\/chuan'/)
-  assert.equal((source.match(/larkAuthTarget && larkAuthBroker/g) || []).length, 2)
+  // 3 处：权限卡路径 + 真实消息任务路径 + proactive 探针路径（2026-07-30 补齐，
+  // 验收通道必须与生产同构，否则授权卡行为永远测不到）
+  assert.equal((source.match(/larkAuthTarget && larkAuthBroker/g) || []).length, 3)
+  assert.match(source, /user action delivered \(proactive\)/)
   assert.match(source, /request\.kind === 'feishu_cli_auth' \? '' : request\.url/)
   assert.match(source, /domains: request\.domains \|\| \[\]/)
   assert.match(source, /scopes: request\.scopes \|\| \[\]/)

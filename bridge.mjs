@@ -1751,6 +1751,55 @@ async function startApp(cred, ctx, shared) {
         mapStore,
         sessionRuntime: null,
         taskMode,
+        // 授权墙卡片：与真实消息路径的 onUserActionRequired 同构（送达目标改
+        // receiveId）。此前探针通道不带回调 → 检测器整个跳过 → 验收通道
+        // 永远测不到生产的发卡行为（2026-07-30 真机踩实：v2/v3 探针都只能
+        // 收到文本链接）。proactive 任务已结束就不自动重跑，授权完成只发
+        // 生效卡；后续真实任务自然可用。
+        onUserActionRequired: async (request) => {
+          let actionUrl = request.kind === 'feishu_cli_auth' ? '' : request.url || ''
+          let actionBody = request.message || '任务正在等待你的操作，完成后会自动继续。'
+          if (request.kind === 'feishu_cli_auth' && larkAuthTarget && larkAuthBroker) {
+            try {
+              const flow = await larkAuthBroker.start({
+                uid: larkAuthTarget.uid,
+                userRoot: larkAuthTarget.userRoot,
+                domains: request.domains || [],
+                scopes: request.scopes || [],
+                recommend: Boolean(request.recommend),
+                onComplete: async ({ ok }) => {
+                  await sendCard(client, normalizedReceiveId, {
+                    title: ok ? '✅ 飞书授权已生效' : '⚠️ 飞书授权未完成',
+                    template: ok ? 'green' : 'orange',
+                    body: ok
+                      ? '当前机器人的飞书用户授权已完成，之后的任务可以直接使用飞书能力。'
+                      : '授权链接已过期或未完成。平台会在下一次检测到缺权时重新生成申请卡。',
+                  }, receiveIdType).catch(() => {})
+                },
+              })
+              actionUrl = flow.url
+              const requested = request.scopes?.length
+                ? `本次仅申请所需权限：\`${request.scopes.join('  ')}\`。`
+                : request.domains?.length
+                  ? `本次按业务域申请：\`${request.domains.join('  ')}\`。`
+                  : '本次使用飞书官方推荐的最小可自动审批权限集合。'
+              actionBody = `已锁定当前机器人。点击按钮只会授权当前机器人，不会让你选择已有机器人或创建新机器人；${requested}完成后新任务即可直接使用。`
+            } catch (err) {
+              log('lark auth broker start fail (proactive)', `uid=${larkAuthTarget.uid}`, String(err.message || err).slice(0, 120))
+            }
+          }
+          await sendActionCard(client, normalizedReceiveId, {
+            title: `🔐 ${request.title || '需要你操作'}`,
+            template: 'orange',
+            body: actionBody,
+            buttons: actionUrl
+              ? [{ text: request.kind === 'feishu_cli_auth' ? '授权当前机器人' : '去完成授权', url: actionUrl, primary: true }]
+              : [],
+          }, receiveIdType).catch(() =>
+            sendText(client, normalizedReceiveId, actionUrl ? `${actionBody}\n${actionUrl}` : actionBody, receiveIdType),
+          )
+          log('user action delivered (proactive)', request.kind, `uid=${ctx.uid}`)
+        },
       })
       const terminalEvent = {
         type: 'task_completed',
