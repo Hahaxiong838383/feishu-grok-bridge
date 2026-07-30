@@ -92,6 +92,23 @@ test('worker 已 ACK 后请求超时标 uncertain orphan，未 ACK 超时可安�
   )
 })
 
+test('独立 worker 接受任务级超时覆盖，长任务不受客户端默认短租约误杀', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-worker-dynamic-timeout-'))
+  const socketPath = path.join(root, 'worker.sock')
+  const worker = startFixture(socketPath)
+  t.after(() => {
+    if (worker.exitCode == null) worker.kill('SIGTERM')
+  })
+  assert.equal(await waitFor(async () => fs.access(socketPath).then(() => true, () => false)), true)
+  const client = createRunnerWorkerClient({ socketPath, requestTimeoutMs: 40, heartbeatTimeoutMs: 1_000 })
+  t.after(() => client.close())
+  await client.registerApp('app', { engine: 'fixture', sessionMapPath: path.join(root, 'map.json') })
+  assert.equal(await client.forApp('app').execute('runText', {
+    prompt: 'sleep:90',
+    options: { runnerTaskId: 'dynamic-timeout-task', sessionKey: 'session' },
+  }, { timeoutMs: 300 }), 'slept:90')
+})
+
 test('kill worker 后调用标 orphan，Bridge 侧客户端存活并可在 worker 重启后复用', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-worker-restart-'))
   const socketPath = path.join(root, 'worker.sock')

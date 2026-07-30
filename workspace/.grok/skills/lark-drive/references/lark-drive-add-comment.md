@@ -37,10 +37,11 @@ lark-cli drive +add-comment \
   --content '[{"type":"text","text":"请补充更细的开发步骤"}]'
 
 # 组合文本、@用户、链接元素
+# 任务催办须 R23：描述在前、编码在后，禁止只写「请更新 3177」
 lark-cli drive +add-comment \
   --doc "https://example.larksuite.com/docx/<DOC_ID>" \
   --selection-with-ellipsis "流程" \
-  --content '[{"type":"text","text":"请 "},{"type":"mention_user","text":"ou_xxx"},{"type":"text","text":" 处理，参考 "},{"type":"link","text":"https://example.com"}]'
+  --content '[{"type":"text","text":"请 "},{"type":"mention_user","text":"ou_xxx"},{"type":"text","text":" 完成「产设首诊必交材料与全切片清单」（编码 3177），节点 7/30 定稿。参考 "},{"type":"link","text":"https://example.com"}]'
 
 # 已知 block_id 时可跳过 MCP 直接创建局部评论
 lark-cli drive +add-comment \

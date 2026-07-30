@@ -35,6 +35,14 @@ test('共享机制契约有单一版本和明确边界', () => {
     'error_redaction',
     'global_fix_propagation',
     'proactive_acceptance_delivery',
+    'runner_timeout_envelope',
+    'delivery_attempt_deduplication',
+    'runner_rpc_replay_capsule',
+    'parallel_orphan_rerun',
+    'unified_proactive_task_pipeline',
+    'base_intake_worker',
+    'memory_lifecycle',
+    'evolve_card_actions',
   ]) {
     assert.ok(SHARED_BOT_MECHANISMS.includes(mechanism), `共享机制缺失: ${mechanism}`)
   }

@@ -14,6 +14,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import {
   adminLoginPage,
   adminPage,
@@ -46,6 +47,17 @@ const ADMIN = adminPage({
   unlinkedBots: [],
   skills: [skill('a', 'platform', 'admin'), skill('b', 'user:u1', 'u1')],
   orgs: [{ name: 'growth', label: '增长组', members: 1, skills: 0 }],
+  runtimeMetrics: {
+    latest: {
+      collectedAt: '2026-07-29T15:00:00.000Z',
+      host: { cpuPercent: 20, load1Percent: 25, memoryUsedPercent: 60, diskUsedPercent: 50, bridgeRssBytes: 256 * 1024 * 1024 },
+      platform: { bridgeConnected: true, runnerWorkerConnected: true, botsConnected: 9, botsTotal: 9, activeTasks: 1, waitingTasks: 0, queueDepth: 0, outboxPending: 0, orphanedTasks: 0 },
+    },
+    peaks: { cpuPercent: 45, load1Percent: 40, memoryUsedPercent: 68, diskUsedPercent: 51, activeTasks: 3, waitingTasks: 1 },
+    capacity: { level: 'healthy', label: '余量充足', reasons: ['当前资源与任务队列均在安全区间'], nextBatchBots: 3, perUserBotGuide: 3 },
+    windowHours: 24,
+    stale: false,
+  },
 })
 
 const DASH = dashboardPage(
@@ -76,22 +88,39 @@ test('每个页面的每个 <script> 块都能解析（模板字符串拼装最�
   }
 })
 
-test('管理台五个面板齐全，且 tab 与面板一一对应', () => {
-  for (const t of ['overview', 'recovery', 'users', 'skills', 'orgs']) {
+test('管理台六个面板齐全，且 tab 与面板一一对应', () => {
+  for (const t of ['overview', 'recovery', 'runtime', 'users', 'skills', 'orgs']) {
     assert.ok(ADMIN.includes(`id="pane-${t}"`), `缺面板 ${t}`)
     assert.ok(ADMIN.includes(`data-tab="${t}"`), `缺导航项 ${t}`)
   }
 })
 
-test('恢复面只显示匿名引用，重跑必须二次确认并明确由原 Bot 执行', () => {
+test('dev198 性能 Tab 展示资源、任务、服务与容量建议，且不出现敏感主机明细', () => {
+  const pane = ADMIN.slice(ADMIN.indexOf('id="pane-runtime"'), ADMIN.indexOf('id="pane-users"'))
+  assert.match(pane, /CPU 当前 \/ 峰值/)
+  assert.match(pane, /内存当前 \/ 峰值/)
+  assert.match(pane, /在线 Bot/)
+  assert.match(pane, /运行中 \/ 等待/)
+  assert.match(pane, /Bridge \/ Runner/)
+  assert.match(pane, /单用户建议不超过 3 个 Bot/)
+  assert.doesNotMatch(pane, /\/home\/|\/srv\/|cli_[a-z0-9]+|ou_[a-z0-9]+|Bearer |\.env|--token=/)
+})
+
+test('恢复面显示脱敏任务摘要和用户，重跑必须二次确认并明确由原 Bot 执行', () => {
   const html = adminPage({
-    users: [], skills: [], orgs: [], unlinkedBots: [],
+    users: [{
+      uid: 'u-hx', appId: 'cli_hx', name: '尉鸿轩', realName: '尉鸿轩',
+      nameSource: 'directory', botName: '鸿轩产品 Bot',
+    }], skills: [], orgs: [], unlinkedBots: [],
     orphanRecovery: {
       report: {
         summary: { total: 1, replayable: 1 },
         orphans: [{
           orphanId: 'abcdef1234567890', kind: 'rpc', engine: 'kimi', status: 'acked',
-          appRef: 'appref123456', taskRef: 'taskref123456', replayAvailable: true,
+          appRef: createHash('sha256').update('cli_hx').digest('hex').slice(0, 12),
+          taskRef: 'taskref123456', replayAvailable: true,
+          userName: '旧用户名', botName: '旧 Bot 名', taskSummary: '查询本周绩效',
+          taskAt: '2026-07-29T07:00:00.000Z', detectedAt: '2026-07-29T08:00:00.000Z',
         }],
         sqliteOps: { integrity: 'ok', alert: false },
       },
@@ -102,6 +131,12 @@ test('恢复面只显示匿名引用，重跑必须二次确认并明确由原 B
   assert.match(pane, /原 Bot 使用真实 Runner/)
   assert.match(html, /confirm\('确认由原 Bot/)
   assert.match(pane, /abcdef1234567890/)
+  assert.match(pane, /查询本周绩效/)
+  assert.match(pane, /尉鸿轩/)
+  assert.match(pane, /鸿轩产品 Bot/)
+  assert.doesNotMatch(pane, /旧用户名|旧 Bot 名/)
+  assert.match(pane, /已接单，结果未知/)
+  assert.match(pane, /发起于/)
   assert.doesNotMatch(pane, /prompt|receiveId|sessionKey|open_id/)
 })
 

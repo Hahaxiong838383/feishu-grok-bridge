@@ -50,6 +50,17 @@ When using bot identity (`--as bot`) to fetch messages (e.g. `+chat-messages-lis
 
 Card messages (`interactive` type) are not yet supported for compact conversion in event subscriptions. The raw event data will be returned instead, with a hint printed to stderr.
 
+### 任务提醒/指派文案（全局 R23 · 全通道）
+
+用 `+messages-send` / `+messages-reply`（或 user 身份等价发送）**催办、派活、提醒协作人**时：
+
+- 先写**任务描述**（做啥 / 交啥 / 节点），再附 **编码**作索引
+- 禁止只写 `请更新 3177` / `表 317x 已完成`
+- 正确：`请完成「…任务名…」（编码 3177）。节点：… 文档：…`
+- 规则：`workspace/BEHAVIORAL_RULES.md` **R23**；通道 alwaysActive：`feishu-channel-rules`
+
+**编辑消息限制**：OpenAPI「编辑消息」`PUT /im/v1/messages/:id` 仅 `tenant_access_token`，且只能改**机器人自己发**的消息。用户身份发出的私信无法 API 原地编辑 → 撤回后重发，或发新消息更正。
+
 ## Shortcuts（推荐优先使用）
 
 Shortcut 是对常用操作的高级封装（`lark-cli im +<verb> [flags]`）。有 Shortcut 的操作优先使用。

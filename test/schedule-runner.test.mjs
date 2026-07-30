@@ -191,3 +191,32 @@ test('scheduledPrompt 框定块字段齐全', () => {
   assert.ok(p.includes('任务名：晨报'))
   assert.ok(p.endsWith('做点事'))
 })
+
+test('有统一主动任务入口时，定时任务不再绕过公平容量与可靠送达链', async () => {
+  const nowRef = { t: fixedNow('2026-07-29T08:59:00+08:00') }
+  const calls = []
+  const stateFile = path.join(tmp, 'state-proactive.json')
+  const scheduler = createScheduler({
+    fetchDefs: async () => ({ ok: true, schedules: [DEF()] }),
+    getHandle: () => ({
+      client: {},
+      health: { connected: true },
+      runProactiveTask: async (options) => {
+        calls.push(options)
+        return { messageId: 'om_proactive' }
+      },
+      runScheduledTask: async () => assert.fail('不得绕回旧 runScheduledTask'),
+    }),
+    sendCard: async () => assert.fail('主动入口自己负责 Outbox + ACK，调度器不得重复发卡'),
+    stateFile,
+    now: () => nowRef.t,
+    log: () => {},
+  })
+  await scheduler.tickOnce()
+  nowRef.t = fixedNow('2026-07-29T09:01:00+08:00')
+  await scheduler.tickOnce()
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].source, 'schedule')
+  assert.equal(calls[0].receiveIdType, 'open_id')
+  assert.ok(calls[0].prompt.includes('系统自动发起'))
+})

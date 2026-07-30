@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   parseEvolveDecision,
   buildDecisionPackage,
+  evolveDecisionButtons,
+  evolveProposalButtons,
   formatDecisionCard,
 } from '../lib/evolve-advisor.mjs'
 
@@ -38,7 +40,28 @@ const pkg = buildDecisionPackage({
 const card = formatDecisionCard(pkg)
 assert.match(card, /预期收益/)
 assert.match(card, /劣势/)
-assert.match(card, /同意进化/)
+assert.match(card, /接受建议/)
+assert.doesNotMatch(card, /回复\s*\*\*同意进化/)
 ok('decision card')
+
+const decisionButtons = evolveDecisionButtons({ decisionId: 'decision-1', role: 'pm' })
+assert.deepEqual(decisionButtons.map((button) => button.value.cmd), [
+  'evolve_accept',
+  'evolve_detail',
+  'evolve_ignore',
+])
+assert.ok(decisionButtons.every((button) => button.value.decisionId === 'decision-1'))
+assert.ok(decisionButtons.every((button) => button.value.role === 'pm'))
+ok('decision buttons')
+
+const proposalButtons = evolveProposalButtons({ decisionId: 'decision-2', role: 'ai' })
+assert.deepEqual(proposalButtons.map((button) => button.value.cmd), [
+  'evolve_apply',
+  'evolve_detail',
+  'evolve_ignore',
+])
+assert.ok(proposalButtons.every((button) => button.value.decisionId === 'decision-2'))
+assert.ok(proposalButtons.every((button) => button.value.role === 'ai'))
+ok('proposal buttons')
 
 console.log(`\nevolve-advisor: ${n} passed`)

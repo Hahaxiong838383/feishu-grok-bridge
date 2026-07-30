@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { createRunnerRpc, createRunnerRpcWorker } from '../lib/runner-rpc.mjs'
+import { estimateRunnerRpcTimeoutMs } from '../lib/runner-timeout.mjs'
 
 test('Runner RPC 经过 durable request/ack/result，重复 requestId 不重复执行', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-'))
@@ -49,7 +50,12 @@ test('Runner RPC 重启后可检测已 ACK 但无终态的 orphan', async () => 
   await fs.writeFile(file, [
     JSON.stringify({
       v: 1, seq: 1, eventId: 'e1', type: 'rpc_requested', requestId: 'r1', ts: new Date().toISOString(),
-      record: { requestId: 'r1', taskId: 't1', method: 'runText', args: { prompt: '任务' } },
+      record: {
+        requestId: 'r1',
+        taskId: 't1',
+        method: 'runText',
+        args: { prompt: '任务', options: { chatId: 'chat-1', sessionKey: 'session-1', taskMode: { mode: 'full' } } },
+      },
     }),
     JSON.stringify({
       v: 1, seq: 2, eventId: 'e2', type: 'rpc_acked', requestId: 'r1', ts: new Date().toISOString(),
@@ -64,6 +70,13 @@ test('Runner RPC 重启后可检测已 ACK 但无终态的 orphan', async () => 
     inflight: 0,
     maxPending: 32,
   })
+  const [orphan] = await restarted.orphans('scope')
+  assert.equal(orphan.taskSummary, '任务')
+  assert.ok(orphan.requestedAt)
+  assert.equal(orphan.replayRecord.prompt, '任务')
+  assert.equal(orphan.replayRecord.receiveId, 'chat-1')
+  assert.equal(orphan.replayRecord.sessionKey, 'session-1')
+  assert.equal(orphan.replayRecord.taskMode, 'full')
 })
 
 test('Runner RPC durable args 不保存运行时对象、回调或凭据', async () => {
@@ -156,4 +169,37 @@ test('独立 worker ACK 后 RPC 外层超时同样只留 orphan', async () => {
   assert.equal((await rpc.inspect('scope')).orphaned, 1)
   const journal = await fs.readFile(rpc.fileOf('scope'), 'utf8')
   assert.doesNotMatch(journal, /rpc_error/)
+})
+
+test('Runner RPC 使用任务级超时并把同一租约传给独立 worker', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-dynamic-timeout-'))
+  let forwardedTimeout = null
+  const worker = {
+    async execute(_method, _args, options) {
+      forwardedTimeout = options.timeoutMs
+      await new Promise((resolve) => setTimeout(resolve, 35))
+      return 'ok'
+    },
+  }
+  const rpc = createRunnerRpc({ root, worker, timeoutMs: 20 })
+  assert.equal(await rpc.call('scope', {
+    requestId: 'dynamic', taskId: 'task', method: 'runText', args: { prompt: '任务' }, timeoutMs: 80,
+  }), 'ok')
+  assert.equal(forwardedTimeout, 80)
+  const journal = await fs.readFile(rpc.fileOf('scope'), 'utf8')
+  assert.match(journal, /"timeoutMs":80/)
+})
+
+test('Grok RPC 租约覆盖首轮和全部自动续跑，固定 40 分钟不再提前杀任务', () => {
+  const previous = process.env.GROK_CONTINUE_ON_MAX_TURNS
+  process.env.GROK_CONTINUE_ON_MAX_TURNS = '3'
+  try {
+    const timeoutMs = estimateRunnerRpcTimeoutMs('全量读取 P2 表并完成分析', {
+      engine: 'grok', taskMode: { mode: 'full' }, minimumMs: 40 * 60_000, graceMs: 2 * 60_000,
+    })
+    assert.equal(timeoutMs, 122 * 60_000)
+  } finally {
+    if (previous === undefined) delete process.env.GROK_CONTINUE_ON_MAX_TURNS
+    else process.env.GROK_CONTINUE_ON_MAX_TURNS = previous
+  }
 })

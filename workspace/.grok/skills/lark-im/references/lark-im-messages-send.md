@@ -108,6 +108,16 @@ lark-cli im +messages-send --chat-id oc_xxx --text "Test" --dry-run
 - @specific user: `<at user_id="ou_xxx">name</at>`
 - @all: `<at user_id="all"></at>`
 
+## 任务提醒文案（全局 R23）
+
+若消息是**派活 / 催更 / 提醒协作人**（含 @ 任务 owner）：
+
+1. 任务描述在前（做啥、交啥、节点）
+2. 编码在后作索引：`（编码 3177）`
+3. 禁止正文只列编码而无描述
+
+详见 `workspace/BEHAVIORAL_RULES.md` R23 · skill `feishu-channel-rules`。
+
 ## Notes
 
 - `--chat-id` and `--user-id` are mutually exclusive; you must provide exactly one

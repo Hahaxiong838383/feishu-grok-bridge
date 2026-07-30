@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { createOrphanRecoveryCoordinator } from '../lib/orphan-recovery-coordinator.mjs'
 
-test('coordinator 只上报匿名 orphan，并把确认重跑交给原 App handler', async () => {
+test('coordinator 上报脱敏任务摘要和显示名，并把确认重跑交给原 App handler', async () => {
   const calls = []
   let report = null
   const controlClient = {
@@ -17,8 +17,10 @@ test('coordinator 只上报匿名 orphan，并把确认重跑交给原 App handl
     appKey: 'private-app-id',
     scope: 'private-scope',
     engine: 'grok',
+    userName: '测试用户',
+    botName: '测试用户 Bot',
     plan: { actions: [{ type: 'orphaned_compute', taskId: 'task-1', status: 'running' }] },
-    followUpState: { appliedRecords: [{ requestId: 'task-1', taskId: 'task-1', prompt: 'private prompt', receiveId: 'private chat' }] },
+    followUpState: { appliedRecords: [{ requestId: 'task-1', taskId: 'task-1', prompt: '查询本周绩效 token=top-secret', receiveId: 'private chat' }] },
     handler: {
       probe: async () => ({ ok: true }),
       rerun: async (item) => ({ ok: Boolean(item.replayRecord.prompt), code: 'RERUN_DELIVERED' }),
@@ -27,7 +29,11 @@ test('coordinator 只上报匿名 orphan，并把确认重跑交给原 App handl
   })
   await coordinator.publish({ workerConnected: true })
   assert.equal(report.summary.replayable, 1)
-  assert.doesNotMatch(JSON.stringify(report), /private-app-id|private-scope|private prompt|private chat|task-1/)
+  assert.equal(report.orphans[0].userName, '测试用户')
+  assert.equal(report.orphans[0].botName, '测试用户 Bot')
+  assert.equal(report.orphans[0].taskSummary, '查询本周绩效 token=[已脱敏]')
+  assert.ok(report.orphans[0].taskAt)
+  assert.doesNotMatch(JSON.stringify(report), /private-app-id|private-scope|private chat|task-1|top-secret/)
   const results = await coordinator.processOps({ workerConnected: true })
   assert.equal(results[0].ok, true)
   assert.equal(calls[0][0].code, 'RERUN_DELIVERED')
@@ -113,4 +119,92 @@ test('同一 task 的 compute、follow-up 与 RPC orphan 合并成一个恢复�
   assert.equal(report.summary.total, 1)
   assert.equal(report.summary.rpc, 1)
   assert.equal(report.summary.replayable, 1)
+})
+
+test('已 ACK 的 RPC orphan 可使用私有 RPC 胶囊恢复，公开报告不泄露会话标识', async () => {
+  let report
+  let rerunRecord
+  const controlClient = {
+    enabled: true,
+    pushOrphanReport: async (value) => { report = value },
+    fetchOrphanOps: async () => ({ ops: [{ opId: 'rpc-rerun', orphanId: report.orphans[0].orphanId, action: 'rerun' }] }),
+    reportOrphanOpResults: async () => {},
+  }
+  const coordinator = createOrphanRecoveryCoordinator({ controlClient })
+  coordinator.updateApp({
+    appKey: 'private-app',
+    scope: 'private-scope',
+    engine: 'grok',
+    userName: '陈川',
+    botName: '产品专家',
+    plan: { actions: [] },
+    rpcOrphans: [{
+      taskId: 'task-rpc',
+      requestId: 'request-rpc',
+      taskSummary: '读取需求表',
+      replayRecord: {
+        taskId: 'task-rpc',
+        requestId: 'request-rpc',
+        prompt: '读取需求表',
+        receiveId: 'private-chat',
+        sessionKey: 'private-session',
+        taskMode: 'full',
+        engine: 'grok',
+      },
+    }],
+    handler: {
+      probe: async () => ({ ok: true }),
+      rerun: async ({ replayRecord }) => {
+        rerunRecord = replayRecord
+        return { ok: true, code: 'RERUN_DELIVERED' }
+      },
+      resolve: async () => ({ ok: true }),
+    },
+  })
+  await coordinator.publish()
+  assert.equal(report.summary.replayable, 1)
+  assert.equal(report.orphans[0].botName, '产品专家')
+  assert.doesNotMatch(JSON.stringify(report), /private-chat|private-session|private-app|private-scope/)
+  const [result] = await coordinator.processOps()
+  assert.equal(result.ok, true)
+  assert.equal(rerunRecord.receiveId, 'private-chat')
+})
+
+test('多个恢复重跑并发进入真实 Runner，不被控制面循环串行阻塞', async () => {
+  let report
+  let started = 0
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const controlClient = {
+    enabled: true,
+    pushOrphanReport: async (value) => { report = value },
+    fetchOrphanOps: async () => ({
+      ops: report.orphans.map((orphan, index) => ({ opId: `op-${index}`, orphanId: orphan.orphanId, action: 'rerun' })),
+    }),
+    reportOrphanOpResults: async () => {},
+  }
+  const coordinator = createOrphanRecoveryCoordinator({ controlClient })
+  coordinator.updateApp({
+    appKey: 'app', scope: 'scope', engine: 'grok', plan: { actions: [] },
+    rpcOrphans: ['a', 'b'].map((taskId) => ({
+      taskId,
+      requestId: `request-${taskId}`,
+      replayRecord: { taskId, prompt: `任务-${taskId}`, receiveId: 'chat' },
+    })),
+    handler: {
+      probe: async () => ({ ok: true }),
+      rerun: async () => {
+        started += 1
+        if (started === 2) release()
+        await gate
+        return { ok: true, code: 'RERUN_DELIVERED' }
+      },
+      resolve: async () => ({ ok: true }),
+    },
+  })
+  await coordinator.publish()
+  const results = await coordinator.processOps()
+  assert.equal(started, 2)
+  assert.equal(results.length, 2)
+  assert.ok(results.every((result) => result.ok))
 })

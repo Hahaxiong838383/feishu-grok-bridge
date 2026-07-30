@@ -44,6 +44,10 @@ journalctl --user -u feishu-grok-bridge -f
 | `H_ORPHAN_RECOVERY_INTERVAL_MS` | `15000` | 匿名 orphan 上报与管理员操作轮询周期 |
 | `H_RUNNER_RPC_MAX_PENDING` | `max(8, parallel×4)` | Runner RPC 背压上限 |
 | `H_KIMI_NATIVE_SHADOW` | `0` | Native Kimi 影子流量开关；默认关闭且永不送达飞书 |
+| `H_BASE_INTAKE` | `0` | Base Intake Worker 总开关；仅认领配置了 Grok/Kimi/OMP 真实 Bot 映射的“已排期”记录 |
+| `H_BASE_INTAKE_TARGETS` | — | 执行引擎到目标 Bot 的私有 JSON 映射；只放生产 `.env`，禁止入 Git |
+| `H_PROACTIVE_ACCEPTANCE` | `0` | 本机 0600 一次性公平调度真机验收入口；不开放公网 |
+| `H_MEMORY_LIFECYCLE` | `1` | 短/中/长期、情景/语义分类及用户显式到期清理；固定和未授权过期的内容不自动删除 |
 
 见 `.env.example`。配套 `session-gc.sh` / `grok-session-gc.timer` 做日扫。
 
@@ -74,6 +78,8 @@ curl -fsS http://127.0.0.1:18765/health | jq '.apps'
 - 同一私聊的新任务会在容量允许时把当前任务立即转后台并并发执行；达到
   `GROK_MAX_PARALLEL` 后才进入队列。
 - `/health` 顶层和每个 App 都暴露 `behaviorContractVersion`；全量一致才算发布完成。
+- 定时任务、Base Intake、运维验收等主动任务统一经过公平容量、TaskSessionLog、Delivery Outbox 与飞书 ACK。
+- 记忆的生命周期与认知类型是两个独立维度；生命周期映射 ai-memory 原生 tier，扩展元数据按用户私有 sidecar 保存。
 - 详细规则与验收门禁见 `docs/all-bot-behavior-contract.md`。
 - 基于 Pi 源码对照得到的可靠性路线、收益与不采用项见 `docs/pi-inspired-roadmap.md`。
 
@@ -84,7 +90,7 @@ curl -fsS http://127.0.0.1:18765/health | jq '.apps'
 - **RunnerAdapter + RPC**：三引擎共享 `run/resume/cancel/status` 契约；RPC 具备 request ID、ACK、结果、超时、取消、背压和坏尾恢复。目前 worker 与 Bridge 同进程，独立进程仍是后续项。
 - **SQLite + JSONL 回滚镜像**：Node 22+ 默认 SQLite `BEGIN IMMEDIATE`/WAL/FULL；每条事件同时保留 `0600` JSONL 镜像。`H_DURABLE_STORE=jsonl` 可退回旧持久层。
 - **加权公平容量**：全 Bot 共享 App → 引擎 → 会话三级公平调度；长任务不会因同一 App 的 FIFO 接单把其他 Bot 永久挡住，health 暴露匿名等待时长与原因。
-- **orphan 人工恢复面**：管理台只看匿名恢复 ID，可先探测，再二次确认重跑、标完成或取消；正文、chatId、scope 只留执行面内存，重跑固定走原 Bot、真实 Runner、公平容量与 Delivery Outbox。
+- **orphan 人工恢复面**：管理台显示用户名、Bot 标签和脱敏短摘要，可先探测，再二次确认重跑、标完成或取消；完整正文、chatId、scope、uid 仍只留执行面，重跑固定走原 Bot、真实 Runner、公平容量与 Delivery Outbox。
 - **SQLite 运维闭环**：`feishu-grok-sqlite-maintenance.timer` 每日执行 `integrity_check`、WAL checkpoint、`PRAGMA optimize`、`VACUUM INTO`、恢复副本演练、备份轮换与容量阈值告警；状态和备份均为 `0600`。
 - **历史 compaction/fork**：只压缩 Bridge 注入历史，不改 Runner sticky session；checkpoint 可追溯，分叉可归并。
 - **Native Kimi shadow**：只在 Kimi 主引擎按稳定采样影子调用，记录匿名指标，不记录 prompt/回答/API Key，不接飞书发送函数。

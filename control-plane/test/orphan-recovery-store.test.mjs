@@ -6,7 +6,7 @@ import path from 'node:path'
 
 import { createOrphanRecoveryStore } from '../lib/orphan-recovery-store.mjs'
 
-test('orphan 报告只保留匿名字段，重跑必须二次确认并形成审计', async () => {
+test('orphan 报告保留脱敏摘要和显示名，重跑必须二次确认并形成审计', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-orphan-store-'))
   const store = createOrphanRecoveryStore(root)
   await store.saveReport({
@@ -18,6 +18,10 @@ test('orphan 报告只保留匿名字段，重跑必须二次确认并形成审�
       engine: 'grok',
       appRef: 'app-secret-ref',
       taskRef: 'task-secret-ref',
+      userName: '鸿轩',
+      botName: '鸿轩 Bot',
+      taskSummary: '查询本周绩效',
+      taskAt: '2026-07-28T00:00:00.000Z',
       replayAvailable: true,
       prompt: 'must not persist',
       uid: 'must-not-persist',
@@ -32,6 +36,9 @@ test('orphan 报告只保留匿名字段，重跑必须二次确认并形成审�
   assert.equal(view.pending.length, 0)
   assert.equal(view.audit[0].action, 'rerun')
   assert.equal(view.report.orphans[0].status, 'operator_rerun')
+  assert.equal(view.report.orphans[0].userName, '鸿轩')
+  assert.equal(view.report.orphans[0].taskSummary, '查询本周绩效')
+  assert.equal(view.report.orphans[0].taskAt, '2026-07-28T00:00:00.000Z')
   assert.doesNotMatch(JSON.stringify(view), /must not persist|must-not-persist/)
 })
 

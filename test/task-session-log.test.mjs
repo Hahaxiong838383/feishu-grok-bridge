@@ -80,3 +80,21 @@ test('owner/无 uid 为旁路 no-op，不创建用户日志', async () => {
   assert.equal(await task.event('task_completed', {}), false)
   assert.deepEqual(await fs.readdir(root), [])
 })
+
+test('主动任务可提供稳定 taskId/runId 和来源', async () => {
+  const root = await tempRoot()
+  const taskLog = createTaskSessionLog({ usersRoot: root })
+  const task = await taskLog.accept({
+    uid: 'u3',
+    engine: 'grok',
+    taskId: 'base-task-1',
+    runId: 'base-run-1',
+    source: 'base_intake',
+  })
+  assert.equal(task.taskId, 'base-task-1')
+  assert.equal(task.runId, 'base-run-1')
+  const events = await taskLog.read('u3')
+  assert.equal(events[0].taskId, 'base-task-1')
+  assert.equal(events[0].runId, 'base-run-1')
+  assert.equal(events[0].payload.source, 'base_intake')
+})

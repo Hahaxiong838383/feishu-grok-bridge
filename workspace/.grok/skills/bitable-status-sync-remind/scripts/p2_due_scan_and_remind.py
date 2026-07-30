@@ -200,7 +200,7 @@ def line_item(r: dict) -> str:
         tag = f"{days}天后到期"
     st = status_of(r) or "?"
     return (
-        f"- **[{tag}]** 编码 `{code}` · {end} · [{st}] {title}\n"
+        f"- **[{tag}]** {title or '（无标题）'}（编码 `{code}`）· {end} · [{st}]\n"
         f"  {miss_label(r)} · id=`{r['_id']}`"
     )
 

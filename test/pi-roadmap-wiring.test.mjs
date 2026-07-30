@@ -13,6 +13,8 @@ test('Bridge 主路径统一经过 follow-up、Runner RPC、SQLite 与 Kimi shad
   assert.match(source, /followUpQueue\.ack\(deliveryScope/)
   assert.match(source, /runnerRpc\.call\(/)
   assert.match(source, /createRunnerWorkerClient\(/)
+  assert.match(source, /createProactiveAcceptanceRunner\(/)
+  assert.match(source, /runProactiveTask/)
   assert.match(source, /runnerTaskId: taskJournal\.taskId/)
   assert.match(source, /kimiShadow\.run\(\{/)
   assert.doesNotMatch(source, /runnerRpc:\s*Object\.fromEntries/, 'health 不得按 appId 暴露 RPC 状态')

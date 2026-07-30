@@ -21,6 +21,7 @@ import { createBotStore } from './lib/bot-store.mjs'
 import { createDigestStore } from './lib/digest-store.mjs'
 import { createMemoryManageStore } from './lib/memory-manage-store.mjs'
 import { createOrphanRecoveryStore } from './lib/orphan-recovery-store.mjs'
+import { createRuntimeMetricsStore } from './lib/runtime-metrics-store.mjs'
 import { createFlows } from './lib/flows.mjs'
 import {
   adminLoginPage,
@@ -546,6 +547,8 @@ async function main() {
   // H-P1：全文镜像 + 操作队列（用户后台记忆管理；隐私姿态变化见 memory-manage-store.mjs）
   const memoryManage = createMemoryManageStore(path.join(DATA_DIR, 'memory-manage'), { log })
   const orphanRecovery = createOrphanRecoveryStore(path.join(DATA_DIR, 'orphan-recovery'), { log })
+  const runtimeMetrics = createRuntimeMetricsStore(path.join(DATA_DIR, 'runtime-metrics.json'))
+  await runtimeMetrics.load()
   const sharedPrivacyPatterns = await loadSharedPrivacyPatterns(
     process.env.SKILL_PRIVACY_TERMS_FILE || path.join(__dirname, 'scripts', 'scrub-terms.local.json'),
   )
@@ -902,6 +905,21 @@ async function main() {
           log('magic link issued', `uid=${uid}`)
           return json(res, 200, { ok: true, url: link.url, expiresInSec: link.expiresInSec })
         }
+        if (req.method === 'POST' && p === '/internal/runtime-report') {
+          const body = await readBody(req, 64 * 1024)
+          try {
+            const view = await runtimeMetrics.ingest(body.report)
+            log(
+              'runtime report',
+              `bots=${view.latest?.platform?.botsConnected || 0}/${view.latest?.platform?.botsTotal || 0}`,
+              `risk=${view.capacity.level}`,
+            )
+            return json(res, 200, { ok: true })
+          } catch (error) {
+            log('runtime report rejected', String(error?.message || error).slice(0, 120))
+            return json(res, 400, { ok: false, error: 'bad runtime report' })
+          }
+        }
         if (req.method === 'POST' && p === '/internal/context-report') {
           // 上下文装配实况（管理员白盒 B 档）。**只进管理台，不进用户后台**：
           // 公开 prompt 装配顺序给租户，等于给提示注入标靶点（对抗审查的结论）。
@@ -1226,8 +1244,25 @@ async function main() {
               path: String(pg?.path || '').slice(0, 200),
               title: String(pg?.title || '').slice(0, 120),
               note: pg?.note ? String(pg.note).slice(0, 200) : null,
-              tier: pg?.tier ? String(pg.tier).slice(0, 16) : null,
+              tier: ['working', 'episodic', 'semantic', 'procedural'].includes(String(pg?.tier || ''))
+                ? String(pg.tier)
+                : null,
+              lifecycle: ['short', 'mid', 'long'].includes(String(pg?.lifecycle || ''))
+                ? String(pg.lifecycle)
+                : 'long',
+              cognitiveType: ['episodic', 'semantic'].includes(String(pg?.cognitiveType || ''))
+                ? String(pg.cognitiveType)
+                : 'semantic',
+              kind: ['fact', 'rule', 'decision', 'gotcha'].includes(String(pg?.kind || ''))
+                ? String(pg.kind)
+                : 'fact',
+              expiresAt: pg?.expiresAt ? String(pg.expiresAt).slice(0, 32) : null,
+              autoExpire: Boolean(pg?.autoExpire),
+              expired: Boolean(pg?.expired),
               pinned: Boolean(pg?.pinned),
+              createdAt: pg?.createdAt ? String(pg.createdAt).slice(0, 32) : null,
+              lastAccessedAt: pg?.lastAccessedAt ? String(pg.lastAccessedAt).slice(0, 32) : null,
+              accessCount: Math.max(0, Math.min(10 ** 9, Number(pg?.accessCount) || 0)),
               updatedAt: String(pg?.updatedAt || '').slice(0, 32),
               bytes: Math.max(0, Math.min(2 ** 32, Number(pg?.bytes) || 0)),
               // 三态：true 能语义检索 / false 在库里但搜不到 / null 向量状态读不到。
@@ -1710,12 +1745,16 @@ async function main() {
             // Phase C：person 视角（绑定状态真源 + 一人多 Bot 聚簇/归属标注）
             persons: store.listPersons(),
             orphanRecovery: await orphanRecovery.view(),
+            runtimeMetrics: runtimeMetrics.view(),
             issueTrackerUrl: ISSUE_TRACKER_URL,
           }))
         }
         if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })
         if (req.method === 'GET' && p === '/admin/api/orphans') {
           return json(res, 200, { ok: true, ...(await orphanRecovery.view()) })
+        }
+        if (req.method === 'GET' && p === '/admin/api/runtime') {
+          return json(res, 200, { ok: true, runtime: runtimeMetrics.view() })
         }
         if (req.method === 'POST' && p === '/admin/api/orphan') {
           const body = await readBody(req)
@@ -2023,7 +2062,32 @@ async function main() {
               if (!content.trim()) return json(res, 400, { ok: false, error: 'empty content' })
               op.content = content.slice(0, 64_000)
               if (body.pinned != null) op.pinned = Boolean(body.pinned)
-              if (body.tier) op.tier = String(body.tier).slice(0, 16)
+              const lifecycle = String(body.lifecycle || '')
+              if (lifecycle && !['short', 'mid', 'long'].includes(lifecycle)) {
+                return json(res, 400, { ok: false, error: 'bad lifecycle' })
+              }
+              const cognitiveType = String(body.cognitiveType || '')
+              if (cognitiveType && !['episodic', 'semantic'].includes(cognitiveType)) {
+                return json(res, 400, { ok: false, error: 'bad cognitiveType' })
+              }
+              const memoryKind = String(body.memoryKind || '')
+              if (memoryKind && !['fact', 'rule', 'decision', 'gotcha'].includes(memoryKind)) {
+                return json(res, 400, { ok: false, error: 'bad memoryKind' })
+              }
+              const tier = String(body.tier || '')
+              if (tier && !['working', 'episodic', 'semantic', 'procedural'].includes(tier)) {
+                return json(res, 400, { ok: false, error: 'bad tier' })
+              }
+              const expiresAt = body.expiresAt ? new Date(String(body.expiresAt)) : null
+              if (expiresAt && !Number.isFinite(expiresAt.getTime())) {
+                return json(res, 400, { ok: false, error: 'bad expiresAt' })
+              }
+              if (lifecycle) op.lifecycle = lifecycle
+              if (cognitiveType) op.cognitiveType = cognitiveType
+              if (memoryKind) op.memoryKind = memoryKind
+              if (tier) op.tier = tier
+              op.expiresAt = expiresAt ? expiresAt.toISOString() : null
+              op.autoExpire = Boolean(body.autoExpire && expiresAt)
             }
           }
           const r = await memoryManage.enqueueOp(uid, op)

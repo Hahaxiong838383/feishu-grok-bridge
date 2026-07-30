@@ -570,13 +570,18 @@ lark-cli docs +create --title "空白画板示例" --markdown '<whiteboard type=
 
 ### 提及用户
 
+**现行（CLI v2 / DocxXML）**：
+
 ```html
-<mention-user id="ou_xxx"/>
+<cite type="user" user-id="ou_xxx"></cite>
 ```
 
-**属性**: id (用户 open_id，格式 ou_xxx)
+**属性**: `user-id`（open_id，`ou_xxx`）。成功写入后 fetch 应带回 `user-name`。
 
-注意不要直接在文档中写 `@张三` 这类格式，应当使用 search-user 获取用户的 id，并使用 `mention-user`。
+**已废弃**：`<mention-user id="ou_xxx"/>` — 新链路常落成字面量，界面露出 `ou_…` 代码段，**禁止再用**。
+
+注意不要直接在文档中写 `@张三` 文本冒充 @；先 `contact +search-user` 取 open_id，再用 `cite`。  
+**表格内禁止 @**（R25）：表内只写纯人名，cite 只放表外正文或评论。
 
 ### 提及文档
 
@@ -631,7 +636,8 @@ $$
 | 对比/并列展示 | Grid 分栏 | 2-3 列最佳，配合 Callout 更醒目 |
 | 数据汇总 | 表格 | 简单用 Markdown，复杂嵌套用 lark-table |
 | 步骤说明 | 有序列表 | 可嵌套子步骤 |
-| 时间线/版本 | 有序列表 + 加粗日期 | 适合里程碑、版本记录 |
+| 时间线/版本 | **交付文档：页头版本表置顶 + 倒序**（最新在上，R24）；过程时间线可用有序列表 + 加粗日期 | 方案/指标等交付 doc：版本在结论前；新版本插表顶；勿只放文末 |
+| 会签/意见表 | **表内只写纯人名**（R25）；表外 @ 用 `<cite type="user" user-id="ou_…">` 或评论 | 禁止表内 cite/@/mention-user/裸 ou_；禁止旧 mention-user（易成明文 ou_） |
 | 代码展示 | 代码块 | 标注语言，适当添加注释 |
 | 知识卡片 | Callout + emoji | 用于概念解释、小贴士 |
 | 引用说明 | 引用块 > | 引用原文、名言 |
@@ -646,7 +652,7 @@ $$
 - **图片**：使用 URL，系统自动下载上传
 - **分栏**：列宽总和必须为 100
 - **表格选择**：简单数据用 Markdown，复杂嵌套用 `<lark-table>`
-- **提及**：@用户用 `<mention-user>`，@文档用 `<mention-doc>`
+- **提及**：@用户用 `<cite type="user" user-id="ou_…">`（禁旧 mention-user；表内禁 @，R25）；@文档用 cite/doc 语法见 xml 参考
 - **目录**：飞书自动生成，无需手动添加
 
 ## 参考

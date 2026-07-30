@@ -15,6 +15,7 @@ import {
   buildAllowSet,
   loadAllCredentials,
   loadUserRegistry,
+  mergeControlUsers,
   ownerCtx,
   resolveUserCtx,
   selectApps,
@@ -28,6 +29,30 @@ let passed = 0
 function ok(name) {
   passed += 1
   console.log('  ✓', name)
+}
+
+function testMergeControlUsers() {
+  console.log('mergeControlUsers')
+  const merged = mergeControlUsers(
+    [
+      { uid: 'legacy-alias', appId: 'cli_shared', name: '旧别名', engine: 'grok' },
+      { uid: 'local-only', appId: 'cli_local', name: '本地保留', engine: 'grok' },
+    ],
+    [
+      {
+        uid: 'canonical',
+        appId: 'cli_shared',
+        active: true,
+        name: '正式账号',
+        openId: 'ou_current',
+        engine: 'xai',
+        botName: '正式 Bot',
+      },
+    ],
+  )
+  assert.deepEqual(merged.map((user) => user.uid).sort(), ['canonical', 'local-only'])
+  assert.equal(merged.find((user) => user.uid === 'canonical').botName, '正式 Bot')
+  ok('同 App 的旧 UID 别名被清理，真正本地独有账号保留')
 }
 
 async function withTemp(fn) {
@@ -151,6 +176,10 @@ async function testLoadUserRegistry() {
             feishuOpenId: 'ou_ryan',
             appId: 'cli_ryan',
             engine: 'kimi',
+            org: 'product',
+            orgLabel: '产品',
+            botName: 'Ryan 的智能助手',
+            role: 'leader',
             subscription: { provider: 'kimi', status: 'byos_active' },
             createdAt: '2026-07-24T00:00:00Z',
           },
@@ -166,6 +195,9 @@ async function testLoadUserRegistry() {
     assert.equal(reg.users.length, 2)
     assert.equal(reg.users[0].uid, 'u-ryan')
     assert.equal(reg.users[0].engine, 'kimi')
+    assert.equal(reg.users[0].orgLabel, '产品')
+    assert.equal(reg.users[0].botName, 'Ryan 的智能助手')
+    assert.equal(reg.users[0].role, 'leader')
     assert.equal(reg.users[0].subscription.status, 'byos_active')
     assert.equal(reg.users[1].uid, 'u-test')
     assert.equal(reg.users[1].appId, '')
@@ -239,6 +271,9 @@ function testResolveUserCtx() {
   assert.equal(u.sessionMapPath, '/srv/h-platform/users/u-ryan/.session-map.json')
   assert.deepEqual(u.allowedRoots, ['/srv/h-platform/users/u-ryan'])
   assert.equal(u.engine, 'grok')
+  assert.equal(u.orgLabel, '')
+  assert.equal(u.botName, '')
+  assert.equal(u.role, 'member')
   ok('users[] 命中 → user ctx（session/cwd/roots 圈进用户根）')
 
   // 态 3：两者都不是 → null（跳过不启动，防新扫码账号意外上线）
@@ -384,6 +419,7 @@ async function main() {
   testResolveUserCtx()
   testSelectApps()
   testBuildAllowSetAndPaths()
+  testMergeControlUsers()
   testCwdDirectiveRoots()
   testCtxShapes()
   console.log(`\napp-registry: ${passed} passed`)

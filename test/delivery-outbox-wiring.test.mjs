@@ -11,17 +11,18 @@ test('三条终态送达共用 durable outbox 边界', () => {
   assert.match(bridge, /kind: stopped \? 'cancelled' : 'failed',[\s\S]{0,900}throwPending: false/)
   assert.match(
     bridge,
-    /deliveryOutbox\.enqueue[\s\S]{0,900}taskJournal\.event\('delivery_started'[\s\S]{0,500}deliveryOutbox\.markAttempt/,
+    /deliveryOutbox\.enqueue[\s\S]{0,900}taskJournal\.event\('delivery_started'[\s\S]{0,900}deliveryOutbox\.attempt/,
   )
   assert.match(
     bridge,
-    /deliveryOutbox\.ack[\s\S]{0,500}taskJournal\.event\('delivery_acked'/,
+    /deliveryOutbox\.attempt[\s\S]{0,900}taskJournal\.event\('delivery_acked'/,
   )
 })
 
 test('启动和周期重试都会重放 pending，health 只暴露聚合', () => {
   assert.match(bridge, /void replayPendingDeliveries\(\)/)
   assert.match(bridge, /setInterval\(\(\) => \{[\s\S]{0,300}replayPendingDeliveries/)
+  assert.match(bridge, /replayPendingDeliveriesInflight/)
   assert.match(bridge, /deliveryOutbox: deliveryOutbox\.snapshot\(\)/)
   assert.match(bridge, /recoveryPlanner\.recoverTerminalEvents\(/)
   assert.doesNotMatch(bridge, /deliveryOutbox:\s*\{[^}]*uid/)

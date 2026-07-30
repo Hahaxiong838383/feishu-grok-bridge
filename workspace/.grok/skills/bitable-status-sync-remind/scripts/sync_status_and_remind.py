@@ -100,6 +100,7 @@ def load_tree(base: str, table: str, l0: str, include_history: bool) -> list[dic
             "--base-token", base, "--table-id", table,
             "--record-id", l0, "--as", "bot", "--format", "json",
             "--field-id", "3.1 公司目标",
+            "--field-id", "编码",
             "--field-id", "状态",
             "--field-id", "进展",
             "--field-id", "交付物",
@@ -124,6 +125,7 @@ def load_tree(base: str, table: str, l0: str, include_history: bool) -> list[dic
             "--as", "bot", "--limit", "200", "--format", "json",
             "--filter-json", filt,
             "--field-id", "3.1 公司目标",
+            "--field-id", "编码",
             "--field-id", "状态",
             "--field-id", "进展",
             "--field-id", "交付物",
@@ -215,12 +217,16 @@ def build_remind_markdown(
         for r in overdue[:15]:
             t = (r.get("3.1 公司目标") or "")[:60]
             e = str(r.get("预计完成时间*") or "")[:10]
-            lines.append(f"- 截止 {e} · {t}")
+            code = r.get("编码")
+            code_s = f"（编码 {code}）" if code not in (None, "") else ""
+            # R23：标题/描述在前，编码在后
+            lines.append(f"- 截止 {e} · {t}{code_s}")
         lines.append("")
 
     if need_progress:
         lines.append(f"**请更新「进展」+「交付物」链接（{len(need_progress)}）**")
         lines.append("进行中/本周该做的条目：写清本周进展，并把交付物 URL 填进「交付物」字段。")
+        lines.append("对人催办时须「任务描述 + 编码」（R23），禁止只甩编码。")
         lines.append("")
         for r in need_progress[:25]:
             t = (r.get("3.1 公司目标") or "")[:70]
@@ -232,7 +238,9 @@ def build_remind_markdown(
             if empty_text(r.get("交付物")):
                 miss.append("交付物空")
             st = status_of(r) or "?"
-            lines.append(f"- [{st}] {s}→{e} · {t}")
+            code = r.get("编码")
+            code_s = f"（编码 {code}）" if code not in (None, "") else ""
+            lines.append(f"- [{st}] {s}→{e} · {t}{code_s}")
             lines.append(f"  缺：{'、'.join(miss)} · id=`{r['_id']}`")
             # hint deliverables from 任务/目标交付物要求
             req = (r.get("任务/目标交付物要求*") or "").strip()

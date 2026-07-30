@@ -9,6 +9,8 @@
  *  - 动效仅 CSS：级联淡入 + :active 按压 + hover 边线过渡
  *  - 用户侧页面移动优先（飞书手机打开）；管理台桌面双栏、移动塌缩单列
  */
+import { createHash } from 'node:crypto'
+
 import { PROVIDERS, sanitizeEngine } from './providers.mjs'
 import { H_RELEASED_AT, H_VERSION } from './version.mjs'
 
@@ -916,6 +918,65 @@ function nameIsReal(u) {
   return u.nameSource === 'directory' || Boolean(u.realName)
 }
 
+function runtimePaneBody(view = {}) {
+  const latest = view.latest || null
+  const host = latest?.host || {}
+  const platform = latest?.platform || {}
+  const peak = view.peaks || {}
+  const capacity = view.capacity || { level: 'unknown', label: '等待数据', reasons: ['dev198 尚未上报性能数据'], nextBatchBots: 0, perUserBotGuide: 1 }
+  const badge = capacity.level === 'healthy' ? 'b-ok' : capacity.level === 'attention' ? 'b-pend' : capacity.level === 'critical' ? 'b-warn' : 'b-mute'
+  const percent = (value) => value == null ? '采集中' : `${Number(value).toFixed(1)}%`
+  const bytes = (value) => {
+    const amount = Number(value) || 0
+    if (!amount) return '—'
+    const units = ['B', 'KB', 'MB', 'GB', 'TB']
+    const index = Math.min(units.length - 1, Math.floor(Math.log(amount) / Math.log(1024)))
+    return `${(amount / (1024 ** index)).toFixed(index > 2 ? 1 : 0)} ${units[index]}`
+  }
+  const currentAndPeak = (current, max) => `${percent(current)} / ${percent(max)}`
+  const collected = latest?.collectedAt
+    ? `<span data-time="${escapeHtml(latest.collectedAt)}">${escapeHtml(latest.collectedAt)}</span>`
+    : '尚未收到'
+  const serviceText = latest
+    ? `Bridge ${platform.bridgeConnected ? '正常' : '异常'} · Runner Worker ${platform.runnerWorkerConnected ? '正常' : '异常'}`
+    : '等待 dev198 首次上报'
+  const reasons = (capacity.reasons || []).join('；') || '暂无判断依据'
+  return `<div id="runtimeRoot">
+<div class="card" style="margin-bottom:14px">
+  <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap">
+    <div><b style="font-size:15px">容量判断</b><div class="tiny" style="margin-top:5px">基于当前值与近 ${Number(view.windowHours) || 24} 小时峰值；这是保守建议，不是硬配额。</div></div>
+    <span id="rtRiskBadge" class="badge ${badge}">${escapeHtml(capacity.label)}</span>
+  </div>
+  <div id="rtRiskReasons" style="margin-top:12px;line-height:1.8">${escapeHtml(reasons)}</div>
+  <div id="rtCapacityGuide" class="tiny" style="margin-top:8px">单用户建议不超过 ${Number(capacity.perUserBotGuide) || 1} 个 Bot；下一批最多新增 ${Number(capacity.nextBatchBots) || 0} 个，新增后继续观察 24 小时峰值。</div>
+</div>
+<div class="statbar">
+  ${[
+    ['CPU 当前 / 峰值', currentAndPeak(host.cpuPercent, peak.cpuPercent), 'rtCpu'],
+    ['系统负载 / 峰值', currentAndPeak(host.load1Percent, peak.load1Percent), 'rtLoad'],
+    ['内存当前 / 峰值', currentAndPeak(host.memoryUsedPercent, peak.memoryUsedPercent), 'rtMemory'],
+    ['磁盘当前 / 峰值', currentAndPeak(host.diskUsedPercent, peak.diskUsedPercent), 'rtDisk'],
+  ].map(([label, value, id], index) => `<div${index ? ' class="sep"' : ''}><div class="tiny">${label}</div><div id="${id}" class="statnum txt mono">${value}</div></div>`).join('')}
+</div>
+<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px">
+  <div class="card">
+    <div class="ptitle">${I.bot()} Bot 与任务</div>
+    <div class="row"><span>在线 Bot</span><b id="rtBots" class="mono">${platform.botsConnected || 0} / ${platform.botsTotal || 0}</b></div>
+    <div class="row"><span>运行中 / 等待</span><b id="rtTasks" class="mono">${platform.activeTasks || 0} / ${platform.waitingTasks || 0}</b></div>
+    <div class="row"><span>队列深度</span><b id="rtQueue" class="mono">${platform.queueDepth || 0}</b></div>
+    <div class="row"><span>近 24h 任务峰值</span><b id="rtTaskPeak" class="mono">${peak.activeTasks || 0} 运行 · ${peak.waitingTasks || 0} 等待</b></div>
+  </div>
+  <div class="card">
+    <div class="ptitle">${I.chart} 关键服务</div>
+    <div class="row"><span>Bridge / Runner</span><b id="rtServices">${escapeHtml(serviceText)}</b></div>
+    <div class="row"><span>待送达 / 未收口</span><b id="rtRecovery" class="mono">${platform.outboxPending || 0} / ${platform.orphanedTasks || 0}</b></div>
+    <div class="row"><span>Bridge 进程内存</span><b id="rtRss" class="mono">${bytes(host.bridgeRssBytes)}</b></div>
+    <div class="row"><span>数据更新时间</span><b id="rtUpdated" class="mono">${collected}</b></div>
+  </div>
+</div>
+</div>`
+}
+
 export function adminPage(data) {
   const users = data.users || []
   const skills = data.skills || []
@@ -943,14 +1004,42 @@ export function adminPage(data) {
   const totalUsage = users.reduce((n, u) => n + (u.usageCount || 0), 0)
   const orphanView = data.orphanRecovery || { report: { summary: {}, orphans: [], sqliteOps: {} }, pending: [], audit: [] }
   const orphanReport = orphanView.report || { summary: {}, orphans: [], sqliteOps: {} }
-  const orphanRows = (orphanReport.orphans || []).map((item) => `<tr>
-<td class="mono">${escapeHtml(item.orphanId)}</td>
-<td>${escapeHtml(item.kind || 'compute')} · ${escapeHtml(item.engine || 'unknown')}</td>
-<td>${escapeHtml(item.status || 'orphaned')}</td>
+  const runtimeMetrics = data.runtimeMetrics || { latest: null, peaks: {}, capacity: { level: 'unknown', label: '等待数据', reasons: ['dev198 尚未上报性能数据'], nextBatchBots: 0, perUserBotGuide: 1 }, windowHours: 24, stale: true }
+  const recoveryUserByAppRef = new Map(users.filter((user) => user.appId).map((user) => [
+    createHash('sha256').update(String(user.appId)).digest('hex').slice(0, 12),
+    user,
+  ]))
+  const orphanKindLabel = { compute: '执行任务', follow_up: '后续指令', rpc: 'Runner 调用' }
+  const orphanStatusLabel = {
+    running: '执行中断',
+    orphaned: '状态未收口',
+    applied: '已应用，未收口',
+    acked: '已接单，结果未知',
+  }
+  const probeStateLabel = { orphaned: '仍待恢复', completed: '已完成', running: '仍在执行', missing: '未找到' }
+  const recoveryTime = (value) => {
+    const date = new Date(value || '')
+    if (Number.isNaN(date.getTime())) return '时间未知'
+    return new Intl.DateTimeFormat('zh-CN', {
+      timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', hour12: false,
+    }).format(date).replaceAll('/', '-')
+  }
+  const orphanRows = (orphanReport.orphans || []).map((item) => {
+    const linkedUser = recoveryUserByAppRef.get(item.appRef)
+    const userName = linkedUser && nameIsReal(linkedUser)
+      ? (linkedUser.realName || linkedUser.name)
+      : (item.userName || linkedUser?.name || '未知用户')
+    const botName = linkedUser?.botName || item.botName || '未知 Bot'
+    return `<tr>
+<td style="min-width:320px;max-width:460px"><b>${escapeHtml(item.taskSummary || '无法获取原任务描述')}</b><div class="tiny" style="margin-top:5px;line-height:1.6">${escapeHtml(orphanKindLabel[item.kind] || item.kind || '执行任务')} · ${escapeHtml(item.engine || 'unknown')} · 发起于 ${escapeHtml(recoveryTime(item.taskAt || item.detectedAt))}<br><span class="mono">恢复 ID ${escapeHtml(item.orphanId)}</span></div></td>
+<td style="min-width:150px"><b>${escapeHtml(userName)}</b><div class="tiny" style="margin-top:4px">${escapeHtml(botName)}</div></td>
+<td>${escapeHtml(orphanStatusLabel[item.status] || item.status || '状态未收口')}</td>
 <td>${item.replayAvailable ? '<span class="badge b-ok">可确认重跑</span>' : '<span class="badge b-mute">仅处置</span>'}</td>
-<td>${item.probe?.state ? `<span class="badge b-info">${escapeHtml(item.probe.state)}</span>` : '<span class="tiny">未探测</span>'}</td>
+<td>${item.probe?.state ? `<span class="badge b-info">${escapeHtml(probeStateLabel[item.probe.state] || item.probe.state)}</span>` : '<span class="tiny">未探测</span>'}</td>
 <td style="white-space:nowrap"><button class="btn ghost sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','probe')">探测</button> ${item.replayAvailable ? `<button class="btn sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','rerun')">确认重跑</button>` : ''} <button class="btn ghost sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','complete')">标完成</button> <button class="btn danger sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','cancel')">取消</button></td>
-</tr>`).join('')
+</tr>`
+  }).join('')
   const sqliteOps = orphanReport.sqliteOps || {}
 
   // v1.23.0 · 同一人合并显示：姓名列一组只渲染一次（rowspan），组内每个 Bot
@@ -1187,6 +1276,7 @@ ${shellRail(
     [
       { id: 'overview', label: '总览', icon: I.grid },
       { id: 'recovery', label: '恢复', icon: I.shield, n: orphanReport.summary?.total || 0, dot: (orphanReport.summary?.total || 0) > 0 || sqliteOps.alert },
+      { id: 'runtime', label: 'dev198 性能', icon: I.chart, dot: runtimeMetrics.stale || runtimeMetrics.capacity?.level === 'critical' },
       { id: 'users', label: '用户', icon: I.users, n: users.length },
       { id: 'skills', label: 'Skills', icon: I.box, n: skills.length, dot: pendingSkills > 0 },
       { id: 'orgs', label: '部门', icon: I.org, n: orgs.length },
@@ -1225,7 +1315,7 @@ ${(data.unlinkedBots || []).length ? `<div class="card">
 
 ${shellPane('recovery', {
     title: `恢复与持久化（${orphanReport.summary?.total || 0}）`,
-    desc: '这里只显示匿名恢复项。探测不执行任务；重新执行必须二次确认，并由原 Bot 使用真实 Runner 主动交付。所有操作保留审计。',
+    desc: '显示用户、Bot 与脱敏任务摘要，完整正文和会话标识仍只保留在执行面。探测不执行任务；重新执行必须二次确认，并由原 Bot 使用真实 Runner 主动交付。所有操作保留审计。',
     body: `<div class="statbar">
   <div><div class="tiny">Orphan</div><div class="mono statnum">${orphanReport.summary?.total || 0}</div></div>
   <div class="sep"><div class="tiny">可安全确认重跑</div><div class="mono statnum">${orphanReport.summary?.replayable || 0}</div></div>
@@ -1235,7 +1325,7 @@ ${shellPane('recovery', {
 <div class="card" style="padding:14px 20px">
   <div class="sect-t">待人工决策</div>
   <div style="overflow-x:auto;margin:8px -20px 0;padding:0 20px"><table>
-  <thead><tr><th>恢复 ID</th><th>类型 / 引擎</th><th>状态</th><th>重跑条件</th><th>探测</th><th>操作</th></tr></thead>
+  <thead><tr><th>任务</th><th>用户 / Bot</th><th>状态</th><th>重跑条件</th><th>探测</th><th>操作</th></tr></thead>
   <tbody>${orphanRows || '<tr><td colspan="6" style="text-align:center;padding:24px"><span class="muted">没有待处理 orphan</span></td></tr>'}</tbody>
   </table></div>
 </div>
@@ -1243,6 +1333,12 @@ ${shellPane('recovery', {
   <div class="tiny" style="line-height:1.9">完整性：<b>${escapeHtml(sqliteOps.integrity || 'unknown')}</b> · 数据库 ${(Number(sqliteOps.databaseBytes || 0) / 1024 / 1024).toFixed(2)} MB · WAL ${(Number(sqliteOps.walBytes || 0) / 1024 / 1024).toFixed(2)} MB<br>
   最近检查：${escapeHtml(sqliteOps.checkedAt || '尚无')} · 最近备份：${escapeHtml(sqliteOps.backupAt || '尚无')} · 恢复演练：${escapeHtml(sqliteOps.restoreDrillAt || '尚无')}${sqliteOps.alertReason ? `<br><span class="warn">${escapeHtml(sqliteOps.alertReason)}</span>` : ''}</div>
 </div>`,
+  })}
+
+${shellPane('runtime', {
+    title: 'dev198 性能与容量',
+    desc: '每 30 秒刷新一次，只展示脱敏聚合指标，不显示 SSH、进程参数、用户标识或凭据。',
+    body: runtimePaneBody(runtimeMetrics),
   })}
 
 ${shellPane('users', {
@@ -1663,9 +1759,41 @@ async function orphanOp(orphanId,action){
   if(r.ok){alert('操作已排队，执行面通常 15 秒内处理。');location.reload()}
   else alert(r.error||'操作失败')
 }
+function rtText(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
+function rtPct(value){return value==null?'采集中':Number(value).toFixed(1)+'%'}
+function rtBytes(value){
+  const amount=Number(value)||0;if(!amount)return '—'
+  const units=['B','KB','MB','GB','TB'];const index=Math.min(units.length-1,Math.floor(Math.log(amount)/Math.log(1024)))
+  return (amount/(1024**index)).toFixed(index>2?1:0)+' '+units[index]
+}
+function renderRuntime(view){
+  const latest=view&&view.latest,host=latest&&latest.host||{},platform=latest&&latest.platform||{},peak=view&&view.peaks||{}
+  const cap=view&&view.capacity||{level:'unknown',label:'等待数据',reasons:['dev198 尚未上报性能数据'],nextBatchBots:0,perUserBotGuide:1}
+  rtText('rtCpu',rtPct(host.cpuPercent)+' / '+rtPct(peak.cpuPercent))
+  rtText('rtLoad',rtPct(host.load1Percent)+' / '+rtPct(peak.load1Percent))
+  rtText('rtMemory',rtPct(host.memoryUsedPercent)+' / '+rtPct(peak.memoryUsedPercent))
+  rtText('rtDisk',rtPct(host.diskUsedPercent)+' / '+rtPct(peak.diskUsedPercent))
+  rtText('rtBots',(platform.botsConnected||0)+' / '+(platform.botsTotal||0))
+  rtText('rtTasks',(platform.activeTasks||0)+' / '+(platform.waitingTasks||0))
+  rtText('rtQueue',String(platform.queueDepth||0))
+  rtText('rtTaskPeak',(peak.activeTasks||0)+' 运行 · '+(peak.waitingTasks||0)+' 等待')
+  rtText('rtServices',latest?('Bridge '+(platform.bridgeConnected?'正常':'异常')+' · Runner Worker '+(platform.runnerWorkerConnected?'正常':'异常')):'等待 dev198 首次上报')
+  rtText('rtRecovery',(platform.outboxPending||0)+' / '+(platform.orphanedTasks||0))
+  rtText('rtRss',rtBytes(host.bridgeRssBytes))
+  rtText('rtUpdated',latest&&latest.collectedAt?new Date(latest.collectedAt).toLocaleString('zh-CN',{hour12:false}):'尚未收到')
+  rtText('rtRiskReasons',(cap.reasons||[]).join('；')||'暂无判断依据')
+  rtText('rtCapacityGuide','单用户建议不超过 '+(cap.perUserBotGuide||1)+' 个 Bot；下一批最多新增 '+(cap.nextBatchBots||0)+' 个，新增后继续观察 24 小时峰值。')
+  const badge=document.getElementById('rtRiskBadge')
+  if(badge){badge.textContent=cap.label||'等待数据';badge.className='badge '+(cap.level==='healthy'?'b-ok':cap.level==='attention'?'b-pend':cap.level==='critical'?'b-warn':'b-mute')}
+}
+async function refreshRuntime(){
+  try{const r=await fetch('/admin/api/runtime',{cache:'no-store'});const d=await r.json();if(r.ok&&d.ok)renderRuntime(d.runtime)}catch{}
+}
+setTimeout(refreshRuntime,1500)
+setInterval(refreshRuntime,30000)
 ${SKILLS_TABLE_JS}
 ${TIME_JS}
-${shellTabJs(['overview', 'recovery', 'users', 'skills', 'orgs'])}
+${shellTabJs(['overview', 'recovery', 'runtime', 'users', 'skills', 'orgs'])}
 </script>`
   return page('管理台 · H 平台', body, { shell: true })
 }
@@ -1809,6 +1937,31 @@ function memoryPaneBody() {
   <div id="memList" class="memlist"></div>
   <div style="min-width:0">
     <div class="tiny mono" id="memPath" style="margin-bottom:5px;color:var(--text-3)">选左侧任一条目查看内容</div>
+    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:8px" id="memMetaControls">
+      <label class="tiny">生命周期
+        <select id="memLifecycle" style="display:block;width:100%;margin-top:3px" disabled>
+          <option value="short">短期</option><option value="mid">中期</option><option value="long">长期</option>
+        </select>
+      </label>
+      <label class="tiny">认知类型
+        <select id="memCognitive" style="display:block;width:100%;margin-top:3px" disabled>
+          <option value="episodic">情景记忆</option><option value="semantic">语义记忆</option>
+        </select>
+      </label>
+      <label class="tiny">内容类别
+        <select id="memKind" style="display:block;width:100%;margin-top:3px" disabled>
+          <option value="fact">事实</option><option value="rule">规则</option><option value="decision">决策</option><option value="gotcha">踩坑</option>
+        </select>
+      </label>
+      <label class="tiny">到期时间（可选）
+        <input id="memExpires" type="datetime-local" style="display:block;width:100%;margin-top:3px" disabled>
+      </label>
+    </div>
+    <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <label class="tiny"><input id="memPinned" type="checkbox" disabled> 固定，不参与清理</label>
+      <label class="tiny"><input id="memAutoExpire" type="checkbox" disabled> 到期后自动删除</label>
+      <span class="tiny" id="memRuntimeMeta" style="color:var(--text-3)"></span>
+    </div>
     <textarea id="memBody" spellcheck="false" class="code" style="width:100%;height:296px" disabled></textarea>
     <div style="margin-top:8px;display:flex;gap:8px">
       <button class="btn sm" id="memSaveBtn" onclick="memSave()" disabled>保存修改</button>
@@ -1876,6 +2029,7 @@ const MEMORY_CSS = `
 @media (max-width:560px){.mrules>div{flex-direction:column;gap:2px}.mrules b{width:auto}}
 .memgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:16px;align-items:start}
 @media (max-width:760px){.memgrid{grid-template-columns:1fr}}
+@media (max-width:760px){#memMetaControls{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
 .memlist{height:352px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px;
  display:flex;flex-direction:column;gap:1px}
 .memlist>.tiny:only-child{margin:auto;text-align:center;max-width:24ch;line-height:1.8;padding:0 12px}
@@ -2109,6 +2263,13 @@ async function memLoad(){
       w.title = '这条内容是完整的，你能看也能改。缺的是语义索引：助手按意思回忆时召回不到它，除非你正好提到原文里的词。通常下一次同步会自动补上。'
       const wrap = memEl('div',null); wrap.style.margin='3px 0'; wrap.append(w); it.append(wrap)
     }
+    const lifeName={short:'短期',mid:'中期',long:'长期'}[p.lifecycle]||'长期'
+    const cognitiveName={episodic:'情景',semantic:'语义'}[p.cognitiveType]||'语义'
+    const tags=memEl('div',null)
+    tags.style.cssText='display:flex;gap:5px;flex-wrap:wrap;margin:3px 0'
+    tags.append(memEl('span','badge b-mute',lifeName),memEl('span','badge b-mute',cognitiveName))
+    if(p.expired) tags.append(memEl('span','badge b-warn','已到期'))
+    it.append(tags)
     it.append(memEl('div','tiny mono', p.project+'/'+p.path+' · '+String(p.updatedAt).slice(5,16).replace('T',' ')))
     it.onclick = ()=>memPick(i)
     list.append(it)
@@ -2188,6 +2349,19 @@ function memPick(i){
   const p = MEM.pages[i]; if(!p) return
   document.getElementById('memPath').textContent = (p.note ? p.note+'  —  ' : '') + p.workspace+'/'+p.project+' · '+p.path
   const ta = document.getElementById('memBody'); ta.value = p.content; ta.disabled = false
+  const lifecycle=document.getElementById('memLifecycle'); lifecycle.value=p.lifecycle||'long'; lifecycle.disabled=false
+  const cognitive=document.getElementById('memCognitive'); cognitive.value=p.cognitiveType||'semantic'; cognitive.disabled=false
+  const kind=document.getElementById('memKind'); kind.value=p.kind||'fact'; kind.disabled=false
+  const pinned=document.getElementById('memPinned'); pinned.checked=Boolean(p.pinned); pinned.disabled=false
+  const autoExpire=document.getElementById('memAutoExpire'); autoExpire.checked=Boolean(p.autoExpire); autoExpire.disabled=false
+  const expires=document.getElementById('memExpires')
+  expires.value=p.expiresAt ? new Date(p.expiresAt).toISOString().slice(0,16) : ''
+  expires.disabled=false
+  const rt=[]
+  if(p.createdAt) rt.push('创建 '+String(p.createdAt).slice(0,16).replace('T',' '))
+  if(p.lastAccessedAt) rt.push('最近使用 '+String(p.lastAccessedAt).slice(0,16).replace('T',' '))
+  rt.push('被使用 '+Number(p.accessCount||0)+' 次')
+  document.getElementById('memRuntimeMeta').textContent=rt.join(' · ')
   document.getElementById('memSaveBtn').disabled = false
   document.getElementById('memDelBtn').disabled = false
   document.querySelectorAll('#memList .memitem').forEach((e,j)=>{ e.classList.toggle('on', j===i) })
@@ -2216,10 +2390,18 @@ async function memOp(body, options){
 function memSave(){
   const p = MEM && MEM.pages[MEM_SEL]; if(!p) return
   const content = document.getElementById('memBody').value
-  memOp({action:'edit',path:p.path,workspace:p.workspace,project:p.project,content,pinned:p.pinned},{
+  const lifecycle=document.getElementById('memLifecycle').value
+  const cognitiveType=document.getElementById('memCognitive').value
+  const memoryKind=document.getElementById('memKind').value
+  const pinned=document.getElementById('memPinned').checked
+  const autoExpire=document.getElementById('memAutoExpire').checked
+  const rawExpires=document.getElementById('memExpires').value
+  const expiresAt=rawExpires ? new Date(rawExpires).toISOString() : null
+  const tier={short:'working',mid:'episodic',long:'semantic'}[lifecycle]||'semantic'
+  memOp({action:'edit',path:p.path,workspace:p.workspace,project:p.project,content,pinned,tier,lifecycle,cognitiveType,memoryKind,expiresAt,autoExpire},{
     label:'保存记忆',
-    applyLocal:()=>{ p.content=content },
-    verify:(mirror)=>Boolean((mirror&&mirror.pages||[]).some(x=>x.path===p.path&&x.workspace===p.workspace&&x.project===p.project&&memTextEqual(x.content,content))),
+    applyLocal:()=>{ Object.assign(p,{content,pinned,tier,lifecycle,cognitiveType,kind:memoryKind,expiresAt,autoExpire}) },
+    verify:(mirror)=>Boolean((mirror&&mirror.pages||[]).some(x=>x.path===p.path&&x.workspace===p.workspace&&x.project===p.project&&memTextEqual(x.content,content)&&x.lifecycle===lifecycle&&x.cognitiveType===cognitiveType&&x.kind===memoryKind&&Boolean(x.pinned)===pinned)),
   })
 }
 function memDel(){

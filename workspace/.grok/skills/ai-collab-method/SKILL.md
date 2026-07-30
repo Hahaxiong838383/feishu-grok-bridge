@@ -6,7 +6,7 @@ description: |
   claiming planned, D1 before scale, small-c after each slice, deliverable single-link.
   Triggers: AI协作方法论, BRO, BSO, PDCA, O1O2, P2验收, 协作方法论, harness,
   agent method, 按方法论执行, /ai-collab, /bso, /bro-pdca
-version: 1.1.0
+version: 1.1.1
 metadata:
   human_doc: "https://futurus.feishu.cn/wiki/GbGKwFms6iRNYNkuHAhc1oASnKf"
   agent_wiki: "https://futurus.feishu.cn/wiki/BCrEwVWwji8gPLkWWktce9uknkd"
@@ -37,6 +37,8 @@ metadata:
 8. **Progress = small-c trace in human language:** did / with whom / blocker / next / evidence. No code-title dump only.
 9. **After each deliverable write:** auditor re-read (fetch/get). No evidence → not Done.
 10. **Feishu deliverable docs:** create/update as `--as user` when R21 applies (owner = 川哥).
+11. **Version history at top, newest first (R24):** 交付方案/指标/机制类 doc：页头元信息后先放版本表（**倒序，最新在上**），再写结论；新版本插表顶；勿把版本节放文末。
+12. **No @/cite/ou_ inside tables (R25):** 会签/意见表只写纯人名；表外 @ 用 `<cite type="user" user-id>`（禁旧 mention-user）或评论。
 
 ## 1. Glossary (machine)
 
@@ -226,6 +228,7 @@ export LARK_CLI_NO_PROXY=1
 # wiki get_node before treating token as doc
 # docs +update: relative @path only; audit mention-doc/sub-page-list/whiteboard before overwrite
 # bitable 交付物: one URL; 进展: plain multi-lines OK
+# deliverable body: 版本记录置顶倒序最新在上 (R24) → 结论 → 逻辑 → 明细
 ```
 
 Auditor pattern: write → fetch/get → needle match → then report Done.

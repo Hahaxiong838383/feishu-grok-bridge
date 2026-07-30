@@ -17,7 +17,8 @@ scope · owner · collab · steps · prereq · timebox · deliverable(1 URL) · 
 no O open-ended · fake consensus · P2=DDL only · multi-URL one href · local path as shared deliv · skip D1 novel · claim Done no re-read · invent ou_/progress · secrets in output
 
 ## Feishu
-LARK_CLI_NO_PROXY=1 · deliverable docs --as user · bitable 交付物 single link · 进展 human small-c
+LARK_CLI_NO_PROXY=1 · deliverable docs --as user · bitable 交付物 single link · 进展 human small-c  
+交付正文结构：版本表置顶且倒序（最新在上）→ 结论 → 逻辑 → 明细（R24）；表内只写纯人名，禁 @/cite/mention-user/ou_（R25）；表外 @ 用 cite
 
 ## Leader min template (default on 管理通道)
 **Start (multi-step):** MODE · O1/O2(+why) · P2{owner,steps,time,deliverable,accept} · BLOCKERS  

@@ -29,6 +29,8 @@
   `H_DURABLE_STORE=jsonl` 可回退。
 - Session compaction/fork：Bridge 历史可生成 checkpoint、分叉和归并，不修改 Runner sticky session。
 - Native Kimi shadow：默认关闭，只记录匿名延迟/Token/字符数/相似度，不保存输入输出，不重复送达。
+- 统一主动任务入口：定时任务、Base Intake 与受保护真机验收不再绕过公平容量、TaskSessionLog、Outbox 和飞书 ACK。
+- 受保护公平验收：dev198 本机 0600 请求/结果文件触发双测试 Bot 多探针，不开放公网，不落 prompt、open_id 或回复正文。
 
 ## 经验与踩坑
 
@@ -64,7 +66,7 @@
 | P1 | 独立 Runner worker | Runner 卡死、泄漏、重启和升级不再拖死 Bridge | 本地进程 kill/restart、心跳、租约、回调、远端 child 取消与自动重注册已覆盖；生产验收见发布证据 |
 | P2 | SQLite 事务存储 | 单机多进程写入有事务真源，JSONL 保留回滚通道 | 不代表跨主机数据库 |
 | P1 | 加权公平容量 | App、引擎、会话按归一化服务量选下一个等待者；容量释放显式唤醒 | 单机全局容量；权重来自环境变量，管理台只见匿名聚合 |
-| P1 | orphan 人工恢复面 | 已 applied / RPC ACK 的任务可探测、确认重跑、标完成或取消 | 重跑必须二次确认；原 Bot + 真实 Runner + 新 session + Outbox；管理台不接触正文 |
+| P1 | orphan 人工恢复面 | 已 applied / RPC ACK 的任务可探测、确认重跑、标完成或取消 | 重跑必须二次确认；原 Bot + 真实 Runner + 新 session + Outbox；管理台只接触用户名、Bot 标签和脱敏短摘要，不接触完整正文/chatId/scope/uid |
 | P1 | SQLite 运维闭环 | 每日完整性检查、在线压缩备份、恢复演练、轮换与容量告警 | `0600` 状态进入 health 与管理台；多主机仍需外部事务层 |
 | P3 | Session compaction/fork | 降低 Bridge 历史体积，支持并行探索与可追溯归并 | 摘要当前为确定性提取，不是 AI 语义摘要 |
 | P3 | Native Kimi shadow | 可无用户影响收集替换决策指标 | 默认关闭，尚无灰度看板和阈值闸门 |
@@ -73,7 +75,7 @@
 
 | 优先级 | TODO | 预期收益 / 价值 | 完成判据 |
 |---|---|---|---|
-| P0 | 多 App 公平顺序主动验收 | 证明生产权重和等待顺序符合预期，而不只依赖模块测试与 health 接线 | 两个测试 Bot 同时制造超容量等待；按归一化服务量交替获批；不占用真实用户 Bot |
+| P0 | 多 App 公平顺序主动验收 | 验收设施已完成，待生产双测试 Bot 实跑后关闭 | 两个测试 Bot 同时制造超容量等待；按归一化服务量交替获批；两侧均收到主动完成卡和 message_id |
 | P0 | Outbox/Recovery chaos 验收 | 已完成：证明崩溃、429、断网、坏尾、磁盘异常下不会丢结果或重复副作用 | 进程断点、退避、稳定 UUID、terminal gap 补记、RPC orphan 与生产两次重启均通过 |
 | P1 | 独立 Runner worker 进程 | 已完成：隔离 Runner 卡死、内存泄漏和升级风险；Bridge 可持续收消息与发状态 | Bridge/worker 独立 systemd 单元；心跳、租约、远端 child 取消、worker kill/restart 与自动重注册通过 |
 | P2 | 跨主机事务层 | 为多 Bridge/多 worker 水平扩展提供一致 lease 与去重 | PostgreSQL/等价事务库；租约续期、主备切换、跨节点幂等测试通过 |

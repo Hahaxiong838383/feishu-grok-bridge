@@ -23,6 +23,7 @@ import {
   buildAllowSet,
   loadAllCredentials,
   loadUserRegistry,
+  mergeControlUsers,
   selectApps,
   usersFilePath,
   usersRootPath,
@@ -52,6 +53,10 @@ import {
   createHealthState,
   startHealthServer,
 } from './lib/health-server.mjs'
+import { createSystemMetricsCollector } from './lib/system-metrics.mjs'
+import { createLarkBaseAdapter } from './lib/lark-base-adapter.mjs'
+import { createBaseIntakeWorker, parseIntakeTargets } from './lib/base-intake-worker.mjs'
+import { createProactiveAcceptanceRunner } from './lib/proactive-acceptance.mjs'
 import {
   createInboundDebounce,
   mergeDebouncedTexts,
@@ -77,7 +82,7 @@ import { createMemoryRefreshScheduler } from './lib/memory-refresh.mjs'
 import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { buildContextReport } from './lib/context-report.mjs'
-import { applyMemoryOps, buildMirror, mirrorHash } from './lib/memory-mirror.mjs'
+import { applyMemoryOps, buildMirror, mirrorHash, sweepExpiredMemory } from './lib/memory-mirror.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
@@ -113,6 +118,7 @@ import { createDeliveryOutbox } from './lib/delivery-outbox.mjs'
 import { createRecoveryPlanner } from './lib/recovery-planner.mjs'
 import { createRunnerRpc } from './lib/runner-rpc.mjs'
 import { createRunnerWorkerClient } from './lib/runner-worker-ipc.mjs'
+import { estimateRunnerRpcTimeoutMs } from './lib/runner-timeout.mjs'
 import { createOrphanRecoveryCoordinator } from './lib/orphan-recovery-coordinator.mjs'
 import { classifyFollowUp, createDurableFollowUpQueue } from './lib/durable-follow-up.mjs'
 import { createSqliteEventStore } from './lib/sqlite-event-store.mjs'
@@ -131,10 +137,14 @@ import {
   scoreEvolveReadiness,
   buildDecisionPackage,
   formatDecisionCard,
+  evolveDecisionButtons,
+  evolveProposalButtons,
   shouldNotify,
   loadAdvisorState,
   saveAdvisorState,
 } from './lib/evolve-advisor.mjs'
+import { resolveEvolveCardAction } from './lib/evolve-card-action.mjs'
+import { createEvolveCardAcceptanceRunner } from './lib/evolve-card-acceptance.mjs'
 import { spawn } from 'node:child_process'
 import { matchCommand } from './lib/command-probe.mjs'
 import { GreetingState } from './lib/greeting-state.mjs'
@@ -464,6 +474,7 @@ async function startApp(cred, ctx, shared) {
     taskJournal,
     deliveryId,
     receiveId,
+    receiveIdType = 'chat_id',
     kind,
     background,
     payload,
@@ -477,7 +488,7 @@ async function startApp(cred, ctx, shared) {
       runId: taskJournal.runId,
       engine: ctx.engine,
       receiveId,
-      receiveIdType: 'chat_id',
+      receiveIdType,
       payload,
       terminalEvent,
     })
@@ -487,41 +498,58 @@ async function startApp(cred, ctx, shared) {
       kind,
       background: Boolean(background),
     })
-    await deliveryOutbox.markAttempt(deliveryScope, deliveryId)
-    try {
-      const result = await deliver(outboxRecord)
-      const messageId = typeof result === 'string' ? result : result?.messageId
-      if (!messageId) throw new Error('final delivery returned no message id')
-      await deliveryOutbox.ack(deliveryScope, deliveryId, messageId)
-      await taskJournal.event('delivery_acked', {
-        deliveryId,
-        messageId,
-        inline: Boolean(result?.deliveredInline),
-      })
-      return { pending: false, result, messageId }
-    } catch (err) {
-      await deliveryOutbox.markFailed(deliveryScope, deliveryId, err)
-      if (!throwPending) return { pending: true, error: err }
-      const pendingError = new Error('任务已完成，结果进入可靠补发队列')
-      pendingError.code = 'DELIVERY_PENDING'
-      pendingError.cause = err
-      throw pendingError
+    let deliveryResult = null
+    const attempt = await deliveryOutbox.attempt(
+      deliveryScope,
+      deliveryId,
+      async (delivery) => {
+        deliveryResult = await deliver(delivery)
+        const messageId = typeof deliveryResult === 'string' ? deliveryResult : deliveryResult?.messageId
+        if (!messageId) throw new Error('final delivery returned no message id')
+        return messageId
+      },
+      {
+        onAck: async (delivery) => {
+          await taskJournal.event('delivery_acked', {
+            deliveryId,
+            messageId: delivery.messageId,
+            inline: Boolean(deliveryResult?.deliveredInline),
+          })
+        },
+      },
+    )
+    if (attempt.ok) {
+      const messageId = attempt.messageId || attempt.delivery?.messageId || ''
+      return { pending: false, result: deliveryResult || messageId, messageId }
     }
+    if (!throwPending) return { pending: true, error: attempt.error }
+    const pendingError = new Error('任务已完成，结果进入可靠补发队列')
+    pendingError.code = 'DELIVERY_PENDING'
+    pendingError.cause = attempt.error
+    throw pendingError
   }
 
-  async function replayPendingDeliveries() {
-    const results = await recoveryPlanner.recoverDeliveries({
-      uid: ctx.uid || '',
-      scope: deliveryScope,
-      send: (delivery) => sender.sendStoredDelivery(client, delivery),
+  let replayPendingDeliveriesInflight = null
+  function replayPendingDeliveries() {
+    if (replayPendingDeliveriesInflight) return replayPendingDeliveriesInflight
+    const run = (async () => {
+      const results = await recoveryPlanner.recoverDeliveries({
+        uid: ctx.uid || '',
+        scope: deliveryScope,
+        send: (delivery) => sender.sendStoredDelivery(client, delivery),
+      })
+      const delivered = results.filter((result) => result.ok && !result.skipped).length
+      if (delivered) {
+        health.lastOutboundOkAt = Date.now()
+        health.lastError = null
+        log('delivery outbox replayed', `count=${delivered}`, `app=${cred.appId}`)
+      }
+      return results
+    })()
+    replayPendingDeliveriesInflight = run
+    return run.finally(() => {
+      if (replayPendingDeliveriesInflight === run) replayPendingDeliveriesInflight = null
     })
-    const delivered = results.filter((result) => result.ok).length
-    if (delivered) {
-      health.lastOutboundOkAt = Date.now()
-      health.lastError = null
-      log('delivery outbox replayed', `count=${delivered}`, `app=${cred.appId}`)
-    }
-    return results
   }
 
   async function runRecoveryCycle(backgroundOrphans = []) {
@@ -540,6 +568,8 @@ async function startApp(cred, ctx, shared) {
       appKey: cred.appId,
       scope: deliveryScope,
       engine: ctx.engine,
+      userName: ctx.kind === 'owner' ? '川哥' : (ctx.name || '未知用户'),
+      botName: ctx.kind === 'owner' ? 'Owner Bot' : (ctx.botName || `${ctx.name || '用户'} Bot`),
       plan,
       followUpState,
       rpcOrphans,
@@ -702,8 +732,8 @@ async function startApp(cred, ctx, shared) {
         `rpc=${plan.summary.orphanedRpc}`,
       )
     }
-    await recoveryPlanner.recoverTerminalEvents({ uid: ctx.uid || '', scope: deliveryScope })
     await replayPendingDeliveries()
+    await recoveryPlanner.recoverTerminalEvents({ uid: ctx.uid || '', scope: deliveryScope })
     return plan
   }
 
@@ -1216,33 +1246,41 @@ async function startApp(cred, ctx, shared) {
     })
   }
 
-  async function maybeProactiveEvolveAdvise(client, chatId, { role, force = false } = {}) {
+  async function maybeProactiveEvolveAdvise(
+    client,
+    receiveId,
+    { role, force = false, receiveIdType = 'chat_id' } = {},
+  ) {
     try {
-      if (process.env.EVOLVE_ADVISOR_ENABLE === '0') return
+      if (process.env.EVOLVE_ADVISOR_ENABLE === '0') return { ok: false, skipped: 'disabled' }
       const score = await scoreEvolveReadiness(ROOT, { days: 7 })
       const state = await loadAdvisorState(ROOT)
       const gate = await shouldNotify(ROOT, score, state, { force })
       if (!gate.yes) {
         log('evolve advisor skip', gate.why, `score=${score.score}`)
-        return
+        return { ok: false, skipped: gate.why }
       }
       const pkg = buildDecisionPackage(score)
       const body = formatDecisionCard(pkg)
-      await sendCard(client, chatId, {
-        title: pkg.title,
-        template: 'purple',
-        body,
-      }).catch(() => sendText(client, chatId, body.slice(0, 3500)))
+      const decisionId = randomUUID().slice(0, 12)
       state.lastNotifyAt = new Date().toISOString()
       state.lastScore = score.score
-      state.pending = { at: state.lastNotifyAt, score: score.score, role: role || 'all' }
+      state.pending = { id: decisionId, at: state.lastNotifyAt, score: score.score, role: role || 'all' }
       state.cooldownUntil = new Date(
         Date.now() + Number(process.env.EVOLVE_ADVISOR_COOLDOWN_MS || 86400000),
       ).toISOString()
       await saveAdvisorState(ROOT, state)
-      log('evolve advisor notified', `score=${score.score}`)
+      const messageId = await sendActionCard(client, receiveId, {
+        title: pkg.title,
+        template: 'purple',
+        body,
+        buttons: evolveDecisionButtons({ decisionId, role: role || 'all' }),
+      }, receiveIdType).catch(() => sendText(client, receiveId, body.slice(0, 3500), receiveIdType))
+      log('evolve advisor notified', `score=${score.score}`, `message_id=${messageId || '(missing)'}`)
+      return { ok: Boolean(messageId), decisionId, messageId, role: role || 'all', score: score.score }
     } catch (e) {
       log('evolve advisor err', String(e.message || e).slice(0, 160))
+      return { ok: false, error: String(e.message || e).slice(0, 200) }
     }
   }
 
@@ -1258,7 +1296,7 @@ async function startApp(cred, ctx, shared) {
       await sendCard(client, chatId, {
         title: '暂不进化',
         template: 'grey',
-        body: '已记录。冷却期内不再主动打扰；需要时说「同意进化」或 `AI：跑一次自迭代`。',
+        body: '已记录。冷却期内不再主动打扰；下一次达到门槛时会重新给出可点击的建议卡。',
       })
       return
     }
@@ -1276,13 +1314,15 @@ async function startApp(cred, ctx, shared) {
         '7',
       ])
       state.lastUserDecision = 'agree'
+      const decisionId = dec.decisionId || state.pending?.id || randomUUID().slice(0, 12)
       state.pending = {
+        id: decisionId,
         at: new Date().toISOString(),
         role,
         proposeOk: r.ok,
       }
       await saveAdvisorState(ROOT, state)
-      await sendCard(client, chatId, {
+      await sendActionCard(client, chatId, {
         title: r.ok ? '提案已生成 · 等待你拍板' : '提案生成异常',
         template: r.ok ? 'green' : 'orange',
         body: [
@@ -1290,15 +1330,15 @@ async function startApp(cred, ctx, shared) {
             ? '已写入 `workspace/evolve/proposals/`。'
             : `失败：${(r.err || r.out || '').slice(0, 400)}`,
           '',
-          '下一步：',
-          '- 回复 **应用提案** → apply + eval（改 PROMPT，有备份）',
-          '- 或自己审阅 proposals 后再说应用',
-          '- **跳过进化** → 取消',
+          r.ok ? '可直接点击下方按钮应用、查看详情或忽略。' : '请查看详情后再决定是否重试。',
           '',
           '```',
           (r.out || '').slice(0, 1200),
           '```',
         ].join('\n'),
+        buttons: r.ok
+          ? evolveProposalButtons({ decisionId, role })
+          : evolveDecisionButtons({ decisionId, role }),
       })
       return
     }
@@ -1330,7 +1370,7 @@ async function startApp(cred, ctx, shared) {
         await sendCard(client, chatId, {
           title: '无待应用提案',
           template: 'grey',
-          body: '请先 **同意进化** 生成 proposals，或检查 `workspace/evolve/proposals/`。',
+          body: '请先点击 **接受建议** 生成 proposals，或检查 `workspace/evolve/proposals/`。',
         })
         return
       }
@@ -1386,6 +1426,83 @@ async function startApp(cred, ctx, shared) {
           '```',
         ].join('\n'),
       })
+    }
+  }
+
+  async function handleEvolveCardAction(
+    client,
+    receiveId,
+    data,
+    cmd,
+    { receiveIdType = 'chat_id', captureResult = false } = {},
+  ) {
+    const operatorOpenId = String(
+      data?.operator?.open_id || data?.operator_id?.open_id || '',
+    )
+    const value = data?.action?.value || data?.action?.form_value || {}
+    const state = await loadAdvisorState(ROOT)
+    const resolved = resolveEvolveCardAction({
+      kind: ctx.kind,
+      allow,
+      operatorOpenId,
+      value,
+      pending: state.pending,
+      cmd,
+    })
+    if (!resolved.ok) {
+      return { toast: { type: resolved.type, content: resolved.content } }
+    }
+    if (cmd === 'evolve_detail') {
+      const sendDetail = async () => {
+        const score = await scoreEvolveReadiness(ROOT, { days: 7 })
+        const pkg = buildDecisionPackage(score)
+        return sendActionCard(client, receiveId, {
+          title: '进化建议详情',
+          template: 'purple',
+          body: formatDecisionCard(pkg),
+          buttons: state.pending?.proposeOk
+            ? evolveProposalButtons({
+                decisionId: resolved.decisionId,
+                role: resolved.role,
+              })
+            : evolveDecisionButtons({
+              decisionId: resolved.decisionId,
+              role: resolved.role,
+            }),
+        }, receiveIdType)
+      }
+      if (captureResult) {
+        const messageId = await sendDetail()
+        return { toast: { type: 'info', content: '已发送详细说明' }, messageId }
+      }
+      void sendDetail().catch((err) =>
+        log('evolve detail card fail', String(err.message || err).slice(0, 140)),
+      )
+      return { toast: { type: 'info', content: '已发送详细说明' } }
+    }
+    state.pending = {
+      ...state.pending,
+      inFlight: cmd,
+      inFlightAt: new Date().toISOString(),
+    }
+    await saveAdvisorState(ROOT, state)
+    void handleEvolveDecision(client, receiveId, resolved.decision).catch(async (err) => {
+      log('evolve card action fail', cmd, String(err.message || err).slice(0, 140))
+      const latest = await loadAdvisorState(ROOT).catch(() => state)
+      if (latest.pending?.id === resolved.decisionId) {
+        latest.pending = { ...latest.pending, inFlight: null, inFlightAt: null }
+        await saveAdvisorState(ROOT, latest).catch(() => {})
+      }
+    })
+    return {
+      toast: {
+        type: 'success',
+        content: cmd === 'evolve_accept'
+          ? '已接受，正在生成提案'
+          : cmd === 'evolve_apply'
+            ? '正在应用提案并执行回归检查'
+            : '已忽略本次建议',
+      },
     }
   }
 
@@ -1550,6 +1667,12 @@ async function startApp(cred, ctx, shared) {
   const runTask = (prompt, options = {}) => {
     const runnerTaskId = String(options.runnerTaskId || randomUUID()).slice(0, 128)
     const requestId = String(options.runnerRpcRequestId || randomUUID()).slice(0, 128)
+    const requestTimeoutMs = estimateRunnerRpcTimeoutMs(prompt, {
+      engine: ctx.engine,
+      taskMode: options.taskMode,
+      hasMedia: options.hasMedia,
+      minimumMs: Number(process.env.H_RUNNER_RPC_TIMEOUT_MS || 40 * 60_000),
+    })
     return runnerRpc.call(
       deliveryScope,
       {
@@ -1557,9 +1680,163 @@ async function startApp(cred, ctx, shared) {
         taskId: runnerTaskId,
         method: 'runText',
         args: { prompt, options: { ...options, runnerTaskId } },
+        timeoutMs: requestTimeoutMs,
       },
       { volatileArgs: { prompt, options: { ...options, runnerTaskId } } },
     )
+  }
+
+  async function runProactiveTask({
+    prompt,
+    receiveId,
+    receiveIdType = 'open_id',
+    title = '任务已完成',
+    failureTitle = '任务执行失败',
+    template = 'blue',
+    source = 'operator',
+    sessionKey = '',
+    taskId = '',
+    requestUuid = '',
+    model = '',
+    onLeaseGranted = null,
+  } = {}) {
+    const normalizedPrompt = String(prompt || '').trim()
+    const normalizedReceiveId = String(receiveId || '').trim()
+    if (!normalizedPrompt || !normalizedReceiveId) throw new Error('proactive task requires prompt and receiveId')
+    const normalizedTaskId = String(taskId || randomUUID()).slice(0, 128)
+    const normalizedRequestUuid = String(requestUuid || randomUUID()).slice(0, 50)
+    const proactiveSessionKey = String(sessionKey || `${source}:${normalizedTaskId}`).slice(0, 256)
+    const taskMode = classifyMode(normalizedPrompt, { hasMedia: false })
+    const taskJournal = await taskSessionLog.accept({
+      uid: ctx.kind === 'user' ? ctx.uid : '',
+      engine: ctx.engine,
+      taskMode,
+      promptChars: normalizedPrompt.length,
+      source,
+      taskId: normalizedTaskId,
+      runId: `${normalizedRequestUuid}:run`.slice(0, 128),
+    })
+    const lease = await foregroundYields.open(`${cred.appId}:${proactiveSessionKey}`, {
+      yieldable: false,
+      maxActive: maxParallel,
+      appKey: cred.appId,
+      engine: ctx.engine,
+      sessionKey: proactiveSessionKey,
+      reason: source,
+    })
+    if (typeof onLeaseGranted === 'function') {
+      try {
+        onLeaseGranted({ waitedMs: lease.waitedMs, reason: lease.waitReason })
+      } catch {
+        /* 验收观察器不得影响真实任务。 */
+      }
+    }
+    const started = Date.now()
+    try {
+      const reply = await runTask(normalizedPrompt, {
+        runnerTaskId: taskJournal.taskId,
+        runnerRpcRequestId: normalizedRequestUuid,
+        sessionKey: proactiveSessionKey,
+        chatId: `proactive:${source}`,
+        cwd: ctx.cwd,
+        mapStore,
+        sessionRuntime: null,
+        taskMode,
+      })
+      const terminalEvent = {
+        type: 'task_completed',
+        payload: {
+          durationMs: Date.now() - started,
+          replyChars: String(reply || '').length,
+          background: true,
+        },
+      }
+      const deliveryId = `${source}-${taskJournal.taskId}`.slice(0, 128)
+      const delivered = await runDurableDelivery({
+        taskJournal,
+        deliveryId,
+        receiveId: normalizedReceiveId,
+        receiveIdType,
+        kind: 'success',
+        background: true,
+        payload: {
+          kind: 'card',
+          title,
+          body: String(reply || '（无输出）'),
+          template,
+        },
+        terminalEvent,
+        deliver: (delivery) => sendCard(client, normalizedReceiveId, {
+          title,
+          template,
+          body: String(reply || '（无输出）'),
+        }, receiveIdType, delivery.requestUuid),
+      })
+      await taskJournal.event(terminalEvent.type, terminalEvent.payload)
+      health.lastOutboundOkAt = Date.now()
+      health.lastError = null
+      return {
+        reply: String(reply || ''),
+        summary: String(reply || ''),
+        messageId: delivered.messageId,
+        taskId: taskJournal.taskId,
+        runId: taskJournal.runId,
+        runner: ctx.engine,
+        model: String(model || ''),
+        evidence: [
+          `TaskSessionLog task_id=${taskJournal.taskId}`,
+          `run_id=${taskJournal.runId}`,
+          `engine=${ctx.engine}`,
+          model ? `model=${model}` : '',
+          `Feishu message_id=${delivered.messageId}`,
+        ].filter(Boolean).join('；'),
+      }
+    } catch (error) {
+      if (error?.code === 'DELIVERY_PENDING') throw error
+      const failure = presentTaskFailure(error?.message, error?.partialOutput)
+      const terminalEvent = {
+        type: 'task_failed',
+        payload: {
+          durationMs: Date.now() - started,
+          partialChars: String(error?.partialOutput || '').length,
+          background: true,
+          retryable: Boolean(error?.retryable),
+        },
+      }
+      try {
+        const delivered = await runDurableDelivery({
+          taskJournal,
+          deliveryId: `${source}-fail-${taskJournal.taskId}`.slice(0, 128),
+          receiveId: normalizedReceiveId,
+          receiveIdType,
+          kind: 'failed',
+          background: true,
+          payload: {
+            kind: 'card',
+            title: failureTitle,
+            body: failure.body,
+            template: 'red',
+          },
+          terminalEvent,
+          deliver: (delivery) => sendCard(client, normalizedReceiveId, {
+            title: failureTitle,
+            template: 'red',
+            body: failure.body,
+          }, receiveIdType, delivery.requestUuid),
+        })
+        error.messageId = delivered.messageId
+        health.lastOutboundOkAt = Date.now()
+      } catch (deliveryError) {
+        if (deliveryError?.code !== 'DELIVERY_PENDING') {
+          log('proactive failure delivery failed', String(deliveryError?.message || deliveryError).slice(0, 140))
+        }
+      }
+      await taskJournal.event(terminalEvent.type, terminalEvent.payload)
+      health.lastError = String(error?.message || error).slice(0, 300)
+      throw error
+    } finally {
+      lease.finish()
+    }
   }
 
   const dispatcher = new Lark.EventDispatcher({
@@ -1638,6 +1915,10 @@ async function startApp(cred, ctx, shared) {
       const openId = data?.operator?.open_id || data?.operator_id?.open_id || ''
       log('card action', `cmd=${cmd}`, `chat=${String(chatId).slice(0, 12)}`, `by=${String(openId).slice(0, 12)}`)
       if (!cmd || !chatId) return { toast: { type: 'error', content: '按钮参数缺失' } }
+
+      if (['evolve_accept', 'evolve_detail', 'evolve_ignore', 'evolve_apply'].includes(cmd)) {
+        return handleEvolveCardAction(client, chatId, data, cmd)
+      }
 
       if (cmd === 'new_session') {
         // 与文字命令 /new 同一套动作：停当前 → 换代 → 写新 sessionId
@@ -3251,6 +3532,20 @@ async function startApp(cred, ctx, shared) {
     // F3 · 调度器触发入口：绑定本 App 的 mapStore/cwd，走与用户消息完全
     // 相同的任务链路（runner 级——轨迹/harness/凭据同步全套生效）。
     runScheduledTask: (prompt, opts = {}) => runTask(prompt, { mapStore, cwd: ctx.cwd, ...opts }),
+    runProactiveTask,
+    sendEvolveAdvice: ({ receiveId = cred.openId, receiveIdType = 'open_id', role = 'all', force = true } = {}) =>
+      maybeProactiveEvolveAdvise(client, receiveId, { role, force, receiveIdType }),
+    triggerEvolveCardAction: ({
+      receiveId = cred.openId,
+      receiveIdType = 'open_id',
+      operatorOpenId = cred.openId,
+      cmd = 'evolve_detail',
+      decisionId = '',
+      role = 'all',
+    } = {}) => handleEvolveCardAction(client, receiveId, {
+      operator: { open_id: operatorOpenId },
+      action: { value: { cmd, decisionId, role } },
+    }, cmd, { receiveIdType, captureResult: true }),
     runnerAdapter,
     runnerRpc,
     runnerWorkerKey,
@@ -3556,6 +3851,9 @@ async function main() {
   }
 
   const handles = []
+  let baseIntakeWorker = null
+  let proactiveAcceptance = null
+  let evolveCardAcceptance = null
 
   // 启动一个 App 并连接（热加载新增 App 用）。
   async function startAndConnect(cred, ctx) {
@@ -3592,79 +3890,112 @@ async function main() {
     handles.push(await startApp(cred, ctx, shared))
   }
 
+  const collectHealthSnapshot = () => {
+    const primary = handles.find((h) => h.ctx.kind === 'owner') || handles[0]
+    const rpcSnapshots = handles.map((handle) => handle.runnerRpc?.snapshot?.()).filter(Boolean)
+    const rpcAggregate = rpcSnapshots.reduce(
+      (total, snapshot) => ({
+        apps: total.apps + 1,
+        requested: total.requested + Number(snapshot.requested || 0),
+        running: total.running + Number(snapshot.running || 0),
+        orphaned: total.orphaned + Number(snapshot.orphaned || 0),
+        inflight: total.inflight + Number(snapshot.inflight || 0),
+      }),
+      { apps: 0, requested: 0, running: 0, orphaned: 0, inflight: 0 },
+    )
+    const appsSection = {}
+    for (const h of handles) {
+      appsSection[h.appId] = {
+        kind: h.ctx.kind,
+        uid: h.ctx.uid,
+        engine: h.ctx.engine,
+        behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
+        larkCliReady: Boolean(h.larkCliReady),
+        connected: Boolean(h.health.connected),
+        botOpenId: h.health.botOpenId || '',
+        startedAt: h.health.startedAt,
+        lastInboundAt: h.health.lastInboundAt,
+        lastOutboundOkAt: h.health.lastOutboundOkAt,
+        lastError: h.health.lastError
+          ? String(h.health.lastError).slice(0, 300)
+          : null,
+      }
+    }
+    const snap = buildHealthSnapshot({
+      health: primary.health,
+      sessionQueue,
+      sessionRuntime,
+      liveGrokSessions: Number(runnerWorkerClient.snapshot().active || 0),
+      maxParallel,
+      extra: {
+        behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
+        debounceMs,
+        groupScope: groupSessionScope(),
+        workConcurrency: foregroundYields.snapshot(),
+        deliveryOutbox: deliveryOutbox.snapshot(),
+        recoveryPlanner: recoveryPlanner.snapshot(),
+        followUps: followUpQueue.snapshot(),
+        durableStore: durableEventStore?.snapshot() || { enabled: false, backend: 'jsonl' },
+        sqliteOps: sqliteOpsStatus,
+        kimiShadow: kimiShadow.snapshot(),
+        runnerRpc: rpcAggregate,
+        runnerWorker: runnerWorkerClient.snapshot(),
+        orphanRecovery: orphanRecovery.snapshot(),
+        baseIntake: baseIntakeWorker?.snapshot?.() || { enabled: false },
+        proactiveAcceptance: proactiveAcceptance?.snapshot?.() || { enabled: false },
+        evolveCardAcceptance: evolveCardAcceptance?.snapshot?.() || { enabled: false },
+        queueStats: sessionQueue.stats(),
+        runtime: sessionRuntime.snapshot(),
+        appCount: handles.length,
+        apps: appsSection,
+      },
+    })
+    // 多 App：全部连上才算 connected（单 App 与旧语义一致）
+    snap.connected = handles.every((h) => Boolean(h.health.connected))
+    return snap
+  }
+
   let healthHandle = null
   try {
     healthHandle = await startHealthServer({
       port: healthPort,
       host: process.env.HEALTH_HOST || '127.0.0.1',
       log,
-      getSnapshot: () => {
-        const primary = handles.find((h) => h.ctx.kind === 'owner') || handles[0]
-        const rpcSnapshots = handles.map((handle) => handle.runnerRpc?.snapshot?.()).filter(Boolean)
-        const rpcAggregate = rpcSnapshots.reduce(
-          (total, snapshot) => ({
-            apps: total.apps + 1,
-            requested: total.requested + Number(snapshot.requested || 0),
-            running: total.running + Number(snapshot.running || 0),
-            orphaned: total.orphaned + Number(snapshot.orphaned || 0),
-            inflight: total.inflight + Number(snapshot.inflight || 0),
-          }),
-          { apps: 0, requested: 0, running: 0, orphaned: 0, inflight: 0 },
-        )
-        const appsSection = {}
-        for (const h of handles) {
-          appsSection[h.appId] = {
-            kind: h.ctx.kind,
-            uid: h.ctx.uid,
-            engine: h.ctx.engine,
-            behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
-            larkCliReady: Boolean(h.larkCliReady),
-            connected: Boolean(h.health.connected),
-            botOpenId: h.health.botOpenId || '',
-            startedAt: h.health.startedAt,
-            lastInboundAt: h.health.lastInboundAt,
-            lastOutboundOkAt: h.health.lastOutboundOkAt,
-            lastError: h.health.lastError
-              ? String(h.health.lastError).slice(0, 300)
-              : null,
-          }
-        }
-        const snap = buildHealthSnapshot({
-          health: primary.health,
-          sessionQueue,
-          sessionRuntime,
-          liveGrokSessions: Number(runnerWorkerClient.snapshot().active || 0),
-          maxParallel,
-          extra: {
-            behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
-            debounceMs,
-            groupScope: groupSessionScope(),
-            workConcurrency: foregroundYields.snapshot(),
-            deliveryOutbox: deliveryOutbox.snapshot(),
-            recoveryPlanner: recoveryPlanner.snapshot(),
-            followUps: followUpQueue.snapshot(),
-            durableStore: durableEventStore?.snapshot() || { enabled: false, backend: 'jsonl' },
-            sqliteOps: sqliteOpsStatus,
-            kimiShadow: kimiShadow.snapshot(),
-            runnerRpc: rpcAggregate,
-            runnerWorker: runnerWorkerClient.snapshot(),
-            orphanRecovery: orphanRecovery.snapshot(),
-            queueStats: sessionQueue.stats(),
-            runtime: sessionRuntime.snapshot(),
-            appCount: handles.length,
-            apps: appsSection,
-          },
-        })
-        // 多 App：全部连上才算 connected（单 App 与旧语义一致）
-        snap.connected = handles.every((h) => Boolean(h.health.connected))
-        return snap
-      },
+      getSnapshot: collectHealthSnapshot,
       isOk: (s) => Boolean(s.connected),
     })
   } catch (err) {
     log('health server start fail', String(err.message || err).slice(0, 160))
   }
   shared.healthRef.handle = healthHandle
+
+  // H-0051：执行面主动上报，控制面不反向打 SSH、不接触主机明细。
+  // 指标是旁路；采集或上报失败只能记日志，绝不能影响 Bot 主流程。
+  if (controlClient?.enabled && process.env.H_RUNTIME_REPORT !== '0') {
+    const metrics = createSystemMetricsCollector({ root: ROOT })
+    await metrics.sample(collectHealthSnapshot()).catch(() => null) // 预热 CPU 差分
+    const pushRuntimeReport = async () => {
+      try {
+        const report = await metrics.sample(collectHealthSnapshot())
+        await controlClient.pushRuntimeReport(report)
+        log(
+          'runtime report pushed',
+          `bots=${report.platform.botsConnected}/${report.platform.botsTotal}`,
+          `mem=${report.host.memoryUsedPercent.toFixed(1)}%`,
+          `disk=${report.host.diskUsedPercent.toFixed(1)}%`,
+        )
+      } catch (error) {
+        log('runtime report fail', String(error?.message || error).slice(0, 140))
+      }
+    }
+    const firstRuntimePush = setTimeout(() => void pushRuntimeReport(), 1_000)
+    firstRuntimePush.unref?.()
+    const runtimeReportTimer = setInterval(
+      () => void pushRuntimeReport(),
+      Number(process.env.H_RUNTIME_REPORT_INTERVAL_MS || 30_000),
+    )
+    runtimeReportTimer.unref?.()
+  }
 
   let orphanOpsTimer = null
   let orphanOpsRunning = false
@@ -3690,6 +4021,9 @@ async function main() {
 
   const shutdown = async (signal) => {
     log('shutdown', signal || 'exit')
+    baseIntakeWorker?.stop?.()
+    proactiveAcceptance?.stop?.()
+    evolveCardAcceptance?.stop?.()
     if (orphanOpsTimer) clearInterval(orphanOpsTimer)
     orphanOpsTimer = null
     for (const h of handles) {
@@ -3744,6 +4078,92 @@ async function main() {
     await h.connect()
   }
 
+  if (process.env.H_BASE_INTAKE === '1') {
+    try {
+      const targets = parseIntakeTargets(process.env.H_BASE_INTAKE_TARGETS)
+      if (
+        !process.env.H_BASE_TOKEN ||
+        !process.env.H_BASE_MAIN_TABLE_ID ||
+        !process.env.H_BASE_AUDIT_TABLE_ID ||
+        targets.size === 0
+      ) {
+        throw new Error('Base Intake 配置不完整')
+      }
+      const adapter = createLarkBaseAdapter({
+        cliPath: process.env.H_LARK_CLI || 'lark-cli',
+        baseToken: process.env.H_BASE_TOKEN,
+        mainTableId: process.env.H_BASE_MAIN_TABLE_ID,
+        auditTableId: process.env.H_BASE_AUDIT_TABLE_ID,
+      })
+      baseIntakeWorker = createBaseIntakeWorker({
+        adapter,
+        stateFile:
+          process.env.H_BASE_INTAKE_STATE_FILE ||
+          path.join(ROOT, 'workspace', '.state', 'base-intake-state.v1.json'),
+        viewId: process.env.H_BASE_VIEW_ID || '',
+        intervalMs: Math.max(15_000, Number(process.env.H_BASE_INTAKE_INTERVAL_MS || 60_000)),
+        getTarget: (engine) => {
+          const target = targets.get(String(engine || '').trim().toLowerCase())
+          if (!target) return null
+          const handle = handles.find((candidate) => candidate.appId === target.appId)
+          if (!handle?.client || !handle?.runProactiveTask || handle.health?.connected === false) return null
+          if (String(handle.ctx.engine || '').trim().toLowerCase() !== String(engine || '').trim().toLowerCase()) return null
+          return { ...target, handle }
+        },
+        execute: ({ target, record, prompt, requestUuid, taskId }) => target.handle.runProactiveTask({
+          prompt,
+          receiveId: target.openId,
+          receiveIdType: 'open_id',
+          title: `${String(record.编号 || '').trim() || 'H 平台任务'} · ${String(record.标题 || '').trim() || '执行完成'}`,
+          failureTitle: `${String(record.编号 || '').trim() || 'H 平台任务'} · 执行失败`,
+          source: 'base_intake',
+          sessionKey: `base:${record._record_id}`,
+          taskId,
+          requestUuid,
+          model: target.model,
+        }),
+        log,
+      })
+      await baseIntakeWorker.start()
+      log('base intake worker started', `targets=${targets.size}`)
+    } catch (error) {
+      baseIntakeWorker = null
+      log('base intake worker disabled', String(error?.message || error).slice(0, 140))
+    }
+  }
+
+  if (process.env.H_PROACTIVE_ACCEPTANCE === '1') {
+    proactiveAcceptance = createProactiveAcceptanceRunner({
+      requestFile:
+        process.env.H_PROACTIVE_ACCEPTANCE_REQUEST_FILE ||
+        path.join(ROOT, 'workspace', '.state', 'proactive-acceptance-request.v1.json'),
+      resultFile:
+        process.env.H_PROACTIVE_ACCEPTANCE_RESULT_FILE ||
+        path.join(ROOT, 'workspace', '.state', 'proactive-acceptance-result.v1.json'),
+      getHandle: (appId) => handles.find((handle) => handle.appId === appId),
+      intervalMs: Math.max(500, Number(process.env.H_PROACTIVE_ACCEPTANCE_INTERVAL_MS || 2_000)),
+      log,
+    })
+    await proactiveAcceptance.start()
+    log('proactive acceptance runner started')
+  }
+
+  if (process.env.H_EVOLVE_CARD_ACCEPTANCE === '1') {
+    evolveCardAcceptance = createEvolveCardAcceptanceRunner({
+      requestFile:
+        process.env.H_EVOLVE_CARD_ACCEPTANCE_REQUEST_FILE ||
+        path.join(ROOT, 'workspace', '.state', 'evolve-card-acceptance-request.v1.json'),
+      resultFile:
+        process.env.H_EVOLVE_CARD_ACCEPTANCE_RESULT_FILE ||
+        path.join(ROOT, 'workspace', '.state', 'evolve-card-acceptance-result.v1.json'),
+      getOwnerHandle: () => handles.find((handle) => handle.ctx?.kind === 'owner'),
+      intervalMs: Math.max(500, Number(process.env.H_EVOLVE_CARD_ACCEPTANCE_INTERVAL_MS || 2_000)),
+      log,
+    })
+    await evolveCardAcceptance.start()
+    log('evolve card acceptance runner started')
+  }
+
   if (controlClient?.enabled && process.env.H_ORPHAN_RECOVERY !== '0') {
     orphanOpsTimer = setInterval(() => {
       runOrphanOpsCycle().catch((error) =>
@@ -3792,6 +4212,17 @@ async function main() {
       } else if ((target.ctx.org || null) !== (h.ctx.org || null)) {
         // D2/org UI：org 变更 = 沙箱 /org 挂载变（spec 在 App 启动时 resolve），须重启该 App
         log('hot-reload restart org', h.appId, `${h.ctx.org || '-'}->${target.ctx.org || '-'}`)
+        await stopHandle(h)
+        await startAndConnect(target.cred, target.ctx)
+      } else if (
+        target.ctx.name !== h.ctx.name ||
+        target.ctx.orgLabel !== h.ctx.orgLabel ||
+        target.ctx.botName !== h.ctx.botName ||
+        target.ctx.role !== h.ctx.role
+      ) {
+        // 控制面补齐真实姓名/部门/机器人名后，运行句柄也要刷新；否则本地
+        // users.json 虽已更新，恢复卡、记忆骨架和运维视图仍会继续显示 uid。
+        log('hot-reload restart metadata', h.appId, `uid=${target.ctx.uid}`)
         await stopHandle(h)
         await startAndConnect(target.cred, target.ctx)
       }
@@ -3877,36 +4308,7 @@ async function main() {
       }
     }
     // 合并：控制面有的 uid 以控制面为准；控制面没有的本地 uid 保留
-    const remoteByUid = new Map(data.users.map((u) => [u.uid, u]))
-    const merged = []
-    const seen = new Set()
-    for (const lu of local.users || []) {
-      const ru = remoteByUid.get(lu.uid)
-      if (ru) {
-        merged.push({
-          uid: lu.uid,
-          name: lu.name || lu.uid,
-          feishuOpenId: ru.openId || lu.feishuOpenId || '',
-          appId: ru.active ? ru.appId : '',
-          engine: ru.engine,
-          org: ru.org || lu.org || null,
-        })
-      } else {
-        merged.push(lu)
-      }
-      seen.add(lu.uid)
-    }
-    for (const ru of data.users) {
-      if (seen.has(ru.uid)) continue
-      merged.push({
-        uid: ru.uid,
-        name: ru.uid,
-        feishuOpenId: ru.openId || '',
-        appId: ru.active ? ru.appId : '',
-        engine: ru.engine,
-        org: ru.org || null,
-      })
-    }
+    const merged = mergeControlUsers(local.users || [], data.users)
     const desired = { ownerAppId: local.ownerAppId, users: merged }
     const before = JSON.stringify({ ownerAppId: local.ownerAppId, users: local.users || [] })
     if (before !== JSON.stringify(desired)) {
@@ -4314,6 +4716,37 @@ async function main() {
       Number(process.env.MEMORY_OPS_INTERVAL_MS || 10_000),
     )
     opsTimer.unref?.()
+  }
+
+  // H-0037：用户明确设置「到期后自动删除」的记忆才会进入清理。
+  // pinned 与未设置 autoExpire 的内容永远不会被本轮维护自动删除；默认保守。
+  async function sweepAllUserMemory() {
+    for (const h of handles) {
+      if (h.ctx?.kind !== 'user' || !h.ctx.uid) continue
+      const uid = h.ctx.uid
+      try {
+        const mem = await ensureUserMemory(uid, { root: ROOT, log })
+        if (!mem) continue
+        const result = await sweepExpiredMemory(uid, mem, { log })
+        if (result.expired > 0) {
+          mirrorSent.delete(uid)
+          await pushMirror(uid, h.ctx.org)
+          await pushMemoryDigest(uid)
+        }
+      } catch (error) {
+        log('memory lifecycle sweep fail', uid, String(error?.message || error).slice(0, 120))
+      }
+    }
+  }
+
+  if (process.env.H_MEMORY_LIFECYCLE !== '0') {
+    const lifecycleKick = setTimeout(() => void sweepAllUserMemory(), 90_000)
+    lifecycleKick.unref?.()
+    const lifecycleTimer = setInterval(
+      () => void sweepAllUserMemory(),
+      Math.max(10 * 60_000, Number(process.env.H_MEMORY_LIFECYCLE_INTERVAL_MS || 60 * 60_000)),
+    )
+    lifecycleTimer.unref?.()
   }
 
   // ── H-P3.5 grok记忆→ai-memory 兜底轮询（debounce 之外的保险；处理 dream

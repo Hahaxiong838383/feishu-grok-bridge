@@ -166,3 +166,27 @@ test('恢复发送成功后触发 onAck，health 聚合不暴露 scope', async (
   assert.equal(snapshot.oldestAgeMs, 1_000)
   assert.equal(JSON.stringify(snapshot).includes('scope'), false)
 })
+
+test('首次发送与周期 replay 并发时共用同一 inflight，只发送一次', async () => {
+  const root = await tempRoot()
+  const outbox = createDeliveryOutbox({ root })
+  await outbox.enqueue('scope', record())
+  let release
+  let sends = 0
+  const direct = outbox.attempt('scope', 'delivery-1', async () => {
+    sends += 1
+    await new Promise((resolve) => { release = resolve })
+    return 'message-direct'
+  })
+  while (!release) await new Promise((resolve) => setTimeout(resolve, 1))
+  const replay = outbox.replay('scope', async () => {
+    sends += 1
+    return 'message-replay'
+  })
+  release()
+  const [directResult, replayResult] = await Promise.all([direct, replay])
+  assert.equal(directResult.ok, true)
+  assert.equal(replayResult[0].ok, true)
+  assert.equal(sends, 1)
+  assert.deepEqual(await outbox.pending('scope'), [])
+})
