@@ -50,6 +50,30 @@ function recordedForkSourceSha(skill) {
   return String(note?.[1] || '').toLowerCase()
 }
 
+/** 共享层每个 skill 保留的历史 sha 条数（够覆盖一天内多轮改动，又不让文件膨胀） */
+const SHA_HISTORY_MAX = 30
+
+/**
+ * fork 是否"未被用户改过"。
+ *
+ * 只比 `origin.sourceSha` 不够：只要 fork 正文与记账**一度不同步**（历史上有人
+ * 绕过本 store 直改 skills.json 就会这样），fork 会被永久判成"用户改过"并
+ * **停止跟随共享版** —— 用户的能力从此冻在旧版，且没有任何报错（2026-07-30
+ * 实测：某用户 23 个 fork 里两个关键 skill 冻了半天，Bot 行为与其他人不同）。
+ *
+ * 判据补上「正文命中该 skill 的任一历史版本」：共享层每次更新都把旧 sha 记进
+ * `shaHistory`，所以"曾经等于某版共享版"就是**用户没动过**的确证。
+ * 真改过的 fork（正文不属于任何历史版本）依旧受保护，绝不覆盖。
+ */
+function forkIsPristine(forkSkill, sourceSkill) {
+  const bodySha = sha256Text(stripForkNote(forkSkill.content))
+  if (bodySha === sourceSkill.sha256) return true
+  const history = Array.isArray(sourceSkill.shaHistory) ? sourceSkill.shaHistory : []
+  if (history.includes(bodySha)) return true
+  const recorded = recordedForkSourceSha(forkSkill)
+  return Boolean(recorded) && bodySha.startsWith(recorded)
+}
+
 export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns = [] } = {}) {
   // skills 用 null 原型：key 由外部可控，普通对象会把 '__proto__'/'constructor'
   // 当成「已存在的 skill」（setSummary 写 __proto__ = 进程级原型污染，审查抓出）
@@ -113,10 +137,9 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
     let count = 0
     for (const [forkKey, forkSkill] of Object.entries(data.skills)) {
       if (forkSkill?.origin?.type !== 'fork' || forkSkill.origin.sourceUrl !== sourceKey) continue
-      const recordedSha = recordedForkSourceSha(forkSkill)
-      if (!recordedSha) continue
-      const bodySha = sha256Text(stripForkNote(forkSkill.content))
-      if (!bodySha.startsWith(recordedSha)) continue
+      // 判 pristine 走 forkIsPristine（含历史版本命中），不再只信 origin.sourceSha
+      // ——只信记账会让"内容曾追平过但记账落后"的 fork 永久冻结（见函数注释）。
+      if (!forkIsPristine(forkSkill, sourceSkill)) continue
       const layerLabel = sourceSkill.layer === 'platform'
         ? '系统全局层'
         : sourceSkill.layer.startsWith('org:')
@@ -234,6 +257,14 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
       skill.installedAt = unchanged ? current.installedAt || null : null
       skill.installedSha = unchanged ? current.installedSha || null : null
       skill.updatedAt = new Date().toISOString()
+    }
+    // 共享层保留历史 sha：fork 的 pristine 判定要靠它（见 forkIsPristine）。
+    // 只对 platform/org 记——user 层是终点，没人 fork 它。
+    if (lay.kind !== 'user') {
+      const prior = Array.isArray(current?.shaHistory) ? current.shaHistory : []
+      const merged = current && current.sha256 !== skill.sha256 ? [current.sha256, ...prior] : prior
+      const seen = new Set()
+      skill.shaHistory = merged.filter((s) => /^[a-f0-9]{64}$/.test(s) && !seen.has(s) && seen.add(s)).slice(0, SHA_HISTORY_MAX)
     }
     data.skills[key] = skill
     const followedForks = current && current.sha256 !== skill.sha256 && lay.kind !== 'user'
