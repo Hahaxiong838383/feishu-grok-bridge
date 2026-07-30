@@ -4,6 +4,10 @@
 它不是替换 Feishu Bridge 的方案；现有多租户隔离、权限申请卡、授权后自动续跑、后台完成卡、
 记忆/Profile 与 `short/full` 平台逻辑继续作为产品契约。
 
+多租户隔离的下一阶段不再只围绕 bwrap，而是身份、策略、凭据、网络、资源、数据和分级执行单元
+的组合方案；完整提案、验收门与回滚边界见
+`docs/architecture/2026-07-30-multi-tenant-isolation-evolution.md`。
+
 ## 已落地基线
 
 - TaskSessionLog v1：每用户私有 append-only 事件日志，记录任务接收、后台移交、送达开始/
@@ -81,6 +85,17 @@
 | P2 | 跨主机事务层 | 为多 Bridge/多 worker 水平扩展提供一致 lease 与去重 | PostgreSQL/等价事务库；租约续期、主备切换、跨节点幂等测试通过 |
 | P2 | AI 语义 compaction + 管理台 fork/merge | 更低 token 成本、更好的长期上下文与可视化探索 | 摘要可追溯到原 turn；人工可审阅/编辑；fork 归并不污染父会话 |
 | P2 | Native Kimi 影子看板与灰度闸门 | 用真实成功率、延迟、工具兼容和成本决定是否替换 Runner | 指标匿名聚合；阈值自动停影子；小流量灰度可一键回退 |
+
+## 多租户隔离新增路线（2026-07-30）
+
+| 优先级 | TODO | 预期收益 / 价值 | 完成判据 |
+|---|---|---|---|
+| P0 | 签名 tenantContext 全链贯穿 | 防止 appId/uid/scope 由各模块自行拼装造成串租 | Bridge→Worker RPC→Tool/Memory→Outbox/TaskSessionLog 全部验证签名、过期和绑定关系；篡改 fail closed |
+| P0 | Tool Gateway + 短期凭据 | Runner 不再直接持有飞书/数据库/Connector 长期权限；权限卡和审计入口统一 | 飞书写操作和记忆写入先接入；缺权返回标准 user_action_required；日志和 Runner 环境无长期凭据 |
+| P0 | netns + systemd Slice/cgroup | 封锁宿主机 loopback并消除吵闹邻居 | 两租户资源竞争时互不拖垮；Tenant Cell 无法访问 Bridge/Worker/控制面本地端口 |
+| P1 | Rootless Tenant Cell + gVisor 风险档 | 将共享 Worker 的运行环境和故障域下沉到租户级 | Cell 可独立启停、升级、回滚；HOME/session 保持；高风险 Skill 进入 gVisor；主动完成卡链不变 |
+| P2 | PostgreSQL RLS / Tenant DB | 多 Bridge/多节点前建立数据库强制隔离和跨节点事务 | tenant_id+RLS 负向测试、跨节点 lease、Outbox/dedupe/终态同事务；企业租户可独立 Schema/DB |
+| P3 | microVM + Wasm Skill | 支撑用户代码、私有 Connector 和高合规租户 | 预热 microVM 延迟可接受；Wasm capability 显式声明；不同执行档可按策略路由并一键回退 |
 
 ## 推荐顺序
 
