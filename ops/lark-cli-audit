@@ -63,11 +63,18 @@ esac
 if [ "$_nw_on" = 1 ] && [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
   # --device-code 是「完成授权」调用，平台 broker 在宿主侧自己跑，沙箱内不该出现；
   # 真出现了也放行（它只会因为拿不到自己的码而失败），不拦不注入。
+  # --device-code 是「完成授权」调用；--help/-h 只是查帮助。两者都不是授权请求，
+  # 一律放行走真 CLI。**--help 曾被误拦**（2026-07-31 真机：agent 查帮助被当成
+  # 授权请求拦下，还多发了一次授权信号），判据只看子命令名不够。
   _isfinish=0
+  _ishelp=0
   for _a in "$@"; do
-    case "$_a" in --device-code|--device-code=*) _isfinish=1 ;; esac
+    case "$_a" in
+      --device-code|--device-code=*) _isfinish=1 ;;
+      --help|-h) _ishelp=1 ;;
+    esac
   done
-  if [ "$_isfinish" = 0 ]; then
+  if [ "$_isfinish" = 0 ] && [ "$_ishelp" = 0 ]; then
     if [ "$FAILFAST_AUTH_LOGIN" = 1 ]; then
       _failfast=1
     else
