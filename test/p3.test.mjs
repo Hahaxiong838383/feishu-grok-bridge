@@ -173,7 +173,19 @@ async function testHealth() {
     assert.equal(body.connected, true)
     assert.equal(body.appId, 'cli_x')
     assert.equal(body.liveGrokSessions, 1)
+    assert.equal(body.activeSessions, 1)
     assert.ok(body.uptimeSec >= 0)
+
+    rt.unmarkQueued('s1')
+    assert.equal(buildHealthSnapshot({ health, sessionRuntime: rt }).activeSessions, 0)
+    rt.bumpGeneration('idle-session')
+    assert.equal(buildHealthSnapshot({ health, sessionRuntime: rt }).activeSessions, 0)
+    rt.markQueued('busy-session')
+    const busy = buildHealthSnapshot({ health, sessionRuntime: rt })
+    assert.equal(busy.activeSessions, 1)
+    assert.equal(busy.queueDepthTotal, 1)
+    rt.unmarkQueued('busy-session')
+    assert.equal(buildHealthSnapshot({ health, sessionRuntime: rt }).activeSessions, 0)
 
     health.connected = false
     const bad = await getJson(`http://127.0.0.1:${port}/health`)

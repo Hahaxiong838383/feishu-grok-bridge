@@ -531,6 +531,9 @@ async function startApp(cred, ctx, shared) {
             messageId: delivery.messageId,
             inline: Boolean(deliveryResult?.deliveredInline),
           })
+          if (terminalEvent) {
+            await taskJournal.event(terminalEvent.type, terminalEvent.payload)
+          }
         },
       },
     )
@@ -672,7 +675,6 @@ async function startApp(cred, ctx, shared) {
                   body: reply,
                 }, 'chat_id', delivery.requestUuid),
               })
-              await taskJournal.event(terminalEvent.type, terminalEvent.payload)
             } catch (error) {
               if (error?.code !== 'DELIVERY_PENDING') throw error
             }
@@ -809,7 +811,6 @@ async function startApp(cred, ctx, shared) {
             body: reply,
           }, 'chat_id', delivery.requestUuid),
         })
-        await taskJournal.event(terminalEvent.type, terminalEvent.payload)
         await followUpQueue.ack(deliveryScope, record.requestId, 'completed')
         results.push({ requestId: record.requestId, ok: true })
       } catch (err) {
@@ -847,7 +848,6 @@ async function startApp(cred, ctx, shared) {
             body: presentTaskFailure(err?.message, err?.partialOutput).body,
           }, 'chat_id', delivery.requestUuid),
         })
-        await taskJournal.event(terminalEvent.type, terminalEvent.payload)
         await followUpQueue.ack(deliveryScope, record.requestId, 'failed')
         results.push({ requestId: record.requestId, ok: false })
       }
@@ -1840,7 +1840,6 @@ async function startApp(cred, ctx, shared) {
           body: String(reply || '（无输出）'),
         }, receiveIdType, delivery.requestUuid),
       })
-      await taskJournal.event(terminalEvent.type, terminalEvent.payload)
       health.lastOutboundOkAt = Date.now()
       health.lastError = null
       return {
@@ -1899,7 +1898,6 @@ async function startApp(cred, ctx, shared) {
           log('proactive failure delivery failed', String(deliveryError?.message || deliveryError).slice(0, 140))
         }
       }
-      await taskJournal.event(terminalEvent.type, terminalEvent.payload)
       health.lastError = String(error?.message || error).slice(0, 300)
       throw error
     } finally {
@@ -2942,7 +2940,6 @@ async function startApp(cred, ctx, shared) {
                         body: retryBody,
                       }, 'chat_id', record.requestUuid),
                     })
-                    await taskJournal.event(retryTerminal.type, retryTerminal.payload)
                     log('auth retry delivered', `uid=${ctx.uid}`, reason, `message_id=${retryDelivery.messageId || '(missing)'}`)
                   } catch (retryErr) {
                     if (retryErr?.code === 'DELIVERY_PENDING') {
@@ -2965,7 +2962,7 @@ async function startApp(cred, ctx, shared) {
                       }
                       const retryFailureTitle = bt(taskBadge, '⚠️ 授权后续跑失败')
                       const retryFailureBody = presentTaskFailure(retryErr?.message, retryErr?.partialOutput).body
-                      const retryFailureDelivery = await runDurableDelivery({
+                      await runDurableDelivery({
                         taskJournal,
                         deliveryId: randomUUID(),
                         receiveId: taskChatId,
@@ -2985,9 +2982,6 @@ async function startApp(cred, ctx, shared) {
                           body: retryFailureBody,
                         }, 'chat_id', record.requestUuid),
                       })
-                      if (!retryFailureDelivery.pending) {
-                        await taskJournal.event(retryFailure.type, retryFailure.payload)
-                      }
                     }
                   }
                 }
@@ -3359,7 +3353,6 @@ async function startApp(cred, ctx, shared) {
                   // H-P3.5：user 会话收尾后延迟同步 grok 原生记忆 → ai-memory
                   //（debounce 90s，等 grok 进程把记忆落盘）。owner 不走。
                   if (ctx.kind === 'user' && ctx.uid) scheduleMemorySync(ctx.uid, ctx.org)
-                  await taskJournal.event(completionEvent.type, completionEvent.payload)
                   followUpOutcome = 'completed'
                   void kimiShadow.run({
                     scope: deliveryScope,
@@ -3491,9 +3484,6 @@ async function startApp(cred, ctx, shared) {
                     }),
                   })
                   if (!durableFailure.pending) streaming = durableFailure.result.streaming
-                  if (!durableFailure.pending) {
-                    await taskJournal.event(failureTerminal.type, failureTerminal.payload)
-                  }
                   if (!stopped) {
                     await maybeSendPermissionCard(client, taskChatId, err, {
                       onAuthorized: () => retryAfterAuth('飞书权限'),

@@ -55,3 +55,24 @@ test('TaskSessionLog、Outbox、follow-up 与 Runner RPC 共用 SQLite 并保留
   assert.equal(rpcCalls, 1)
   store.close()
 })
+
+test('SQLite 模式下同一任务终态与同一送达 ACK 保持幂等', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-sqlite-terminal-idempotency-'))
+  const store = await createSqliteEventStore({ file: path.join(root, 'state.sqlite'), required: true })
+  const taskLog = createTaskSessionLog({ usersRoot: path.join(root, 'users'), eventStore: store })
+  const journal = await taskLog.accept({ uid: 'u-idempotent', engine: 'grok' })
+  await Promise.all([
+    journal.event('delivery_acked', { deliveryId: 'delivery-1', messageId: 'om-1', inline: false }),
+    journal.event('delivery_acked', { deliveryId: 'delivery-1', messageId: 'om-1', inline: false }),
+  ])
+  await Promise.all([
+    journal.event('task_completed', { durationMs: 10, replyChars: 2 }),
+    journal.event('task_completed', { durationMs: 10, replyChars: 2 }),
+    journal.event('task_failed', { durationMs: 10, partialChars: 2 }),
+  ])
+  const events = await taskLog.read('u-idempotent')
+  assert.equal(events.filter((event) => event.type === 'delivery_acked').length, 1)
+  assert.equal(events.filter((event) => ['task_completed', 'task_failed', 'task_cancelled'].includes(event.type)).length, 1)
+  assert.equal(store.count('task-session', 'u-idempotent'), 3)
+  store.close()
+})

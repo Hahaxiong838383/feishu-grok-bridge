@@ -52,7 +52,8 @@ export async function verifyB3({
   const yielded = taskEvents.find((event) => event.type === 'background_yielded')
   const deliveryStarted = taskEvents.find((event) => event.type === 'delivery_started' && event.payload?.kind === 'success')
   const deliveryAcked = taskEvents.find((event) => event.type === 'delivery_acked' && event.payload?.deliveryId === deliveryStarted?.payload?.deliveryId)
-  const completed = taskEvents.find((event) => event.type === 'task_completed')
+  const terminalEvents = taskEvents.filter((event) => ['task_completed', 'task_failed', 'task_cancelled'].includes(event.type))
+  const completed = terminalEvents.find((event) => event.type === 'task_completed')
   const appId = await appIdForUid(usersFile, normalizedUid)
   const scope = `${appId}:${normalizedUid}`
   const outbox = createDeliveryOutbox({ root: outboxRoot })
@@ -76,6 +77,7 @@ export async function verifyB3({
     messageIdConsistent: Boolean(ackMessageId) && ackMessageId === outboxMessageId,
     noPendingDelivery: scopePending === 0,
     eventOrderValid: ordered,
+    singleTerminalEvent: terminalEvents.length === 1,
   }
   return {
     ok: Object.values(checks).every(Boolean),
@@ -93,6 +95,7 @@ export async function verifyB3({
       messageIdRef: ackMessageId ? ref(ackMessageId) : null,
       outboxStatus: delivery?.status || 'missing',
       scopePending,
+      terminalEventCount: terminalEvents.length,
     },
   }
 }

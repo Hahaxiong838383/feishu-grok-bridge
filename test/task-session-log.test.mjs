@@ -98,3 +98,22 @@ test('主动任务可提供稳定 taskId/runId 和来源', async () => {
   assert.equal(events[0].runId, 'base-run-1')
   assert.equal(events[0].payload.source, 'base_intake')
 })
+
+test('同一任务并发终态与同一送达 ACK 都只落一条', async () => {
+  const root = await tempRoot()
+  const taskLog = createTaskSessionLog({ usersRoot: root })
+  const task = await taskLog.accept({ uid: 'u4', engine: 'grok' })
+  await Promise.all([
+    task.event('delivery_acked', { deliveryId: 'delivery-1', messageId: 'om-1', inline: false }),
+    task.event('delivery_acked', { deliveryId: 'delivery-1', messageId: 'om-1', inline: false }),
+  ])
+  await Promise.all([
+    task.event('task_completed', { durationMs: 10, replyChars: 2 }),
+    task.event('task_completed', { durationMs: 10, replyChars: 2 }),
+    task.event('task_failed', { durationMs: 10, partialChars: 2 }),
+  ])
+  const events = await taskLog.read('u4')
+  assert.equal(events.filter((event) => event.type === 'delivery_acked').length, 1)
+  assert.equal(events.filter((event) => ['task_completed', 'task_failed', 'task_cancelled'].includes(event.type)).length, 1)
+  assert.equal(events.find((event) => ['task_completed', 'task_failed', 'task_cancelled'].includes(event.type)).type, 'task_completed')
+})

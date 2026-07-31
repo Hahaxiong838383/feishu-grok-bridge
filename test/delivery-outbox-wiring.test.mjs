@@ -15,8 +15,10 @@ test('三条终态送达共用 durable outbox 边界', () => {
   )
   assert.match(
     bridge,
-    /deliveryOutbox\.attempt[\s\S]{0,900}taskJournal\.event\('delivery_acked'/,
+    /deliveryOutbox\.attempt[\s\S]{0,900}taskJournal\.event\('delivery_acked'[\s\S]{0,400}taskJournal\.event\(terminalEvent\.type/,
   )
+  assert.equal((bridge.match(/await taskJournal\.event\(terminalEvent\.type/g) || []).length, 1)
+  assert.doesNotMatch(bridge, /await taskJournal\.event\((?:completionEvent|retryTerminal|retryFailure|failureTerminal)\.type/)
 })
 
 test('启动和周期重试都会重放 pending，health 只暴露聚合', () => {
