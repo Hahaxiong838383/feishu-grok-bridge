@@ -3677,6 +3677,30 @@ async function startApp(cred, ctx, shared) {
               /* ignore */
             }
           },
+          // 租约重新申领成功后把长连接拉回来。
+          // 2026-07-31 事故：一次瞬时网络抖动让 4 个 Bot 永久离线，网络恢复也不自愈，
+          // 只能人工重启 bridge，而症状仅仅是 healthz 的 ok 变 false（无告警）。
+          // **安全性质**：本回调只在 claim 成功后才被调用，所以「先有租约再连 WS」
+          // 这条不变量没有被削弱；别的站点持有期间 claim 一直 409，这里就一直不触发。
+          onRegained: async () => {
+            try {
+              handle.wsClient?.close?.({ force: true })
+            } catch {
+              /* 旧连接可能早已断开，忽略 */
+            }
+            handle.wsClient = new Lark.WSClient({
+              appId: cred.appId,
+              appSecret: cred.appSecret,
+              domain,
+              loggerLevel: Lark.LoggerLevel.info,
+              logger: createSafeLarkLogger(log),
+            })
+            log('placement lease reacquired — 重建 WS 长连接', `app=${cred.appId}`)
+            health.startedAt = Date.now()
+            await handle.wsClient.start({ eventDispatcher: dispatcher })
+            health.connected = true
+            health.lastError = null
+          },
         })
         await placementLease.start()
         health.executionSite = appPlacement.site
