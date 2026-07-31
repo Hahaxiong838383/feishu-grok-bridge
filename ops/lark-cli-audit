@@ -41,23 +41,37 @@ LOG="${H_LARK_AUDIT_LOG:-/var/lark-audit}"
 # 所以无条件注入其实也安全；这里仍然显式排除 --device-code，是为了 CLI 升级
 # 后万一优先级变了不会静默改变行为（线上 1.0.71，最新 1.0.80）。
 #
-# 灰度名单写在下面这一行。改它即时生效——wrapper 每次被 exec 时重新读取，
-# 不需要重启任何进程，也不需要发版。清空 = 对所有人关闭。
-NOWAIT_UIDS="rayman.chen u-aca292be3f"
+# 灰度名单写在下面这一行，语义与 .env 的 H_LARK_AUDIT 对齐，别记两套：
+#   all   = 全体租户
+#   空    = 全关
+#   其余  = 空格分隔的 uid 白名单
+# 改它即时生效——wrapper 每次被 exec 时重新读取，不需要重启任何进程，也不需要发版。
+# owner Bot 不进沙箱（resolveSandboxSpec 对非 user 返回 null），wrapper 根本没挂，
+# 所以 all 不会碰到它。
+#
+# 2026-07-31 11:2x 由「rayman.chen u-aca292be3f」放开到 all（川哥拍板）。
+# 依据：产品专家真机验收通过——撞墙到授权卡送达 1 秒（旧行为 620s 打满且卡片不来），
+# 且 domain 白名单那个卡片发不出的 bug 已修（6d33ad4）。对同事是净改善：
+# 最坏情况退回旧行为，不会更糟。
+NOWAIT_UIDS="all"
 
 _inject=0
-case " $NOWAIT_UIDS " in
-  *" ${H_AUDIT_UID:-unknown} "*)
+_nw_on=0
+case "$NOWAIT_UIDS" in
+  '') _nw_on=0 ;;
+  all) _nw_on=1 ;;
+  *) case " $NOWAIT_UIDS " in *" ${H_AUDIT_UID:-unknown} "*) _nw_on=1 ;; esac ;;
+esac
+if [ "$_nw_on" = 1 ]; then
     if [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
       _inject=1
       for _a in "$@"; do
         case "$_a" in
           --device-code|--device-code=*|--no-wait) _inject=0 ;;
         esac
-      done
-    fi
-    ;;
-esac
+    done
+  fi
+fi
 
 # ─────────────────────────────────────────────────────────────────────
 # 审计记录。**记的是真正要执行的那条命令**（含注入的 flag）——
