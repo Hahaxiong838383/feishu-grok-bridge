@@ -50,10 +50,32 @@
 `git reset --hard`。恢复后双重启动服务，再验 10/10 connected、控制面租约唯一、owner 仍在
 dev198、AI 专家仍在 Mini。若只有消息发送异常，先保留 `fe5bd8f` 取证，不要直接回退 placement。
 
+### 两端 `ba93c25` 增量回退点（2026-07-31 21:39—21:45 CST）
+
+增量只有 `cc3c531`（发卡请求落盘，`lib/lark-auth-broker.mjs` +17 行）与 `ba93c25`
+（文档，无运行时影响）。P0 验收基线仍是 `fe5bd8f`，上一节回退点继续有效。
+
+- **dev198**：部署前 `fe5bd8f07d2f…`，部署后 `ba93c25caf01…`。快进升级，无新增文件。
+  回退：`git -C ~/feishu-grok-bridge checkout fe5bd8f -- lib/lark-auth-broker.mjs`
+  → 重写 `.deploy-meta.json` 的 commit 回 `fe5bd8f` → Bridge + Runner Worker 双重启。
+  ⚠️ 禁止 `git reset --hard`：工作树有 13 项 owner 活文件本地修改（`workspace/**`），
+  硬重置会连它们一起抹掉。
+- **Mini**：回滚点 `~/local/h-mini-rollback-20260731-214448-pre-ba93c25`（**部署根之外**，
+  含改前的 `lib/lark-auth-broker.mjs`、`test/lark-auth-broker.test.mjs` 与两份文档）。
+  回退：拷回这 4 个文件 → 重写 `.deploy-meta.json` 的 commit 回 `fe5bd8f` →
+  **先拷文件再 `launchctl kickstart -k`**（KeepAlive=true 会在 kill 后 4 秒用旧代码抢跑）
+  → 顺序 Runner → 等 socket → Bridge。
+- 回退后同样要验：两端 connected 数、控制面租约唯一、owner 仍在 dev198、AI 专家仍在 Mini、
+  Outbox 归零。只看进程在线不算数。
+
 ## Mini xAI 出口回退
 
 - Xray 配置备份：`~/xray/config.json.bak.h-xai-20260731-104049`。
-- Mini Bot 环境备份：`~/local/h-platform-mini-bot/.env.bak.proxy-20260731-104252`。
+- Mini Bot 环境备份：**已于 2026-07-31 16:30 移出部署根**，现位于
+  `~/local/h-mini-cleanup-20260731-1630/.env.bak.proxy-20260731-104252`（0600 保持）。
+  移出原因：留在部署根会被 deploy manifest 计入 `fileCount` 并逐次累积；移出前已按
+  键名比对确认它是当前 `.env` 的真子集（只在备份里有的键为空，差的正好是 6 个代理键），
+  删除/移动零信息损失。**回退时请用新路径，原路径已不存在。**
 - 回退时先停止 Mini Bridge/Runner，恢复上述两个备份，校验 Xray 配置并重启 Xray，再用
   `deploy/launchd/install-mini-bot.sh` 恢复服务。
 - 回退后必须重新检查 `api.x.ai` 代理出口、控制面唯一租约和 AI 专家主动消息 ACK；不得只看进程在线。

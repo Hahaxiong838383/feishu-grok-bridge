@@ -2,7 +2,9 @@
 
 > 日期：2026-07-31
 > 分支：`codex/h-mini-ab-poc`
-> Mini 部署提交：`fe5bd8f07d2fe585b3358a8e8ef51872cd4a838f`
+> 两端当前部署提交：`ba93c25caf014f8824a9de7d1931b306683ff119`
+> （P0 验收在 `fe5bd8f` 上完成，见下文；21:39—21:45 CST 两端已升级到 `ba93c25`，
+> 增量仅为发卡请求落盘 + 本交接文档，见「后续增量部署」一节）
 > 状态：B0 原生 POC、B1 AI 专家真 Bot 灰度和 B3 长任务完成卡均已通过；dev198 已升级到同一提交和行为契约，双站最终审计完成。
 
 ## 目标与边界
@@ -143,6 +145,48 @@ Mini 的 Node `v22.12.0` 默认不能直接加载 `node:sqlite`，必须带 `--e
   十项检查全部通过。
 - dev198 部署根外回滚点：
   `/home/chuan/.h-rollbacks/feishu-grok-bridge/20260731-211327-pre-fe5bd8f`，归档校验通过。
+
+### 后续增量部署 `fe5bd8f` → `ba93c25`（2026-07-31 21:39—21:45 CST，cc 执行）
+
+上文 P0 全部验收在 `fe5bd8f` 上完成，结论不受本次影响。之后两端升级到 `ba93c25`，
+增量只有两条 commit：
+
+| commit | 内容 |
+|---|---|
+| `cc3c531` | 发卡请求落盘 `domains/scopes/mode`（`lib/lark-auth-broker.mjs` +17 行，测试 +73 行） |
+| `ba93c25` | 本交接文档与回退文档（无运行时影响） |
+
+**动因**：18:0x 排查某租户 calendar 授权死循环时，平台侧完全答不出「这张卡到底申请了
+什么权限」—— bridge 日志只有 `lark-audit calls=N writes=N`，控制面 `auth-status` 也没有
+飞书 scope 字段，根因只能停在两个候选之间无法定案。日志记在 `broker.start()` 唯一入口，
+三个调用点（异常分类 / proactive / 任务路径）自动全覆盖；`mode=recommend` 表示清洗结果
+为空、退回飞书推荐集合，正是「scope 丢了」的直接判据。只记白名单字段，
+`flow.url` / `deviceCode` 绝不进日志，测试钉死。
+
+**部署前安全核对**：`fe5bd8f..ba93c25` 改动 4 个文件，与 dev198 的 13 项本地修改
+**零交集**（`comm` 比对）；dev198 的 `lib/lark-auth-broker.mjs` md5 `e9c422a1` 与
+`fe5bd8f` 版一致，证明部署前代码未被本地改动，可安全快进。
+
+**dev198**：`git merge --ff-only` 到 `ba93c25`，Bridge + Runner Worker 双重启。
+owner 的 13 个 tracked 活文件部署前后均为 13 项、一项未动。恢复后 10/10 connected、
+`lastError=0`、有效租约 9、Outbox 0、行为契约 `2026-07-31.4`。
+⚠️ `.deploy-meta.json` 是未跟踪文件，**git 快进不会更新它** —— 快进后一度出现
+「代码已是 `ba93c25`、元数据仍写 `fe5bd8f`」的脱节，已重写元数据并单独重启 Bridge
+（Runner 不读元数据）修正。dev198 仍如实标 `dirty=true`：13 项 tracked 修改虽全在
+`workspace/`（owner 活文件，设计上就会变），但确实在 git 里，按「分不清就留 +dirty」
+不报干净。
+
+**Mini**：非 Git 部署，走公网 `mini-pub`（FRP）。逐文件对撞定位差异恰为上述 4 个文件，
+严格**先拷文件再 `launchctl kickstart -k`**（KeepAlive=true 会在 kill 后 4 秒用旧代码
+抢跑），顺序 Runner → 等 socket（2s）→ Bridge。部署后对撞 **378 一致 / 0 不一致 /
+0 缺失**，`fileCount=519` 闭合（378 tracked + 141 额外），`dirty=false`。
+回滚点 `~/local/h-mini-rollback-20260731-214448-pre-ba93c25`，**放在部署根之外**——
+放在根下会被 manifest 扫进去，令 `fileCount` 漂移并逐次累积。
+
+**终态**：dev198 `ba93c25caf01+dirty` 10/10、Mini `ba93c25caf01` 1/1，双站 App 交集 0，
+两端 Outbox 0、`lastError=0`、行为契约统一 `2026-07-31.4`。控制面未做任何改动。
+
+发卡日志目前 grep 计数为 0 属正常 —— 需等下次真实触发缺权才会产生记录。
 
 ## 当前已知边界
 
