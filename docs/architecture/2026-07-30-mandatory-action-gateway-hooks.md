@@ -4,6 +4,8 @@
 > 日期：2026-07-30
 > 依赖：`docs/architecture/2026-07-30-multi-tenant-isolation-evolution.md`
 > POC 目标机器：Mac mini 原生 macOS Node.js；不安装 Linux VM，不连接生产飞书长连接，不产生外部副作用。
+> 实现进度：2026-07-31 已在独立分支完成 Mini 原生 B0 POC，并以 `canaryPercent=0`、fake tools、
+> loopback-only 方式部署；应用层合规闭环与故障恢复通过，尚未接影子流量、真实 Bot 或 Linux Tenant Cell。
 
 ## Claude Code 接手先读
 

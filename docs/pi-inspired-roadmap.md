@@ -91,7 +91,7 @@
 | 优先级 | TODO | 预期收益 / 价值 | 完成判据 |
 |---|---|---|---|
 | P0 | 签名 tenantContext 全链贯穿 | 防止 appId/uid/scope 由各模块自行拼装造成串租 | Bridge→Worker RPC→Tool/Memory→Outbox/TaskSessionLog 全部验证签名、过期和绑定关系；篡改 fail closed |
-| P0 | Mandatory Action Gateway + RuleManifest 合规闭环 + 短期凭据 | Agent 的计划、动作、验证、送达和完成状态必须遵守统一规则；未满足规则就重新规划或进入 `blocked_by_rule`，不能形成伪成功 | Mini 原生合规/对抗 Runner POC 先通过；未确认规则不启动，不合规计划不执行，缺少回读/权限/确认/脱敏/审计/ACK 不完成；飞书写操作和记忆写入再接入；日志和 Runner 环境无长期凭据 |
+| P0 | Mandatory Action Gateway + RuleManifest 合规闭环 + 短期凭据 | Agent 的计划、动作、验证、送达和完成状态必须遵守统一规则；未满足规则就重新规划或进入 `blocked_by_rule`，不能形成伪成功 | B0 已完成：Mini 原生六服务、签名 Token、owner/租户一致性、fake tools、SQLite 审计、故障恢复和 13 项对抗测试通过；当前 `canaryPercent=0`，待 B1 脱敏影子流量、真实 Bot 与 Linux Tenant Cell |
 | P0 | netns + systemd Slice/cgroup | 封锁宿主机 loopback并消除吵闹邻居 | 两租户资源竞争时互不拖垮；Tenant Cell 无法访问 Bridge/Worker/控制面本地端口 |
 | P1 | Rootless Tenant Cell + gVisor 风险档 | 将共享 Worker 的运行环境和故障域下沉到租户级 | Cell 可独立启停、升级、回滚；HOME/session 保持；高风险 Skill 进入 gVisor；主动完成卡链不变 |
 | P2 | PostgreSQL RLS / Tenant DB | 多 Bridge/多节点前建立数据库强制隔离和跨节点事务 | tenant_id+RLS 负向测试、跨节点 lease、Outbox/dedupe/终态同事务；企业租户可独立 Schema/DB |
