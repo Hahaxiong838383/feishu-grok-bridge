@@ -36,6 +36,20 @@
 如 placement 机制本身异常，可关闭 `H_APP_PLACEMENT_ENFORCE` 并恢复到部署前 Bridge 版本；必须先
 确认目标 App 只在 dev198 启动，再停止 Mini。不得在两端同时关闭租约保护后继续运行同一 App。
 
+### dev198 `fe5bd8f` 升级回退点
+
+- 部署前提交：`08074df08dae3363877290ce194e82883166448e`。
+- 部署后提交：`fe5bd8f07d2fe585b3358a8e8ef51872cd4a838f`。
+- 部署根外回滚点：
+  `/home/chuan/.h-rollbacks/feishu-grok-bridge/20260731-211327-pre-fe5bd8f`。
+- `code-before.tar.sha256` 已通过；`existing-files.txt` 和 `new-files.txt` 将旧文件恢复与新增文件
+  删除边界分开，避免触碰本次 26 文件以外的 owner 工作区、Skills、记忆和运行态内容。
+
+回退时必须先确认 work active/waiting、Runner active/children 和 Outbox pending/retrying 全为 0，
+再停止 Bridge + Runner Worker。只恢复回滚点记录的文件并将分支 ref 原子退回旧提交；禁止
+`git reset --hard`。恢复后双重启动服务，再验 10/10 connected、控制面租约唯一、owner 仍在
+dev198、AI 专家仍在 Mini。若只有消息发送异常，先保留 `fe5bd8f` 取证，不要直接回退 placement。
+
 ## Mini xAI 出口回退
 
 - Xray 配置备份：`~/xray/config.json.bak.h-xai-20260731-104049`。

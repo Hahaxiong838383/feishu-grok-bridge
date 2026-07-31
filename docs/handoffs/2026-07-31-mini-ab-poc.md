@@ -2,8 +2,8 @@
 
 > 日期：2026-07-31
 > 分支：`codex/h-mini-ab-poc`
-> Mini 部署提交：`9b511be`
-> 状态：B0 原生 POC 已运行；未接生产流量。
+> Mini 部署提交：`fe5bd8f07d2fe585b3358a8e8ef51872cd4a838f`
+> 状态：B0 原生 POC、B1 AI 专家真 Bot 灰度和 B3 长任务完成卡均已通过；dev198 已升级到同一提交和行为契约，双站最终审计完成。
 
 ## 目标与边界
 
@@ -104,14 +104,53 @@ Mini 的 Node `v22.12.0` 默认不能直接加载 `node:sqlite`，必须带 `--e
   `placementLeaseExpiresAt`，避免把健康页的旧过期时间误判为租约已失效。
 - `test/app-registry.test.mjs` 的 ctx 键集合已加入 `executionSite`，聚焦用例 30 项通过。
 
+### B3 长任务最终验收（2026-07-31 20:54—21:06 CST）
+
+- 真实飞书入站：`acceptedAt=2026-07-31T12:54:47.567Z`。
+- 满 120 秒后转后台：`backgroundYieldedAt=2026-07-31T12:56:47.584Z`，
+  `elapsedMs=120006`。
+- 后台任务完成：`completedAt=2026-07-31T12:57:14.522Z`，总耗时 `durationMs=146010`。
+- `scripts/verify-b3-long-task.mjs` 十项检查全部通过：真实入站、120 秒阈值、后台完成、
+  新完成消息、飞书 ACK、Outbox ACK、messageId 一致、无待补发、事件顺序正确、单一终态。
+- 用户截图确认会话顺序正确：旧处理卡更新为“结果见下方新消息”指引；后台移交卡保留；
+  会话底部新增唯一结果完成卡。不是只更新旧卡，也没有重复结果卡。
+- 完成卡操作按钮保持水平排列。B3 正式通过。
+
+### 双站与控制面最终审计（2026-07-31 21:13—21:20 CST）
+
+- Mini：`fe5bd8f`、行为契约 `2026-07-31.4`、AI 专家 1/1 connected、Outbox 0、
+  active/waiting/live 均为 0、`lastError=null`。
+- dev198 已从 `08074df` fast-forward 到 `fe5bd8f`，Bridge + Runner Worker 双重重启；约 60 秒内
+  恢复 owner + 9 个用户 Bot 共 10/10 connected。行为契约为 `2026-07-31.4`，Outbox 0，
+  active/waiting/live/Runner children 均为 0，App 错误 0。
+- 控制面：10 个 active 用户 App 全部存在有效短租约；9 个租约为 `dev198-primary`、1 个为
+  `mini-primary`；每条 assignment 与 lease site 一致，不存在双站租约。
+- 两端均运行 `fe5bd8f`；dev198 因保留既有 88 项合法运行态/运维脏文件，部署元数据如实标记
+  `+dirty`，但本次 26 个目标文件脏项为 0。Mini 保持 `dirty=false`。
+- 双站 App ID 交集为 0；owner 只在 dev198，Mini 只有 AI 专家一个用户 App；全 11 个在线 Bot
+  的行为契约唯一值为 `2026-07-31.4`。
+- 控制面 10 个 active 用户 App 全部有有效且匹配 assignment 的唯一租约：9 个
+  `dev198-primary`、1 个 `mini-primary`。
+- 重启后由 dev198 产品专家 Bot 并发执行两条真实主动验收；两条均 `waitedMs=0`、取得飞书
+  messageId，request `dev198-fe5bd8f-ms8yyp5z` 状态为 `completed`。这证明真实 Runner、并发、
+  Delivery Outbox 和飞书 ACK 链路可用，不只是健康页变绿。
+- 升级后的 Bridge/Runner systemd 服务均为 active，自动重启次数 0；本次窗口的 fatal、
+  uncaught、SyntaxError、EADDRINUSE 和 `app_secret` 日志标记均为 0。
+- 本地全量 `npm test` 与 `npm run test:mini-ab`（24/24）重新通过。
+- 21:22 CST 再次在 Mini 运行 `poc/mini-ab/status.mjs`：Router、Policy、Gateway、Audit、
+  Fake Tools、Metrics 六服务 `allHealthy=true`，无活跃 Cell；随后运行 `acceptance.mjs`，
+  owner/租户完成与行为一致、写后回读、重复动作幂等、权限卡、坏计划拒绝和多次违规阻塞
+  十项检查全部通过。
+- dev198 部署根外回滚点：
+  `/home/chuan/.h-rollbacks/feishu-grok-bridge/20260731-211327-pre-fe5bd8f`，归档校验通过。
+
 ## 当前已知边界
 
 - Mini 仍为 macOS `native` POC，只验证路由、行为、权限、并发、长任务与主动送达，不提供 Linux
   bwrap/gVisor 的物理隔离证据。
 - Mini 暂时设置 `H_USER_MEMORY=0`；Grok 原生记忆仍可用，但独立 ai-memory 服务尚未原生化，
   因此不能宣称 owner 的完整记忆侧 parity 已完成。
-- Skills 同步仍会拒绝包含个人绝对路径的 `help` Skill；其余共享 Skill 正常同步。该拒绝符合隐私
-  防线，但应后续把 Skill 内容改为可移植路径。
+- `help` Skill 已改为可移植的 L0 patch，不再携带个人绝对路径；同步仍必须保持路径与凭据脱敏。
 
 ## 原 B1 Shadow 建议
 
