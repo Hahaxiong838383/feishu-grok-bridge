@@ -37,6 +37,7 @@ workspace/.delivery-outbox/
 workspace/.follow-ups/
 workspace/.runner-rpc/
 workspace/.runner-worker/
+poc/mini-ab/.runtime/
 
 # 隐私墙:leader 工作区含人事数据(360 brief/人员records),绝不入库
 workspace/leader/exports/
