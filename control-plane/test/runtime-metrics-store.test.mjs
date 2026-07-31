@@ -9,6 +9,7 @@ import { createRuntimeMetricsStore, sanitizeReport } from '../lib/runtime-metric
 const report = (at, patch = {}) => ({
   schemaVersion: 1,
   collectedAt: new Date(at).toISOString(),
+  site: { executionSite: patch.site || 'dev198', version: patch.version || '08074df', commit: patch.commit || '' },
   host: {
     cpuCount: 4, cpuPercent: 20, load1Percent: 25,
     memoryUsedPercent: 40, diskUsedPercent: 50,
@@ -62,4 +63,66 @@ test('控制面二次白名单过滤未知字段和敏感标识', () => {
     platform: { bridgeConnected: true, appId: 'cli_secret', uid: 'private' },
   }, '2026-07-29T10:00:01Z')
   assert.doesNotMatch(JSON.stringify(cleaned), /secret|private|command|appId|uid/)
+})
+
+test('Mini 与 dev198 按站点独立保存样本、峰值和版本', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runtime-sites-'))
+  let now = Date.parse('2026-07-31T10:00:00Z')
+  const store = createRuntimeMetricsStore(path.join(dir, 'runtime.json'), { now: () => now })
+  await store.load()
+  await store.ingest(report(now, { site: 'dev198', version: '08074df', host: { memoryUsedPercent: 60 } }))
+  now += 60_000
+  await store.ingest(report(now, { site: 'mini', version: '022618c', host: { memoryUsedPercent: 35 }, platform: { botsTotal: 1, botsConnected: 1 } }))
+  const view = store.view()
+  assert.deepEqual(view.siteOrder, ['dev198', 'mini'])
+  assert.equal(view.sites.dev198.latest.site.version, '08074df')
+  assert.equal(view.sites.mini.latest.site.version, '022618c')
+  assert.equal(view.sites.dev198.peaks.memoryUsedPercent, 60)
+  assert.equal(view.sites.mini.peaks.memoryUsedPercent, 35)
+  assert.deepEqual(view.summary, { sitesTotal: 2, sitesStale: 0, botsConnected: 10, botsTotal: 10 })
+})
+
+test('旧单站 runtime 文件自动迁移到 dev198，不丢样本', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runtime-legacy-'))
+  const file = path.join(dir, 'runtime.json')
+  const now = Date.parse('2026-07-31T10:00:00Z')
+  const legacy = report(now, { site: undefined })
+  delete legacy.site
+  await fs.writeFile(file, `${JSON.stringify({ latest: legacy, samples: [legacy] })}\n`)
+  const store = createRuntimeMetricsStore(file, { now: () => now })
+  const view = await store.load()
+  assert.equal(view.sites.dev198.sampleCount, 1)
+  assert.equal(view.sites.dev198.latest.site.executionSite, 'dev198')
+})
+
+test('预期站点未上报时明确标记等待，不能被另一站点健康状态掩盖', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runtime-expected-'))
+  const now = Date.parse('2026-07-31T10:00:00Z')
+  const store = createRuntimeMetricsStore(path.join(dir, 'runtime.json'), {
+    now: () => now,
+    expectedSites: ['dev198', 'mini'],
+  })
+  await store.load()
+  await store.ingest(report(now, { site: 'dev198' }))
+  const view = store.view()
+  assert.equal(view.sites.mini.latest, null)
+  assert.equal(view.sites.mini.capacity.level, 'unknown')
+  assert.equal(view.summary.sitesStale, 1)
+  assert.equal(view.capacity.level, 'unknown')
+})
+
+test('加载多站点文件时以外层站点键为准，不能被嵌套 executionSite 篡改', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runtime-site-key-'))
+  const file = path.join(dir, 'runtime.json')
+  const now = Date.parse('2026-07-31T10:00:00Z')
+  const mismatched = report(now, { site: 'dev198', version: 'mini-build' })
+  await fs.writeFile(file, `${JSON.stringify({
+    schemaVersion: 2,
+    sites: { mini: { latest: mismatched, samples: [mismatched] } },
+  })}\n`)
+  const store = createRuntimeMetricsStore(file, { now: () => now, expectedSites: ['dev198', 'mini'] })
+  const view = await store.load()
+  assert.equal(view.sites.mini.latest.site.executionSite, 'mini')
+  assert.equal(view.sites.mini.sampleCount, 1)
+  assert.equal(view.sites.dev198.latest, null)
 })

@@ -48,12 +48,29 @@ const ADMIN = adminPage({
   skills: [skill('a', 'platform', 'admin'), skill('b', 'user:u1', 'u1')],
   orgs: [{ name: 'growth', label: '增长组', members: 1, skills: 0 }],
   runtimeMetrics: {
-    latest: {
-      collectedAt: '2026-07-29T15:00:00.000Z',
-      host: { cpuPercent: 20, load1Percent: 25, memoryUsedPercent: 60, diskUsedPercent: 50, bridgeRssBytes: 256 * 1024 * 1024 },
-      platform: { bridgeConnected: true, runnerWorkerConnected: true, botsConnected: 9, botsTotal: 9, activeTasks: 1, waitingTasks: 0, queueDepth: 0, outboxPending: 0, orphanedTasks: 0 },
+    sites: {
+      dev198: {
+        latest: {
+          collectedAt: '2026-07-29T15:00:00.000Z', site: { executionSite: 'dev198', version: '08074df' },
+          host: { cpuPercent: 20, load1Percent: 25, memoryUsedPercent: 60, diskUsedPercent: 50, bridgeRssBytes: 256 * 1024 * 1024 },
+          platform: { bridgeConnected: true, runnerWorkerConnected: true, botsConnected: 9, botsTotal: 9, activeTasks: 1, waitingTasks: 0, queueDepth: 0, outboxPending: 0, orphanedTasks: 0 },
+        },
+        peaks: { cpuPercent: 45, load1Percent: 40, memoryUsedPercent: 68, diskUsedPercent: 51, activeTasks: 3, waitingTasks: 1 },
+        capacity: { level: 'healthy', label: '余量充足', reasons: ['当前资源与任务队列均在安全区间'], nextBatchBots: 3, perUserBotGuide: 3 },
+        sampleCount: 24, stale: false,
+      },
+      mini: {
+        latest: {
+          collectedAt: '2026-07-29T15:00:00.000Z', site: { executionSite: 'mini', version: '022618c26352' },
+          host: { cpuPercent: 10, load1Percent: 12, memoryUsedPercent: 30, diskUsedPercent: 40, bridgeRssBytes: 128 * 1024 * 1024 },
+          platform: { bridgeConnected: true, runnerWorkerConnected: true, botsConnected: 1, botsTotal: 1, activeTasks: 0, waitingTasks: 0, queueDepth: 0, outboxPending: 0, orphanedTasks: 0 },
+        },
+        peaks: { cpuPercent: 30, load1Percent: 25, memoryUsedPercent: 40, diskUsedPercent: 41, activeTasks: 1, waitingTasks: 0 },
+        capacity: { level: 'healthy', label: '余量充足', reasons: ['当前资源与任务队列均在安全区间'], nextBatchBots: 3, perUserBotGuide: 3 },
+        sampleCount: 12, stale: false,
+      },
     },
-    peaks: { cpuPercent: 45, load1Percent: 40, memoryUsedPercent: 68, diskUsedPercent: 51, activeTasks: 3, waitingTasks: 1 },
+    summary: { sitesTotal: 2, sitesStale: 0, botsConnected: 10, botsTotal: 10 },
     capacity: { level: 'healthy', label: '余量充足', reasons: ['当前资源与任务队列均在安全区间'], nextBatchBots: 3, perUserBotGuide: 3 },
     windowHours: 24,
     stale: false,
@@ -95,7 +112,7 @@ test('管理台六个面板齐全，且 tab 与面板一一对应', () => {
   }
 })
 
-test('dev198 性能 Tab 展示资源、任务、服务与容量建议，且不出现敏感主机明细', () => {
+test('站点性能 Tab 并列展示 Mini 与 dev198 的资源、版本、任务和容量建议，且不出现敏感主机明细', () => {
   const pane = ADMIN.slice(ADMIN.indexOf('id="pane-runtime"'), ADMIN.indexOf('id="pane-users"'))
   assert.match(pane, /CPU 当前 \/ 峰值/)
   assert.match(pane, /内存当前 \/ 峰值/)
@@ -103,6 +120,10 @@ test('dev198 性能 Tab 展示资源、任务、服务与容量建议，且不�
   assert.match(pane, /运行中 \/ 等待/)
   assert.match(pane, /Bridge \/ Runner/)
   assert.match(pane, /单用户建议不超过 3 个 Bot/)
+  assert.match(pane, /022618c26352/)
+  assert.match(pane, /08074df/)
+  assert.match(pane, /data-runtime-site="mini"/)
+  assert.match(pane, /data-runtime-site="dev198"/)
   assert.doesNotMatch(pane, /\/home\/|\/srv\/|cli_[a-z0-9]+|ou_[a-z0-9]+|Bearer |\.env|--token=/)
 })
 

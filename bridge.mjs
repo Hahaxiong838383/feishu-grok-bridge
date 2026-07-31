@@ -4115,6 +4115,7 @@ async function main() {
       liveGrokSessions: Number(runnerWorkerClient.snapshot().active || 0),
       maxParallel,
       extra: {
+        executionSite,
         version: deployVersion(deployMeta),
         deploy: deployMeta,
         behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,

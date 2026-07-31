@@ -551,7 +551,9 @@ async function main() {
   // H-P1：全文镜像 + 操作队列（用户后台记忆管理；隐私姿态变化见 memory-manage-store.mjs）
   const memoryManage = createMemoryManageStore(path.join(DATA_DIR, 'memory-manage'), { log })
   const orphanRecovery = createOrphanRecoveryStore(path.join(DATA_DIR, 'orphan-recovery'), { log })
-  const runtimeMetrics = createRuntimeMetricsStore(path.join(DATA_DIR, 'runtime-metrics.json'))
+  const runtimeMetrics = createRuntimeMetricsStore(path.join(DATA_DIR, 'runtime-metrics.json'), {
+    expectedSites: String(process.env.H_RUNTIME_SITES || 'dev198,mini').split(',').map((site) => site.trim()).filter(Boolean),
+  })
   await runtimeMetrics.load()
   const sharedPrivacyPatterns = await loadSharedPrivacyPatterns(
     process.env.SKILL_PRIVACY_TERMS_FILE || path.join(__dirname, 'scripts', 'scrub-terms.local.json'),

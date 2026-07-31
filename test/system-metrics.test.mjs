@@ -30,8 +30,11 @@ test('指标报告只保留聚合值，不带 appId、uid 或进程参数', asyn
   at = 2_000
   const report = await collector.sample({
     connected: true,
+    executionSite: 'mini',
+    version: '022618c26352',
+    deploy: { commit: '022618c26352066a74f3dccd6f05ce24494d6a76', dirty: false, deployedAt: '2026-07-31T08:42:08.801Z' },
     appCount: 1,
-    apps: { cli_secret: { uid: 'private', connected: true } },
+    apps: { cli_secret: { uid: 'private', executionSite: 'mini', connected: true } },
     runnerWorker: { connected: true, active: 1 },
   })
   assert.equal(report.host.memoryUsedPercent, 75)
@@ -39,6 +42,13 @@ test('指标报告只保留聚合值，不带 appId、uid 或进程参数', asyn
   assert.equal(report.host.load1Percent, 50)
   assert.equal(report.platform.botsConnected, 1)
   assert.equal(report.platform.activeTasks, 1)
+  assert.deepEqual(report.site, {
+    executionSite: 'mini',
+    version: '022618c26352',
+    commit: '022618c26352066a74f3dccd6f05ce24494d6a76',
+    dirty: false,
+    deployedAt: '2026-07-31T08:42:08.801Z',
+  })
   assert.doesNotMatch(JSON.stringify(report), /cli_secret|private/)
 })
 

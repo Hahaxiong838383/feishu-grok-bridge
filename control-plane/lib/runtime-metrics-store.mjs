@@ -2,18 +2,34 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, Number(value) || 0))
+const SAFE_SITE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/
+const SITE_PRIORITY = new Map([['dev198', 0], ['mini', 1]])
 const iso = (value) => {
   const date = new Date(value || '')
   return Number.isNaN(date.getTime()) ? '' : date.toISOString()
 }
+const siteName = (value, fallback = 'dev198') => {
+  const candidate = String(value || '').trim()
+  if (SAFE_SITE.test(candidate)) return candidate
+  return SAFE_SITE.test(fallback) ? fallback : 'unknown'
+}
 
-function sanitizeReport(input = {}, receivedAt = new Date().toISOString()) {
+function sanitizeReport(input = {}, receivedAt = new Date().toISOString(), { fallbackSite = 'dev198' } = {}) {
   const host = input.host || {}
   const platform = input.platform || {}
+  const site = input.site || {}
+  const commit = /^[a-f0-9]{7,64}$/i.test(String(site.commit || '')) ? String(site.commit).toLowerCase() : ''
   return {
     schemaVersion: 1,
     collectedAt: iso(input.collectedAt) || receivedAt,
     receivedAt,
+    site: {
+      executionSite: siteName(site.executionSite, fallbackSite),
+      version: String(site.version || '').slice(0, 80),
+      commit,
+      dirty: site.dirty === true,
+      deployedAt: iso(site.deployedAt),
+    },
     host: {
       cpuCount: clamp(host.cpuCount, 1, 4096),
       cpuPercent: host.cpuPercent == null ? null : clamp(host.cpuPercent, 0, 100),
@@ -68,9 +84,9 @@ function peaks(samples = []) {
   }
 }
 
-function capacity(latest, peak, stale) {
+function capacity(latest, peak, stale, label = '执行站点') {
   if (!latest) {
-    return { level: 'unknown', label: '等待数据', reasons: ['dev198 尚未上报性能数据'], nextBatchBots: 0, perUserBotGuide: 1 }
+    return { level: 'unknown', label: '等待数据', reasons: [`${label}尚未上报性能数据`], nextBatchBots: 0, perUserBotGuide: 1 }
   }
   const reasons = []
   let score = 0
@@ -103,17 +119,36 @@ function capacity(latest, peak, stale) {
   return { level: 'healthy', label: '余量充足', reasons, nextBatchBots: 3, perUserBotGuide: 3 }
 }
 
-export function createRuntimeMetricsStore(file, { now = () => Date.now(), windowHours = 24 } = {}) {
-  let state = { latest: null, samples: [] }
+const capacityRank = { healthy: 1, attention: 2, critical: 3, unknown: 4 }
+const sortSites = (a, b) => (SITE_PRIORITY.get(a) ?? 100) - (SITE_PRIORITY.get(b) ?? 100) || a.localeCompare(b)
+
+export function createRuntimeMetricsStore(file, { now = () => Date.now(), windowHours = 24, expectedSites = [] } = {}) {
+  let state = { sites: {} }
   let writeChain = Promise.resolve()
 
   async function load() {
     try {
       const parsed = JSON.parse(await fs.readFile(file, 'utf8'))
-      state.latest = parsed?.latest ? sanitizeReport(parsed.latest, parsed.latest.receivedAt) : null
-      state.samples = Array.isArray(parsed?.samples)
-        ? parsed.samples.map((sample) => sanitizeReport(sample, sample.receivedAt)).filter((sample) => sample.collectedAt)
-        : []
+      if (parsed?.sites && typeof parsed.sites === 'object') {
+        for (const [rawName, rawSite] of Object.entries(parsed.sites)) {
+          const name = siteName(rawName)
+          const latest = rawSite?.latest
+            ? sanitizeReport({ ...rawSite.latest, site: { ...(rawSite.latest.site || {}), executionSite: name } }, rawSite.latest.receivedAt, { fallbackSite: name })
+            : null
+          const samples = Array.isArray(rawSite?.samples)
+            ? rawSite.samples
+              .map((sample) => sanitizeReport({ ...sample, site: { ...(sample.site || {}), executionSite: name } }, sample.receivedAt, { fallbackSite: name }))
+              .filter((sample) => sample.collectedAt)
+            : []
+          state.sites[name] = { latest, samples }
+        }
+      } else {
+        const latest = parsed?.latest ? sanitizeReport(parsed.latest, parsed.latest.receivedAt, { fallbackSite: 'dev198' }) : null
+        const samples = Array.isArray(parsed?.samples)
+          ? parsed.samples.map((sample) => sanitizeReport(sample, sample.receivedAt, { fallbackSite: 'dev198' })).filter((sample) => sample.collectedAt)
+          : []
+        if (latest || samples.length) state.sites.dev198 = { latest, samples }
+      }
     } catch (error) {
       if (error.code !== 'ENOENT') throw error
     }
@@ -123,7 +158,7 @@ export function createRuntimeMetricsStore(file, { now = () => Date.now(), window
   async function persist() {
     await fs.mkdir(path.dirname(file), { recursive: true })
     const tmp = `${file}.tmp.${process.pid}`
-    await fs.writeFile(tmp, `${JSON.stringify(state)}\n`, { mode: 0o600 })
+    await fs.writeFile(tmp, `${JSON.stringify({ schemaVersion: 2, sites: state.sites })}\n`, { mode: 0o600 })
     await fs.rename(tmp, file)
   }
 
@@ -131,31 +166,62 @@ export function createRuntimeMetricsStore(file, { now = () => Date.now(), window
     if (Number(input?.schemaVersion) !== 1) throw new Error('unsupported runtime metrics schema')
     const receivedAt = new Date(now()).toISOString()
     const report = sanitizeReport(input, receivedAt)
+    const name = report.site.executionSite
+    const current = state.sites[name] || { latest: null, samples: [] }
     const cutoff = now() - windowHours * 60 * 60 * 1000
     const minute = Math.floor(new Date(report.collectedAt).getTime() / 60_000)
-    const samples = state.samples.filter((sample) => new Date(sample.collectedAt).getTime() >= cutoff)
+    const samples = current.samples.filter((sample) => new Date(sample.collectedAt).getTime() >= cutoff)
     const last = samples.at(-1)
     if (last && Math.floor(new Date(last.collectedAt).getTime() / 60_000) === minute) samples[samples.length - 1] = report
     else samples.push(report)
-    state = { latest: report, samples }
+    state.sites[name] = { latest: report, samples }
     writeChain = writeChain.then(persist, persist)
     await writeChain
     return view()
   }
 
-  function view() {
-    const latest = state.latest
-    const peak = peaks(state.samples)
+  function viewSite(name, current) {
+    const latest = current?.latest || null
+    const peak = peaks(current?.samples || [])
     const ageMs = latest ? Math.max(0, now() - new Date(latest.receivedAt).getTime()) : null
     const stale = ageMs == null || ageMs > 120_000
     return {
       latest,
       peaks: peak,
-      sampleCount: state.samples.length,
+      sampleCount: current?.samples?.length || 0,
       windowHours,
       ageMs,
       stale,
-      capacity: capacity(latest, peak, stale),
+      capacity: capacity(latest, peak, stale, name),
+    }
+  }
+
+  function view() {
+    const sites = {}
+    const names = [...new Set([...expectedSites.map((name) => siteName(name)), ...Object.keys(state.sites)])].sort(sortSites)
+    for (const name of names) sites[name] = viewSite(name, state.sites[name])
+    const entries = Object.entries(sites)
+    const selected = sites.dev198 || sites.mini || entries[0]?.[1] || viewSite('执行站点', null)
+    const worst = entries.reduce(
+      (value, [, item]) => !value || capacityRank[item.capacity.level] > capacityRank[value.level] ? item.capacity : value,
+      null,
+    ) || { level: 'unknown', label: '等待数据', reasons: ['执行站点尚未上报性能数据'], nextBatchBots: 0, perUserBotGuide: 1 }
+    return {
+      sites,
+      siteOrder: Object.keys(sites),
+      summary: {
+        sitesTotal: entries.length,
+        sitesStale: entries.filter(([, item]) => item.stale).length,
+        botsConnected: entries.reduce((sum, [, item]) => sum + Number(item.latest?.platform?.botsConnected || 0), 0),
+        botsTotal: entries.reduce((sum, [, item]) => sum + Number(item.latest?.platform?.botsTotal || 0), 0),
+      },
+      latest: selected.latest,
+      peaks: selected.peaks,
+      sampleCount: entries.reduce((sum, [, item]) => sum + item.sampleCount, 0),
+      windowHours,
+      ageMs: selected.ageMs,
+      stale: entries.length === 0 || entries.some(([, item]) => item.stale),
+      capacity: worst,
     }
   }
 

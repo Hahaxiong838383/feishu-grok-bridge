@@ -919,12 +919,15 @@ function nameIsReal(u) {
 }
 
 function runtimePaneBody(view = {}) {
-  const latest = view.latest || null
-  const host = latest?.host || {}
-  const platform = latest?.platform || {}
-  const peak = view.peaks || {}
-  const capacity = view.capacity || { level: 'unknown', label: '等待数据', reasons: ['dev198 尚未上报性能数据'], nextBatchBots: 0, perUserBotGuide: 1 }
-  const badge = capacity.level === 'healthy' ? 'b-ok' : capacity.level === 'attention' ? 'b-pend' : capacity.level === 'critical' ? 'b-warn' : 'b-mute'
+  const legacy = view.latest ? { dev198: {
+    latest: view.latest,
+    peaks: view.peaks || {},
+    capacity: view.capacity,
+    stale: view.stale,
+    sampleCount: view.sampleCount || 0,
+  } } : {}
+  const source = view.sites && typeof view.sites === 'object' ? view.sites : legacy
+  const names = [...new Set(['dev198', 'mini', ...Object.keys(source)])]
   const percent = (value) => value == null ? '采集中' : `${Number(value).toFixed(1)}%`
   const bytes = (value) => {
     const amount = Number(value) || 0
@@ -933,47 +936,67 @@ function runtimePaneBody(view = {}) {
     const index = Math.min(units.length - 1, Math.floor(Math.log(amount) / Math.log(1024)))
     return `${(amount / (1024 ** index)).toFixed(index > 2 ? 1 : 0)} ${units[index]}`
   }
-  const currentAndPeak = (current, max) => `${percent(current)} / ${percent(max)}`
-  const collected = latest?.collectedAt
-    ? `<span data-time="${escapeHtml(latest.collectedAt)}">${escapeHtml(latest.collectedAt)}</span>`
-    : '尚未收到'
-  const serviceText = latest
-    ? `Bridge ${platform.bridgeConnected ? '正常' : '异常'} · Runner Worker ${platform.runnerWorkerConnected ? '正常' : '异常'}`
-    : '等待 dev198 首次上报'
-  const reasons = (capacity.reasons || []).join('；') || '暂无判断依据'
+  const badgeClass = (level) => level === 'healthy' ? 'b-ok' : level === 'attention' ? 'b-pend' : level === 'critical' ? 'b-warn' : 'b-mute'
+  const cards = names.map((name) => {
+    const siteView = source[name] || {}
+    const latest = siteView.latest || null
+    const host = latest?.host || {}
+    const platform = latest?.platform || {}
+    const peak = siteView.peaks || {}
+    const site = latest?.site || {}
+    const capacity = siteView.capacity || { level: 'unknown', label: '等待数据', reasons: [`${name} 尚未上报性能数据`], nextBatchBots: 0, perUserBotGuide: 1 }
+    const currentAndPeak = (current, max) => `${percent(current)} / ${percent(max)}`
+    const collected = latest?.collectedAt
+      ? `<span data-time="${escapeHtml(latest.collectedAt)}">${escapeHtml(latest.collectedAt)}</span>`
+      : '尚未收到'
+    const version = site.version || '尚未上报'
+    const reasons = (capacity.reasons || []).join('；') || '暂无判断依据'
+    const serviceText = latest
+      ? `Bridge ${platform.bridgeConnected ? '正常' : '异常'} · Runner ${platform.runnerWorkerConnected ? '正常' : '异常'}`
+      : `等待 ${name} 首次上报`
+    return `<section class="card" data-runtime-site="${escapeHtml(name)}" style="margin-bottom:14px">
+  <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap">
+    <div><b style="font-size:16px">${escapeHtml(name)}</b><div class="tiny" style="margin-top:5px">版本 <span data-rt-field="version" class="mono">${escapeHtml(version)}</span> · 样本 <span data-rt-field="samples">${Number(siteView.sampleCount) || 0}</span> · <span data-rt-field="freshness">${siteView.stale === false ? '数据新鲜' : '等待或已过期'}</span></div></div>
+    <span data-rt-field="riskBadge" class="badge ${badgeClass(capacity.level)}">${escapeHtml(capacity.label)}</span>
+  </div>
+  <div data-rt-field="riskReasons" style="margin-top:10px;line-height:1.7">${escapeHtml(reasons)}</div>
+  <div class="statbar" style="margin-top:12px">
+    ${[
+      ['CPU 当前 / 峰值', currentAndPeak(host.cpuPercent, peak.cpuPercent), 'cpu'],
+      ['系统负载 / 峰值', currentAndPeak(host.load1Percent, peak.load1Percent), 'load'],
+      ['内存当前 / 峰值', currentAndPeak(host.memoryUsedPercent, peak.memoryUsedPercent), 'memory'],
+      ['磁盘当前 / 峰值', currentAndPeak(host.diskUsedPercent, peak.diskUsedPercent), 'disk'],
+    ].map(([label, value, field], index) => `<div${index ? ' class="sep"' : ''}><div class="tiny">${label}</div><div data-rt-field="${field}" class="statnum txt mono">${value}</div></div>`).join('')}
+  </div>
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:12px">
+    <div>
+      <div class="row"><span>在线 Bot</span><b data-rt-field="bots" class="mono">${platform.botsConnected || 0} / ${platform.botsTotal || 0}</b></div>
+      <div class="row"><span>运行中 / 等待</span><b data-rt-field="tasks" class="mono">${platform.activeTasks || 0} / ${platform.waitingTasks || 0}</b></div>
+      <div class="row"><span>队列深度</span><b data-rt-field="queue" class="mono">${platform.queueDepth || 0}</b></div>
+      <div class="row"><span>任务峰值</span><b data-rt-field="taskPeak" class="mono">${peak.activeTasks || 0} 运行 · ${peak.waitingTasks || 0} 等待</b></div>
+    </div>
+    <div>
+      <div class="row"><span>Bridge / Runner</span><b data-rt-field="services">${escapeHtml(serviceText)}</b></div>
+      <div class="row"><span>待送达 / 未收口</span><b data-rt-field="recovery" class="mono">${platform.outboxPending || 0} / ${platform.orphanedTasks || 0}</b></div>
+      <div class="row"><span>Bridge 内存</span><b data-rt-field="rss" class="mono">${bytes(host.bridgeRssBytes)}</b></div>
+      <div class="row"><span>数据更新时间</span><b data-rt-field="updated" class="mono">${collected}</b></div>
+    </div>
+  </div>
+  <div data-rt-field="capacityGuide" class="tiny" style="margin-top:10px">单用户建议不超过 ${Number(capacity.perUserBotGuide) || 1} 个 Bot；下一批最多新增 ${Number(capacity.nextBatchBots) || 0} 个。</div>
+</section>`
+  }).join('')
+  const summary = view.summary || {}
   return `<div id="runtimeRoot">
 <div class="card" style="margin-bottom:14px">
-  <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap">
-    <div><b style="font-size:15px">容量判断</b><div class="tiny" style="margin-top:5px">基于当前值与近 ${Number(view.windowHours) || 24} 小时峰值；这是保守建议，不是硬配额。</div></div>
-    <span id="rtRiskBadge" class="badge ${badge}">${escapeHtml(capacity.label)}</span>
-  </div>
-  <div id="rtRiskReasons" style="margin-top:12px;line-height:1.8">${escapeHtml(reasons)}</div>
-  <div id="rtCapacityGuide" class="tiny" style="margin-top:8px">单用户建议不超过 ${Number(capacity.perUserBotGuide) || 1} 个 Bot；下一批最多新增 ${Number(capacity.nextBatchBots) || 0} 个，新增后继续观察 24 小时峰值。</div>
-</div>
-<div class="statbar">
-  ${[
-    ['CPU 当前 / 峰值', currentAndPeak(host.cpuPercent, peak.cpuPercent), 'rtCpu'],
-    ['系统负载 / 峰值', currentAndPeak(host.load1Percent, peak.load1Percent), 'rtLoad'],
-    ['内存当前 / 峰值', currentAndPeak(host.memoryUsedPercent, peak.memoryUsedPercent), 'rtMemory'],
-    ['磁盘当前 / 峰值', currentAndPeak(host.diskUsedPercent, peak.diskUsedPercent), 'rtDisk'],
-  ].map(([label, value, id], index) => `<div${index ? ' class="sep"' : ''}><div class="tiny">${label}</div><div id="${id}" class="statnum txt mono">${value}</div></div>`).join('')}
-</div>
-<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px">
-  <div class="card">
-    <div class="ptitle">${I.bot()} Bot 与任务</div>
-    <div class="row"><span>在线 Bot</span><b id="rtBots" class="mono">${platform.botsConnected || 0} / ${platform.botsTotal || 0}</b></div>
-    <div class="row"><span>运行中 / 等待</span><b id="rtTasks" class="mono">${platform.activeTasks || 0} / ${platform.waitingTasks || 0}</b></div>
-    <div class="row"><span>队列深度</span><b id="rtQueue" class="mono">${platform.queueDepth || 0}</b></div>
-    <div class="row"><span>近 24h 任务峰值</span><b id="rtTaskPeak" class="mono">${peak.activeTasks || 0} 运行 · ${peak.waitingTasks || 0} 等待</b></div>
-  </div>
-  <div class="card">
-    <div class="ptitle">${I.chart} 关键服务</div>
-    <div class="row"><span>Bridge / Runner</span><b id="rtServices">${escapeHtml(serviceText)}</b></div>
-    <div class="row"><span>待送达 / 未收口</span><b id="rtRecovery" class="mono">${platform.outboxPending || 0} / ${platform.orphanedTasks || 0}</b></div>
-    <div class="row"><span>Bridge 进程内存</span><b id="rtRss" class="mono">${bytes(host.bridgeRssBytes)}</b></div>
-    <div class="row"><span>数据更新时间</span><b id="rtUpdated" class="mono">${collected}</b></div>
+  <div class="sect-t">A/B 总览</div>
+  <div class="tiny" style="margin-top:5px">Mini 与 dev198 独立采集、独立峰值、独立容量判断；旧单站报告自动归入 dev198。</div>
+  <div class="statbar" style="margin-top:12px">
+    <div><div class="tiny">已上报站点</div><div data-rt-summary="sites" class="mono statnum">${Number(summary.sitesTotal) || Object.keys(source).length}</div></div>
+    <div class="sep"><div class="tiny">过期站点</div><div data-rt-summary="stale" class="mono statnum">${Number(summary.sitesStale) || 0}</div></div>
+    <div class="sep"><div class="tiny">在线 Bot</div><div data-rt-summary="bots" class="mono statnum">${Number(summary.botsConnected) || 0} / ${Number(summary.botsTotal) || 0}</div></div>
   </div>
 </div>
+${cards}
 </div>`
 }
 
@@ -1004,7 +1027,7 @@ export function adminPage(data) {
   const totalUsage = users.reduce((n, u) => n + (u.usageCount || 0), 0)
   const orphanView = data.orphanRecovery || { report: { summary: {}, orphans: [], sqliteOps: {} }, pending: [], audit: [] }
   const orphanReport = orphanView.report || { summary: {}, orphans: [], sqliteOps: {} }
-  const runtimeMetrics = data.runtimeMetrics || { latest: null, peaks: {}, capacity: { level: 'unknown', label: '等待数据', reasons: ['dev198 尚未上报性能数据'], nextBatchBots: 0, perUserBotGuide: 1 }, windowHours: 24, stale: true }
+  const runtimeMetrics = data.runtimeMetrics || { sites: {}, summary: {}, latest: null, peaks: {}, capacity: { level: 'unknown', label: '等待数据', reasons: ['执行站点尚未上报性能数据'], nextBatchBots: 0, perUserBotGuide: 1 }, windowHours: 24, stale: true }
   const recoveryUserByAppRef = new Map(users.filter((user) => user.appId).map((user) => [
     createHash('sha256').update(String(user.appId)).digest('hex').slice(0, 12),
     user,
@@ -1276,7 +1299,7 @@ ${shellRail(
     [
       { id: 'overview', label: '总览', icon: I.grid },
       { id: 'recovery', label: '恢复', icon: I.shield, n: orphanReport.summary?.total || 0, dot: (orphanReport.summary?.total || 0) > 0 || sqliteOps.alert },
-      { id: 'runtime', label: 'dev198 性能', icon: I.chart, dot: runtimeMetrics.stale || runtimeMetrics.capacity?.level === 'critical' },
+      { id: 'runtime', label: '站点性能', icon: I.chart, dot: runtimeMetrics.stale || runtimeMetrics.capacity?.level === 'critical' },
       { id: 'users', label: '用户', icon: I.users, n: users.length },
       { id: 'skills', label: 'Skills', icon: I.box, n: skills.length, dot: pendingSkills > 0 },
       { id: 'orgs', label: '部门', icon: I.org, n: orgs.length },
@@ -1336,8 +1359,8 @@ ${shellPane('recovery', {
   })}
 
 ${shellPane('runtime', {
-    title: 'dev198 性能与容量',
-    desc: '每 30 秒刷新一次，只展示脱敏聚合指标，不显示 SSH、进程参数、用户标识或凭据。',
+    title: 'Mini / dev198 A/B 性能与容量',
+    desc: '每 30 秒刷新一次；按执行站点独立展示脱敏聚合指标、部署版本和 24 小时峰值，不显示 SSH、进程参数、用户标识或凭据。',
     body: runtimePaneBody(runtimeMetrics),
   })}
 
@@ -1759,7 +1782,6 @@ async function orphanOp(orphanId,action){
   if(r.ok){alert('操作已排队，执行面通常 15 秒内处理。');location.reload()}
   else alert(r.error||'操作失败')
 }
-function rtText(id,value){const el=document.getElementById(id);if(el)el.textContent=value}
 function rtPct(value){return value==null?'采集中':Number(value).toFixed(1)+'%'}
 function rtBytes(value){
   const amount=Number(value)||0;if(!amount)return '—'
@@ -1767,24 +1789,36 @@ function rtBytes(value){
   return (amount/(1024**index)).toFixed(index>2?1:0)+' '+units[index]
 }
 function renderRuntime(view){
-  const latest=view&&view.latest,host=latest&&latest.host||{},platform=latest&&latest.platform||{},peak=view&&view.peaks||{}
-  const cap=view&&view.capacity||{level:'unknown',label:'等待数据',reasons:['dev198 尚未上报性能数据'],nextBatchBots:0,perUserBotGuide:1}
-  rtText('rtCpu',rtPct(host.cpuPercent)+' / '+rtPct(peak.cpuPercent))
-  rtText('rtLoad',rtPct(host.load1Percent)+' / '+rtPct(peak.load1Percent))
-  rtText('rtMemory',rtPct(host.memoryUsedPercent)+' / '+rtPct(peak.memoryUsedPercent))
-  rtText('rtDisk',rtPct(host.diskUsedPercent)+' / '+rtPct(peak.diskUsedPercent))
-  rtText('rtBots',(platform.botsConnected||0)+' / '+(platform.botsTotal||0))
-  rtText('rtTasks',(platform.activeTasks||0)+' / '+(platform.waitingTasks||0))
-  rtText('rtQueue',String(platform.queueDepth||0))
-  rtText('rtTaskPeak',(peak.activeTasks||0)+' 运行 · '+(peak.waitingTasks||0)+' 等待')
-  rtText('rtServices',latest?('Bridge '+(platform.bridgeConnected?'正常':'异常')+' · Runner Worker '+(platform.runnerWorkerConnected?'正常':'异常')):'等待 dev198 首次上报')
-  rtText('rtRecovery',(platform.outboxPending||0)+' / '+(platform.orphanedTasks||0))
-  rtText('rtRss',rtBytes(host.bridgeRssBytes))
-  rtText('rtUpdated',latest&&latest.collectedAt?new Date(latest.collectedAt).toLocaleString('zh-CN',{hour12:false}):'尚未收到')
-  rtText('rtRiskReasons',(cap.reasons||[]).join('；')||'暂无判断依据')
-  rtText('rtCapacityGuide','单用户建议不超过 '+(cap.perUserBotGuide||1)+' 个 Bot；下一批最多新增 '+(cap.nextBatchBots||0)+' 个，新增后继续观察 24 小时峰值。')
-  const badge=document.getElementById('rtRiskBadge')
-  if(badge){badge.textContent=cap.label||'等待数据';badge.className='badge '+(cap.level==='healthy'?'b-ok':cap.level==='attention'?'b-pend':cap.level==='critical'?'b-warn':'b-mute')}
+  const sites=view&&view.sites||{}
+  const summary=view&&view.summary||{}
+  const summarySet=(name,value)=>{const el=document.querySelector('[data-rt-summary="'+name+'"]');if(el)el.textContent=value}
+  summarySet('sites',String(summary.sitesTotal||Object.keys(sites).length||0))
+  summarySet('stale',String(summary.sitesStale||0))
+  summarySet('bots',(summary.botsConnected||0)+' / '+(summary.botsTotal||0))
+  document.querySelectorAll('[data-runtime-site]').forEach(function(card){
+    const name=card.dataset.runtimeSite,siteView=sites[name]||{},latest=siteView.latest,host=latest&&latest.host||{},platform=latest&&latest.platform||{},peak=siteView.peaks||{},site=latest&&latest.site||{}
+    const cap=siteView.capacity||{level:'unknown',label:'等待数据',reasons:[name+' 尚未上报性能数据'],nextBatchBots:0,perUserBotGuide:1}
+    const set=(field,value)=>{const el=card.querySelector('[data-rt-field="'+field+'"]');if(el)el.textContent=value}
+    set('version',site.version||'尚未上报')
+    set('samples',String(siteView.sampleCount||0))
+    set('freshness',siteView.stale===false?'数据新鲜':'等待或已过期')
+    set('cpu',rtPct(host.cpuPercent)+' / '+rtPct(peak.cpuPercent))
+    set('load',rtPct(host.load1Percent)+' / '+rtPct(peak.load1Percent))
+    set('memory',rtPct(host.memoryUsedPercent)+' / '+rtPct(peak.memoryUsedPercent))
+    set('disk',rtPct(host.diskUsedPercent)+' / '+rtPct(peak.diskUsedPercent))
+    set('bots',(platform.botsConnected||0)+' / '+(platform.botsTotal||0))
+    set('tasks',(platform.activeTasks||0)+' / '+(platform.waitingTasks||0))
+    set('queue',String(platform.queueDepth||0))
+    set('taskPeak',(peak.activeTasks||0)+' 运行 · '+(peak.waitingTasks||0)+' 等待')
+    set('services',latest?('Bridge '+(platform.bridgeConnected?'正常':'异常')+' · Runner '+(platform.runnerWorkerConnected?'正常':'异常')):('等待 '+name+' 首次上报'))
+    set('recovery',(platform.outboxPending||0)+' / '+(platform.orphanedTasks||0))
+    set('rss',rtBytes(host.bridgeRssBytes))
+    set('updated',latest&&latest.collectedAt?new Date(latest.collectedAt).toLocaleString('zh-CN',{hour12:false}):'尚未收到')
+    set('riskReasons',(cap.reasons||[]).join('；')||'暂无判断依据')
+    set('capacityGuide','单用户建议不超过 '+(cap.perUserBotGuide||1)+' 个 Bot；下一批最多新增 '+(cap.nextBatchBots||0)+' 个。')
+    const badge=card.querySelector('[data-rt-field="riskBadge"]')
+    if(badge){badge.textContent=cap.label||'等待数据';badge.className='badge '+(cap.level==='healthy'?'b-ok':cap.level==='attention'?'b-pend':cap.level==='critical'?'b-warn':'b-mute')}
+  })
 }
 async function refreshRuntime(){
   try{const r=await fetch('/admin/api/runtime',{cache:'no-store'});const d=await r.json();if(r.ok&&d.ok)renderRuntime(d.runtime)}catch{}
