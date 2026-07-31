@@ -14,6 +14,7 @@ import { createRunnerWorkerServer } from './lib/runner-worker-ipc.mjs'
 import { isOmpEngine } from './lib/sandbox.mjs'
 import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
+import { installSafeProcessHandlers } from './lib/safe-logger.mjs'
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
 const privateLabels = new Set()
@@ -118,6 +119,10 @@ async function shutdown(signal) {
   log('shutdown', signal)
   await server.close().catch((error) => log('close fail', String(error?.message || error).slice(0, 160)))
 }
+
+// 未捕获拒绝/异常也只打安全字段（默认处理器会 dump 整个第三方错误对象）。
+// 保留原有崩溃语义：仍然 exit(1)，由 systemd 拉起。
+installSafeProcessHandlers({ log })
 
 process.on('SIGINT', () => shutdown('SIGINT').finally(() => process.exit(0)))
 process.on('SIGTERM', () => shutdown('SIGTERM').finally(() => process.exit(0)))

@@ -21,6 +21,7 @@ import * as Lark from '@larksuiteoapi/node-sdk'
 
 import { acquireAppLock, defaultLockPath, releaseAppLock } from './lib/app-lock.mjs'
 import { createAppPlacementLease, shouldUseAppPlacement } from './lib/app-placement.mjs'
+import { createSafeLarkLogger, installSafeProcessHandlers, safeFormat } from './lib/safe-logger.mjs'
 import {
   buildAllowSet,
   filterUsersForExecutionSite,
@@ -885,6 +886,9 @@ async function startApp(cred, ctx, shared) {
     appType: Lark.AppType.SelfBuild,
     domain,
     loggerLevel: Lark.LoggerLevel.info,
+    // SDK 默认 logger 会 util.inspect 整个 error 对象，其中 config.data
+    // 正是 {app_id, app_secret} —— 2026-07-31 真实把某个 Bot 的凭据反复写进 journald。
+    logger: createSafeLarkLogger(log),
   })
 
   try {
@@ -1906,6 +1910,9 @@ async function startApp(cred, ctx, shared) {
     encryptKey: process.env.FEISHU_ENCRYPT_KEY || '',
     verificationToken: process.env.FEISHU_VERIFICATION_TOKEN || '',
     loggerLevel: Lark.LoggerLevel.info,
+    // SDK 默认 logger 会 util.inspect 整个 error 对象，其中 config.data
+    // 正是 {app_id, app_secret} —— 2026-07-31 真实把某个 Bot 的凭据反复写进 journald。
+    logger: createSafeLarkLogger(log),
   }).register({
     // 已读回执 no-op：消掉 SDK 'no im.message.message_read_v1 handle' warn
     'im.message.message_read_v1': async () => 'ok',
@@ -3679,6 +3686,9 @@ async function startApp(cred, ctx, shared) {
         appSecret: cred.appSecret,
         domain,
         loggerLevel: Lark.LoggerLevel.info,
+        // SDK 默认 logger 会 util.inspect 整个 error 对象，其中 config.data
+        // 正是 {app_id, app_secret} —— 2026-07-31 真实把某个 Bot 的凭据反复写进 journald。
+        logger: createSafeLarkLogger(log),
       })
       const tag = appCount > 1 ? ` app=${cred.appId}` : ''
       log(`starting WS long connection…${tag}`)
@@ -3798,6 +3808,9 @@ async function main() {
         appType: Lark.AppType.SelfBuild,
         domain,
         loggerLevel: Lark.LoggerLevel.info,
+        // SDK 默认 logger 会 util.inspect 整个 error 对象，其中 config.data
+        // 正是 {app_id, app_secret} —— 2026-07-31 真实把某个 Bot 的凭据反复写进 journald。
+        logger: createSafeLarkLogger(log),
       })
       try {
         const tokenRes = await client.auth.tenantAccessToken.internal({
@@ -5006,7 +5019,11 @@ async function main() {
   }
 }
 
+installSafeProcessHandlers({ log })
+
 main().catch((err) => {
-  console.error('[fatal]', err)
+  // 曾经是 console.error('[fatal]', err) —— 整个对象 dump，同样会把
+  // 第三方错误里携带的凭据打进日志。只留安全字段。
+  log('[fatal]', safeFormat(err))
   process.exit(1)
 })
