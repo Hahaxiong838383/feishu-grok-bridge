@@ -65,3 +65,35 @@ test('授权动作只推一次，stdout 进度可持续更新', async () => {
   assert.equal(actions.length, 1)
   assert.equal(actions[0].kind, 'feishu_cli_auth')
 })
+
+
+// ── 域名/scope 白名单（2026-07-31 真机事故：产品专家撞墙但拿不到授权卡）────────
+// 根因：域名是从 Bot 的**自然语言正文**里正则抠出来的，措辞一变就带脏字，
+// broker 拿它去调 CLI → exit 2 → 起不了流 → 用户只看到一张没按钮的通用提示。
+test('措辞带 markdown/中文标点时，域名仍要抠干净', () => {
+  const cases = [
+    '执行 lark-cli auth login --domain slides 获得 device_code',
+    '执行 \`lark-cli auth login --domain slides\` 获得device_code',
+    '已启动slides域user授权流程（lark-cli auth login --domain slides）。',
+    '已启动（auth login --domain slides）。又 \`auth login --domain slides\` 拿到 url',
+  ]
+  for (const text of cases) {
+    const plan = inferLarkAuthorization(text)
+    assert.deepEqual(plan.domains, ['slides'], `脏值没削干净: ${text.slice(0, 30)}`)
+    assert.equal(plan.recommend, false)
+  }
+})
+
+test('认不出的域名要丢掉并退回 --recommend，绝不把脏值送进 CLI', () => {
+  const plan = inferLarkAuthorization('auth login --domain notarealdomain')
+  assert.deepEqual(plan.domains, [])
+  assert.equal(plan.recommend, true, '认不出就该退回 recommend，而不是带着脏值去调 CLI')
+})
+
+test('scope 也要过形状校验', () => {
+  assert.deepEqual(
+    inferLarkAuthorization('auth login --scope "slides:presentation:read"').scopes,
+    ['slides:presentation:read'],
+  )
+  assert.deepEqual(inferLarkAuthorization('auth login --scope 这不是scope）。').scopes, [])
+})

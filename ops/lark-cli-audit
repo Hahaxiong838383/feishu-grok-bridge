@@ -41,23 +41,72 @@ LOG="${H_LARK_AUDIT_LOG:-/var/lark-audit}"
 # 所以无条件注入其实也安全；这里仍然显式排除 --device-code，是为了 CLI 升级
 # 后万一优先级变了不会静默改变行为（线上 1.0.71，最新 1.0.80）。
 #
-# 灰度名单写在下面这一行。改它即时生效——wrapper 每次被 exec 时重新读取，
-# 不需要重启任何进程，也不需要发版。清空 = 对所有人关闭。
-NOWAIT_UIDS="rayman.chen u-aca292be3f"
+# 灰度开关，语义与 .env 的 H_LARK_AUDIT 对齐，别记两套：
+#   all = 全体 / 空 = 全关 / 其余 = 空格分隔的 uid 白名单
+# 改它即时生效——wrapper 每次被 exec 时重新读取，不用重启、不用发版。
+# owner Bot 不进沙箱（resolveSandboxSpec 对非 user 返回 null），wrapper 没挂，碰不到。
+NOWAIT_UIDS="all"
+
+# fail-fast 开关（方案 2′，2026-07-31）。1=拦下 auth login 由平台接管；0=退回注入 --no-wait。
+FAILFAST_AUTH_LOGIN=1
 
 _inject=0
-case " $NOWAIT_UIDS " in
-  *" ${H_AUDIT_UID:-unknown} "*)
-    if [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
+_failfast=0
+_authreq=''
+_nw_on=0
+case "$NOWAIT_UIDS" in
+  '') _nw_on=0 ;;
+  all) _nw_on=1 ;;
+  *) case " $NOWAIT_UIDS " in *" ${H_AUDIT_UID:-unknown} "*) _nw_on=1 ;; esac ;;
+esac
+
+if [ "$_nw_on" = 1 ] && [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
+  # --device-code 是「完成授权」调用，平台 broker 在宿主侧自己跑，沙箱内不该出现；
+  # 真出现了也放行（它只会因为拿不到自己的码而失败），不拦不注入。
+  # --device-code 是「完成授权」调用；--help/-h 只是查帮助。两者都不是授权请求，
+  # 一律放行走真 CLI。**--help 曾被误拦**（2026-07-31 真机：agent 查帮助被当成
+  # 授权请求拦下，还多发了一次授权信号），判据只看子命令名不够。
+  _isfinish=0
+  _ishelp=0
+  for _a in "$@"; do
+    case "$_a" in
+      --device-code|--device-code=*) _isfinish=1 ;;
+      --help|-h) _ishelp=1 ;;
+    esac
+  done
+  if [ "$_isfinish" = 0 ] && [ "$_ishelp" = 0 ]; then
+    if [ "$FAILFAST_AUTH_LOGIN" = 1 ]; then
+      _failfast=1
+    else
       _inject=1
       for _a in "$@"; do
-        case "$_a" in
-          --device-code|--device-code=*|--no-wait) _inject=0 ;;
-        esac
+        case "$_a" in --no-wait) _inject=0 ;; esac
       done
     fi
-    ;;
-esac
+    # ── 结构化授权请求，写给平台看的 ────────────────────────────
+    # ⚠️ 这里**故意记下 --domain / --scope 的值**，是本 wrapper「只记 flag 名不记值」
+    # 隐私规则的唯一例外：它们是权限范围声明（calendar / slides / a:b:c），
+    # 不含任何用户数据或载荷，而平台需要它才能申请到对的 scope。
+    # 认不出就退回 recommend，脏值绝不外传（消费端 lib/auth-signal.mjs 还会再过一遍白名单）。
+    _d=''; _sc=''; _next=''
+    for _a in "$@"; do
+      case "$_next" in
+        d) _d="${_d:+$_d,}$_a"; _next='' ; continue ;;
+        s) _sc="${_sc:+$_sc,}$_a"; _next='' ; continue ;;
+      esac
+      case "$_a" in
+        --domain) _next=d ;;
+        --domain=*) _d="${_d:+$_d,}${_a#--domain=}" ;;
+        --scope) _next=s ;;
+        --scope=*) _sc="${_sc:+$_sc,}${_a#--scope=}" ;;
+      esac
+    done
+    if [ -n "$_d" ]; then _authreq="domain:$_d"
+    elif [ -n "$_sc" ]; then _authreq="scope:$_sc"
+    else _authreq='recommend'
+    fi
+  fi
+fi
 
 # ─────────────────────────────────────────────────────────────────────
 # 审计记录。**记的是真正要执行的那条命令**（含注入的 flag）——
@@ -79,12 +128,31 @@ esac
     esac
   done
   [ "$_inject" = 1 ] && _s="$_s --no-wait(injected)"
-  printf '%s\tuid=%s\tpid=%s\tcmd=%s\n' \
+  [ "$_failfast" = 1 ] && _s="$_s (failfast:platform-takeover)"
+  printf '%s\tuid=%s\tpid=%s\tcmd=%s%s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "${H_AUDIT_UID:-unknown}" \
     "$$" \
-    "${_s# }" >> "$LOG"
+    "${_s# }" \
+    "${_authreq:+	authreq=$_authreq}" >> "$LOG"
 } 2>/dev/null || true
+
+# fail-fast：不真跑设备流。理由——agent 自己起的那条流没人轮询（平台 broker
+# 起的是自己的另一条），纯粹为了产生一个能被正则匹配的字符串；而现在信号走审计日志，
+# 不再需要它。少一条孤儿流，也不会再出现「用户看到两条 URL 点错那条」。
+# 输出格式跟着 --json 走，免得 agent 解析炸掉。
+if [ "$_failfast" = 1 ]; then
+  _json=0
+  for _a in "$@"; do
+    case "$_a" in --json) _json=1 ;; esac
+  done
+  if [ "$_json" = 1 ]; then
+    printf '{"ok":false,"error":{"type":"platform","subtype":"auth_delegated","message":"authorization is handled by the platform","hint":"平台已收到你的授权请求并会给用户发授权卡。请在回复里告诉用户「等待授权卡并点击按钮」，然后结束本轮；授权完成后平台会自动续跑本任务。不要重试本命令，不要跑 auth login --device-code，不要跑 config init。"}}\n'
+  else
+    printf '平台已接管本次授权：授权卡会由平台直接发给用户。\n请在回复里告诉用户「等待授权卡并点击按钮」，然后结束本轮——授权完成后平台会自动续跑本任务。\n不要重试本命令，不要跑 auth login --device-code，不要跑 config init。\n' >&2
+  fi
+  exit 1
+fi
 
 if [ "$_inject" = 1 ]; then
   shift 2
