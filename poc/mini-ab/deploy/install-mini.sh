@@ -18,6 +18,16 @@ if [ -z "$NODE_BIN" ] || [ ! -x "$NODE_BIN" ]; then
   exit 1
 fi
 
+SQLITE_PLIST_ARG=
+if ! "$NODE_BIN" -e 'import("node:sqlite")' >/dev/null 2>&1; then
+  if "$NODE_BIN" --experimental-sqlite -e 'import("node:sqlite")' >/dev/null 2>&1; then
+    SQLITE_PLIST_ARG='    <string>--experimental-sqlite</string>'
+  else
+    echo "this Node runtime does not provide node:sqlite" >&2
+    exit 1
+  fi
+fi
+
 mkdir -p "$HOME/Library/LaunchAgents" "$RUNTIME_ROOT/logs"
 chmod 700 "$RUNTIME_ROOT" "$RUNTIME_ROOT/logs"
 
@@ -30,6 +40,7 @@ cat > "$PLIST" <<EOF
   <key>ProgramArguments</key>
   <array>
     <string>$NODE_BIN</string>
+$SQLITE_PLIST_ARG
     <string>$PROJECT_ROOT/poc/mini-ab/supervisor.mjs</string>
   </array>
   <key>WorkingDirectory</key><string>$PROJECT_ROOT</string>

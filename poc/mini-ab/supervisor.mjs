@@ -14,7 +14,7 @@ let stopping = false
 await fs.writeFile(config.files.supervisorPid, `${process.pid}\n`, { mode: 0o600 })
 
 function start(name) {
-  const child = spawn(process.execPath, [entry, name], {
+  const child = spawn(process.execPath, [...process.execArgv, entry, name], {
     env: { ...process.env, H_AB_SERVICE: name, H_AB_RUNTIME_ROOT: config.runtimeRoot },
     stdio: ['ignore', 'inherit', 'inherit'],
   })
