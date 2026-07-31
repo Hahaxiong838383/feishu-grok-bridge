@@ -13,6 +13,7 @@ import path from 'node:path'
 
 import {
   buildAllowSet,
+  filterUsersForExecutionSite,
   loadAllCredentials,
   loadUserRegistry,
   mergeControlUsers,
@@ -304,7 +305,14 @@ function testSelectApps() {
   const registry = {
     ownerAppId: 'cli_owner',
     users: [
-      { uid: 'u-ryan', name: 'Ryan', feishuOpenId: 'ou_ryan', appId: 'cli_ryan', engine: 'grok' },
+      {
+        uid: 'u-ryan',
+        name: 'Ryan',
+        feishuOpenId: 'ou_ryan',
+        appId: 'cli_ryan',
+        engine: 'grok',
+        executionSite: 'mini',
+      },
     ],
   }
 
@@ -328,12 +336,34 @@ function testSelectApps() {
   assert.equal(sel.skipped[0].appId, 'cli_stray')
   ok('registry 模式 → owner 优先 + user 启动 + 未登记跳过')
 
+  const mini = selectApps([credUser, credOwner], registry, {
+    ...opts,
+    executionSite: 'mini',
+  })
+  assert.equal(mini.apps.length, 1)
+  assert.equal(mini.apps[0].ctx.uid, 'u-ryan')
+  assert.equal(mini.skipped[0].appId, 'cli_owner')
+  ok('executionSite=mini → 只启动分配给 Mini 的 App')
+
+  const dev198 = selectApps([credUser, credOwner], registry, {
+    ...opts,
+    executionSite: 'dev198',
+  })
+  assert.equal(dev198.apps.length, 1)
+  assert.equal(dev198.apps[0].ctx.kind, 'owner')
+  assert.equal(dev198.skipped[0].appId, 'cli_ryan')
+  ok('executionSite=dev198 → owner 保留，Mini App 被跳过')
+
   // 全部未登记 → throw
   assert.throws(
     () => selectApps([credStray], registry, opts),
     /no runnable app/,
   )
   ok('无可启动 app → throw')
+
+  const empty = selectApps([credOwner], registry, { ...opts, executionSite: 'mini', allowEmpty: true })
+  assert.deepEqual(empty.apps, [])
+  ok('热加载 allowEmpty → 最后一个 Mini App 可安全迁回 dev198')
 }
 
 function testBuildAllowSetAndPaths() {
@@ -351,6 +381,19 @@ function testBuildAllowSetAndPaths() {
   assert.equal(usersRootPath({}), '/srv/h-platform/users')
   assert.equal(usersRootPath({ H_USERS_ROOT: '/tmp/users' }), '/tmp/users')
   ok('users.json / users 根路径默认值 + env 覆盖')
+}
+
+function testExecutionSiteRegistryScope() {
+  console.log('execution site registry scope')
+  const users = [
+    { uid: 'u-dev', executionSite: 'dev198' },
+    { uid: 'u-mini', executionSite: 'mini' },
+    { uid: 'u-legacy' },
+  ]
+  assert.deepEqual(filterUsersForExecutionSite(users, 'mini').map((user) => user.uid), ['u-mini'])
+  assert.deepEqual(filterUsersForExecutionSite(users, 'dev198').map((user) => user.uid), ['u-dev', 'u-legacy'])
+  assert.equal(filterUsersForExecutionSite(users).length, 3)
+  ok('本地 registry 只保留当前执行站点用户，legacy 默认归 dev198')
 }
 
 function testCwdDirectiveRoots() {
@@ -395,6 +438,7 @@ function testCtxShapes() {
     'allowedRoots',
     'cwd',
     'engine',
+    'executionSite',
     'kind',
     'name',
     'roleEnabled',
@@ -409,6 +453,7 @@ function testCtxShapes() {
   )
   assert.equal(u.engine, 'kimi')
   assert.equal(u.roleEnabled, false)
+  assert.equal(u.executionSite, 'dev198')
   assert.equal(u.cwd, '/srv/h-platform/users/u-k/workspace')
   ok('userCtx kimi engine 透传 + roleEnabled=false')
 }
@@ -419,6 +464,7 @@ async function main() {
   testResolveUserCtx()
   testSelectApps()
   testBuildAllowSetAndPaths()
+  testExecutionSiteRegistryScope()
   testMergeControlUsers()
   testCwdDirectiveRoots()
   testCtxShapes()

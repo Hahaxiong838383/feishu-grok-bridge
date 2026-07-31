@@ -317,6 +317,31 @@ function mounts(args) {
   ok('toSandboxPath 前缀精确映射（不误吞相邻 uid 前缀）')
 }
 
+// ---------- native Mini runtime ----------
+{
+  const native = buildSandboxSpec(userCtx(TEST_USER, { usersRoot: '/Users/test/h-platform/users' }), {
+    ...SPEC_OPTS,
+    runtime: 'native',
+    grokBinHost: '/Users/test/.grok/bin/grok',
+    nodeDirHost: '/Users/test/.nvm/versions/node/v22.12.0',
+    sharedHost: '/Users/test/h-platform/shared',
+  })
+  assert.equal(native.runtime, 'native')
+  assert.equal(native.home, native.userRootHost)
+  assert.equal(native.cwd, native.cwdHost)
+  assert.equal(native.grokBin, native.grokBinHost)
+  assert.equal(toSandboxPath(native, native.cwdHost), native.cwdHost)
+  assert.throws(() => buildBwrapArgs(native), /native sandbox runtime/)
+  const env = buildSandboxEnv(native, {
+    baseEnv: { HOME: '/Users/test', HTTP_PROXY: 'http://127.0.0.1:1080' },
+    extraEnv: { GROK_ALLOWED_ROOTS: native.userRootHost },
+  })
+  assert.equal(env.HOME, native.userRootHost)
+  assert.equal(env.GROK_ALLOWED_ROOTS, native.userRootHost)
+  assert.ok(env.PATH.startsWith('/Users/test/.nvm/versions/node/v22.12.0/bin:'))
+  ok('native runtime 使用用户宿主路径且拒绝调用 bwrap')
+}
+
 // ---------- ensureUserGrokScaffold ----------
 {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fgb-sandbox-'))
@@ -344,6 +369,26 @@ function mounts(args) {
     const again = await fs.readFile(path.join(dir, '.grok', 'config.toml'), 'utf8')
     assert.equal(again, '# custom\n')
     ok('scaffold 不覆盖已有 config.toml')
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+}
+
+{
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fgb-native-'))
+  const shared = path.join(dir, 'shared')
+  try {
+    const spec = buildSandboxSpec(
+      { kind: 'user', uid: 'u-native', cwd: path.join(dir, 'workspace'), allowedRoots: [dir] },
+      { ...SPEC_OPTS, runtime: 'native', sharedHost: shared },
+    )
+    await ensureUserGrokScaffold(spec)
+    const cfg = await fs.readFile(path.join(dir, '.grok', 'config.toml'), 'utf8')
+    assert.ok(cfg.includes(`${path.join(dir, '.grok')}/skills`))
+    assert.ok(cfg.includes(`${shared}/skills`))
+    assert.ok(!cfg.includes(SANDBOX_HOME))
+    assert.ok(!cfg.includes(`"${SANDBOX_SHARED}/skills"`))
+    ok('native scaffold 写入 Mini 宿主 skills 路径')
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }

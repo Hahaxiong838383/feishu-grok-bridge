@@ -14,13 +14,16 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as Lark from '@larksuiteoapi/node-sdk'
 
 import { acquireAppLock, defaultLockPath, releaseAppLock } from './lib/app-lock.mjs'
+import { createAppPlacementLease, shouldUseAppPlacement } from './lib/app-placement.mjs'
 import {
   buildAllowSet,
+  filterUsersForExecutionSite,
   loadAllCredentials,
   loadUserRegistry,
   mergeControlUsers,
@@ -473,11 +476,13 @@ async function startApp(cred, ctx, shared) {
     larkAuthBroker,
     runnerWorkerClient,
     orphanRecovery,
+    appPlacement,
   } = shared
   const { sendText, sendCard, sendActionCard, sendRawCard, sendReply } = sender
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
   const outboxRetryMs = Math.max(1_000, Number(process.env.H_DELIVERY_OUTBOX_RETRY_MS || 15_000))
   let outboxRetryTimer = null
+  let placementLease = null
 
   async function runDurableDelivery({
     taskJournal,
@@ -3643,6 +3648,32 @@ async function startApp(cred, ctx, shared) {
     client,
     wsClient: null,
     connect: async () => {
+      if (shouldUseAppPlacement(ctx, appPlacement)) {
+        placementLease = createAppPlacementLease({
+          controlClient,
+          appId: cred.appId,
+          site: appPlacement.site,
+          instanceId: appPlacement.instanceId,
+          ttlMs: appPlacement.ttlMs,
+          renewMs: appPlacement.renewMs,
+          log,
+          onLease: (nextLease) => {
+            health.placementLeaseExpiresAt = nextLease?.expiresAt || null
+          },
+          onLost: async (reason) => {
+            health.connected = false
+            health.placementLeaseExpiresAt = null
+            health.lastError = `app placement lease lost: ${String(reason || 'unknown').slice(0, 120)}`
+            try {
+              handle.wsClient?.close?.({ force: true })
+            } catch {
+              /* ignore */
+            }
+          },
+        })
+        await placementLease.start()
+        health.executionSite = appPlacement.site
+      }
       handle.wsClient = new Lark.WSClient({
         appId: cred.appId,
         appSecret: cred.appSecret,
@@ -3702,10 +3733,12 @@ async function startApp(cred, ctx, shared) {
         ...(tag ? [tag.trim()] : []),
       )
     },
-    dispose: () => {
+    dispose: async () => {
       orphanRecovery.removeApp(cred.appId)
       if (outboxRetryTimer) clearInterval(outboxRetryTimer)
       outboxRetryTimer = null
+      await placementLease?.stop?.()
+      placementLease = null
     },
   }
   return handle
@@ -3739,10 +3772,12 @@ async function main() {
     cwd: defaultCwd,
     allowExtra: parseAllowEnv(),
     sessionMapPath: sessionMapPath(),
+    executionSite: process.env.H_OWNER_EXECUTION_SITE || 'dev198',
   }
   const { apps } = selectApps(creds, registry, {
     ownerDefaults,
     usersRoot: usersRootPath(process.env),
+    executionSite: process.env.H_EXECUTION_SITE || '',
     log,
   })
 
@@ -3882,6 +3917,22 @@ async function main() {
     controlClient.enabled ? `enabled url=${process.env.H_CONTROL_URL}` : 'disabled',
   )
   memCtl = controlClient
+  const executionSite = String(process.env.H_EXECUTION_SITE || 'dev198').trim() || 'dev198'
+  const appPlacement = {
+    enabled: process.env.H_APP_PLACEMENT_ENFORCE === '1',
+    site: executionSite,
+    instanceId:
+      process.env.H_INSTANCE_ID || `${executionSite}:${os.hostname()}:${process.pid}:${randomUUID().slice(0, 8)}`,
+    ttlMs: Math.max(15_000, Number(process.env.H_APP_LEASE_TTL_MS || 60_000)),
+    renewMs: Math.max(5_000, Number(process.env.H_APP_LEASE_RENEW_MS || 20_000)),
+  }
+  if (appPlacement.enabled && !controlClient.enabled) {
+    throw new Error('H_APP_PLACEMENT_ENFORCE=1 requires H_CONTROL_URL/H_CONTROL_TOKEN')
+  }
+  log(
+    'app placement',
+    appPlacement.enabled ? `enforced site=${executionSite}` : `disabled site=${executionSite}`,
+  )
   const orphanRecovery = createOrphanRecoveryCoordinator({
     controlClient,
     eventStore: durableEventStore,
@@ -3936,6 +3987,7 @@ async function main() {
     larkAuthBroker,
     runnerWorkerClient,
     orphanRecovery,
+    appPlacement,
   }
 
   const handles = []
@@ -3946,15 +3998,21 @@ async function main() {
   // 启动一个 App 并连接（热加载新增 App 用）。
   async function startAndConnect(cred, ctx) {
     const h = await startApp(cred, ctx, shared)
-    handles.push(h)
-    await h.connect()
-    return h
+    try {
+      await h.connect()
+      handles.push(h)
+      return h
+    } catch (error) {
+      await h.dispose?.()
+      h.lockRelease?.()
+      throw error
+    }
   }
 
   // 停止一个 App（close ws + 释放锁 + 从 handles 移除）。B1 热加载停用/切引擎用。
   async function stopHandle(h) {
     h.health.connected = false
-    h.dispose?.()
+    await h.dispose?.()
     try {
       if (h.wsClient && typeof h.wsClient.close === 'function') {
         h.wsClient.close({ force: true })
@@ -3997,6 +4055,8 @@ async function main() {
         kind: h.ctx.kind,
         uid: h.ctx.uid,
         engine: h.ctx.engine,
+        executionSite: h.ctx.executionSite || executionSite,
+        placementLeaseExpiresAt: h.health.placementLeaseExpiresAt || null,
         behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
         larkCliReady: Boolean(h.larkCliReady),
         connected: Boolean(h.health.connected),
@@ -4039,7 +4099,7 @@ async function main() {
       },
     })
     // 多 App：全部连上才算 connected（单 App 与旧语义一致）
-    snap.connected = handles.every((h) => Boolean(h.health.connected))
+    snap.connected = handles.length > 0 && handles.every((h) => Boolean(h.health.connected))
     return snap
   }
 
@@ -4116,7 +4176,7 @@ async function main() {
     orphanOpsTimer = null
     for (const h of handles) {
       h.health.connected = false
-      h.dispose?.()
+      await h.dispose?.()
       try {
         if (h.wsClient && typeof h.wsClient.close === 'function') {
           h.wsClient.close({ force: true })
@@ -4162,8 +4222,11 @@ async function main() {
     }
   })
 
-  for (const h of handles) {
-    await h.connect()
+  try {
+    for (const h of handles) await h.connect()
+  } catch (error) {
+    for (const h of [...handles].reverse()) await stopHandle(h)
+    throw error
   }
 
   if (process.env.H_BASE_INTAKE === '1') {
@@ -4282,6 +4345,8 @@ async function main() {
     const { apps: targetApps } = selectApps(creds, registry, {
       ownerDefaults,
       usersRoot: usersRootPath(process.env),
+      executionSite: process.env.H_EXECUTION_SITE || '',
+      allowEmpty: true,
       log,
     })
     const targetByAppId = new Map(targetApps.map((a) => [a.cred.appId, a]))
@@ -4364,6 +4429,7 @@ async function main() {
     } catch {
       local = { ownerAppId: '', users: [] }
     }
+    const currentSite = String(process.env.H_EXECUTION_SITE || '').trim()
     // 补 Bot 凭据到本地 accounts
     const accountsFile = process.env.FEISHU_ACCOUNTS_FILE
     if (accountsFile) {
@@ -4376,7 +4442,13 @@ async function main() {
       accounts.accounts = accounts.accounts || {}
       let changed = false
       for (const u of data.users) {
-        if (u.active && u.appId && !accounts.accounts[u.appId]) {
+        const assignedSite = String(u.executionSite || 'dev198')
+        if (
+          u.active &&
+          u.appId &&
+          (!currentSite || assignedSite === currentSite) &&
+          !accounts.accounts[u.appId]
+        ) {
           try {
             const bc = await controlClient.fetchBotCred(u.appId)
             if (bc?.account) {
@@ -4390,19 +4462,24 @@ async function main() {
       }
       if (changed) {
         const tmp = `${accountsFile}.tmp.${process.pid}`
-        await fs.writeFile(tmp, `${JSON.stringify(accounts, null, 2)}\n`)
+        await fs.writeFile(tmp, `${JSON.stringify(accounts, null, 2)}\n`, { mode: 0o600 })
         await fs.rename(tmp, accountsFile)
+        await fs.chmod(accountsFile, 0o600)
         log('user-sync accounts updated')
       }
     }
     // 合并：控制面有的 uid 以控制面为准；控制面没有的本地 uid 保留
-    const merged = mergeControlUsers(local.users || [], data.users)
+    const merged = filterUsersForExecutionSite(
+      mergeControlUsers(local.users || [], data.users),
+      currentSite,
+    )
     const desired = { ownerAppId: local.ownerAppId, users: merged }
     const before = JSON.stringify({ ownerAppId: local.ownerAppId, users: local.users || [] })
     if (before !== JSON.stringify(desired)) {
       const tmp = `${usersFile}.tmp.${process.pid}`
-      await fs.writeFile(tmp, `${JSON.stringify(desired, null, 2)}\n`)
+      await fs.writeFile(tmp, `${JSON.stringify(desired, null, 2)}\n`, { mode: 0o600 })
       await fs.rename(tmp, usersFile)
+      await fs.chmod(usersFile, 0o600)
       usersMtime = (await fs.stat(usersFile)).mtimeMs
       log('user-sync users.json updated', `users=${merged.length}`)
       await reloadUsers()
@@ -4907,6 +4984,16 @@ async function main() {
       orgsRoot: process.env.H_ORGS_ROOT || '/srv/h-platform/orgs',
       usersRoot: usersRootPath(process.env),
       manifestFile: process.env.H_SKILLS_MANIFEST || '/srv/h-platform/.skills-manifest.json',
+      allowedUserUids: () => new Set(
+        handles
+          .filter((handle) => handle.ctx?.kind === 'user' && handle.ctx?.uid)
+          .map((handle) => String(handle.ctx.uid)),
+      ),
+      allowedOrgs: () => new Set(
+        handles
+          .filter((handle) => handle.ctx?.kind === 'user' && handle.ctx?.org)
+          .map((handle) => String(handle.ctx.org)),
+      ),
       log,
     })
     const skillsTimer = setInterval(() => {

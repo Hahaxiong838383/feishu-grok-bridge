@@ -58,11 +58,66 @@ Mini 的 Node `v22.12.0` 默认不能直接加载 `node:sqlite`，必须带 `--e
 
 禁止假设“Node 22 必然默认启用 SQLite”；部署必须以运行时探测结果为准。
 
-## 下一阶段 B1
+## B1 真 Bot 灰度（本分支实现）
+
+- A/B 单位是 Bot/App，不是单条消息；同一 App 任意时刻只能有一个执行站点持有长连接。
+- owner 固定 `dev198`，不参加跨站点租约；第一只 B 组只迁川哥自己的“AI 专家”测试 Bot。
+- 控制面保存 `executionSite`，Bridge 按站点筛选用户 App；用户 App 建 WS 前必须取得短租约，续租
+  丢失立即关闭 WS。
+- 租约写入复用 per-file mutation queue，两个站点并发 claim 只能一个成功。
+- Mini 可先用 `bootstrap-execution-site.mjs --uid <target>` 预取加密凭据和目录；预取保持原
+  `executionSite`，因此不会提前启动 WS。
+- `H_USER_SANDBOX_MODE=native` 只用于川哥自有测试 Bot，验证行为、路由、Runner、权限卡、长任务
+  和送达链；不作为物理多租户隔离证据。
+- Mini 真 Bot 使用独立目录 `~/local/h-platform-mini-bot`、独立 SQLite/Outbox/Runner socket/健康
+  端口和两个 LaunchAgent；不读取 Mini 上其他项目运行态。
+
+## 切换顺序
+
+1. 控制面先部署 placement API，现有用户缺省仍为 `dev198`。
+2. dev198 部署站点筛选和租约代码，配置 `H_EXECUTION_SITE=dev198`；确认 owner 与全部现有 Bot
+   仍在线。
+3. Mini 安装 Grok、依赖和独立 `0600 .env`，只预取目标测试 Bot，不启动 Bridge。
+4. 确认目标 Bot 没有 active/waiting/Runner/Outbox 后，把其 `executionSite` 原子改为 `mini`。
+5. dev198 热加载停掉该 App并释放租约；Mini 启动后独占租约并建立 WS。
+6. 真实验收必须由“AI 专家”Bot主动给川哥发送短问、权限卡、长任务、并发和完成卡结果。
+7. 观察期内失败则先把 placement 改回 `dev198`；Mini 失租自动断开，再停止 Mini LaunchAgent。
+
+## 2026-07-31 AI 专家真 Bot 验收
+
+- 迁移对象仅 `AI 专家`（`cli_a9768bea2cbc5bcb` / `u-aca292be3f`）；owner 未迁移。
+- dev198 实况：owner + 8 个用户 Bot，`9/9` 长连接在线；AI 专家被站点过滤，不在 dev198 启动。
+- Mini 实况：只有 AI 专家一个 App 在线，控制面唯一租约为 `site=mini`、`instanceId=mini-primary`。
+- Mini 直连 `api.x.ai:443` 超时；本机 Xray `127.0.0.1:10808` 可通。已为 `domain:x.ai` 增加
+  专用 `H-xAI-DMIT` 出口，并给 Mini Bridge/Runner 的 `.env` 注入 socks5h proxy；Xray 日志确认
+  `api.x.ai` 实际走该 detour。
+- 真实 Grok 短探针 2/2 完成，均由 AI 专家主动发给川哥并取得飞书 message_id。
+- 三路并发验收完成：短任务、飞书 user 权限通讯录查询、`sleep 125` 长任务全部成功；等待均为
+  `0-1ms`，证明同一 Bot 可并发执行。
+- 长任务 TaskSessionLog：`durationMs=134742`、`background=true`、`delivery_acked` 后才写
+  `task_completed`；完成消息 `om_x100b69f49c695484b36eb5c068aa14d`。
+- 通讯录完成消息：`om_x100b69f482b1f4a4b243b5dad157ee0`；短任务完成消息：
+  `om_x100b69f484758c80b393e1f81ed8ab6`。Mini Delivery Outbox pending 为 `0`。
+- 修复 LaunchAgent 重装竞态：`bootout` 后等待 job 真正卸载，并对 `bootstrap` 做有限重试；否则
+  launchd 偶发返回 `Bootstrap failed: 5: Input/output error`，会造成两个服务均未重新挂载。
+- 修复租约健康读数只停在首次 claim 的问题；每次 renew 现在同步更新
+  `placementLeaseExpiresAt`，避免把健康页的旧过期时间误判为租约已失效。
+- `test/app-registry.test.mjs` 的 ctx 键集合已加入 `executionSite`，聚焦用例 30 项通过。
+
+## 当前已知边界
+
+- Mini 仍为 macOS `native` POC，只验证路由、行为、权限、并发、长任务与主动送达，不提供 Linux
+  bwrap/gVisor 的物理隔离证据。
+- Mini 暂时设置 `H_USER_MEMORY=0`；Grok 原生记忆仍可用，但独立 ai-memory 服务尚未原生化，
+  因此不能宣称 owner 的完整记忆侧 parity 已完成。
+- Skills 同步仍会拒绝包含个人绝对路径的 `help` Skill；其余共享 Skill 正常同步。该拒绝符合隐私
+  防线，但应后续把 Skill 内容改为可移植路径。
+
+## 原 B1 Shadow 建议
 
 1. 定义脱敏 Shadow Intent 协议，不含正文、用户标识和凭据。
 2. 在 dev198 增加默认关闭的 shadow sink，仅镜像结构化意图，A 组仍是唯一执行和送达方。
 3. Mini 记录 A/B PolicyDecision、规则纠正、Gateway 延迟和差异原因。
 4. 影子运行至少 48 小时；不合规逃逸、跨租户和伪成功必须为 0。
-5. B1 通过后再建立专用测试 Bot，禁止同一 App 在 dev198 与 Mini 双连接。
+5. Shadow 可继续作为后续差异分析，但不替代真实测试 Bot 的端到端送达验收。
 6. Linux netns/cgroup/gVisor 另立 B2 阶段；Mini 原生 POC 不能替代物理隔离证明。

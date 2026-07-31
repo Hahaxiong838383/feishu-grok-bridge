@@ -26,7 +26,7 @@ function refsShaOf(list) {
   return sha(lines.join(''))
 }
 
-function makeEnv(sharedRefs) {
+function makeEnv(sharedRefs, options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fork-refs-'))
   const usersRoot = path.join(root, 'users')
   for (const d of ['shared', 'orgs', 'users']) fs.mkdirSync(path.join(root, d), { recursive: true })
@@ -66,8 +66,14 @@ function makeEnv(sharedRefs) {
     orgsRoot: path.join(root, 'orgs'),
     usersRoot,
     manifestFile: path.join(root, 'manifest.json'),
+    allowedUserUids: options.allowedUserUids,
   })
-  return { sync, state, forkDir: path.join(usersRoot, 'u-1', '.grok', 'skills', 'demo') }
+  return {
+    sync,
+    state,
+    forkDir: path.join(usersRoot, 'u-1', '.grok', 'skills', 'demo'),
+    manifestFile: path.join(root, 'manifest.json'),
+  }
 }
 
 test('fork 目录拿到共享版的附件（refsSha 为 null 也要跟随源）', async () => {
@@ -94,4 +100,22 @@ test('fork 目录里手放的文件不被删', async () => {
   env.state.refs = { 'references/tpl.md': '模板 v3\n' }
   await env.sync.runOnce()
   assert.equal(fs.readFileSync(path.join(env.forkDir, 'references/mine.md'), 'utf8'), '用户自己放的')
+})
+
+test('站点范围外的用户 skill 不安装，也不删除既有 manifest 记录', async () => {
+  const env = makeEnv({ 'references/tpl.md': '模板 v1\n' }, { allowedUserUids: new Set() })
+  const preservedDir = env.forkDir
+  fs.mkdirSync(preservedDir, { recursive: true })
+  fs.writeFileSync(path.join(preservedDir, 'SKILL.md'), FORK)
+  fs.writeFileSync(env.manifestFile, JSON.stringify({
+    installed: {
+      'user:u-1/demo': { layer: 'user:u-1', dir: preservedDir, sha256: sha(FORK) },
+    },
+  }))
+
+  await env.sync.runOnce()
+
+  assert.equal(fs.existsSync(path.join(preservedDir, 'SKILL.md')), true)
+  const manifest = JSON.parse(fs.readFileSync(env.manifestFile, 'utf8'))
+  assert.ok(manifest.installed['user:u-1/demo'])
 })

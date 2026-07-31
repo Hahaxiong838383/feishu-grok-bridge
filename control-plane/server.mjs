@@ -17,6 +17,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import QRCode from 'qrcode'
+import { createAppPlacementStore } from './lib/app-placement-store.mjs'
 import { createBotStore } from './lib/bot-store.mjs'
 import { createDigestStore } from './lib/digest-store.mjs'
 import { createMemoryManageStore } from './lib/memory-manage-store.mjs'
@@ -378,6 +379,8 @@ async function main() {
   const vault = createVault(path.join(DATA_DIR, 'vault'), vaultKey)
   const store = createStore(path.join(DATA_DIR, 'users.json'), { log })
   await store.load()
+  const appPlacements = createAppPlacementStore(path.join(DATA_DIR, 'app-placement-leases.json'), { log })
+  await appPlacements.load()
   // Phase C1：存量 uid 级订阅凭据搬 person 条目（幂等；同 provider 多份合一，
   // 消 rotation war——同一个订阅在两个 Bot 各绑一次=两个 refresh 互相吊销）。
   try {
@@ -1112,13 +1115,76 @@ async function main() {
           // 保留控制面没有的本地独有 user，避免误删）。
           const users = store.list().map((u) => ({
             uid: u.uid,
+            name: u.realName || u.name || u.uid,
             appId: u.appId || '',
             openId: u.openId || '',
             engine: sanitizeEngine(u.engine),
             active: Boolean(u.active && u.appId),
             org: u.org || null,
+            orgLabel: u.orgLabel || '',
+            botName: u.botName || '',
+            role: u.role || 'member',
+            executionSite: String(u.executionSite || 'dev198'),
           }))
           return json(res, 200, { ok: true, users })
+        }
+        if (req.method === 'POST' && p === '/internal/app-placement/set') {
+          const body = await readBody(req)
+          const uid = String(body.uid || '').trim()
+          const site = String(body.site || '').trim()
+          if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(site)) {
+            return json(res, 400, { ok: false, error: 'invalid site' })
+          }
+          const user = store.get(uid)
+          if (!user?.appId) return json(res, 404, { ok: false, error: 'unknown or inactive uid' })
+          const current = String(user.executionSite || 'dev198')
+          if (body.expectedSite && String(body.expectedSite) !== current) {
+            return json(res, 409, { ok: false, error: 'execution site changed', current })
+          }
+          await store.upsert(uid, { executionSite: site })
+          return json(res, 200, { ok: true, uid, site, previousSite: current })
+        }
+        if (req.method === 'POST' && p === '/internal/app-placement/claim') {
+          const body = await readBody(req)
+          const appId = String(body.appId || '').trim()
+          const user = store.list().find((item) => item.active && item.appId === appId)
+          if (!user) return json(res, 404, { ok: false, error: 'unknown active app' })
+          const desiredSite = String(user.executionSite || 'dev198')
+          if (String(body.site || '') !== desiredSite) {
+            return json(res, 409, { ok: false, error: 'app assigned to another site', desiredSite })
+          }
+          const result = await appPlacements.claim(body)
+          if (!result.ok) return json(res, 409, { ok: false, error: 'app lease held', lease: result.lease })
+          return json(res, 200, { ok: true, lease: result.lease, reused: result.reused })
+        }
+        if (req.method === 'POST' && p === '/internal/app-placement/renew') {
+          const body = await readBody(req)
+          const appId = String(body.appId || '').trim()
+          const user = store.list().find((item) => item.active && item.appId === appId)
+          const desiredSite = String(user?.executionSite || 'dev198')
+          if (!user || String(body.site || '') !== desiredSite) {
+            return json(res, 409, { ok: false, error: 'app assignment changed', desiredSite })
+          }
+          const result = await appPlacements.renew(body)
+          if (!result.ok) return json(res, 409, { ok: false, error: 'app lease lost' })
+          return json(res, 200, { ok: true, lease: result.lease })
+        }
+        if (req.method === 'POST' && p === '/internal/app-placement/release') {
+          const body = await readBody(req)
+          const result = await appPlacements.release(body)
+          return json(res, 200, result)
+        }
+        if (req.method === 'GET' && p === '/internal/app-placement') {
+          const appId = String(url.searchParams.get('appId') || '').trim()
+          if (!appId) return json(res, 400, { ok: false, error: 'appId required' })
+          const user = store.list().find((item) => item.appId === appId)
+          if (!user) return json(res, 404, { ok: false, error: 'unknown app' })
+          return json(res, 200, {
+            ok: true,
+            uid: user.uid,
+            site: String(user.executionSite || 'dev198'),
+            lease: appPlacements.get(appId),
+          })
         }
         if (req.method === 'POST' && p === '/internal/usage') {
           const body = await readBody(req)
