@@ -43,7 +43,7 @@ LOG="${H_LARK_AUDIT_LOG:-/var/lark-audit}"
 #
 # 灰度名单写在下面这一行。改它即时生效——wrapper 每次被 exec 时重新读取，
 # 不需要重启任何进程，也不需要发版。清空 = 对所有人关闭。
-NOWAIT_UIDS="u-01481f4a32 u-aca292be3f"
+NOWAIT_UIDS="rayman.chen u-aca292be3f"
 
 _inject=0
 case " $NOWAIT_UIDS " in
