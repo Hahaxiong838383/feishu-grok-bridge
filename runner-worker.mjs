@@ -90,7 +90,7 @@ async function createAppExecutor(config = {}) {
           sandbox,
           syncCredentials,
         })
-  const adapter = createRunnerAdapter({ engine, runner, sessionRuntime, log })
+  const adapter = createRunnerAdapter({ engine, runner, sandbox, sessionRuntime, log })
   const worker = createRunnerRpcWorker({ adapter, defaultOptions: { sessionRuntime, mapStore } })
   return {
     execute: worker.execute,
