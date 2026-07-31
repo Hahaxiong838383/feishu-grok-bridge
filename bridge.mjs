@@ -59,6 +59,7 @@ import {
   createHealthState,
   startHealthServer,
 } from './lib/health-server.mjs'
+import { deployVersion, loadDeployMeta } from './lib/deploy-meta.mjs'
 import { createSystemMetricsCollector } from './lib/system-metrics.mjs'
 import { createLarkBaseAdapter } from './lib/lark-base-adapter.mjs'
 import { createBaseIntakeWorker, parseIntakeTargets } from './lib/base-intake-worker.mjs'
@@ -3783,6 +3784,7 @@ async function startApp(cred, ctx, shared) {
 async function main() {
   await loadEnvFile(path.join(ROOT, '.env'))
   const checkOnly = process.argv.includes('--check')
+  const deployMeta = await loadDeployMeta(ROOT, { log })
 
   const defaultCwd = path.resolve(
     (process.env.GROK_CWD || path.join(ROOT, 'workspace')).replace(
@@ -4113,6 +4115,8 @@ async function main() {
       liveGrokSessions: Number(runnerWorkerClient.snapshot().active || 0),
       maxParallel,
       extra: {
+        version: deployVersion(deployMeta),
+        deploy: deployMeta,
         behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,
         debounceMs,
         groupScope: groupSessionScope(),

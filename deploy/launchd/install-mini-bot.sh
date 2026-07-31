@@ -24,6 +24,7 @@ env_value() {
 [ -f "$PROJECT_ROOT/bridge.mjs" ] || fail "missing bridge.mjs at PROJECT_ROOT"
 [ -f "$PROJECT_ROOT/runner-worker.mjs" ] || fail "missing runner-worker.mjs at PROJECT_ROOT"
 [ -f "$PROJECT_ROOT/scripts/run-entry-with-env.mjs" ] || fail "missing env-first entry loader"
+[ -f "$PROJECT_ROOT/scripts/write-deploy-meta.mjs" ] || fail "missing deploy metadata writer"
 [ -f "$PROJECT_ROOT/node_modules/@larksuiteoapi/node-sdk/package.json" ] || fail "dependencies missing; run npm ci in PROJECT_ROOT"
 [ -f "$ENV_FILE" ] || fail "missing 0600 .env"
 [ "$(stat -f '%Lp' "$ENV_FILE")" = "600" ] || fail ".env must be mode 0600"
@@ -31,6 +32,26 @@ env_value() {
 [ "$(env_value H_APP_PLACEMENT_ENFORCE)" = "1" ] || fail "H_APP_PLACEMENT_ENFORCE must be 1"
 [ "$(env_value H_USER_SANDBOX_MODE)" = "native" ] || fail "H_USER_SANDBOX_MODE must be native for this macOS POC"
 [ "$(env_value H_OWNER_EXECUTION_SITE)" = "dev198" ] || fail "owner must remain fixed on dev198"
+
+if [ -n "${H_DEPLOY_COMMIT:-}" ]; then
+  set -- "$NODE_BIN" "$PROJECT_ROOT/scripts/write-deploy-meta.mjs" \
+    --root "$PROJECT_ROOT" \
+    --commit "$H_DEPLOY_COMMIT" \
+    --branch "${H_DEPLOY_BRANCH:-unknown}" \
+    --source-host "${H_DEPLOY_SOURCE_HOST:-$(hostname -s)}"
+  [ "${H_DEPLOY_DIRTY:-0}" = "1" ] && set -- "$@" --dirty
+  "$@" >/dev/null
+elif [ -f "$PROJECT_ROOT/.deploy-meta.json" ]; then
+  "$NODE_BIN" "$PROJECT_ROOT/scripts/write-deploy-meta.mjs" --root "$PROJECT_ROOT" --check >/dev/null
+elif git -C "$PROJECT_ROOT" rev-parse HEAD >/dev/null 2>&1; then
+  "$NODE_BIN" "$PROJECT_ROOT/scripts/write-deploy-meta.mjs" \
+    --root "$PROJECT_ROOT" \
+    --commit "$(git -C "$PROJECT_ROOT" rev-parse HEAD)" \
+    --branch "$(git -C "$PROJECT_ROOT" branch --show-current)" \
+    --source-host "$(hostname -s)" >/dev/null
+else
+  fail "missing deploy metadata; set H_DEPLOY_COMMIT/H_DEPLOY_BRANCH/H_DEPLOY_SOURCE_HOST"
+fi
 
 HEALTH_PORT=$(env_value HEALTH_PORT)
 HEALTH_PORT=${HEALTH_PORT:-18775}
