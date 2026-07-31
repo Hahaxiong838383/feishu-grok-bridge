@@ -6,6 +6,10 @@
  *  ② wrapper 真的挂上了（沙箱内跑 lark-cli，日志出现记录）
  *  ③ lark-cli 透明性没被破坏（--version 正常返回）
  * 用只读命令，不产生任何外部副作用。跑完自清理。
+ *
+ * ⚠️ 诚实边界：本脚本自己传了 { env: { ...process.env, H_LARK_AUDIT: 'all' } }，
+ * 所以它证明的是「开关打开时机制能工作」，**不能证明开关真的开着、真实租户真被覆盖**
+ * —— 探针把答案写进了自己的输入。那个问题归 ops/verify-audit-tenants.mjs。
  */
 import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
