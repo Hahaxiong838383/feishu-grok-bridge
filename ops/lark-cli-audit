@@ -1,5 +1,5 @@
 #!/bin/sh
-# lark-cli 调用审计 wrapper（H 平台 · 2026-07-30）
+# lark-cli 调用审计 wrapper（H 平台 · 2026-07-30，2026-07-31 加 --no-wait 注入）
 #
 # 为什么存在：Bot 会声称"已更新飞书表格"而实际一次写命令都没发过
 # （2026-07-30 实证：某用户 Bot 全天只跑了 wiki spaces + sheets +cells-get 两条读命令，
@@ -19,6 +19,49 @@
 REAL="${H_LARK_REAL:-/opt/lark-cli-real}"
 LOG="${H_LARK_AUDIT_LOG:-/var/lark-audit}"
 
+# ─────────────────────────────────────────────────────────────────────
+# --no-wait 注入（灰度 · 2026-07-31）
+#
+# 要解决什么：`lark-cli auth login` 默认**阻塞**到用户在浏览器完成授权。
+# 于是授权 URL 被困在一个永不返回的工具调用里，而平台的检测器
+# （lib/interactive-wait.mjs:78）判据是"输出里必须匹配到一条 verification URL"，
+# 匹配不到就 return null —— 结果是撞授权墙 = 620s 墙钟打满、**且不发授权卡**，
+# 还会把 proactive 串行队列的后续轮次全堵住。
+# 加上 --no-wait 后 CLI 立即返回并把 URL 打到 stdout，检测器才看得见。
+#
+# 注意这条注入**不参与授权本身**：真正完成授权的是平台的 broker
+# （lib/lark-auth-broker.mjs 自己跑 --no-wait --json 拿码 → 发卡 → 后台
+# --device-code 轮询 → retryAfterAuth 重跑）。注入的唯一作用是让 agent 的输出
+# 里出现一条 URL，好让检测器触发。agent 自己那条设备流没人轮询，10 分钟后过期。
+# 因此 L0 lark-shared 里同步要求 agent **不要**把自己拿到的 URL 贴进回复，
+# 否则用户会看到两条不同的 URL，点错那条授权做了也白做。
+#
+# 实测（2026-07-31，lark-cli 1.0.71）：`--device-code` 优先于 `--no-wait`，
+# 与给出顺序无关，两者同给等价于只给 --device-code（都报无效码，exit=3）。
+# 所以无条件注入其实也安全；这里仍然显式排除 --device-code，是为了 CLI 升级
+# 后万一优先级变了不会静默改变行为（线上 1.0.71，最新 1.0.80）。
+#
+# 灰度名单写在下面这一行。改它即时生效——wrapper 每次被 exec 时重新读取，
+# 不需要重启任何进程，也不需要发版。清空 = 对所有人关闭。
+NOWAIT_UIDS="rayman.chen u-aca292be3f"
+
+_inject=0
+case " $NOWAIT_UIDS " in
+  *" ${H_AUDIT_UID:-unknown} "*)
+    if [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
+      _inject=1
+      for _a in "$@"; do
+        case "$_a" in
+          --device-code|--device-code=*|--no-wait) _inject=0 ;;
+        esac
+      done
+    fi
+    ;;
+esac
+
+# ─────────────────────────────────────────────────────────────────────
+# 审计记录。**记的是真正要执行的那条命令**（含注入的 flag）——
+# 记账必须匹配实际发生的事，否则日后查这条日志会得到假信息。
 {
   _s=''
   _seenflag=0
@@ -35,6 +78,7 @@ LOG="${H_LARK_AUDIT_LOG:-/var/lark-audit}"
         ;;
     esac
   done
+  [ "$_inject" = 1 ] && _s="$_s --no-wait(injected)"
   printf '%s\tuid=%s\tpid=%s\tcmd=%s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "${H_AUDIT_UID:-unknown}" \
@@ -42,4 +86,8 @@ LOG="${H_LARK_AUDIT_LOG:-/var/lark-audit}"
     "${_s# }" >> "$LOG"
 } 2>/dev/null || true
 
+if [ "$_inject" = 1 ]; then
+  shift 2
+  exec "$REAL" auth login --no-wait "$@"
+fi
 exec "$REAL" "$@"
