@@ -136,6 +136,7 @@ import { createNativeKimiShadow } from './lib/kimi-native-shadow.mjs'
 import { BOT_BEHAVIOR_CONTRACT_VERSION } from './lib/bot-behavior-contract.mjs'
 import { createLarkAuthBroker } from './lib/lark-auth-broker.mjs'
 import { renderGuidanceText, splitImportJsonByDomain } from './lib/lark-scope-guidance.mjs'
+import { buildScopeTableCard } from './lib/lark-scope-card.mjs'
 import { ensureLarkCliConfig } from './lib/lark-cli-scaffold.mjs'
 import { presentTaskFailure } from './lib/task-failure.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
@@ -2780,6 +2781,56 @@ async function startApp(cred, ctx, shared) {
           return 'ok'
         }
 
+        // 权限对账（网关代答，**纯读**，不进引擎）。
+        // 为什么值得一个主动入口：「后台开了 ≠ Bot 能用」这个差异 2026-08-01
+        // 在真机上解释了三轮才说清——token 是授权那一刻的快照，后台之后新开的
+        // 不会自动进去。给用户一张随时能自查的表，比每次撞墙再解释省事。
+        // owner 与租户走同一条路径：larkAuthTarget 对 owner 也有值（userRoot
+        // 取 H_OWNER_ROOT/HOME），探测按 userRoot 当 HOME 找 lark-cli 凭据。
+        if (matchCommand(resolved.body || roleSource || cleaned || '') === 'scopes') {
+          if (!larkAuthTarget?.userRoot) {
+            await sendText(client, chatId, '这个 Bot 还没绑定飞书身份，查不了权限。')
+          } else {
+            const probe = await probeScopesForAuth(larkAuthTarget.uid, larkAuthTarget.userRoot).catch(() => null)
+            if (!probe?.reachable) {
+              // 探不到多半是没授权过或 token 失效——直说，别甩一张全 0 的表
+              await sendText(
+                client,
+                chatId,
+                '查不到权限状态：可能还没完成飞书授权，或 token 已失效。发「授权」重新授权后再试。',
+              )
+            } else {
+              const card = buildScopeTableCard({
+                requiredCount: larkStandardScopeCount(),
+                appScopeCount: probe.appScopeCount,
+                tokenScopeCount: probe.tokenScopeCount,
+                missingInApp: probe.missingInApp,
+                grantableByReauth: probe.grantableByReauth,
+                forbidden: probe.forbidden,
+                consoleUrl: probe.consoleUrl,
+              })
+              await sendRawCard(client, chatId, card).catch(async (e) => {
+                log('scope card send fail', `uid=${larkAuthTarget.uid}`, String(e?.message || e).slice(0, 120))
+                await sendText(
+                  client,
+                  chatId,
+                  `权限对账：标准包 ${larkStandardScopeCount()} / 应用侧 ${probe.appScopeCount} / token ${probe.tokenScopeCount}。` +
+                    `待重新授权 ${probe.grantableByReauth.length} 项，仍需后台开通 ${probe.missingInApp.length} 项。`,
+                )
+              })
+              log(
+                'scope card sent',
+                `uid=${larkAuthTarget.uid}`,
+                `app=${probe.appScopeCount}`,
+                `token=${probe.tokenScopeCount}`,
+                `forbidden=${probe.forbidden.length}`,
+              )
+            }
+          }
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
+
         if (matchCommand(resolved.body || roleSource || cleaned || '') === 'menu') {
           await sendRawCard(
             client,
@@ -4074,6 +4125,19 @@ async function main() {
     return _tenantScopesCache
   }
 
+  /** 标准包项数（对账卡的分母）。读不到就退 0——宁可少一行数字，不编一个。 */
+  let _standardCountCache = null
+  function larkStandardScopeCount() {
+    if (_standardCountCache !== null) return _standardCountCache
+    try {
+      const p = path.join(ROOT, 'ops', 'data', 'lark-scope-baseline.json')
+      _standardCountCache = (JSON.parse(readFileSync(p, 'utf8'))?.scopes || []).length
+    } catch {
+      _standardCountCache = 0
+    }
+    return _standardCountCache
+  }
+
   // 权限缺口探测：判断「这张授权卡发出去有没有用」。
   // 带缓存——探一次要起两个 lark-cli 子进程，而 scope 只有人去开发者后台改才会变；
   // 失败用短 TTL，免得 lark-cli 挂掉时每次发卡都卡在超时上（发卡不能被拖慢）。
@@ -4101,6 +4165,12 @@ async function main() {
         // 用户依然卡着，依然该发卡
         tokenStatus: r?.tokenStatus || '',
         grantableByReauth: r?.reachable ? r.grantableByReauth || [] : [],
+        // 「权限对账卡」要用的全量口径：光有缺口数说不清「后台开了多少 /
+        // token 拿到多少」这个最容易误解的差异
+        reachable: Boolean(r?.reachable),
+        appScopeCount: r?.appScopeCount || 0,
+        tokenScopeCount: r?.tokenScopeCount || 0,
+        forbidden: r?.forbidden || [],
       }
       // 被元权限挡住是稳定状态（要人去后台才会变），不必用错误短 TTL 反复重探
       ttl = r?.reachable || data.blockedByScopes.length ? SCOPE_PROBE_TTL : SCOPE_PROBE_TTL_ERR

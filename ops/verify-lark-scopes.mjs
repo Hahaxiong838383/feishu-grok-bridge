@@ -173,13 +173,25 @@ export async function probeTenant(uid, userRoot, required) {
   return evaluateScopes({ uid, scopesText: scopesRaw.stdout, statusText: statusRaw.stdout, required })
 }
 
+/**
+ * owner 的工作区**不在** USERS_ROOT 下（它是 H_OWNER_ROOT / HOME），
+ * 所以以前 `--uid owner` 会拼出 users/owner 这个不存在的路径，全量扫描也
+ * 完全跳过 owner——**平台管理员自己的 Bot 从来没被对账过**，而巡检报告
+ * 看起来「全都查了」。2026-08-01 川哥问「owner 也能一样吗」才暴露。
+ */
+const OWNER_ROOT = process.env.H_OWNER_ROOT || process.env.HOME || ''
+
 async function listTenants(uid) {
+  if (uid === 'owner') return OWNER_ROOT ? [{ uid: 'owner', root: OWNER_ROOT }] : []
   if (uid) return [{ uid, root: path.join(USERS_ROOT, uid) }]
   const entries = await fs.readdir(USERS_ROOT, { withFileTypes: true })
-  return entries
+  const tenants = entries
     .filter((e) => e.isDirectory())
     .map((e) => ({ uid: e.name, root: path.join(USERS_ROOT, e.name) }))
     .sort((a, b) => a.uid.localeCompare(b.uid))
+  // owner 排最前：它权限最全，越权风险也最高，不该在报告里缺席
+  if (OWNER_ROOT) tenants.unshift({ uid: 'owner', root: OWNER_ROOT })
+  return tenants
 }
 
 // 缺口摘要：优先按域说话。scope 少于 4 个时才平铺具体名字（如 calendar-min 那种

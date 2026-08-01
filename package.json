@@ -23,7 +23,7 @@
     "evolve:curator": "node scripts/evolve/curator.mjs",
     "evolve:advisor": "node scripts/evolve/advisor.mjs",
     "publish:l0": "node scripts/publish-l0-skill.mjs",
-    "test:uncovered-batch": "node --test test/test-coverage-guard.test.mjs test/auth-signal.test.mjs test/classify-mode.test.mjs test/context-org-passing.test.mjs test/context-report-engine.test.mjs test/evolve-card-action.test.mjs test/f5-stop-semantics.test.mjs test/feishu-card-action.test.mjs test/feishu-permission.test.mjs test/feishu-send.test.mjs test/greeting-state.test.mjs test/kimi-continue.test.mjs test/kimi-harness.test.mjs test/lark-cli-scaffold.test.mjs test/memory-management.test.mjs test/memory-seed.test.mjs test/memory-sync-kimi-embed.test.mjs test/runner-progress.test.mjs test/stream-card.test.mjs test/task-mode-contract.test.mjs"
+    "test:uncovered-batch": "node --test test/lark-scope-card.test.mjs test/test-coverage-guard.test.mjs test/auth-signal.test.mjs test/classify-mode.test.mjs test/context-org-passing.test.mjs test/context-report-engine.test.mjs test/evolve-card-action.test.mjs test/f5-stop-semantics.test.mjs test/feishu-card-action.test.mjs test/feishu-permission.test.mjs test/feishu-send.test.mjs test/greeting-state.test.mjs test/kimi-continue.test.mjs test/kimi-harness.test.mjs test/lark-cli-scaffold.test.mjs test/memory-management.test.mjs test/memory-seed.test.mjs test/memory-sync-kimi-embed.test.mjs test/runner-progress.test.mjs test/stream-card.test.mjs test/task-mode-contract.test.mjs"
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.50.0"
