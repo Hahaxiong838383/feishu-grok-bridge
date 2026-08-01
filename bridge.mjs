@@ -14,6 +14,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -133,6 +134,7 @@ import { readSqliteMaintenanceStatus } from './lib/sqlite-maintenance.mjs'
 import { createNativeKimiShadow } from './lib/kimi-native-shadow.mjs'
 import { BOT_BEHAVIOR_CONTRACT_VERSION } from './lib/bot-behavior-contract.mjs'
 import { createLarkAuthBroker } from './lib/lark-auth-broker.mjs'
+import { renderGuidanceText } from './lib/lark-scope-guidance.mjs'
 import { ensureLarkCliConfig } from './lib/lark-cli-scaffold.mjs'
 import { presentTaskFailure } from './lib/task-failure.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
@@ -1180,6 +1182,7 @@ async function startApp(cred, ctx, shared) {
       if (Date.now() - last < 30 * 60 * 1000) return true
       permNotifiedAt.set(key, Date.now())
       let userAuthUrl = ''
+      let authGuidance = null
       const authPlan = authorizationPlanForPermission(cls)
       if (authPlan && larkAuthTarget && larkAuthBroker) {
         try {
@@ -1206,6 +1209,7 @@ async function startApp(cred, ctx, shared) {
             },
           })
           userAuthUrl = flow.url
+          authGuidance = flow.guidance || null
         } catch (authErr) {
           log('permission user auth start fail', `uid=${larkAuthTarget.uid}`, String(authErr.message || authErr).slice(0, 120))
         }
@@ -1218,6 +1222,20 @@ async function startApp(cred, ctx, shared) {
       })
       if (!card) return false
       const messageId = await sendActionCard(client, chatId, card)
+      // 应用侧就没配的权限，点这张授权卡是拿不到的（2026-07-31 某租户连点三轮）。
+      // 单独发一条把「为什么点了没用 + 去哪改 + 粘什么」说清楚，不改授权卡本身。
+      if (authGuidance) {
+        try {
+          await sendCard(client, chatId, {
+            title: '🔧 这些权限要先在开发者后台开通',
+            template: 'orange',
+            body: `${renderGuidanceText(authGuidance)}\n\n\`\`\`json\n${JSON.stringify(authGuidance.importJson, null, 2)}\n\`\`\``,
+          })
+          log('lark console guidance sent', `uid=${larkAuthTarget?.uid}`, `missing=${authGuidance.missingCount}`)
+        } catch (e) {
+          log('lark console guidance fail', String(e.message || e).slice(0, 120))
+        }
+      }
       log(
         'permission card sent',
         cls.kind,
@@ -3868,7 +3886,51 @@ async function main() {
     log,
   })
   const sender = createFeishuSender({ limiter: sendLimiter, log })
-  const larkAuthBroker = createLarkAuthBroker({ log })
+  // 基线的 tenant 档，附在引导 JSON 里给用户一起导入。
+  // 懒加载且只读一次：baseline 有 126KB，而它在进程生命周期内不会变。
+  // 读不到就给空数组——少一半 JSON 总好过发不出引导。
+  let _tenantScopesCache
+  function larkBaselineTenantScopes() {
+    if (_tenantScopesCache) return _tenantScopesCache
+    try {
+      const p = path.join(ROOT, 'ops', 'data', 'lark-scope-baseline.json')
+      _tenantScopesCache = JSON.parse(readFileSync(p, 'utf8'))?.tenant?.scopes || []
+    } catch {
+      _tenantScopesCache = []
+    }
+    return _tenantScopesCache
+  }
+
+  // 权限缺口探测：判断「这张授权卡发出去有没有用」。
+  // 带缓存——探一次要起两个 lark-cli 子进程，而 scope 只有人去开发者后台改才会变；
+  // 失败用短 TTL，免得 lark-cli 挂掉时每次发卡都卡在超时上（发卡不能被拖慢）。
+  const scopeProbeCache = new Map()
+  const SCOPE_PROBE_TTL = Number(process.env.H_SCOPE_CACHE_MS || 15 * 60_000)
+  const SCOPE_PROBE_TTL_ERR = Number(process.env.H_SCOPE_CACHE_ERR_MS || 60_000)
+  async function probeScopesForAuth(uid, userRoot) {
+    const hit = scopeProbeCache.get(uid)
+    if (hit && Date.now() - hit.at < hit.ttl) return hit.data
+    let data = null
+    let ttl = SCOPE_PROBE_TTL_ERR
+    try {
+      const { probeTenant } = await import('./ops/verify-lark-scopes.mjs')
+      const { resolveProfile } = await import('./ops/lark-scope-profiles.mjs')
+      const r = await probeTenant(uid, userRoot, resolveProfile('tenant-standard'))
+      if (r?.reachable) {
+        data = { appId: r.appId, missingInApp: r.missingInApp }
+        ttl = SCOPE_PROBE_TTL
+      }
+    } catch (err) {
+      log('lark scope probe error', uid, String(err?.message || err).slice(0, 100))
+    }
+    scopeProbeCache.set(uid, { at: Date.now(), ttl, data })
+    return data
+  }
+  const larkAuthBroker = createLarkAuthBroker({
+    log,
+    probeScopes: probeScopesForAuth,
+    tenantScopes: larkBaselineTenantScopes(),
+  })
 
   const sessionRuntime = createSessionRuntime()
   const foregroundYields = createForegroundYieldController({
