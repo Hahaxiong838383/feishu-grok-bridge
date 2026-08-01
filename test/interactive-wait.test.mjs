@@ -97,3 +97,46 @@ test('scope 也要过形状校验', () => {
   )
   assert.deepEqual(inferLarkAuthorization('auth login --scope 这不是scope）。').scopes, [])
 })
+
+// ---- 授权墙的域推断要看整个任务的输出，不只是墙那一段（2026-08-01 真机）----
+// grok 明明先跑了 `lark-cli calendar +agenda`，撞墙时卡上却是 mode=recommend、
+// 域为空，于是引导甩出全部 374 项缺口，而不是日历那 24 项。原因是授权墙那段
+// 输出（tail 6000）里只有 device code，说明「要什么权限」的调用在更前面。
+
+test('域从累积上下文推断——墙那一段只有 device code', () => {
+  const context = [
+    '$ lark-cli calendar +agenda --start 2026-08-03 --end 2026-08-10',
+    'Error: permission denied',
+  ].join('\n')
+  const wall =
+    'Open https://accounts.feishu.cn/oauth/v1/device/verify?user_code=ABCD1234 to authorize'
+  const withCtx = extractUserActionRequest(wall, { context })
+  assert.deepEqual(withCtx.domains, ['calendar'], '有上下文时应推出 calendar')
+  assert.equal(withCtx.recommend, false, '推出域了就不该再退回 recommend')
+
+  const without = extractUserActionRequest(wall)
+  assert.deepEqual(without.domains, [], '没有上下文时推不出——这正是修复前的形态')
+  assert.equal(without.recommend, true)
+})
+
+test('累积上下文里的脏域名仍要被白名单挡掉', () => {
+  // 上下文变大 = 抠到脏值的机会也变大，白名单不能因此松掉
+  const context = 'lark-cli slides`）。 something\nlark-cli calendar +agenda'
+  const wall = 'https://accounts.feishu.cn/oauth/v1/device/verify?user_code=X1'
+  const req = extractUserActionRequest(wall, { context })
+  assert.ok(req.domains.includes('calendar'))
+  assert.ok(!req.domains.some((d) => /[^a-z_]/.test(d)), `脏域名漏进来了：${req.domains}`)
+})
+
+test('publisher 跨块累积——域出现在第一块，墙出现在第三块', async () => {
+  let captured = null
+  const publish = createOutputPublisher({
+    onUserActionRequired: (r) => { captured = r },
+  })
+  publish('$ lark-cli calendar +agenda --start 2026-08-03\n', '')
+  publish('fetching...\n', '')
+  publish('https://accounts.feishu.cn/oauth/v1/device/verify?user_code=ZZ9\n', '')
+  await new Promise((r) => setTimeout(r, 0))
+  assert.ok(captured, '应触发授权请求')
+  assert.deepEqual(captured.domains, ['calendar'], '第一块里的域必须还记得')
+})

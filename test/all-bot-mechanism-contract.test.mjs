@@ -165,9 +165,11 @@ test('三条授权路径都必须发权限引导，不能只建不发', async ()
   )
   // 三处都要真的从 flow 里取出 guidance，否则调用了也是传 null
   assert.equal((source.match(/authGuidance = flow\.guidance/g) || []).length, 3)
-  // 超容量时 importJson 为 null，body 必须走三元判断降级成纯文案，
-  // 不能无条件拼 json 代码块（那样会发出一个 "```json null```"）
-  assert.match(source, /const body = guidance\.importJson\s*\n?\s*\?/)
+  // 超容量时 body 只放文案，JSON 改走文件通道——**内容一字不减**。
+  // 三条缺一不可，否则用户拿不到可用的 JSON：
+  assert.match(source, /const body = guidance\.deliverAsFile\s*\n?\s*\?/, 'body 必须按通道分支')
+  assert.match(source, /guidance\.deliverAsFile && guidance\.importJson[\s\S]{0,80}deliverGuidanceJson/, '标了走文件就必须真去发文件')
+  assert.match(source, /splitImportJsonByDomain/, '发文件失败必须能降级分批——最缺权限的用户恰恰最可能发不出文件')
 })
 
 // 2026-08-01：Bot 声称「已触发授权卡」而平台一张都没发（grok 照抄历史里自己

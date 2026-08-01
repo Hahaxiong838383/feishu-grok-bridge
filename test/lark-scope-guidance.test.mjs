@@ -12,6 +12,7 @@ import {
   consoleUrl,
   domainLabel,
   renderGuidanceText,
+  splitImportJsonByDomain,
 } from '../lib/lark-scope-guidance.mjs'
 
 const APP = 'cli_aae1f1703278dbdf'
@@ -173,42 +174,96 @@ test('缺口在容量内 → 正常给 JSON', () => {
   assert.ok(g.jsonChars > 0)
 })
 
-test('缺口撑爆单卡 → 不给半截 JSON，改口引导后台全选', () => {
+function hugeMissing() {
+  const out = []
+  for (let d = 0; d < 42; d++) {
+    for (let i = 0; i < 13; i++) out.push(`domain${d}:resource${i}:readonly`)
+  }
+  return out
+}
+
+test('缺口撑爆单卡 → JSON 照给，只换成文件通道', () => {
   // 真机形态：新建 Bot 应用侧只有 2 项，缺 510 项横跨 42 个域
-  const huge = []
-  for (let d = 0; d < 42; d++) {
-    for (let i = 0; i < 13; i++) huge.push(`domain${d}:resource${i}:readonly`)
-  }
-  const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: huge })
-  assert.equal(g.oversized, true)
-  assert.equal(g.importJson, null, '宁可不给，也不能给切碎的 JSON')
-  assert.match(g.steps.join(' '), /全选/, '得告诉他改用后台全选')
+  const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: hugeMissing() })
+  assert.equal(g.deliverAsFile, true)
+  assert.ok(g.importJson, 'JSON 永远要给到用户——超容量只改投递通道，不减内容')
+  assert.equal(g.importJson.scopes.user.length, 546)
+  assert.match(g.steps.join(' '), /文件/, '要说清 JSON 会以文件形式送达')
 })
 
-test('oversized 文案不许承诺一个不存在的 JSON', () => {
-  // 最恶心的失败形态：文案说「下面这段 JSON 直接粘贴」，下面什么都没有
-  const huge = []
-  for (let d = 0; d < 42; d++) {
-    for (let i = 0; i < 13; i++) huge.push(`domain${d}:resource${i}:readonly`)
+// 这条是安全断言，不是文案偏好：
+// 「后台全选」会勾上 corehr / payroll / attendance / acs 等 11 个禁止域——
+// 正是标准包特意排除的。曾经的 oversized 兜底就是这么建议的，等于让用户
+// 先开一个隐私风险窗口，再让巡检去收拾。
+test('任何情况下都不许建议「后台全选」', () => {
+  for (const missing of [hugeMissing(), MISSING, ['calendar:room:readonly']]) {
+    const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: missing })
+    const text = renderGuidanceText(g)
+    assert.doesNotMatch(text, /全选一次|全选最快/, '这会把人事/薪酬/门禁一起勾上')
+    assert.doesNotMatch(g.steps.join(' '), /全选/)
   }
-  const text = renderGuidanceText(buildGuidance({ uid: 'u-x', appId: APP, missingInApp: huge }))
-  assert.doesNotMatch(text, /下面这段 JSON/, '没给 JSON 就不能说下面有')
-  assert.match(text, /逐项粘贴不现实/, '要说清为什么不给')
-  assert.match(text, /全选/)
 })
 
-test('给出的 JSON 必须真的装得进一张卡', () => {
-  // 这条是上面所有收窄逻辑的兜底：无论输入多大，给出来的就必须能用
+test('走文件时文案要说清文件在下一条，别让用户以为漏发了', () => {
+  const text = renderGuidanceText(buildGuidance({ uid: 'u-x', appId: APP, missingInApp: hugeMissing() }))
+  assert.doesNotMatch(text, /下面这段 JSON/, '内容不在卡里就不能说「下面」')
+  assert.match(text, /文件/)
+  assert.match(text, /别在后台用「全选」/, '要主动警告这个坑')
+})
+
+// ---- 文件发不出去时的降级：按域拆成多份完整 JSON ----
+
+test('拆分后每一份都是可独立导入的完整 JSON', () => {
+  const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: hugeMissing() })
+  const parts = splitImportJsonByDomain(g.importJson, 8000)
+  assert.ok(parts.length > 1, '这么大应该拆出多份')
+  for (const p of parts) {
+    assert.deepEqual(Object.keys(p.json), ['scopes'])
+    assert.deepEqual(Object.keys(p.json.scopes).sort(), ['tenant', 'user'])
+    assert.ok(p.json.scopes.user.length > 0)
+    assert.equal(p.total, parts.length)
+  }
+})
+
+test('拆分不丢项、不重复——用户导完所有份 = 完整清单', () => {
+  const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: hugeMissing() })
+  const parts = splitImportJsonByDomain(g.importJson, 8000)
+  const merged = parts.flatMap((p) => p.json.scopes.user).sort()
+  assert.deepEqual(merged, [...g.importJson.scopes.user].sort(), '合起来必须等于原清单')
+  assert.equal(new Set(merged).size, merged.length, '不许有重复项')
+})
+
+test('拆分边界落在域上——一个域不许被劈成两半', () => {
+  const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: hugeMissing() })
+  const parts = splitImportJsonByDomain(g.importJson, 8000)
+  const seen = new Map()
+  for (const p of parts) {
+    for (const d of new Set(p.json.scopes.user.map((s) => s.split(':')[0]))) {
+      assert.ok(!seen.has(d), `域 ${d} 出现在多份里，被劈开了`)
+      seen.set(d, p.part)
+    }
+  }
+})
+
+test('通道标记必须和真实体积一致——两个方向都不许错', () => {
+  // 标错任一方向都会出事：
+  //   没标却超了 → JSON 进卡片被切碎，粘贴过去是残缺配置
+  //   标了却没超 → 白白让用户去下载附件，明明贴一下就行
   const cases = [
     MISSING,
     ['calendar:calendar.event:create'],
     Array.from({ length: 200 }, (_, i) => `calendar:r${i}:read`),
+    Array.from({ length: 600 }, (_, i) => `domain${i % 40}:r${i}:read`),
   ]
   for (const missing of cases) {
     const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: missing, tenantScopes: missing })
-    if (!g.importJson) continue // oversized 已由上面的用例覆盖
+    assert.ok(g.importJson, 'JSON 任何情况下都要给')
     const chars = JSON.stringify(g.importJson, null, 2).length
-    assert.ok(chars <= 8000, `${missing.length} 项生成了 ${chars} 字符，超单卡容量`)
+    if (g.deliverAsFile) {
+      assert.ok(chars > 8000, `${missing.length} 项才 ${chars} 字符，装得下却标了走文件`)
+    } else {
+      assert.ok(chars <= 8000, `${missing.length} 项 ${chars} 字符超了卡容量却没标走文件`)
+    }
   }
 })
 

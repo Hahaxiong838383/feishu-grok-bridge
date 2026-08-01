@@ -135,7 +135,7 @@ import { readSqliteMaintenanceStatus } from './lib/sqlite-maintenance.mjs'
 import { createNativeKimiShadow } from './lib/kimi-native-shadow.mjs'
 import { BOT_BEHAVIOR_CONTRACT_VERSION } from './lib/bot-behavior-contract.mjs'
 import { createLarkAuthBroker } from './lib/lark-auth-broker.mjs'
-import { renderGuidanceText } from './lib/lark-scope-guidance.mjs'
+import { renderGuidanceText, splitImportJsonByDomain } from './lib/lark-scope-guidance.mjs'
 import { ensureLarkCliConfig } from './lib/lark-cli-scaffold.mjs'
 import { presentTaskFailure } from './lib/task-failure.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
@@ -483,7 +483,7 @@ async function startApp(cred, ctx, shared) {
     orphanRecovery,
     appPlacement,
   } = shared
-  const { sendText, sendCard, sendActionCard, sendRawCard, sendReply } = sender
+  const { sendText, sendCard, sendActionCard, sendRawCard, sendReply, sendJsonFile } = sender
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
 
   /**
@@ -500,11 +500,12 @@ async function startApp(cred, ctx, shared) {
     if (!guidance) return
     try {
       const text = renderGuidanceText(guidance)
-      // oversized 时 importJson 为 null：卡片按 9000 字符切块，被切开的 JSON
-      // 粘贴过去是残缺配置，比不给更糟——那种情况文案会改口引导「后台全选」
-      const body = guidance.importJson
-        ? `${text}\n\n\`\`\`json\n${JSON.stringify(guidance.importJson, null, 2)}\n\`\`\``
-        : text
+      // 装得下就直接贴进卡片；装不下**只换通道不减内容**——JSON 永远要给到用户。
+      // （曾经的兜底是让用户「后台全选」，那会勾上 corehr/payroll/acs 等 11 个
+      //   禁止域，等于先开一个隐私风险窗口再让巡检收拾。）
+      const body = guidance.deliverAsFile
+        ? text
+        : `${text}\n\n\`\`\`json\n${JSON.stringify(guidance.importJson, null, 2)}\n\`\`\``
       await sendCard(
         client,
         receiveId,
@@ -516,11 +517,53 @@ async function startApp(cred, ctx, shared) {
         `uid=${larkAuthTarget?.uid}`,
         `missing=${guidance.missingCount}`,
         `domains=${guidance.domainCount}`,
-        `oversized=${guidance.oversized ? 1 : 0}`,
+        `asFile=${guidance.deliverAsFile ? 1 : 0}`,
         `json=${guidance.jsonChars}`,
       )
+      if (guidance.deliverAsFile && guidance.importJson) {
+        await deliverGuidanceJson(receiveId, guidance, receiveIdType)
+      }
     } catch (e) {
       log('lark console guidance fail', `uid=${larkAuthTarget?.uid}`, String(e.message || e).slice(0, 120))
+    }
+  }
+
+  /**
+   * 把超容量的导入 JSON 交到用户手里：优先当文件发，失败则按域拆成多条完整 JSON。
+   *
+   * 降级不是可选项——发文件本身要 im 相关权限，而**最缺权限的用户恰恰最可能
+   * 发不出文件**。没有降级的话，这类用户会收到一张说「文件在下一条」的卡，
+   * 然后什么都等不到。
+   */
+  async function deliverGuidanceJson(receiveId, guidance, receiveIdType = 'chat_id') {
+    const pretty = JSON.stringify(guidance.importJson, null, 2)
+    try {
+      await sendJsonFile(
+        client,
+        receiveId,
+        { fileName: `lark-scopes-${guidance.appId || 'app'}.json`, content: pretty },
+        receiveIdType,
+      )
+      log('lark console guidance file sent', `uid=${larkAuthTarget?.uid}`, `bytes=${pretty.length}`)
+      return
+    } catch (e) {
+      log('lark console guidance file fail', `uid=${larkAuthTarget?.uid}`, String(e.message || e).slice(0, 140))
+    }
+    const parts = splitImportJsonByDomain(guidance.importJson)
+    log('lark console guidance chunked', `uid=${larkAuthTarget?.uid}`, `parts=${parts.length}`)
+    for (const p of parts) {
+      const chunk = JSON.stringify(p.json, null, 2)
+      await sendCard(
+        client,
+        receiveId,
+        {
+          title: `🔧 权限导入 JSON（${p.part}/${p.total}）`,
+          template: 'orange',
+          // 每一份都独立完整，说清楚可以分次导入，别让用户以为要先拼起来
+          body: `文件发不出去（应用还缺发文件的权限），改成分批给你。\n**这 ${p.total} 份各自都是完整的，逐份导入即可，不用拼。**\n\n\`\`\`json\n${chunk}\n\`\`\``,
+        },
+        receiveIdType,
+      ).catch((e) => log('lark console guidance chunk fail', `part=${p.part}`, String(e.message || e).slice(0, 120)))
     }
   }
 
