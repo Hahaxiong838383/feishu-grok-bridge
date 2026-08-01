@@ -65,7 +65,7 @@ const HEALTHY = {
   retrievalOk: null,
   crosscheck: true,
   ok: true,
-  summary: { level: 'ok', text: '记忆系统正常，87 页（7 条最新）' },
+  summary: { level: 'ok', text: '记忆系统正常，7 条记忆' },
 }
 
 test('镜像入库白名单收 health —— 漏掉它就等于执行面白推', () => {
@@ -75,7 +75,7 @@ test('镜像入库白名单收 health —— 漏掉它就等于执行面白推',
 
 test('健康结论原样落地：一句人话与判据来源都保住', () => {
   const out = cleanHealth(HEALTHY)
-  assert.equal(out.summary.text, '记忆系统正常，87 页（7 条最新）')
+  assert.equal(out.summary.text, '记忆系统正常，7 条记忆')
   assert.equal(out.summary.level, 'ok')
   assert.equal(out.harness, 'grok', 'harness 是按引擎分派的判据名，排障要认它')
   assert.equal(out.pagesAll, 87)

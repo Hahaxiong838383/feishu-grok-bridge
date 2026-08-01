@@ -71,6 +71,19 @@ const read = () => fs.readFile(path.join(grokHomeHost, 'AGENTS.md'), 'utf8')
 }
 
 {
+  // 记忆作用域块：检索必须是 scopes 双对象（main + _global）。
+  // 2026-08-01 实锤：用户常驻偏好按 ai-memory 设计写进 _global（scope:"global"），
+  // 而显式传 project 的查询不做 _global union——旧姿势（只查 main）写得进读不出，
+  // 「界面看得见、bot 不记得」。这里锁死不得退回。与 omp-harness h-mem 块同一套话。
+  const txt = await read()
+  assert.ok(txt.includes('<!-- h-mem-scope:start -->'), '没装上 h-mem-scope 块')
+  assert.ok(txt.includes('"project":"main"'), '检索姿势缺 main')
+  assert.ok(txt.includes('"project":"_global"'), '检索姿势退回纯 main 了——_global 盲区会回来')
+  assert.ok(txt.includes('scope: "global"') || txt.includes('scope:"global"'), '缺常驻偏好的写入指引')
+  ok('作用域块教的是 scopes 双对象检索 + 常驻偏好 scope:global 写入')
+}
+
+{
   const before = await read()
   await ensureMemoryRouting(spec, opts)
   await ensureMemoryRouting(spec, opts)

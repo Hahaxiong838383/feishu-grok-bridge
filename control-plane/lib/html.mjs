@@ -2335,11 +2335,31 @@ async function memLoad(){
       ? (H.summary.text+' —— 这不是「还没攒下」，是记忆功能本身有问题，多聊也不会有。已同步给管理员。')
       : '还没有记忆。跟你的助手多聊几轮，或者直接说「记住：…」。'))
   }
-  pages.forEach((p,i)=>{
+  // 分两组渲染：记忆条目在前，会话存档（引擎自动生成的对话摘要）收在后面。
+  // 混排的真机反馈：8 条里 5 条是 2026-07-30-agents-md-soul-md 这种 slug
+  // 标题的会话快照，把真正的记忆淹了，川哥的原话是「显示很奇怪」。
+  // （注意：本段身处外层模板字符串，注释里也绝不能出现反引号——会当场截断整页）
+  // 只重排渲染顺序，不动 MEM.pages 数组——memPick(i) 按原始索引取值。
+  const isSession = (p)=>/\\/sessions\\//.test(p.path||'')
+  const order = pages.map((p,i)=>i).sort((a,b)=>(isSession(pages[a])?1:0)-(isSession(pages[b])?1:0))
+  const nSess = pages.filter(isSession).length
+  let sessHeaderDone = false
+  order.forEach((i)=>{
+    const p = pages[i]
+    if(isSession(p) && !sessHeaderDone){
+      sessHeaderDone = true
+      const h = memEl('div','tiny')
+      h.style.cssText='margin:10px 0 4px;color:var(--text-3);font-weight:600'
+      h.textContent = '会话存档（'+nSess+'）· 助手自动生成的对话摘要，供它回忆用'
+      list.append(h)
+    }
     const it = memEl('div','memitem')
     const t = memEl('div','mt')
     if(p.pinned) t.innerHTML = ${JSON.stringify(I.pin)}
-    t.append(memEl('span',null,p.title))
+    // 会话存档的 title 是文件名 slug（机器串），显示成「会话存档 · 日期」，
+    // 原 slug 下沉到条目底部的路径行，要查还查得到
+    const dm = isSession(p) ? (p.path||'').match(/(\\d{4})-(\\d{2})-(\\d{2})/) : null
+    t.append(memEl('span',null, dm ? ('会话存档 · '+dm[2]+'-'+dm[3]) : p.title))
     it.append(t)
     if(p.note){ const n=memEl('div','tiny',p.note); n.style.cssText='opacity:.8;line-height:1.5;margin:2px 0'; it.append(n) }
     if(p.hasVector===false){
