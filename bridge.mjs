@@ -488,6 +488,24 @@ async function startApp(cred, ctx, shared) {
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
 
   /**
+   * 标准包项数（对账卡的分母）。
+   * ⚠️ 必须定义在**这个**作用域：命令分发也在这里，而 main 作用域的函数它够不着
+   * （2026-08-01 真机 handler crash "probeScopesForAuth is not defined" 就是这么来的）。
+   * 读不到就退 0——宁可少一行数字，不编一个。
+   */
+  let _standardCountCache = null
+  function larkStandardScopeCount() {
+    if (_standardCountCache !== null) return _standardCountCache
+    try {
+      const p = path.join(ROOT, 'ops', 'data', 'lark-scope-baseline.json')
+      _standardCountCache = (JSON.parse(readFileSync(p, 'utf8'))?.scopes || []).length
+    } catch {
+      _standardCountCache = 0
+    }
+    return _standardCountCache
+  }
+
+  /**
    * 发「这些权限得先去开发者后台开通」引导卡。
    *
    * 抽成函数是因为 `feishu_cli_auth` 的发卡入口有**三个**（权限申请卡 / proactive
@@ -2791,7 +2809,11 @@ async function startApp(cred, ctx, shared) {
           if (!larkAuthTarget?.userRoot) {
             await sendText(client, chatId, '这个 Bot 还没绑定飞书身份，查不了权限。')
           } else {
-            const probe = await probeScopesForAuth(larkAuthTarget.uid, larkAuthTarget.userRoot).catch(() => null)
+            // ⚠️ 必须走 larkAuthBroker.probe：probeScopesForAuth 定义在 main 作用域，
+            // 这里是 startApp 作用域**够不着**（2026-08-01 真机 handler crash
+            // "probeScopesForAuth is not defined"——node --check 与 import 都抓不到，
+            // ReferenceError 只在这条分支真被触发时才炸）。
+            const probe = await larkAuthBroker?.probe(larkAuthTarget.uid, larkAuthTarget.userRoot).catch(() => null)
             if (!probe?.reachable) {
               // 探不到多半是没授权过或 token 失效——直说，别甩一张全 0 的表
               await sendText(
@@ -4125,18 +4147,6 @@ async function main() {
     return _tenantScopesCache
   }
 
-  /** 标准包项数（对账卡的分母）。读不到就退 0——宁可少一行数字，不编一个。 */
-  let _standardCountCache = null
-  function larkStandardScopeCount() {
-    if (_standardCountCache !== null) return _standardCountCache
-    try {
-      const p = path.join(ROOT, 'ops', 'data', 'lark-scope-baseline.json')
-      _standardCountCache = (JSON.parse(readFileSync(p, 'utf8'))?.scopes || []).length
-    } catch {
-      _standardCountCache = 0
-    }
-    return _standardCountCache
-  }
 
   // 权限缺口探测：判断「这张授权卡发出去有没有用」。
   // 带缓存——探一次要起两个 lark-cli 子进程，而 scope 只有人去开发者后台改才会变；
