@@ -10,7 +10,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyTaskHints, isCalendarWriteTask, CALENDAR_HINT } from '../lib/task-hints.mjs'
+import { applyTaskHints, isCalendarWriteTask, CALENDAR_HINT, isMemoryRecallTask, MEMORY_RECALL_HINT } from '../lib/task-hints.mjs'
 
 test('① 命中：各种「建/改日程」的自然说法', () => {
   const YES = [
@@ -89,4 +89,41 @@ test('⑧ 空输入不炸', () => {
   assert.equal(applyTaskHints('', {}).prompt, '')
   assert.equal(applyTaskHints(null, {}).prompt, '')
   assert.equal(applyTaskHints(undefined, {}).prompt, '')
+})
+
+// ── memory-recall（2026-08-02，产品专家「时间偏好」翻车后加）──────────
+
+test('⑨ 回忆类命中：问偏好/说过的话/记不记得', () => {
+  const YES = [
+    '我的时间偏好是什么',
+    '我的会议偏好是什么',
+    '你记得我说过什么吗',
+    '我上次说的那个方案',
+    '之前说过的部署流程是怎样的',
+    '记忆里有没有我的作息',
+  ]
+  for (const s of YES) assert.equal(isMemoryRecallTask(s), true, s)
+})
+
+test('⑩ 回忆类不误伤：普通任务不注入', () => {
+  const NO = [
+    '帮我查一下明天的日程',
+    '写一个部署脚本',
+    '帮我建一个明天的会议',
+    '今天天气怎么样',
+  ]
+  for (const s of NO) assert.equal(isMemoryRecallTask(s), false, s)
+})
+
+test('⑪ 回忆 hint 可照抄：带 scopes 双对象原文 + memory_search 警告', () => {
+  // 只说「先查记忆」而不给参数，Bot 又会掉回 memory_search（正是这次的翻车路径）
+  assert.match(MEMORY_RECALL_HINT, /"project":"_global"/, '必须给出 _global scope 原文')
+  assert.match(MEMORY_RECALL_HINT, /"project":"main"/, '必须给出 main scope 原文')
+  assert.match(MEMORY_RECALL_HINT, /memory_search/, '必须点名 memory_search 查不到长期记忆')
+  const { prompt, hints } = applyTaskHints('我的时间偏好是什么', {})
+  assert.deepEqual(hints, ['memory-recall'])
+  assert.ok(prompt.indexOf('【平台要求 · 本次在回忆') > 0, '注入在用户指令之后')
+  // 幂等：续跑带着上一轮 prompt 再进来不叠加
+  const again = applyTaskHints(prompt, {})
+  assert.equal(again.prompt, prompt, '重复注入了')
 })
