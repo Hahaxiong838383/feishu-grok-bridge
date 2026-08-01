@@ -2081,7 +2081,7 @@ async function startApp(cred, ctx, shared) {
           await appendHistory(
             historyRoot(cwd),
             key,
-            { role: 'assistant', text: '(session reset by 新会话按钮)' },
+            { role: 'system', text: '(session reset by 新会话按钮)', reset: true },
             { limit: 40 },
           )
           return { toast: { type: 'success', content: '🆕 已开启新会话，后续消息不再带旧上下文' } }
@@ -2701,8 +2701,9 @@ async function startApp(cred, ctx, shared) {
             historyRoot(cwd),
             sessionKey,
             {
-              role: 'assistant',
+              role: 'system',
               text: '(session reset by /new)',
+              reset: true,
             },
             { limit: 40 },
           )
