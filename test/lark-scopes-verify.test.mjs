@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { evaluateScopes } from '../ops/verify-lark-scopes.mjs'
+import { evaluateScopes, describeScopes } from '../ops/verify-lark-scopes.mjs'
+import {
+  detectForbidden,
+  resolveProfile,
+  summarizeByDomain,
+  loadBaseline,
+  FORBIDDEN_DOMAINS,
+} from '../ops/lark-scope-profiles.mjs'
 
 const REQUIRED = [
   'calendar:calendar.event:create',
@@ -92,11 +99,14 @@ test('隐私底线：结果对象不得含 openId / userName / token 等原始�
   assert.deepEqual(
     Object.keys(r).sort(),
     [
-      'appId', 'appScopeCount', 'grantableByReauth', 'missingInApp', 'missingInToken',
-      'ok', 'reachable', 'tokenScopeCount', 'tokenStatus', 'uid',
+      'appId', 'appScopeCount', 'forbidden', 'grantableByReauth', 'missingByDomain',
+      'missingInApp', 'missingInToken', 'ok', 'reachable', 'tokenScopeCount',
+      'tokenStatus', 'uid',
     ],
     '字段集合必须是白名单，新增字段需显式评估隐私影响',
   )
+  // 2026-08-01 新增 forbidden / missingByDomain 时按此断言要求逐个评估过：
+  // 两者都只由 scope 名派生（域名 + 计数 + scope 名样本），不引入任何用户标识。
 })
 
 test('查询失败/未登录 → reachable=false，不能静默判成「齐备」', () => {
@@ -124,4 +134,116 @@ test('自定义必备清单生效', () => {
     required: ['im:message'],
   })
   assert.equal(r.ok, true)
+})
+
+// ---- 标准包与越权域（2026-08-01） ----
+
+test('持有人事/薪酬域 → 判越权，且必备权限齐备也不能算 ok', () => {
+  // 这是三个租户的真实形态：全选模板把 corehr/payroll 一起勾了进来，
+  // 而必备权限恰好也是齐的。若 ok 只看 required，这类 App 会被报成「✅ 齐备」。
+  const withHr = [...REQUIRED, 'corehr:compensation_archive:write', 'payroll:payment_details:read']
+  const r = evaluateScopes({
+    uid: 'u-hr',
+    scopesText: scopesJson(withHr),
+    statusText: statusJson(withHr),
+    required: REQUIRED,
+  })
+  assert.deepEqual(r.missingInApp, [], '必备权限确实齐备')
+  assert.equal(r.ok, false, '必备齐备但持有禁止域，仍不能判 ok')
+  assert.deepEqual(r.forbidden.map((f) => f.domain).sort(), ['corehr', 'payroll'])
+})
+
+test('detectForbidden 按域聚合并给出人话原因', () => {
+  const hits = detectForbidden([
+    'corehr:employee:read',
+    'corehr:leaves:read',
+    'payroll:payment_details:read',
+    'im:message', // 正常域不该被误报
+  ])
+  assert.equal(hits.length, 2)
+  assert.equal(hits[0].domain, 'corehr', '按命中数降序')
+  assert.equal(hits[0].count, 2)
+  assert.ok(hits[0].why.length > 0, '必须带人话原因，否则运维看不懂该不该处理')
+  assert.ok(!JSON.stringify(hits).includes('im:message'))
+})
+
+test('正常租户不触发越权告警（防止把所有人都标红）', () => {
+  assert.deepEqual(detectForbidden(['im:message', 'calendar:calendar.event:create', 'base:app:read']), [])
+})
+
+test('禁止域清单覆盖 owner 自己都没有的那几类', () => {
+  // owner 基线里 corehr/payroll/security_and_compliance/mdm 均为 0——
+  // 租户持有它们只可能来自全选模板，不是业务需要。
+  for (const d of ['corehr', 'payroll', 'security_and_compliance', 'mdm']) {
+    assert.ok(d in FORBIDDEN_DOMAINS, `${d} 必须在禁止域清单里`)
+  }
+})
+
+test('tenant-standard profile 能解析出非空清单，且不含任何禁止域', () => {
+  const scopes = resolveProfile('tenant-standard')
+  assert.ok(scopes.length > 200, `标准包应有两百多个 scope，实得 ${scopes.length}`)
+  assert.deepEqual(detectForbidden(scopes), [], '标准包自身绝不能夹带禁止域')
+})
+
+test('标准包含川哥拍板要给的 contact/mail/vc，以及订会议室要的 room', () => {
+  const scopes = new Set(resolveProfile('tenant-standard'))
+  // 2026-08-01 拍板：公司内部同事，这三类都给，先把权限范围拉齐。
+  assert.ok(scopes.has('contact:user.email:readonly'), 'contact 邮箱')
+  assert.ok(scopes.has('contact:user.phone:readonly'), 'contact 手机号')
+  assert.ok(scopes.has('mail:user_mailbox.message:send'), 'mail 发信')
+  assert.ok(scopes.has('vc:reserve'), 'vc 预定')
+  // 订会议室缺这两个就查不到房间——租户此前普遍缺失
+  assert.ok(scopes.has('calendar:room:readonly'), '会议室查询')
+  assert.ok(scopes.has('vc:room:readonly'), '视频会议室查询')
+})
+
+test('未知 profile 直接抛错，不静默退默认', () => {
+  // 打错字若退回默认清单，会得到一份「全绿」报告——最危险的假阴性。
+  assert.throws(() => resolveProfile('tenant-standrd'), /未知 profile/)
+})
+
+test('meeting-room profile 比 calendar-min 多出会议室相关权限', () => {
+  const min = new Set(resolveProfile('calendar-min'))
+  const room = new Set(resolveProfile('meeting-room'))
+  for (const s of min) assert.ok(room.has(s), `meeting-room 应包含 calendar-min 的 ${s}`)
+  assert.ok(room.size > min.size)
+  assert.ok(room.has('calendar:room:readonly'))
+})
+
+test('基线数据文件不得含 appId / openId / 租户绝对路径', () => {
+  const b = loadBaseline()
+  const dumped = JSON.stringify(b.standardScopes) + JSON.stringify(b.standardByDomain)
+  assert.ok(!/cli_[a-z0-9]{10,}/.test(dumped), 'appId 不得入库')
+  assert.ok(!/ou_[a-z0-9]{20,}/.test(dumped), 'openId 不得入库')
+  assert.ok(!dumped.includes('/srv/h-platform'), '租户绝对路径不得入库')
+  // 锚：确认上面三条不是在空字符串上跑的
+  assert.ok(dumped.length > 5000, `扫描面必须非空，实得 ${dumped.length} 字符`)
+})
+
+test('长清单必须按域压缩，不能平铺刷屏', () => {
+  // 真机第一版就栽在这：按标准包对标时「待重新授权」有 150+ 项，平铺后占满整屏，
+  // 而末段全是 read/readonly 这类无区分度的后缀，等于没有信息。
+  const many = [
+    ...Array.from({ length: 20 }, (_, i) => `calendar:x${i}:readonly`),
+    ...Array.from({ length: 12 }, (_, i) => `mail:y${i}:read`),
+  ]
+  const out = describeScopes(many)
+  assert.equal(out, 'calendar×20 mail×12')
+  assert.ok(out.length < 40, `摘要必须短，实得 ${out.length} 字符`)
+})
+
+test('短清单仍平铺具体名字（calendar-min 那种精确场景要看得见是哪个）', () => {
+  assert.equal(
+    describeScopes(['calendar:calendar.event:create', 'calendar:calendar.event:update']),
+    'create,update',
+  )
+})
+
+test('summarizeByDomain 按域降序聚合', () => {
+  const s = summarizeByDomain(['calendar:a', 'calendar:b', 'calendar:c', 'mail:x', 'mail:y', 'vc:z'])
+  assert.deepEqual(s, [
+    { domain: 'calendar', count: 3 },
+    { domain: 'mail', count: 2 },
+    { domain: 'vc', count: 1 },
+  ])
 })

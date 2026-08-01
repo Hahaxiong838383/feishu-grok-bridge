@@ -20,9 +20,10 @@
 //   node ops/verify-lark-scopes.mjs                    # 巡检全部租户，人读格式
 //   node ops/verify-lark-scopes.mjs --json             # 结构化输出，供上报/看板消费
 //   node ops/verify-lark-scopes.mjs --uid u-xxx        # 只看一个租户
+//   node ops/verify-lark-scopes.mjs --profile tenant-standard   # 按标准包对标（见 lark-scope-profiles.mjs）
 //   node ops/verify-lark-scopes.mjs --require "calendar:calendar.event:create,..."
 //                                                     # 自定义必备权限清单
-//   退出码：0=全部满足；1=有租户缺必备权限；2=执行错误
+//   退出码：0=全部满足；1=有租户缺必备权限或持有禁止域；2=执行错误
 //
 // 隐私：只输出 uid / appId / scope 名与计数。绝不输出 token、openId、userName
 //   ——它们会出现在 lark-cli 的原始返回里，这里逐字段白名单提取。
@@ -30,6 +31,7 @@
 import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { detectForbidden, summarizeByDomain, resolveProfile, listProfiles } from './lark-scope-profiles.mjs'
 
 // 约日程这条链路的必备权限。缺任意一个，Bot 建日程必然失败且用户点多少次授权卡都没用。
 const DEFAULT_REQUIRED = [
@@ -45,12 +47,17 @@ const NODE_BIN = path.dirname(CLI_BIN)
 const TIMEOUT_MS = Number(process.env.H_SCOPE_PROBE_TIMEOUT_MS || 25_000)
 
 function parseArgs(argv) {
-  const out = { json: false, uid: '', required: DEFAULT_REQUIRED }
+  const out = { json: false, uid: '', required: DEFAULT_REQUIRED, profile: '' }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
     if (a === '--json') out.json = true
     else if (a === '--uid') out.uid = String(argv[++i] || '').trim()
-    else if (a === '--require') {
+    else if (a === '--profile') {
+      // resolveProfile 对未知名字直接抛错，不静默退默认——否则打错字会得到一份
+      // 「全绿」报告，而那正是最危险的假阴性。
+      out.profile = String(argv[++i] || '').trim()
+      out.required = resolveProfile(out.profile)
+    } else if (a === '--require') {
       out.required = String(argv[++i] || '')
         .split(/[,\s]+/)
         .map((s) => s.trim())
@@ -108,6 +115,10 @@ export function evaluateScopes({ uid = '', scopesText = '', statusText = '', req
   const missingInApp = required.filter((s) => !appScopes.has(s))
   const missingInToken = required.filter((s) => !tokenScopes.has(s))
 
+  // 禁止域检测独立于 required：租户可能「必备权限齐备」同时「持有不该有的人事/薪酬
+  // 权限」，两者是不同问题，不能因为前者通过就不报后者。
+  const forbidden = detectForbidden([...appScopes])
+
   return {
     uid,
     appId,
@@ -117,9 +128,16 @@ export function evaluateScopes({ uid = '', scopesText = '', statusText = '', req
     tokenScopeCount: tokenScopes.size,
     missingInApp,
     missingInToken,
+    // 缺口按域汇总——「缺 calendar 域 14 个」比平铺 14 行 scope 名可读得多
+    missingByDomain: summarizeByDomain(missingInApp),
+    forbidden,
     // 应用侧有、token 没有 → 用户重新授权即可解决；应用侧就没有 → 只能去后台开通
     grantableByReauth: required.filter((s) => appScopes.has(s) && !tokenScopes.has(s)),
-    ok: reachable && missingInApp.length === 0 && missingInToken.length === 0,
+    ok:
+      reachable &&
+      missingInApp.length === 0 &&
+      missingInToken.length === 0 &&
+      forbidden.length === 0,
   }
 }
 
@@ -140,9 +158,21 @@ async function listTenants(uid) {
     .sort((a, b) => a.uid.localeCompare(b.uid))
 }
 
-function render(results, required) {
+// 缺口摘要：优先按域说话。scope 少于 4 个时才平铺具体名字（如 calendar-min 那种
+// 精确清单），否则「calendar×14 contact×20」这种形式信息量更高。
+//
+// 必须对**每一列**都做聚合：按标准包对标时，「待重新授权」可以有 150+ 项，
+// 平铺出来会把整屏刷满，且末段全是 readonly/read 之类无区分度的后缀。
+export function describeScopes(scopes) {
+  if (scopes.length <= 3) return scopes.map((s) => s.split(':').pop()).join(',')
+  return summarizeByDomain(scopes)
+    .map((d) => `${d.domain}×${d.count}`)
+    .join(' ')
+}
+
+function render(results, required, profile) {
   const lines = []
-  lines.push(`必备权限：${required.join('  ')}`)
+  lines.push(profile ? `对标 profile：${profile}（${required.length} 个 scope）` : `必备权限：${required.join('  ')}`)
   lines.push('')
   lines.push(
     ['uid'.padEnd(16), 'appId'.padEnd(24), '应用'.padStart(5), 'token'.padStart(6), '判定'].join(' '),
@@ -153,11 +183,12 @@ function render(results, required) {
     if (!r.reachable) verdict = '⚠️  查询失败/未登录'
     else if (r.missingInApp.length) {
       // 应用侧就没有 → 用户再怎么点授权卡都拿不到，只能去开发者后台开通
-      verdict = `❌ 应用未配置: ${r.missingInApp.map((s) => s.split(':').pop()).join(',')}`
+      verdict = `❌ 应用未配置: ${describeScopes(r.missingInApp)}`
     } else if (r.grantableByReauth.length) {
       // 应用侧有、token 没有 → 让用户重新授权即可
-      verdict = `🔸 待重新授权: ${r.grantableByReauth.map((s) => s.split(':').pop()).join(',')}`
+      verdict = `🔸 待重新授权: ${describeScopes(r.grantableByReauth)}`
     } else verdict = '✅ 齐备'
+    if (r.forbidden.length) verdict += ` ‖ 🚨 越权域: ${r.forbidden.map((f) => `${f.domain}×${f.count}`).join(' ')}`
     lines.push(
       [
         r.uid.padEnd(16),
@@ -176,13 +207,29 @@ function render(results, required) {
     lines.push('⚠️ 「应用未配置」只能到飞书开发者后台勾选权限并由企业管理员审批，')
     lines.push('   没有任何 API 可以申请权限——让用户重复点授权卡是无效的。')
   }
+
+  const risky = results.filter((r) => r.forbidden.length)
+  if (risky.length) {
+    lines.push('')
+    lines.push('🚨 越权域告警（这些 Bot 会把上下文送进外部引擎，人事/薪酬数据进去就收不回来）：')
+    for (const r of risky) {
+      lines.push(`   ${r.uid}：`)
+      for (const f of r.forbidden) {
+        lines.push(`     · ${f.domain}×${f.count} —— ${f.why}`)
+        lines.push(`       例：${f.samples.join('  ')}`)
+      }
+    }
+    lines.push('   处理：到开发者后台取消勾选，或确认该 App 确有此业务需要并单独记录例外。')
+  }
   return lines.join('\n')
 }
 
 export async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv)
   if (args.help) {
-    console.log('用法：node ops/verify-lark-scopes.mjs [--json] [--uid <uid>] [--require "a,b"]')
+    console.log('用法：node ops/verify-lark-scopes.mjs [--json] [--uid <uid>] [--profile <name>] [--require "a,b"]')
+    console.log('可用 profile：')
+    for (const p of listProfiles()) console.log(`  ${p.name.padEnd(18)} ${p.label}`)
     return 0
   }
   const tenants = await listTenants(args.uid)
@@ -191,9 +238,9 @@ export async function main(argv = process.argv.slice(2)) {
     results.push(await probeTenant(t.uid, t.root, args.required))
   }
   if (args.json) {
-    console.log(JSON.stringify({ ok: true, required: args.required, results }, null, 2))
+    console.log(JSON.stringify({ ok: true, profile: args.profile || null, required: args.required, results }, null, 2))
   } else {
-    console.log(render(results, args.required))
+    console.log(render(results, args.required, args.profile))
   }
   return results.some((r) => !r.ok) ? 1 : 0
 }
