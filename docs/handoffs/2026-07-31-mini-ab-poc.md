@@ -195,6 +195,12 @@ owner 的 13 个 tracked 活文件部署前后均为 13 项、一项未动。恢
 - Mini 暂时设置 `H_USER_MEMORY=0`；Grok 原生记忆仍可用，但独立 ai-memory 服务尚未原生化，
   因此不能宣称 owner 的完整记忆侧 parity 已完成。
 - `help` Skill 已改为可移植的 L0 patch，不再携带个人绝对路径；同步仍必须保持路径与凭据脱敏。
+- Mini 访问 GitHub 的下载/查询必须经本机 Xray loopback；统一使用
+  `scripts/mini-github-fetch.sh`，默认 `socks5h://127.0.0.1:10808`。代理不可用时 fail closed，
+  禁止直连、禁止静默回退。离线部署只接受已校验的 release 包。
+- Mini 的 Git 操作统一使用 `scripts/mini-github-git.sh`；首次部署或代理规则变更后执行
+  `scripts/configure-mini-github-proxy.sh`，将 GitHub 官方域名的 Git 全局配置锁到本机 Xray。
+  禁止命令行覆盖 `http.proxy`，禁止临时清空代理后直连 GitHub。
 
 ## 原 B1 Shadow 建议
 

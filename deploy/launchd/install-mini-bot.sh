@@ -33,6 +33,19 @@ env_value() {
 [ "$(env_value H_USER_SANDBOX_MODE)" = "native" ] || fail "H_USER_SANDBOX_MODE must be native for this macOS POC"
 [ "$(env_value H_OWNER_EXECUTION_SITE)" = "dev198" ] || fail "owner must remain fixed on dev198"
 
+if [ "$(env_value H_USER_MEMORY)" != "0" ]; then
+  MEMORY_BIN=$(env_value H_AI_MEMORY_BIN)
+  MEMORY_BIN=${MEMORY_BIN:-"$HOME/.local/bin/ai-memory"}
+  [ -x "$MEMORY_BIN" ] || fail "H_USER_MEMORY requires executable ai-memory at $MEMORY_BIN"
+  [ -x "$PROJECT_ROOT/scripts/ai-memory-provision-macos.sh" ] || fail "missing macOS ai-memory provisioner"
+  MEMORY_ROOT=$(env_value H_MEMORY_ROOT)
+  [ -n "$MEMORY_ROOT" ] || fail "H_USER_MEMORY requires H_MEMORY_ROOT"
+  case "$MEMORY_ROOT" in
+    "$HOME"/*) ;;
+    *) fail "H_MEMORY_ROOT must stay under the Mini user HOME" ;;
+  esac
+fi
+
 if [ -n "${H_DEPLOY_COMMIT:-}" ]; then
   set -- "$NODE_BIN" "$PROJECT_ROOT/scripts/write-deploy-meta.mjs" \
     --root "$PROJECT_ROOT" \
