@@ -38,16 +38,31 @@ function expandTestScript(scripts) {
   return blob
 }
 
-test('test/ 下每个测试文件都必须被 npm test 覆盖', () => {
+/**
+ * ⚠️ 两个目录都要扫。**`control-plane/test/` 曾是这道守门自己的盲区**
+ * （2026-08-01 发现）：token 正则一直认 `control-plane/test/...`，但列文件时只
+ * `readdirSync(ROOT/test)`，于是控制面新增的测试漏接线时守门照样全绿 ——
+ * 正是本文件开篇批评的那件事，发生在守门自己身上。
+ * 加新的测试目录时，这个数组也要跟着加，否则那个目录同样是盲区。
+ */
+const TEST_DIRS = ['test', 'control-plane/test']
+
+test('test/ 与 control-plane/test/ 下每个测试文件都必须被 npm test 覆盖', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
   const blob = expandTestScript(pkg.scripts || {})
   const tokens = blob.match(/(?:test|control-plane\/test)\/[A-Za-z0-9._*-]+\.mjs/g) || []
-  const files = fs
-    .readdirSync(path.join(ROOT, 'test'))
-    .filter((f) => f.endsWith('.test.mjs'))
-    .sort()
+  const files = TEST_DIRS.flatMap((dir) =>
+    fs
+      .readdirSync(path.join(ROOT, dir))
+      .filter((f) => f.endsWith('.test.mjs'))
+      .map((f) => `${dir}/${f}`),
+  ).sort()
 
-  const missing = files.filter((f) => !tokens.some((t) => globMatch(t, `test/${f}`)))
+  // 期望零命中的检查，必须先证明它扫到了东西——否则「没有漏网」与「一个都没扫」
+  // 在输出上完全一样。（2026-08-01 的安全扫描就是这么 0 行扫描报了 8 项全过。）
+  assert.ok(files.length > 0, '一个测试文件都没扫到 —— 目录名写错了，这道门是空的')
+
+  const missing = files.filter((rel) => !tokens.some((t) => globMatch(t, rel)))
   assert.deepEqual(
     missing,
     [],

@@ -1722,9 +1722,42 @@ async function memView(uid){
   }
   const m=d.mirror
   const lines=['【'+uid+' 记忆概览】']
-  // v1.22.0：三引擎记忆/人设已拉平（grok=MCP+原生同步；kimi/omp=MCP+网关捕获，
-  // SOUL 经 workspace/AGENTS.md 托管块）——不再需要按引擎打「为空是预期」补丁。
-  if(!m){lines.push('（执行面尚未推送镜像——该用户还没有记忆内容）')}
+  // 健康结论放第一行。界面以前分不清「这人还没攒下记忆」和「他的记忆系统坏了」
+  // ——两者都显示成空，用户问「记忆 0 条是不是坏了」没人答得出。
+  // 判据与措辞的唯一真源是执行面 lib/memory-health.mjs：这里只显示、不判断，
+  // 尤其不再按 engine 猜（「kimi/omp 为空是预期」那个前提已被证伪）。
+  const H=(m&&m.health)||null
+  if(!H){
+    // 不能写成「该用户还没有记忆内容」——那是猜。执行面没推来就是没推来，
+    // 可能是 bridge 版本过旧 / 站点迁移 / 推送链路断了，与有没有攒下记忆是两回事。
+    lines.push('状态 未知 · 执行面还没推来健康结论（bridge 版本过旧，或镜像推送未跑）')
+  }else{
+    const s=H.summary
+    const NAME={ok:'正常',warn:'注意',error:'异常',unknown:'未知'}
+    lines.push('状态 '+(NAME[s&&s.level]||'未知')+' · '+((s&&s.text)||'（执行面未给出结论）')
+      +(H.harness?'   [判据 '+H.harness+']':''))
+    // 明细只在非正常时展开——正常时那一句人话就够了
+    if(!s||s.level!=='ok'){
+      if(H.blocks)lines.push('  托管块  '+(H.blocks.ok===true?'齐':(H.blocks.ok===false
+        ?('缺 '+(((H.blocks.missing||[]).join('、'))||H.blocks.reason||'?')):'读不到'))
+        +'   ('+(H.blocks.file||'?')+')')
+      if(H.mcp)lines.push('  记忆工具  '+(H.mcp.ok===true?'已挂到助手':(H.mcp.ok===false
+        ?('未挂 '+(H.mcp.reason||(H.mcp.hasUrl===false?'配置里没有该实例地址':'token 不匹配'))):'读不到'))
+        +'   ('+(H.mcp.file||'?')+')')
+      if(H.service&&H.service!=='ok')lines.push('  ai-memory 服务  '+H.service)
+      if(H.crosscheck===false)lines.push('  服务读数与磁盘脱节  服务 '+H.pagesLatest
+        +' / 磁盘 '+((H.vectors&&H.vectors.latest)!=null?H.vectors.latest:'?'))
+      if(H.vectors&&H.vectors.ok===false)lines.push('  语义索引  缺 '
+        +(H.vectors.missing!=null?(H.vectors.missing+' 页'):(H.vectors.reason||'?')))
+    }
+    // 页数无论如何都显示：「0 页但系统正常」正是以前说不出口的那句话
+    lines.push('  页数 '+(H.pagesAll!=null?H.pagesAll:'读不到')
+      +' · 最新 '+(H.pagesLatest!=null?H.pagesLatest:'读不到')
+      +(H.crosscheck===true?'（与磁盘对撞一致）':'')
+      +(H.checkedAt?'   检查于 '+hWhen(H.checkedAt,true):''))
+    lines.push('')
+  }
+  if(!m){lines.push('（执行面尚未推送镜像）')}
   else{
     lines.push('条目 '+m.totals.pages+' · '+(m.totals.bytes/1024).toFixed(1)+'KB · 更新 '+hWhen(m.generatedAt,true))
     ;(m.pages||[]).slice(0,30).forEach(p=>lines.push('· ['+p.project+'] '+p.title+'  ('+p.path+')'))
@@ -1962,6 +1995,7 @@ function memoryPaneBody() {
   return `<div class="card" style="padding:15px 20px 18px">
 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
   <span id="memCnt" class="badge b-mute">加载中…</span>
+  <span id="memHealth"></span>
   <span id="memVec"></span>
   <span id="memFresh"></span>
   <span id="memPend" style="display:flex;gap:6px;flex-wrap:wrap"></span>
@@ -2280,8 +2314,26 @@ async function memLoad(){
   const list = document.getElementById('memList'); list.replaceChildren()
   const pages = (MEM && MEM.pages) || []
   cnt.textContent = pages.length ? (pages.length + ' 条') : '暂无内容'
+  // 记忆系统健康。判据与措辞都来自执行面 lib/memory-health.mjs（唯一真源），
+  // 这一屏只负责显示 —— 不按 engine 猜，也不自己从布尔堆里判。
+  const H = (MEM && MEM.health) || null
+  const hBox = document.getElementById('memHealth'); hBox.replaceChildren()
+  if(H && H.summary){
+    // b-warn 是红色系、b-pend 是黄色系（见顶部 CSS 变量），够分四档，不必新增
+    const CLS={ok:'badge b-ok',warn:'badge b-pend',error:'badge b-warn',unknown:'badge b-mute'}
+    const NAME={ok:'记忆系统正常',warn:'记忆系统需注意',error:'记忆系统异常',unknown:'状态未知'}
+    const lv=H.summary.level
+    const b=memEl('span',CLS[lv]||'badge b-mute',NAME[lv]||'状态未知')
+    b.title=H.summary.text+(H.checkedAt?'（检查于 '+hWhen(H.checkedAt,true)+'）':'')
+    hBox.append(b)
+  }
   if(!pages.length){
-    list.append(memEl('div','tiny','还没有记忆。跟你的助手多聊几轮，或者直接说「记住：…」。'))
+    // 空列表有两种成因完全不同的情况，必须分开说。以前一律写「还没有记忆…多聊几轮」
+    // ——于是记忆功能坏掉的用户被指导去多聊，越聊越攒不下，还以为是自己没聊够。
+    const broken = H && H.summary && (H.summary.level==='error' || H.summary.level==='warn')
+    list.append(memEl('div','tiny', broken
+      ? (H.summary.text+' —— 这不是「还没攒下」，是记忆功能本身有问题，多聊也不会有。已同步给管理员。')
+      : '还没有记忆。跟你的助手多聊几轮，或者直接说「记住：…」。'))
   }
   pages.forEach((p,i)=>{
     const it = memEl('div','memitem')

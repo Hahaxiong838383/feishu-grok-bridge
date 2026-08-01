@@ -348,6 +348,83 @@ function canWriteLayer(user, layer) {
   return false
 }
 
+/**
+ * 记忆系统健康的白名单净化（执行面 → 公网入口，不可信输入姿态）。
+ *
+ * ⚠️ 这里**一个判断都不写**。判据与人话措辞的唯一真源是执行面
+ * `lib/memory-health.mjs`，控制面部署（/srv/h-control/app）只含 control-plane/，
+ * import 不到它 —— 若在这边自己从布尔堆里判「算不算健康」，就等于把判据抄成
+ * 第二份。两份判据必然漂移，而漂移的那份会凭空造出假故障（2026-08-01 拿 grok
+ * 判据查 kimi 用户，一次造出三个假故障还建议把人挂起，就是这么来的）。
+ *
+ * 三条净化纪律：
+ * ① **三态不许压成两态**：`typeof === 'boolean' ? x : null`。「没检查」和
+ *    「检查不通过」在界面上必须能分开说，压成两态就把前者讲成了后者。
+ * ② **数值用 typeof 判**，不用 `Number.isFinite(Number(x))` —— `Number(null)`
+ *    是 0，会把「读不到」洗成「0 页」，正是本次要根治的那类假象。
+ * ③ **不收 `port`**：内部端口号对界面零价值，公网少暴露一个是一个。
+ *    token 本身执行面就没放进来（只有 `hasToken` 布尔），这里也不接。
+ */
+function cleanHealth(h) {
+  if (!h || typeof h !== 'object') return null
+  const bool3 = (v) => (typeof v === 'boolean' ? v : null)
+  const num = (v, max = 999_999) => (typeof v === 'number' ? Math.max(0, Math.min(max, v)) : null)
+  const str = (v, max) => (v ? String(v).slice(0, max) : null)
+  const LEVELS = ['ok', 'warn', 'error', 'unknown']
+  return {
+    ok: bool3(h.ok),
+    engine: str(h.engine, 24),
+    harness: str(h.harness, 24),
+    checkedAt: str(h.checkedAt, 32),
+    reason: str(h.reason, 200),
+    // 执行面算好的一句人话；level 过枚举，未知一律降级 unknown（不猜）
+    summary:
+      h.summary && typeof h.summary === 'object'
+        ? {
+            level: LEVELS.includes(String(h.summary.level)) ? String(h.summary.level) : 'unknown',
+            text: String(h.summary.text || '').slice(0, 200),
+          }
+        : null,
+    blocks:
+      h.blocks && typeof h.blocks === 'object'
+        ? {
+            ok: bool3(h.blocks.ok),
+            file: str(h.blocks.file, 120),
+            reason: str(h.blocks.reason, 120),
+            missing: (Array.isArray(h.blocks.missing) ? h.blocks.missing : [])
+              .slice(0, 12)
+              .map((x) => String(x).slice(0, 32)),
+          }
+        : null,
+    mcp:
+      h.mcp && typeof h.mcp === 'object'
+        ? {
+            ok: bool3(h.mcp.ok),
+            file: str(h.mcp.file, 120),
+            reason: str(h.mcp.reason, 120),
+            hasUrl: bool3(h.mcp.hasUrl),
+            hasToken: bool3(h.mcp.hasToken), // 布尔，不是 token 本身
+          }
+        : null,
+    service: str(h.service, 120),
+    pagesAll: num(h.pagesAll, 9999),
+    pagesLatest: num(h.pagesLatest, 9999),
+    crosscheck: bool3(h.crosscheck),
+    retrievalOk: bool3(h.retrievalOk),
+    retrievalProbed: bool3(h.retrievalProbed),
+    vectors:
+      h.vectors && typeof h.vectors === 'object'
+        ? {
+            ok: bool3(h.vectors.ok),
+            latest: num(h.vectors.latest, 9999),
+            covered: num(h.vectors.covered, 9999),
+            missing: num(h.vectors.missing, 9999),
+            reason: str(h.vectors.reason, 120),
+          }
+        : null,
+  }
+}
+
 function bearerOk(req, token) {
   const h = String(req.headers.authorization || '')
   if (!h.startsWith('Bearer ')) return false
@@ -1397,6 +1474,10 @@ async function main() {
               exists: Boolean(f?.exists),
               content: String(f?.content || '').slice(0, 16_000),
             })),
+            // 记忆系统健康。⚠️ 这个白名单是逐字段拷贝的，**新字段不加就静默丢弃**
+            // ——执行面 3aae526 起就在推 health，而落盘的一直是这个 clean，
+            // 于是生产 11 个镜像无一带 health，界面永远拿不到判据。
+            health: cleanHealth(m.health),
           }
           await memoryManage.saveMirror(who, clean)
           log('memory mirror', who, `pages=${clean.totals.pages}`, `q=${clean.quarantined.length}`)
@@ -2001,8 +2082,12 @@ async function main() {
           if (!u) return json(res, 404, { ok: false, error: 'unknown uid' })
           const mirror = await memoryManage.getMirror(who)
           const ops = await memoryManage.status(who)
-          // engine 带给渲染端：kimi/omp 的记忆尚未接入引擎，概览为空是预期，
-          // 界面必须说破（v1.21.0，尉鸿轩「记忆 0 条是不是坏了」之问）
+          // engine 只用于**显示**是哪个引擎，不再拿它推断记忆状态。
+          // 原注释写「kimi/omp 的记忆尚未接入引擎，概览为空是预期」——该前提
+          // 2026-08-01 已被证伪：kimi 用户的 ai-memory 实例在跑、MCP 挂着、
+          // 向量覆盖 100%、检索带 RRF 分数。按引擎猜空只会把「他还没攒下记忆」
+          // 和「他的记忆系统坏了」继续糊成一件事，而这正是要答的那个问题。
+          // 真结论在 mirror.health（判据真源 = 执行面 lib/memory-health.mjs）。
           return json(res, 200, { ok: true, mirror, ops, engine: u.engine || 'grok' })
         }
         return json(res, 404, { ok: false, error: 'not found' })
