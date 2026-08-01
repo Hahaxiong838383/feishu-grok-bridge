@@ -170,6 +170,10 @@ test('三条授权路径都必须发权限引导，不能只建不发', async ()
   assert.match(source, /const body = guidance\.deliverAsFile\s*\n?\s*\?/, 'body 必须按通道分支')
   assert.match(source, /guidance\.deliverAsFile && guidance\.importJson[\s\S]{0,80}deliverGuidanceJson/, '标了走文件就必须真去发文件')
   assert.match(source, /splitImportJsonByDomain/, '发文件失败必须能降级分批——最缺权限的用户恰恰最可能发不出文件')
+  // 域从审计补：解析 grok 的 stdout 推不出「这次要什么权限」（授权墙那段只有
+  // device code），审计是平台自己落的真实调用记录
+  assert.match(source, /auditedDomains\(audited\)/)
+  assert.match(source, /recommend: Boolean\(request\.recommend\) && !domains\.length/, '推出域了就不该退回推荐集')
 })
 
 // 2026-08-01：Bot 声称「已触发授权卡」而平台一张都没发（grok 照抄历史里自己

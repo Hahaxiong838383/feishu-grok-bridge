@@ -14,7 +14,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { createLarkAudit, parseAuditLine } from '../lib/lark-audit.mjs'
+import { auditedDomains, createLarkAudit, parseAuditLine } from '../lib/lark-audit.mjs'
 import {
   buildBwrapArgs,
   larkAuditEnabledFor,
@@ -244,4 +244,53 @@ test('⑪ 已有日志不被补建动作截断（追加模式）', async () => {
 
   assert.equal(spec.larkAudit, true)
   assert.equal((await fs.stat(logPath)).size, before, '已有日志尺寸必须不变（否则偏移检测会误判 tampered）')
+})
+
+// ---- 从审计记录定域（2026-08-01）----
+// 授权墙触发时要说清「这次缺哪个域」，原先靠正则抠 grok 的 stdout——
+// 那段输出里只有 device code，真正说明意图的调用早被 tail 截断了。
+// 审计是平台自己落的真实调用记录，拿它定域才靠谱。
+
+test('从审计调用里提取域', () => {
+  const audited = {
+    calls: [
+      { head: 'calendar +agenda', kind: 'read' },
+      { head: 'calendar +freebusy', kind: 'read' },
+      { head: 'auth login', kind: 'other' },
+    ],
+  }
+  assert.deepEqual(auditedDomains(audited), ['calendar'])
+})
+
+test('多个域去重且排序', () => {
+  const audited = {
+    calls: [
+      { head: 'sheets +cells-get', kind: 'read' },
+      { head: 'calendar +agenda', kind: 'read' },
+      { head: 'im +messages-send', kind: 'write' },
+      { head: 'calendar +agenda', kind: 'read' },
+    ],
+  }
+  assert.deepEqual(auditedDomains(audited), ['calendar', 'im', 'sheets'])
+})
+
+test('认不出的域名丢掉——脏值送进 CLI 会让授权流起不来', () => {
+  const audited = {
+    calls: [
+      { head: 'notadomain foo', kind: 'other' },
+      { head: '', kind: 'other' },
+      { head: 'calendar +agenda', kind: 'read' },
+    ],
+  }
+  assert.deepEqual(auditedDomains(audited), ['calendar'])
+})
+
+test('all 不算具体域——它会让申请范围重新放到最大', () => {
+  assert.deepEqual(auditedDomains({ calls: [{ head: 'all', kind: 'other' }] }), [])
+})
+
+test('空/null 不炸', () => {
+  assert.deepEqual(auditedDomains(null), [])
+  assert.deepEqual(auditedDomains({}), [])
+  assert.deepEqual(auditedDomains({ calls: [] }), [])
 })

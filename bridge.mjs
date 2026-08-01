@@ -54,7 +54,7 @@ import {
   larkAuditEnabledFor,
   resolveSandboxSpec,
 } from './lib/sandbox.mjs'
-import { auditLogPathFor, createLarkAudit } from './lib/lark-audit.mjs'
+import { auditLogPathFor, auditedDomains, createLarkAudit } from './lib/lark-audit.mjs'
 import {
   buildHealthSnapshot,
   createHealthState,
@@ -3289,12 +3289,28 @@ async function startApp(cred, ctx, shared) {
                       let authGuidance = null
                       if (request.kind === 'feishu_cli_auth' && larkAuthTarget && larkAuthBroker) {
                         try {
+                          // 域推断补强（2026-08-01 真机）：授权墙那段输出里通常只有
+                          // device code，从 grok 的 stdout 正则抠不出「这次要什么权限」
+                          // ——实测它跑了 calendar +agenda，卡上仍是 mode=recommend，
+                          // 于是引导甩出全部 374 项缺口而不是日历那 24 项。
+                          // 审计日志是**平台自己落的真实调用记录**，拿它定域比解析
+                          // LLM 输出可靠得多；collect 是纯读，不推进 offset，中途调安全。
+                          let domains = request.domains || []
+                          if (!domains.length && !request.scopes?.length && larkAuditHandle) {
+                            const audited = await larkAudit.collect(larkAuditHandle).catch(() => null)
+                            const fromAudit = auditedDomains(audited)
+                            if (fromAudit.length) {
+                              domains = fromAudit
+                              log('lark auth domains from audit', `uid=${ctx.uid}`, fromAudit.join(','))
+                            }
+                          }
                           const flow = await larkAuthBroker.start({
                             uid: larkAuthTarget.uid,
                             userRoot: larkAuthTarget.userRoot,
-                            domains: request.domains || [],
+                            domains,
                             scopes: request.scopes || [],
-                            recommend: Boolean(request.recommend),
+                            // 推出域了就不该再退回推荐集——那会让引导重新覆盖全部缺口
+                            recommend: Boolean(request.recommend) && !domains.length,
                             onComplete: async ({ ok }) => {
                               if (ok) await retryAfterAuth('飞书权限授权')
                               else await sendCard(client, taskChatId, {
@@ -3308,8 +3324,8 @@ async function startApp(cred, ctx, shared) {
                           authGuidance = flow.guidance || null
                           const requested = request.scopes?.length
                             ? `本次仅申请所需权限：\`${request.scopes.join('  ')}\`。`
-                            : request.domains?.length
-                              ? `本次按业务域申请：\`${request.domains.join('  ')}\`。`
+                            : domains.length
+                              ? `本次按业务域申请：\`${domains.join('  ')}\`。`
                               : '本次使用飞书官方推荐的最小可自动审批权限集合。'
                           actionBody = `已锁定当前机器人。点击按钮只会授权当前机器人，不会让你选择已有机器人或创建新机器人；${requested}完成后平台会自动续跑原任务。`
                         } catch (err) {
