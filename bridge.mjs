@@ -272,7 +272,8 @@ async function pushMirror(uid, org) {
   // 所以改成：镜像那段自己包起来，pushContext 无论如何都要走到。
   if (memCtl?.enabled && process.env.H_MEMORY_MIRROR !== '0') {
     try {
-      const m = await buildMirror(uid)
+      // engine 必传：健康判据按引擎分派，不传会把 kimi/omp 用户按 grok 判成故障
+      const m = await buildMirror(uid, { engine: engineByUid.get(uid) })
       if (m) {
         const h = mirrorHash(m)
         if (mirrorSent.get(uid) !== h) {
