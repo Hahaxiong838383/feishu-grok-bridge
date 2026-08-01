@@ -77,10 +77,13 @@ const read = () => fs.readFile(path.join(grokHomeHost, 'AGENTS.md'), 'utf8')
   // 「界面看得见、bot 不记得」。这里锁死不得退回。与 omp-harness h-mem 块同一套话。
   const txt = await read()
   assert.ok(txt.includes('<!-- h-mem-scope:start -->'), '没装上 h-mem-scope 块')
-  assert.ok(txt.includes('"project":"main"'), '检索姿势缺 main')
-  assert.ok(txt.includes('"project":"_global"'), '检索姿势退回纯 main 了——_global 盲区会回来')
+  // 教法是「分两次查」：scopes 嵌套对象数组模型写不对（真机 -32602 秒拒后静默
+  // 退回 main-only），平铺形状不会错。锁住 _global 与「两次都空」两个不变式。
+  assert.ok(txt.includes('查两次'), '检索指引没教分两次查')
+  assert.ok(txt.includes('"_global"'), '检索指引丢了 _global——盲区会回来')
+  assert.ok(txt.includes('两次都空'), '缺「两次都空才许下结论」的护栏')
   assert.ok(txt.includes('scope: "global"') || txt.includes('scope:"global"'), '缺常驻偏好的写入指引')
-  ok('作用域块教的是 scopes 双对象检索 + 常驻偏好 scope:global 写入')
+  ok('作用域块教的是两次查询（main+_global）+ 常驻偏好 scope:global 写入')
 }
 
 {

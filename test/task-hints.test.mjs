@@ -116,9 +116,11 @@ test('⑩ 回忆类不误伤：普通任务不注入', () => {
 })
 
 test('⑪ 回忆 hint 可照抄：带 scopes 双对象原文 + memory_search 警告', () => {
-  // 只说「先查记忆」而不给参数，Bot 又会掉回 memory_search（正是这次的翻车路径）
-  assert.match(MEMORY_RECALL_HINT, /"project":"_global"/, '必须给出 _global scope 原文')
-  assert.match(MEMORY_RECALL_HINT, /"project":"main"/, '必须给出 main scope 原文')
+  // 只说「先查记忆」而不给参数，Bot 又会掉回 memory_search（正是这次的翻车路径）。
+  // 参数用平铺两次查（scopes 嵌套数组它写不对，真机 -32602 实锤）
+  assert.match(MEMORY_RECALL_HINT, /project: "_global"/, '必须给出 _global 的平铺写法')
+  assert.match(MEMORY_RECALL_HINT, /project: "main"/, '必须给出 main 的平铺写法')
+  assert.match(MEMORY_RECALL_HINT, /两次都空/, '缺「两次都空才许说没有」护栏')
   assert.match(MEMORY_RECALL_HINT, /memory_search/, '必须点名 memory_search 查不到长期记忆')
   const { prompt, hints } = applyTaskHints('我的时间偏好是什么', {})
   assert.deepEqual(hints, ['memory-recall'])

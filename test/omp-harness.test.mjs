@@ -119,8 +119,9 @@ test('mcp.json：注入 ai-memory、保留用户自配 server、幂等；注入�
   // 检索姿势必须是 scopes 双对象（main + _global）。2026-08-01 实锤：用户常驻
   // 偏好按 ai-memory 设计写进 _global，显式 main 查询不做 union → 写得进读不出。
   // 这三条断言锁「检索不得退回纯 main」这个不变式。
-  assert.ok(out.includes('"project":"main"'), '没钉 main scope')
-  assert.ok(out.includes('"project":"_global"'), '检索姿势退回纯 main 了——_global 盲区会回来')
+  assert.ok(out.includes('查两次'), '检索指引没教分两次查')
+  assert.ok(out.includes('"_global"'), '检索指引丢了 _global——盲区会回来')
+  assert.ok(out.includes('两次都空'), '缺「两次都空才许下结论」的护栏')
   assert.ok(out.includes('scope:"global"') || out.includes('scope: "global"'), '缺常驻偏好的写入指引')
 })
 
