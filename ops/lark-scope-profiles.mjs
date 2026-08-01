@@ -22,34 +22,50 @@ import { fileURLToPath } from 'node:url'
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const BASELINE_PATH = process.env.H_SCOPE_BASELINE || path.join(HERE, 'data', 'lark-scope-baseline.json')
 
-// 禁止域：租户 Bot 不该持有。前四个 owner 自己都是 0，是全选模板夹带进来的。
+// 禁止域：租户 Bot 不该持有（川哥 2026-08-01 逐条审定，对着飞书全量 62 个域过的）。
 //
-// 为什么单列而不是「不在标准包里就算越权」：租户 App 可能因为别的业务合理地
+// 为什么单列而不是「不在基线里就算越权」：租户 App 可能因为别的业务合理地
 // 多出一些域，逐个报警会淹没真正的问题。这里只盯**性质上不该给 agent** 的：
-// 这些 Bot 会把上下文送进外部引擎（Grok），人事与薪酬数据一旦进入就收不回来。
+// 这些 Bot 会把对话上下文送进外部引擎（Grok），进去就收不回来。
+//
+// ⚠️ 曾经在这份清单里、后被川哥否决并给出业务理由的（**不要再加回来**）：
+//   hire 招聘 / performance 绩效 / okr 目标 —— H 平台要协助招聘与绩效评价、目标制定
+//   admin 管理后台 / trust_party 关联组织 —— 保留
+// 它们属人事域但**权限给了不等于使用边界也开了**：用于本人的招聘与绩效协作没问题，
+// 代人查看他人绩效仍受隐私墙约束，那是行为规则要管的事，不在这里解决。
 export const FORBIDDEN_DOMAINS = Object.freeze({
-  corehr: '人事核心系统（含薪酬档案读写、调薪记录、离职信息）',
-  payroll: '薪酬发放（含发薪明细、发薪活动归档）',
-  hire: '招聘（候选人、面试评价）',
-  security_and_compliance: '安全合规审计（可读取组织级审计日志）',
-  mdm: '设备管理',
+  corehr: '人事核心（薪酬档案读写、调薪记录、离职信息、员工全量档案）',
+  payroll: '薪酬发放（发薪明细、成本分摊）',
+  security_and_compliance: '安全合规审计（组织级审计日志）',
+  mdm: '设备管理（企业设备、法人银行账户）',
+  attendance: '考勤（含加班审批写入）',
+  attendance_machine: '考勤机（打卡记录写入）',
+  acs: '门禁系统（出入记录，且可写）',
+  passport: '登录凭据（含 password:full 密码全权限）',
+  ehr: '人力资源（员工档案与附件）',
+  financial_access_platform: '财务数据（可写）',
+  verification: '企业认证信息',
 })
 
 function loadBaseline() {
   const raw = fs.readFileSync(BASELINE_PATH, 'utf8')
   const doc = JSON.parse(raw)
-  if (!Array.isArray(doc.standardScopes) || doc.standardScopes.length === 0) {
+  if (!Array.isArray(doc.scopes) || doc.scopes.length === 0) {
     throw new Error(`标准包基线为空或格式不对：${BASELINE_PATH}`)
   }
   return doc
 }
 
 export const PROFILES = Object.freeze({
-  // 全部标准域给全 —— 新用户开通的默认目标
+  // 对齐 owner 实测 —— 新用户开通的默认目标
+  //
+  // 2026-08-01 起口径改为「与 owner 完全一致」，不再自己划标准域/按需域两档：
+  // owner 那 512 项本身就是川哥对着飞书全量 62 个域逐条审定过的结果，
+  // 平台再切一刀只会引入第二套标准，而目标恰恰是**能力对等**。
   'tenant-standard': {
-    label: '租户标准包（办公协作全域）',
-    describe: () => '公司内部同事之间拉齐的办公能力：im / calendar / contact / mail / vc / 文档 / 表格 / 任务 等',
-    resolve: (b) => b.standardScopes,
+    label: '租户标准包（对齐 owner 实测 512 项）',
+    describe: () => '与 owner Bot 完全一致的能力集：im / calendar / contact / mail / vc / 文档 / 表格 / 任务 / 招聘 / 绩效 等 43 个域',
+    resolve: (b) => b.scopes,
   },
   // 只保「约日程」这条链路 —— 排查单一故障时用，输出更聚焦
   'calendar-min': {

@@ -212,12 +212,32 @@ test('meeting-room profile 比 calendar-min 多出会议室相关权限', () => 
 
 test('基线数据文件不得含 appId / openId / 租户绝对路径', () => {
   const b = loadBaseline()
-  const dumped = JSON.stringify(b.standardScopes) + JSON.stringify(b.standardByDomain)
+  // 两档都要扫，别只扫 user 档就宣布干净
+  const dumped = JSON.stringify(b.scopes) + JSON.stringify(b.byDomain) + JSON.stringify(b.tenant)
   assert.ok(!/cli_[a-z0-9]{10,}/.test(dumped), 'appId 不得入库')
   assert.ok(!/ou_[a-z0-9]{20,}/.test(dumped), 'openId 不得入库')
   assert.ok(!dumped.includes('/srv/h-platform'), '租户绝对路径不得入库')
   // 锚：确认上面三条不是在空字符串上跑的
   assert.ok(dumped.length > 5000, `扫描面必须非空，实得 ${dumped.length} 字符`)
+})
+
+test('基线两档的证据等级必须写在数据里', () => {
+  // user 档是 lark-cli 实测的，tenant 档只是申请配置——lark-cli 查不到 tenant 档。
+  // 混着放会让读的人以为都经过验证，据此下的结论就是错的。
+  const b = loadBaseline()
+  assert.match(b.user.evidence, /已验证/)
+  assert.match(b.tenant.evidence, /未验证/)
+  assert.ok(b.tenant.total > 0 && b.user.total > 0)
+  // 顶层 scopes 指 user 档（profiles.resolve 依赖），不能悄悄变成两档合并
+  assert.deepEqual(b.scopes, b.user.scopes, '顶层 scopes 必须等于 user 档')
+})
+
+test('基线两档都不得含禁止域', () => {
+  const b = loadBaseline()
+  assert.deepEqual(detectForbidden(b.scopes), [], 'user 档混入禁止域')
+  assert.deepEqual(detectForbidden(b.tenant.scopes), [], 'tenant 档混入禁止域')
+  // 锚：确认 detectForbidden 在这批数据上是能工作的
+  assert.equal(detectForbidden([...b.scopes, 'corehr:employee:read']).length, 1)
 })
 
 test('长清单必须按域压缩，不能平铺刷屏', () => {
