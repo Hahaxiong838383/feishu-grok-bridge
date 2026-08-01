@@ -272,10 +272,19 @@ export async function main(argv = process.argv.slice(2)) {
 const invokedDirectly =
   process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)
 if (invokedDirectly) {
+  // ⚠️ 用 exitCode 而不是 process.exit()：stdout 是**管道**时写入是异步的，
+  // process.exit() 会丢掉还没 flush 的部分。2026-08-01 实测：11 个租户的
+  // --json 输出恰好在 65503 字节（64KB 缓冲）处被腰斩，而退出码仍是正常的
+  // 1（「有租户不达标」），下游 JSON.parse 才报 Unterminated string。
+  // **被截断的巡检结果看起来和正常结束一模一样**——这类静默截断最危险，
+  // 因为它让「没发现问题」和「没读完数据」无法区分。
+  // 重定向到文件时不会触发（文件写入是同步的），所以只在管道场景暴露。
   main()
-    .then((code) => process.exit(code))
+    .then((code) => {
+      process.exitCode = code
+    })
     .catch((err) => {
       console.error(`verify-lark-scopes failed: ${String(err?.message || err).slice(0, 200)}`)
-      process.exit(2)
+      process.exitCode = 2
     })
 }

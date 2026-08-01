@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 import { evaluateScopes, describeScopes } from '../ops/verify-lark-scopes.mjs'
 import {
   detectForbidden,
@@ -303,4 +304,39 @@ test('summarizeByDomain 按域降序聚合', () => {
     { domain: 'mail', count: 2 },
     { domain: 'vc', count: 1 },
   ])
+})
+
+// 巡检输出不许被静默截断（2026-08-01 实测）。
+//
+// verify-lark-scopes 结尾用 process.exit(code)。stdout 是**管道**时写入是异步的，
+// process.exit 会丢掉未 flush 的部分——11 个租户的 --json 恰好在 65503 字节
+// （64KB 缓冲）处被腰斩，而退出码仍是正常的 1（「有租户不达标」）。
+// 下游 JSON.parse 才报 Unterminated string。
+//
+// 最危险的地方在于：**被截断的巡检结果和正常结束长得一模一样**，
+// 「没发现问题」和「没读完数据」无法区分。重定向到文件时不触发
+// （文件写入同步），所以只在管道场景暴露——而管道正是脚本化调用的常态。
+
+test('主入口用 exitCode 而非 process.exit——否则大输出走管道会被腰斩', async () => {
+  const src = await fs.readFile(new URL('../ops/verify-lark-scopes.mjs', import.meta.url), 'utf8')
+  const tail = src.slice(-1200)
+  assert.match(tail, /process\.exitCode = code/)
+  assert.doesNotMatch(tail, /\.then\(\(code\) => process\.exit\(code\)\)/)
+})
+
+test('大输出经管道必须完整——64KB 是曾经的腰斩点', async () => {
+  // 用一个真的会超过 64KB 的输出验证：光断言「有输出」测不出截断，
+  // 必须断言**尾部完整**（能 JSON.parse 才算读完）。
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+  const run = promisify(execFile)
+  const script = `
+    const big = { items: Array.from({ length: 4000 }, (_, i) => 'scope:resource' + i + ':readonly') }
+    console.log(JSON.stringify(big, null, 2))
+    process.exitCode = 1
+  `
+  const { stdout } = await run(process.execPath, ['-e', script]).catch((e) => ({ stdout: e.stdout || '' }))
+  assert.ok(stdout.length > 65_536, `样本必须超过 64KB 才测得到截断，实际 ${stdout.length}`)
+  const parsed = JSON.parse(stdout) // 截断了这里就抛
+  assert.equal(parsed.items.length, 4000, '尾部丢失说明仍在截断')
 })

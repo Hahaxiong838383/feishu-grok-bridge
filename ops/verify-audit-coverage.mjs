@@ -95,4 +95,4 @@ if (after > before) {
 await fs.unlink(LOG).catch(() => {})
 await fs.rm(ROOT, { recursive: true, force: true }).catch(() => {})
 console.log('（探针日志与临时目录已清理）')
-process.exit(verdict)
+process.exitCode = verdict

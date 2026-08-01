@@ -194,4 +194,4 @@ if (asJson) {
   console.log(`\n结论：${platformLags.length || lagTotal ? '有落后项，见上' : '全平台对等 ✓'}`)
 }
 
-process.exit(platformLags.length || lagTotal ? 1 : 0)
+process.exitCode = platformLags.length || lagTotal ? 1 : 0
