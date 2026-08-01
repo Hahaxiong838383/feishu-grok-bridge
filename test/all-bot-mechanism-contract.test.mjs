@@ -135,9 +135,10 @@ test('所有 Bot 的 lark-cli 授权只使用当前机器人直授权页', async
   assert.doesNotMatch(source, /userRoot:[^\n]*'\/home\/chuan'/)
   // 取不到时必须留下可检索的日志，不能静默跳过授权配置
   assert.match(source, /lark auth skipped/)
-  // 3 处：权限卡路径 + 真实消息任务路径 + proactive 探针路径（2026-07-30 补齐，
-  // 验收通道必须与生产同构，否则授权卡行为永远测不到）
-  assert.equal((source.match(/larkAuthTarget && larkAuthBroker/g) || []).length, 3)
+  // 4 处：权限卡 + 真实消息任务 + proactive 探针（2026-07-30 补齐，验收通道
+  // 必须与生产同构，否则授权卡行为永远测不到）+ 对账补发（2026-08-01 新增：
+  // Bot 声称发了卡而平台没发时兜底）
+  assert.equal((source.match(/larkAuthTarget && larkAuthBroker/g) || []).length, 4)
   assert.match(source, /user action delivered \(proactive\)/)
   assert.match(source, /request\.kind === 'feishu_cli_auth' \? '' : request\.url/)
   assert.match(source, /domains: request\.domains \|\| \[\]/)
@@ -156,17 +157,31 @@ test('所有 Bot 的 lark-cli 授权只使用当前机器人直授权页', async
 // 少一个消费端，前面建得再对也白搭。
 test('三条授权路径都必须发权限引导，不能只建不发', async () => {
   const source = await fs.readFile(bridgeUrl, 'utf8')
-  // 1 处定义 + 3 处调用
+  // 1 处定义 + 4 处调用（三条发卡路径 + 对账补发路径）
   assert.equal(
     (source.match(/deliverConsoleGuidance\(/g) || []).length,
-    4,
-    'deliverConsoleGuidance 应为 1 处定义 + 3 处调用；新增发卡入口必须一并接上',
+    5,
+    'deliverConsoleGuidance 应为 1 处定义 + 4 处调用；新增发卡入口必须一并接上',
   )
   // 三处都要真的从 flow 里取出 guidance，否则调用了也是传 null
   assert.equal((source.match(/authGuidance = flow\.guidance/g) || []).length, 3)
   // 超容量时 importJson 为 null，body 必须走三元判断降级成纯文案，
   // 不能无条件拼 json 代码块（那样会发出一个 "```json null```"）
   assert.match(source, /const body = guidance\.importJson\s*\n?\s*\?/)
+})
+
+// 2026-08-01：Bot 声称「已触发授权卡」而平台一张都没发（grok 照抄历史里自己
+// 上次的话）。补的这道对账要守住三件事，少一件就白做。
+test('声称发了授权卡但平台没发 → 必须对账补发', async () => {
+  const source = await fs.readFile(bridgeUrl, 'utf8')
+  // ① 触发条件：本轮没发过卡 + Bot 声称发了
+  assert.match(source, /!userActionSeen && larkAuthTarget && larkAuthBroker && claimsLarkAuthTriggered\(reply\)/)
+  // ② 判据必须是平台自己的探测，不是 Bot 的措辞
+  assert.match(source, /larkAuthBroker\.probe\?\./)
+  assert.match(source, /grantableByReauth/, 'token 侧缺口也算 gap——应用侧齐备≠用户能用')
+  // ③ 补发后必须置 userActionSeen，否则授权完成时 retryAfterAuth 会
+  //    因「主跑已成功且没撞过授权墙」skip 掉，卡上承诺的自动续跑就落空
+  assert.match(source, /if \(reissued\) userActionSeen = true/)
 })
 
 test('所有 Bot 共用独立 Runner worker，Bridge 不再直接创建引擎 Runner', async () => {

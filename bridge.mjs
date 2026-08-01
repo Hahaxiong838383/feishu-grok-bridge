@@ -111,6 +111,7 @@ import {
 } from './lib/feishu-card.mjs'
 import { maybeSnapshot, listSnapshots, restoreSnapshot } from './lib/config-snapshot.mjs'
 import { createFeishuSender } from './lib/feishu-send.mjs'
+import { claimsLarkAuthTriggered } from './lib/interactive-wait.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
 import { stickyMapKey } from './lib/session-key.mjs'
 import { SessionMapStore } from './lib/session-map.mjs'
@@ -521,6 +522,61 @@ async function startApp(cred, ctx, shared) {
     } catch (e) {
       log('lark console guidance fail', `uid=${larkAuthTarget?.uid}`, String(e.message || e).slice(0, 120))
     }
+  }
+
+  /**
+   * Bot 说「已给你发授权卡」，可平台这一轮一张都没发——补发。
+   *
+   * 2026-08-01 真机：grok 照抄历史里自己上次的话，turns 15→5、一次 lark-cli
+   * 都没调，没有授权 URL 输出，检测器自然不触发。用户看着「平台会给你发授权卡」
+   * 等一场空。历史截断拿掉了最强诱因，但模型凭空这么说仍然可能。
+   *
+   * **判据是平台自己的探测，不是 Bot 的措辞**——这跟既有的「不做撒谎判定」
+   * 决策不冲突：我们不告诉用户 Bot 撒了谎，只是去核一遍权限，真缺才补卡。
+   * 探测拿不到时保守补发：漏发=用户永远等不到，多发=一次轻打扰。
+   *
+   * @returns {Promise<boolean>} 是否真的补发了卡（调用方据此置 userActionSeen）
+   */
+  async function reconcileClaimedAuth({ chatId, onAuthorized } = {}) {
+    if (!larkAuthTarget?.userRoot || !larkAuthBroker || !chatId) return false
+    const probe = await larkAuthBroker.probe?.(larkAuthTarget.uid, larkAuthTarget.userRoot).catch(() => null)
+    const gap = probe
+      ? (probe.missingInApp?.length || 0) > 0 ||
+        (probe.grantableByReauth?.length || 0) > 0 ||
+        (probe.blockedByScopes?.length || 0) > 0 ||
+        probe.tokenStatus !== 'valid'
+      : true // 探测不可用 → 保守补发
+    if (!gap) {
+      log('auth claim reconcile skipped: no gap', `uid=${larkAuthTarget.uid}`)
+      return false
+    }
+    const flow = await larkAuthBroker.start({
+      uid: larkAuthTarget.uid,
+      userRoot: larkAuthTarget.userRoot,
+      domains: [],
+      scopes: [],
+      recommend: true,
+      onComplete: async ({ ok }) => {
+        if (ok) await onAuthorized?.('飞书权限授权')
+      },
+    })
+    await sendActionCard(client, chatId, {
+      title: '🔐 补发飞书授权卡',
+      template: 'orange',
+      body: '上面那条回复说会给你发授权卡，但平台这一轮其实没发出去。这是按你当前权限缺口补的一张，点按钮完成授权后原任务会自动续跑。',
+      buttons: flow.url ? [{ text: '授权当前机器人', url: flow.url, primary: true }] : [],
+    }).catch(() =>
+      sendText(client, chatId, flow.url ? `补发授权链接：${flow.url}` : '补发授权卡失败，请稍后重试。'),
+    )
+    await deliverConsoleGuidance(chatId, flow.guidance || null)
+    log(
+      'auth claim reconciled',
+      `uid=${larkAuthTarget.uid}`,
+      `missingInApp=${probe?.missingInApp?.length ?? 'unknown'}`,
+      `reauth=${probe?.grantableByReauth?.length ?? 'unknown'}`,
+      `token=${probe?.tokenStatus || 'unknown'}`,
+    )
+    return true
   }
   const outboxRetryMs = Math.max(1_000, Number(process.env.H_DELIVERY_OUTBOX_RETRY_MS || 15_000))
   let outboxRetryTimer = null
@@ -3247,6 +3303,23 @@ async function startApp(cred, ctx, shared) {
                   })
                   mainRunSettled = true
                   mainRunOk = true
+                  // 对账：Bot 声称「已触发授权卡」，可平台这一轮一张卡都没发过。
+                  // 2026-08-01 真机就是这个形态（grok 照抄历史里自己上次的话，
+                  // 一次 lark-cli 都没调），用户等的卡永远不会来。
+                  // 决策依据是平台自己的权限探测，不是 Bot 的措辞——探测说不缺
+                  // 就只记一行日志，不打扰用户（见 claimsLarkAuthTriggered 注释）。
+                  if (!userActionSeen && larkAuthTarget && larkAuthBroker && claimsLarkAuthTriggered(reply)) {
+                    // 补发成功要置 userActionSeen——否则授权完成后 retryAfterAuth
+                    // 会因「主跑已成功且没撞过授权墙」直接 skip，续跑承诺就落空了
+                    const reissued = await reconcileClaimedAuth({
+                      chatId: taskChatId,
+                      onAuthorized: retryAfterAuth,
+                    }).catch((e) => {
+                      log('auth claim reconcile fail', String(e?.message || e).slice(0, 120))
+                      return false
+                    })
+                    if (reissued) userActionSeen = true
+                  }
                   const sec = Math.round((Date.now() - started) / 1000)
                   // A 方案：把"本次真实执行了哪些飞书调用"作为事实附在结果末尾。
                   // 刻意不做"你在撒谎"的判断——语义检测不可靠（"表格改好了"不含
@@ -3957,6 +4030,11 @@ async function main() {
         missingInApp: r?.reachable ? r.missingInApp : [],
         consoleUrl: r?.consoleUrl || null,
         blockedByScopes: r?.blockedByScopes || [],
+        // 「声称发了卡但平台没发」的对账要用：光看应用侧缺口不够——
+        // 应用侧齐备、只是 user token 还没换新（撤权后重授权的典型形态）时，
+        // 用户依然卡着，依然该发卡
+        tokenStatus: r?.tokenStatus || '',
+        grantableByReauth: r?.reachable ? r.grantableByReauth || [] : [],
       }
       // 被元权限挡住是稳定状态（要人去后台才会变），不必用错误短 TTL 反复重探
       ttl = r?.reachable || data.blockedByScopes.length ? SCOPE_PROBE_TTL : SCOPE_PROBE_TTL_ERR
