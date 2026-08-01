@@ -1,0 +1,14 @@
+[Unit]
+Description=Ollama local LLM server (dev198)
+After=network.target
+
+[Service]
+Type=simple
+Environment=PATH=%h/ollama-local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=OLLAMA_HOST=127.0.0.1:11434
+ExecStart=%h/ollama-local/bin/ollama serve
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=default.target

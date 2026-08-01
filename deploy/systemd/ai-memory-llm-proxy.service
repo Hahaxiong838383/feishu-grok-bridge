@@ -1,0 +1,16 @@
+[Unit]
+Description=ai-memory LLM primary/fallback proxy (Studio Ollama → Volcengine Ark)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/ai-memory/llm-proxy.env
+ExecStart=/usr/bin/python3 %h/.local/share/ai-memory-llm-proxy/proxy.py
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

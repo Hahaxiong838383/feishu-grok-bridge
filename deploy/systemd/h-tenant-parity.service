@@ -1,0 +1,5 @@
+[Unit]
+Description=H 平台全租户能力对等巡检（只读）
+[Service]
+Type=oneshot
+ExecStart=/home/chuan/feishu-grok-bridge/ops/parity-timer.sh

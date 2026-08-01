@@ -1,0 +1,6 @@
+[Unit]
+Description=Archive oversized Grok sessions (dev198)
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/grok-session-gc.sh
+Nice=10

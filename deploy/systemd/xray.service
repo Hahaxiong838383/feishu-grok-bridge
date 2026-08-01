@@ -1,0 +1,13 @@
+[Unit]
+Description=Xray proxy (DMIT primary + mini fallback)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=%h/.local/xray/xray run -c %h/.config/xray/config.json
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

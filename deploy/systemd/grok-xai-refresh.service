@@ -1,0 +1,11 @@
+[Unit]
+Description=Grok Build xAI OAuth keep-warm refresh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/grok-xai-keepalive.sh
+# 不因偶发网络失败把 timer 标 failed 风暴
+SuccessExitStatus=0 6
+Nice=10

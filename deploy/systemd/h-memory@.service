@@ -1,0 +1,24 @@
+[Unit]
+Description=H platform per-user ai-memory instance (%i)
+After=network.target
+# 向量与巩固依赖本机 ollama；起不来时 ai-memory 会退化为 FTS-only，不阻塞启动
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=AI_MEMORY_DATA_DIR=/srv/h-platform/memory/%i
+# ai-memory 强制要求这两个非空，即使 provider 是本机 ollama（ollama 不校验 key）。
+# 真正的上游凭据在 LLM 代理 :18241 自己的 env 里，不经过这里。
+Environment=OPENAI_API_KEY=ollama-local
+Environment=LLM_API_KEY=proxy-local
+# token 从文件读入环境（文件 600，在沙箱挂载之外）
+ExecStartPre=/bin/sh -c 'test -s /srv/h-platform/memory/%i/auth.token'
+ExecStart=/bin/sh -c 'AI_MEMORY_AUTH_TOKEN="$(cat /srv/h-platform/memory/%i/auth.token)" exec %h/.local/bin/ai-memory --data-dir /srv/h-platform/memory/%i --config /srv/h-platform/memory/%i/config.toml serve --transport http --enable-web'
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+MemoryMax=300M
+
+[Install]
+WantedBy=default.target

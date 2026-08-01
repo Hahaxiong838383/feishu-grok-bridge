@@ -1,0 +1,16 @@
+[Unit]
+Description=Feishu/Lark QR Bot Registration (dev198)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/feishu-qr-login-module
+ExecStart=%h/.local/bin/feishu-qr-server.sh
+Restart=on-failure
+RestartSec=5
+Environment=PATH=%h/.local/node/bin:%h/.local/bin:/usr/bin:/bin
+# 不在 unit 里写 secret；由 .env 加载
+
+[Install]
+WantedBy=default.target

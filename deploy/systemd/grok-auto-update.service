@@ -1,0 +1,8 @@
+[Unit]
+Description=Grok Build auto-update (dev198)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/grok-auto-update.sh
+Nice=10

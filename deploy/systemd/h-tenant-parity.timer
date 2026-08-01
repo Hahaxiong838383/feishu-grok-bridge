@@ -1,0 +1,8 @@
+[Unit]
+Description=每小时跑一次全租户对等巡检
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+Persistent=true
+[Install]
+WantedBy=timers.target
