@@ -50,11 +50,38 @@ test('导入 JSON 只含用户实际缺的项，不发全量', () => {
   assert.equal(g.importJson.scopes.user.length, 6)
 })
 
-test('tenant 档给基线全量——平台无从得知用户 tenant 侧缺什么', () => {
-  // lark-cli 只能查 user 档（tokenType: user）。宁可多给，别让用户再跑一趟后台。
+// 2026-08-01 修正：这里原本断言「tenant 档给基线全量」，理由是 lark-cli 只能查
+// user 档、平台无从得知 tenant 侧缺什么，宁可多给。真机实测推翻了它——
+// 「缺 24 项 calendar」的场景生成了 24.3KB JSON，体积全是 tenant 那 668 项撑的，
+// 而 sendCard 按 9000 字符切块，**被切开的 JSON 粘贴过去是残缺配置**。
+// 现在按 user 缺口涉及的域收窄（同场景降到 1.9KB）。代价是用户下次用到别的域
+// 可能要再跑一趟后台——但那时引导会再次触发并给出那个域，是可收敛的。
+test('tenant 档按 user 缺口的域收窄——超出单卡容量的 JSON 等于没给', () => {
   const tenant = ['im:message:send_as_bot', 'docx:document:readonly']
   const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: MISSING, tenantScopes: tenant })
-  assert.deepEqual(g.importJson.scopes.tenant, [...tenant].sort())
+  // MISSING 只涉及 calendar/vc/im 三个域，docx 不该出现
+  assert.deepEqual(g.importJson.scopes.tenant, ['im:message:send_as_bot'])
+})
+
+test('收窄不许漏：本次相关域的 tenant scope 一个都不能少', () => {
+  // 收窄的风险是「窄过头」——把用户这次真正需要的 tenant 权限也滤掉了
+  const tenant = [
+    'calendar:calendar.event:create',
+    'calendar:room:readonly',
+    'vc:room:readonly',
+    'hire:job:read', // 无关域，应被滤掉
+  ]
+  const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: MISSING, tenantScopes: tenant })
+  assert.deepEqual(g.importJson.scopes.tenant, [
+    'calendar:calendar.event:create',
+    'calendar:room:readonly',
+    'vc:room:readonly',
+  ])
+})
+
+test('user 缺口为空时不收窄——调用方显式只要 tenant 档的场景', () => {
+  const j = buildImportJson([], ['a:b:c', 'd:e:f'])
+  assert.deepEqual(j.scopes.tenant, ['a:b:c', 'd:e:f'])
 })
 
 test('导入 JSON 结构符合飞书批量导入格式', () => {
@@ -133,6 +160,55 @@ test('飞书链接非法/非官方域 → 退回自拼，不能把用户送去�
   for (const bad of ['http://evil.com/x', 'https://open.feishu.cn.evil.com/x', '', null, 123]) {
     const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: MISSING, feishuConsoleUrl: bad })
     assert.equal(g.url, `https://open.feishu.cn/app/${APP}/auth`, `${bad} 应被拒绝`)
+  }
+})
+
+// ---- JSON 体积上限（2026-08-01 真机：新建 Bot 512 项里缺 510）----
+// sendCard 按 9000 字符切块。JSON 被切开粘贴过去就是残缺配置，比不给更糟。
+
+test('缺口在容量内 → 正常给 JSON', () => {
+  const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: MISSING })
+  assert.equal(g.oversized, false)
+  assert.ok(g.importJson, '装得下就该给')
+  assert.ok(g.jsonChars > 0)
+})
+
+test('缺口撑爆单卡 → 不给半截 JSON，改口引导后台全选', () => {
+  // 真机形态：新建 Bot 应用侧只有 2 项，缺 510 项横跨 42 个域
+  const huge = []
+  for (let d = 0; d < 42; d++) {
+    for (let i = 0; i < 13; i++) huge.push(`domain${d}:resource${i}:readonly`)
+  }
+  const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: huge })
+  assert.equal(g.oversized, true)
+  assert.equal(g.importJson, null, '宁可不给，也不能给切碎的 JSON')
+  assert.match(g.steps.join(' '), /全选/, '得告诉他改用后台全选')
+})
+
+test('oversized 文案不许承诺一个不存在的 JSON', () => {
+  // 最恶心的失败形态：文案说「下面这段 JSON 直接粘贴」，下面什么都没有
+  const huge = []
+  for (let d = 0; d < 42; d++) {
+    for (let i = 0; i < 13; i++) huge.push(`domain${d}:resource${i}:readonly`)
+  }
+  const text = renderGuidanceText(buildGuidance({ uid: 'u-x', appId: APP, missingInApp: huge }))
+  assert.doesNotMatch(text, /下面这段 JSON/, '没给 JSON 就不能说下面有')
+  assert.match(text, /逐项粘贴不现实/, '要说清为什么不给')
+  assert.match(text, /全选/)
+})
+
+test('给出的 JSON 必须真的装得进一张卡', () => {
+  // 这条是上面所有收窄逻辑的兜底：无论输入多大，给出来的就必须能用
+  const cases = [
+    MISSING,
+    ['calendar:calendar.event:create'],
+    Array.from({ length: 200 }, (_, i) => `calendar:r${i}:read`),
+  ]
+  for (const missing of cases) {
+    const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: missing, tenantScopes: missing })
+    if (!g.importJson) continue // oversized 已由上面的用例覆盖
+    const chars = JSON.stringify(g.importJson, null, 2).length
+    assert.ok(chars <= 8000, `${missing.length} 项生成了 ${chars} 字符，超单卡容量`)
   }
 })
 

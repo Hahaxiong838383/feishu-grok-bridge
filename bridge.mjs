@@ -484,6 +484,44 @@ async function startApp(cred, ctx, shared) {
   } = shared
   const { sendText, sendCard, sendActionCard, sendRawCard, sendReply } = sender
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
+
+  /**
+   * 发「这些权限得先去开发者后台开通」引导卡。
+   *
+   * 抽成函数是因为 `feishu_cli_auth` 的发卡入口有**三个**（权限申请卡 / proactive
+   * 探针 / 真实任务），而 2026-08-01 真机踩实：引导只接在权限卡那一条上，另外两条
+   * 明明拿到了 `flow.guidance` 却没人负责发。日志形态是
+   * `lark auth needs console missing=510` 有、`guidance sent` 一条没有——
+   * 用户侧看到的就是「点了授权卡还是不行，也没人告诉我为什么」。
+   * 新增发卡入口时**必须**调这个函数，契约测试锁了这一点。
+   */
+  async function deliverConsoleGuidance(receiveId, guidance, receiveIdType = 'chat_id') {
+    if (!guidance) return
+    try {
+      const text = renderGuidanceText(guidance)
+      // oversized 时 importJson 为 null：卡片按 9000 字符切块，被切开的 JSON
+      // 粘贴过去是残缺配置，比不给更糟——那种情况文案会改口引导「后台全选」
+      const body = guidance.importJson
+        ? `${text}\n\n\`\`\`json\n${JSON.stringify(guidance.importJson, null, 2)}\n\`\`\``
+        : text
+      await sendCard(
+        client,
+        receiveId,
+        { title: '🔧 这些权限要先在开发者后台开通', template: 'orange', body },
+        receiveIdType,
+      )
+      log(
+        'lark console guidance sent',
+        `uid=${larkAuthTarget?.uid}`,
+        `missing=${guidance.missingCount}`,
+        `domains=${guidance.domainCount}`,
+        `oversized=${guidance.oversized ? 1 : 0}`,
+        `json=${guidance.jsonChars}`,
+      )
+    } catch (e) {
+      log('lark console guidance fail', `uid=${larkAuthTarget?.uid}`, String(e.message || e).slice(0, 120))
+    }
+  }
   const outboxRetryMs = Math.max(1_000, Number(process.env.H_DELIVERY_OUTBOX_RETRY_MS || 15_000))
   let outboxRetryTimer = null
   let placementLease = null
@@ -1224,18 +1262,7 @@ async function startApp(cred, ctx, shared) {
       const messageId = await sendActionCard(client, chatId, card)
       // 应用侧就没配的权限，点这张授权卡是拿不到的（2026-07-31 某租户连点三轮）。
       // 单独发一条把「为什么点了没用 + 去哪改 + 粘什么」说清楚，不改授权卡本身。
-      if (authGuidance) {
-        try {
-          await sendCard(client, chatId, {
-            title: '🔧 这些权限要先在开发者后台开通',
-            template: 'orange',
-            body: `${renderGuidanceText(authGuidance)}\n\n\`\`\`json\n${JSON.stringify(authGuidance.importJson, null, 2)}\n\`\`\``,
-          })
-          log('lark console guidance sent', `uid=${larkAuthTarget?.uid}`, `missing=${authGuidance.missingCount}`)
-        } catch (e) {
-          log('lark console guidance fail', String(e.message || e).slice(0, 120))
-        }
-      }
+      await deliverConsoleGuidance(chatId, authGuidance)
       log(
         'permission card sent',
         cls.kind,
@@ -1794,6 +1821,7 @@ async function startApp(cred, ctx, shared) {
         onUserActionRequired: async (request) => {
           let actionUrl = request.kind === 'feishu_cli_auth' ? '' : request.url || ''
           let actionBody = request.message || '任务正在等待你的操作，完成后会自动继续。'
+          let authGuidance = null
           if (request.kind === 'feishu_cli_auth' && larkAuthTarget && larkAuthBroker) {
             try {
               const flow = await larkAuthBroker.start({
@@ -1813,6 +1841,7 @@ async function startApp(cred, ctx, shared) {
                 },
               })
               actionUrl = flow.url
+              authGuidance = flow.guidance || null
               const requested = request.scopes?.length
                 ? `本次仅申请所需权限：\`${request.scopes.join('  ')}\`。`
                 : request.domains?.length
@@ -1833,6 +1862,7 @@ async function startApp(cred, ctx, shared) {
           }, receiveIdType).catch(() =>
             sendText(client, normalizedReceiveId, actionUrl ? `${actionBody}\n${actionUrl}` : actionBody, receiveIdType),
           )
+          await deliverConsoleGuidance(normalizedReceiveId, authGuidance, receiveIdType)
           log('user action delivered (proactive)', request.kind, `uid=${ctx.uid}`)
         },
       })
@@ -3156,6 +3186,7 @@ async function startApp(cred, ctx, shared) {
                       userActionSeen = true
                       let actionUrl = request.kind === 'feishu_cli_auth' ? '' : request.url || ''
                       let actionBody = request.message || '任务正在等待你的操作，完成后会自动继续。'
+                      let authGuidance = null
                       if (request.kind === 'feishu_cli_auth' && larkAuthTarget && larkAuthBroker) {
                         try {
                           const flow = await larkAuthBroker.start({
@@ -3174,6 +3205,7 @@ async function startApp(cred, ctx, shared) {
                             },
                           })
                           actionUrl = flow.url
+                          authGuidance = flow.guidance || null
                           const requested = request.scopes?.length
                             ? `本次仅申请所需权限：\`${request.scopes.join('  ')}\`。`
                             : request.domains?.length
@@ -3199,6 +3231,7 @@ async function startApp(cred, ctx, shared) {
                           actionUrl ? `${actionBody}\n${actionUrl}` : actionBody,
                         ),
                       )
+                      await deliverConsoleGuidance(taskChatId, authGuidance)
                       log('user action delivered', request.kind, `uid=${ctx.uid}`)
                     },
                   }

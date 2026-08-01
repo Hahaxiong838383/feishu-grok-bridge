@@ -92,11 +92,18 @@ test('复用已有 flow 时也要带引导，否则第二次点卡的人看不�
   assert.ok(second.guidance, '复用路径漏掉引导 = 第二次点卡的人看不到修复方法')
 })
 
-test('tenant 档透传进导入 JSON', async () => {
+test('tenant 档透传进导入 JSON，并按本次缺口的域收窄', async () => {
+  // 2026-08-01：tenant 档原先整份基线透传，实测把 JSON 撑到 24KB 超单卡容量，
+  // 切块后 JSON 就废了。现在只透传与 user 缺口同域的部分（收窄规则的单测在
+  // lark-scope-guidance.test.mjs，这里验的是 broker 确实把 tenantScopes 传了下去）。
   const { broker } = makeBroker({
-    tenantScopes: ['im:message:send_as_bot'],
+    tenantScopes: ['calendar:room:readonly', 'im:message:send_as_bot'],
     probeScopes: async () => ({ appId: 'cli_x', missingInApp: ['calendar:room:readonly'] }),
   })
   const r = await broker.start(ARGS)
-  assert.deepEqual(r.guidance.importJson.scopes.tenant, ['im:message:send_as_bot'])
+  assert.deepEqual(
+    r.guidance.importJson.scopes.tenant,
+    ['calendar:room:readonly'],
+    'tenant 档没传下去会是 []，异域没滤掉会多出 im——两种错都要挡',
+  )
 })

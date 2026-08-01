@@ -147,6 +147,28 @@ test('所有 Bot 的 lark-cli 授权只使用当前机器人直授权页', async
   assert.match(source, /不会让你选择已有机器人或创建新机器人/)
 })
 
+// 2026-08-01 真机：新建测试 Bot 应用侧只有 2 个 scope，日志出现
+// `lark auth needs console missing=510`——引导对象**造出来了**，却没有一条
+// `guidance sent`。原因是引导只接在权限卡那一条路径上，另外两条拿到 flow 后
+// 只取了 .url，.guidance 直接丢掉。用户侧的现象就是川哥反复说的那句：
+// 「点了授权卡直接完成，还是没有引导我去做应用权限授权」。
+// 上面那条测试锁的是「3 处都创建 broker」，锁不住「3 处都发引导」——
+// 少一个消费端，前面建得再对也白搭。
+test('三条授权路径都必须发权限引导，不能只建不发', async () => {
+  const source = await fs.readFile(bridgeUrl, 'utf8')
+  // 1 处定义 + 3 处调用
+  assert.equal(
+    (source.match(/deliverConsoleGuidance\(/g) || []).length,
+    4,
+    'deliverConsoleGuidance 应为 1 处定义 + 3 处调用；新增发卡入口必须一并接上',
+  )
+  // 三处都要真的从 flow 里取出 guidance，否则调用了也是传 null
+  assert.equal((source.match(/authGuidance = flow\.guidance/g) || []).length, 3)
+  // 超容量时 importJson 为 null，body 必须走三元判断降级成纯文案，
+  // 不能无条件拼 json 代码块（那样会发出一个 "```json null```"）
+  assert.match(source, /const body = guidance\.importJson\s*\n?\s*\?/)
+})
+
 test('所有 Bot 共用独立 Runner worker，Bridge 不再直接创建引擎 Runner', async () => {
   const source = await fs.readFile(bridgeUrl, 'utf8')
   assert.match(source, /createRunnerWorkerClient\(/)
