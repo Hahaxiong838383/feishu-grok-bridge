@@ -1546,11 +1546,18 @@ async function startApp(cred, ctx, shared) {
             : null,
         })
       : null
+  // owner 的家目录取自环境，**不再兜底成写死的 /home/chuan**：那个值只在 dev198
+  // 恰好正确，换台机器（如 Mini 的 /Users/...）就会静默指向一个不存在的路径，
+  // 而「长得像真值的兜底值」出错时不会报错，只会安静地做错事。
+  // 取不到就让它是空的，下面显式记一条日志——宁可看得见地跳过，不要看不见地跑偏。
   const larkAuthTarget = ctx.kind === 'user' && sandbox?.userRootHost
     ? { uid: ctx.uid, userRoot: sandbox.userRootHost }
     : ctx.kind === 'owner'
-      ? { uid: 'owner', userRoot: process.env.HOME || '/home/chuan' }
+      ? { uid: 'owner', userRoot: process.env.H_OWNER_ROOT || process.env.HOME || '' }
       : null
+  if (larkAuthTarget && !larkAuthTarget.userRoot) {
+    log('lark auth skipped', `uid=${larkAuthTarget.uid}`, 'userRoot 未知（H_OWNER_ROOT / HOME 均为空）')
+  }
   let larkCliReady = false
   if (larkAuthTarget) {
     try {

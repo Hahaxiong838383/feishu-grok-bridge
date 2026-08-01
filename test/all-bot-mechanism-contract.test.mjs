@@ -127,8 +127,14 @@ test('health 对所有 App 暴露相同共享契约版本', async () => {
 
 test('所有 Bot 的 lark-cli 授权只使用当前机器人直授权页', async () => {
   const source = await fs.readFile(bridgeUrl, 'utf8')
-  assert.match(source, /ctx\.kind === 'owner'[\s\S]{0,160}uid: 'owner'/)
-  assert.match(source, /userRoot: process\.env\.HOME \|\| '\/home\/chuan'/)
+  assert.match(source, /ctx\.kind === 'owner'[\s\S]{0,260}uid: 'owner'/)
+  // owner 的 userRoot 必须来自环境，且**不得再兜底成写死的家目录**：
+  // 那个值只在 dev198 恰好正确，换台机器就会静默指向不存在的路径，
+  // 而「长得像真值的兜底值」出错时不报错，只会安静地做错事。(2026-08-01)
+  assert.match(source, /userRoot: process\.env\.H_OWNER_ROOT \|\| process\.env\.HOME/)
+  assert.doesNotMatch(source, /userRoot:[^\n]*'\/home\/chuan'/)
+  // 取不到时必须留下可检索的日志，不能静默跳过授权配置
+  assert.match(source, /lark auth skipped/)
   // 3 处：权限卡路径 + 真实消息任务路径 + proactive 探针路径（2026-07-30 补齐，
   // 验收通道必须与生产同构，否则授权卡行为永远测不到）
   assert.equal((source.match(/larkAuthTarget && larkAuthBroker/g) || []).length, 3)

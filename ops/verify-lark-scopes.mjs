@@ -141,7 +141,12 @@ export function evaluateScopes({ uid = '', scopesText = '', statusText = '', req
   }
 }
 
-async function probeTenant(uid, userRoot, required) {
+/**
+ * 探一个租户的实际 scope。导出供 context-report 复用——权限是「这个租户有什么
+ * 能力」的一部分，和 skills / memory 同属一份报告，不该另开一条上报通道。
+ * ⚠️ 每次调用会起两个 lark-cli 子进程，调用方必须自己做缓存。
+ */
+export async function probeTenant(uid, userRoot, required) {
   const [scopesRaw, statusRaw] = await Promise.all([
     runCli(userRoot, ['auth', 'scopes', '--json']),
     runCli(userRoot, ['auth', 'status', '--json']),
