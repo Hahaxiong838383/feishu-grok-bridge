@@ -165,10 +165,17 @@ test('三条授权路径都必须发权限引导，不能只建不发', async ()
   )
   // 三处都要真的从 flow 里取出 guidance，否则调用了也是传 null
   assert.equal((source.match(/authGuidance = flow\.guidance/g) || []).length, 3)
-  // 超容量时 body 只放文案，JSON 改走文件通道——**内容一字不减**。
-  // 三条缺一不可，否则用户拿不到可用的 JSON：
-  assert.match(source, /const body = guidance\.deliverAsFile\s*\n?\s*\?/, 'body 必须按通道分支')
-  assert.match(source, /guidance\.deliverAsFile && guidance\.importJson[\s\S]{0,80}deliverGuidanceJson/, '标了走文件就必须真去发文件')
+  // 卡片只承载「为什么/去哪/几步」，JSON **一律单独送**：贴在卡片代码块里
+  // 只能框选，手机端几乎选不准；单独一条消息长按即可整条复制。
+  // 四条缺一不可，否则用户拿不到可用的 JSON：
+  assert.match(source, /const body = renderGuidanceText\(guidance\)/, '卡片 body 只放文案')
+  assert.doesNotMatch(
+    source,
+    /```json\\n\$\{JSON\.stringify\(guidance\.importJson/,
+    'JSON 不该再拼进卡片 body——那样只能框选',
+  )
+  assert.match(source, /if \(guidance\.importJson\)[\s\S]{0,120}deliverGuidanceJson/, 'JSON 一律单独送')
+  assert.match(source, /if \(!guidance\.deliverAsFile\)[\s\S]{0,260}sendText\(/, '装得下发纯文本，长按可整条复制')
   assert.match(source, /splitImportJsonByDomain/, '发文件失败必须能降级分批——最缺权限的用户恰恰最可能发不出文件')
   // 域从审计补：解析 grok 的 stdout 推不出「这次要什么权限」（授权墙那段只有
   // device code），审计是平台自己落的真实调用记录

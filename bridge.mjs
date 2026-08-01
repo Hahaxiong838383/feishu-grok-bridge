@@ -499,13 +499,12 @@ async function startApp(cred, ctx, shared) {
   async function deliverConsoleGuidance(receiveId, guidance, receiveIdType = 'chat_id') {
     if (!guidance) return
     try {
-      const text = renderGuidanceText(guidance)
-      // 装得下就直接贴进卡片；装不下**只换通道不减内容**——JSON 永远要给到用户。
-      // （曾经的兜底是让用户「后台全选」，那会勾上 corehr/payroll/acs 等 11 个
-      //   禁止域，等于先开一个隐私风险窗口再让巡检收拾。）
-      const body = guidance.deliverAsFile
-        ? text
-        : `${text}\n\n\`\`\`json\n${JSON.stringify(guidance.importJson, null, 2)}\n\`\`\``
+      // 卡片只承载「为什么/去哪/几步」，**JSON 一律单独送**：
+      // 贴在卡片代码块里的内容只能框选，手机上几乎选不准；单独一条消息
+      // 长按就能整条复制。装不下的则走文件。无论哪种，内容都一字不减
+      //（曾经的兜底是让用户「后台全选」，那会勾上 corehr/payroll/acs 等
+      //  11 个禁止域，等于先开一个隐私风险窗口再让巡检收拾）。
+      const body = renderGuidanceText(guidance)
       await sendCard(
         client,
         receiveId,
@@ -520,7 +519,7 @@ async function startApp(cred, ctx, shared) {
         `asFile=${guidance.deliverAsFile ? 1 : 0}`,
         `json=${guidance.jsonChars}`,
       )
-      if (guidance.deliverAsFile && guidance.importJson) {
+      if (guidance.importJson) {
         await deliverGuidanceJson(receiveId, guidance, receiveIdType)
       }
     } catch (e) {
@@ -537,6 +536,14 @@ async function startApp(cred, ctx, shared) {
    */
   async function deliverGuidanceJson(receiveId, guidance, receiveIdType = 'chat_id') {
     const pretty = JSON.stringify(guidance.importJson, null, 2)
+    // 装得下就发纯文本：飞书里长按整条消息即可复制全文，比在卡片代码块里
+    // 框选可靠得多（手机端基本选不准）。scope 串不含反斜杠，过 sendText 的
+    // 换行清理后 JSON 仍可解析——已验证。
+    if (!guidance.deliverAsFile) {
+      await sendText(client, receiveId, pretty, receiveIdType)
+      log('lark console guidance json sent', `uid=${larkAuthTarget?.uid}`, `bytes=${pretty.length}`)
+      return
+    }
     try {
       await sendJsonFile(
         client,
