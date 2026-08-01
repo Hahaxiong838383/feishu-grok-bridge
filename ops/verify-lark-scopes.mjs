@@ -111,6 +111,21 @@ export function evaluateScopes({ uid = '', scopesText = '', statusText = '', req
   const tokenScopes = new Set(String(userIdentity.scope || '').split(/\s+/).filter(Boolean))
   const appId = String(statusDoc?.appId || scopesDoc?.appId || '')
 
+  // 飞书在权限不足的错误报文里会给出**带预填 scope 的申请页链接**，比我们自己
+  // 按 appId 拼的 /app/<id>/auth 更准（它直接指向要申请的那几项）。
+  // 2026-08-01 实测：撤掉 admin:app.info:readonly + application:application:self_manage
+  // 后连查询自身 scope 都会 99991672，而报文里就带着 console_url。
+  // 同一条教训 skill 里早有：「授权链接从飞书错误报文里提，不自拼」。
+  // ⚠️ 只取这一个字段——报文里还有 log_id 等，不该外泄到用户可见处。
+  const errDoc = scopesDoc?.error || statusDoc?.error || null
+  const consoleUrl = typeof errDoc?.console_url === 'string' && errDoc.console_url.startsWith('https://open.feishu.cn/')
+    ? errDoc.console_url
+    : null
+  // 报文点名缺的元权限：查询失败时它是唯一能说清「为什么连查都查不了」的依据
+  const blockedByScopes = Array.isArray(errDoc?.missing_scopes)
+    ? errDoc.missing_scopes.map(String).filter(Boolean)
+    : []
+
   const reachable = appScopes.size > 0 || tokenScopes.size > 0
   const missingInApp = required.filter((s) => !appScopes.has(s))
   const missingInToken = required.filter((s) => !tokenScopes.has(s))
@@ -131,6 +146,10 @@ export function evaluateScopes({ uid = '', scopesText = '', statusText = '', req
     // 缺口按域汇总——「缺 calendar 域 14 个」比平铺 14 行 scope 名可读得多
     missingByDomain: summarizeByDomain(missingInApp),
     forbidden,
+    // 飞书报文给的申请页链接（带预填 scope），比自拼的准；拿不到就是 null
+    consoleUrl,
+    // 连查询都被挡住时，报文点名缺的元权限——不记下来就只剩「查不到」三个字
+    blockedByScopes,
     // 应用侧有、token 没有 → 用户重新授权即可解决；应用侧就没有 → 只能去后台开通
     grantableByReauth: required.filter((s) => appScopes.has(s) && !tokenScopes.has(s)),
     ok:

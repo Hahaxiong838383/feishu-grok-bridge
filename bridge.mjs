@@ -3916,10 +3916,16 @@ async function main() {
       const { probeTenant } = await import('./ops/verify-lark-scopes.mjs')
       const { resolveProfile } = await import('./ops/lark-scope-profiles.mjs')
       const r = await probeTenant(uid, userRoot, resolveProfile('tenant-standard'))
-      if (r?.reachable) {
-        data = { appId: r.appId, missingInApp: r.missingInApp }
-        ttl = SCOPE_PROBE_TTL
+      // 探测被挡住（reachable=false）时也要把报文线索带出去——飞书给的
+      // console_url 比自拼的准，而 blockedByScopes 是唯一能说清"为什么连查都查不了"的依据
+      data = {
+        appId: r?.appId || null,
+        missingInApp: r?.reachable ? r.missingInApp : [],
+        consoleUrl: r?.consoleUrl || null,
+        blockedByScopes: r?.blockedByScopes || [],
       }
+      // 被元权限挡住是稳定状态（要人去后台才会变），不必用错误短 TTL 反复重探
+      ttl = r?.reachable || data.blockedByScopes.length ? SCOPE_PROBE_TTL : SCOPE_PROBE_TTL_ERR
     } catch (err) {
       log('lark scope probe error', uid, String(err?.message || err).slice(0, 100))
     }

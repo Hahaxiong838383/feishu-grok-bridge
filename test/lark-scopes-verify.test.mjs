@@ -99,12 +99,49 @@ test('隐私底线：结果对象不得含 openId / userName / token 等原始�
   assert.deepEqual(
     Object.keys(r).sort(),
     [
-      'appId', 'appScopeCount', 'forbidden', 'grantableByReauth', 'missingByDomain',
-      'missingInApp', 'missingInToken', 'ok', 'reachable', 'tokenScopeCount',
-      'tokenStatus', 'uid',
+      'appId', 'appScopeCount', 'blockedByScopes', 'consoleUrl', 'forbidden',
+      'grantableByReauth', 'missingByDomain', 'missingInApp', 'missingInToken',
+      'ok', 'reachable', 'tokenScopeCount', 'tokenStatus', 'uid',
     ],
     '字段集合必须是白名单，新增字段需显式评估隐私影响',
   )
+  // 2026-08-01 新增两字段的评估结论：
+  //   blockedByScopes —— 纯 scope 名数组，无任何用户标识
+  //   consoleUrl      —— 飞书给的申请页链接，含 clientID(appId)。appId 不是凭据
+  //                      （需配 secret 才能用），且用户本来就要拿它去后台。
+  //                      只取这一个字段，报文里的 log_id 等一概不带。
+})
+
+test('错误报文只提取白名单字段，不得夹带 log_id 等内部标识', () => {
+  const errPayload = JSON.stringify({
+    ok: false,
+    error: {
+      code: 99991672,
+      console_url: 'https://open.feishu.cn/page/scope-apply?clientID=cli_x&scopes=admin%3Aapp.info%3Areadonly',
+      missing_scopes: ['admin:app.info:readonly'],
+      log_id: '20260801145704B37B7AC323847875C567',
+      troubleshooter: 'https://open.feishu.cn/search?log_id=20260801145704B37B7AC323847875C567',
+    },
+  })
+  const r = evaluateScopes({ uid: 'u-e', scopesText: errPayload, statusText: '', required: REQUIRED })
+  assert.equal(r.reachable, false, '查不到就是查不到，不能因为拿到报文就算通')
+  assert.ok(r.consoleUrl.includes('scope-apply'), '申请页链接要取到')
+  assert.deepEqual(r.blockedByScopes, ['admin:app.info:readonly'])
+  const dumped = JSON.stringify(r)
+  assert.ok(!dumped.includes('20260801145704'), 'log_id 不得进结果')
+  assert.ok(!dumped.includes('troubleshooter'), '排查链接不得进结果')
+})
+
+test('非官方域的 console_url 一律丢弃', () => {
+  for (const bad of ['http://evil.com/x', 'https://open.feishu.cn.evil.com/x']) {
+    const r = evaluateScopes({
+      uid: 'u-e',
+      scopesText: JSON.stringify({ ok: false, error: { console_url: bad } }),
+      statusText: '',
+      required: REQUIRED,
+    })
+    assert.equal(r.consoleUrl, null, `${bad} 应被拒绝`)
+  }
   // 2026-08-01 新增 forbidden / missingByDomain 时按此断言要求逐个评估过：
   // 两者都只由 scope 名派生（域名 + 计数 + scope 名样本），不引入任何用户标识。
 })

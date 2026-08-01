@@ -104,3 +104,45 @@ test('渲染文案：说清「点授权卡没用」，且不含任何凭据', ()
 test('渲染空引导不炸', () => {
   assert.equal(renderGuidanceText(null), '')
 })
+
+// ---- 探测被元权限挡住（2026-08-01 真实形态）----
+// 川哥在后台撤权后，连 `lark-cli auth scopes` 都返回 99991672：
+// missing_scopes=[admin:app.info:readonly, application:application:self_manage]
+// 此时 missingInApp 必然为空——平台连"缺什么"都查不出来。
+
+test('探测被挡住 → 仍要出引导，不能因为 missingInApp 为空就沉默', () => {
+  const g = buildGuidance({
+    uid: 'u-x',
+    appId: APP,
+    missingInApp: [], // 查都查不了，自然是空
+    blockedByScopes: ['admin:app.info:readonly', 'application:application:self_manage'],
+  })
+  assert.ok(g, '这种状态最需要引导，绝不能返回 null')
+  assert.deepEqual(g.blockedByScopes, ['admin:app.info:readonly', 'application:application:self_manage'])
+})
+
+test('优先用飞书报文给的链接——它带预填 scope，比自拼的准', () => {
+  const feishu = 'https://open.feishu.cn/page/scope-apply?clientID=cli_x&scopes=admin%3Aapp.info%3Areadonly'
+  const g = buildGuidance({
+    uid: 'u-x', appId: APP, missingInApp: MISSING, feishuConsoleUrl: feishu,
+  })
+  assert.equal(g.url, feishu, '有飞书给的就不该用自拼的')
+})
+
+test('飞书链接非法/非官方域 → 退回自拼，不能把用户送去外部地址', () => {
+  for (const bad of ['http://evil.com/x', 'https://open.feishu.cn.evil.com/x', '', null, 123]) {
+    const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: MISSING, feishuConsoleUrl: bad })
+    assert.equal(g.url, `https://open.feishu.cn/app/${APP}/auth`, `${bad} 应被拒绝`)
+  }
+})
+
+test('被挡住时的文案要先讲清「我连缺什么都查不到」', () => {
+  const g = buildGuidance({
+    uid: 'u-x', appId: APP, missingInApp: [],
+    blockedByScopes: ['admin:app.info:readonly'],
+  })
+  const text = renderGuidanceText(g)
+  assert.match(text, /连"你缺哪些权限"我都查不出来/)
+  assert.match(text, /admin:app\.info:readonly/, '必须点名要补哪几项')
+  assert.ok(!/ou_[a-z0-9]{16,}/.test(text))
+})
