@@ -221,3 +221,71 @@ test('共享行为代码禁止固化具体用户或 App 标识', async () => {
     assert.doesNotMatch(source, /\b(?:cli|ou|oc)_[A-Za-z0-9]{12,}\b/, `${relative} 固化了用户标识`)
   }
 })
+
+// 跨作用域引用会在**运行时**才炸，node --check 和 import 都抓不到。
+// 2026-08-01 真机：权限对账命令上线即 `handler crash probeScopesForAuth is not
+// defined`——那个函数定义在 main 作用域，而命令分发在 startApp 里够不着。
+// 用户发「权限」完全没反应，而 healthz 一切正常、测试全绿。
+//
+// 这条测试用括号配对定位「包含命令分发的最内层具名函数」，再确认它引用的
+// 每个本地函数都定义在同一函数体内。比正则和括号深度可靠——那两种我都错过。
+
+// 跨作用域引用只在**运行时**炸，node --check 和 import 都抓不到。
+// 2026-08-01 真机：权限对账命令上线即 `handler crash probeScopesForAuth is not
+// defined`——那个函数定义在 main 里，而命令分发在 startApp，两者是**兄弟作用域**，
+// 够不着。用户发「权限」毫无反应，而 healthz 正常、测试全绿、部署也"成功"。
+//
+// 判据不是「定义在同一函数体内」（那样会误杀 log 这类从外层捕获的闭包变量），
+// 而是「定义所在的作用域必须**包含**引用点」——祖先可见，兄弟不可见。
+test('命令分发引用的本地函数，其作用域必须包含引用点', async () => {
+  const src = await fs.readFile(bridgeUrl, 'utf8')
+  const mark = src.indexOf("=== 'scopes'")
+  assert.ok(mark > 0, '找不到权限对账分支')
+
+  const bodyRangeOf = (defIdx) => {
+    const open = src.indexOf('{', defIdx)
+    if (open < 0) return null
+    let depth = 0
+    for (let i = open; i < src.length; i += 1) {
+      if (src[i] === '{') depth += 1
+      else if (src[i] === '}') {
+        depth -= 1
+        if (depth === 0) return [open, i]
+      }
+    }
+    return null
+  }
+
+  // 某位置的最内层包含作用域；不在任何函数体内 → 模块顶层（对全文件可见）
+  const enclosingScope = (idx) => {
+    let best = [0, src.length]
+    for (const m of src.matchAll(/\bfunction\s+[A-Za-z_$][\w$]*\s*\(/g)) {
+      const r = bodyRangeOf(m.index)
+      if (r && r[0] < idx && idx < r[1] && r[0] > best[0]) best = r
+    }
+    return best
+  }
+
+  // 分支正文，剔除注释（注释里提函数名不算引用）
+  const blk = src
+    .slice(mark, src.indexOf("=== 'menu'", mark))
+    .split('\n')
+    .filter((l) => {
+      const t = l.trim()
+      return !t.startsWith('//') && !t.startsWith('*') && !t.startsWith('/*')
+    })
+    .join('\n')
+
+  const offenders = []
+  for (const m of src.matchAll(/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g)) {
+    const name = m[1]
+    if (!new RegExp(`\\b${name}\\s*\\(`).test(blk)) continue
+    const scope = enclosingScope(m.index)
+    if (!(scope[0] <= mark && mark <= scope[1])) offenders.push(name)
+  }
+  assert.deepEqual(
+    offenders,
+    [],
+    `这些函数定义在兄弟作用域，命令分支调用它们会 ReferenceError：${offenders.join(', ')}`,
+  )
+})
