@@ -18,8 +18,13 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import { checkMemoryHealth, healthSummary, MEMORY_ROOT, USERS_ROOT } from '../lib/memory-health.mjs'
+// users.json 的位置走 bridge 的唯一真源（H_USERS_FILE，默认 /srv/h-platform/users.json）。
+// ⚠️ 这里原本自己造了个 H_USERS_JSON —— 全仓只有本文件用，而 bridge 认的是
+// H_USERS_FILE。于是 Mini 上（.env 里配的正是 H_USERS_FILE）巡检退回 dev198 的默认
+// 路径、直接 ENOENT，工具事实上只能在 dev198 跑。判据不能有两份，**配置键同理**。
+import { usersFilePath } from '../lib/app-registry.mjs'
 
-const USERS_JSON = process.env.H_USERS_JSON || '/srv/h-platform/users.json'
+const USERS_JSON = usersFilePath()
 const SITE = process.env.H_EXECUTION_SITE || 'dev198'
 
 async function readJson(file) {
