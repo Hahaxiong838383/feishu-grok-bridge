@@ -243,3 +243,51 @@ test('memory-sync 接线：导出在导入前；导入剥托管区并按剥后�
   assert.match(body, /scrubSecrets\(importBody\)/)
   assert.doesNotMatch(body, /scrubSecrets\(content\)/)
 })
+
+test('MCP 兜底：sqlite 直读不可用时经 memory_recent/read_page 导出（Mini node22 场景）', async () => {
+  const http = await import('node:http')
+  const uid = 'u-mcpfallback'
+  await mkGrokTree(uid) // 有 .grok/memory 但**不建 db** → 直读必失败（no db）
+  const calls = []
+  const server = http.createServer((req, res) => {
+    let raw = ''
+    req.on('data', (c) => (raw += c))
+    req.on('end', () => {
+      const body = JSON.parse(raw)
+      const { name, arguments: args } = body.params
+      calls.push({ name, args })
+      const payload =
+        name === 'memory_recent'
+          ? { hits: [{ path: 'preferences/mcp.md', title: 'MCP 偏好', rank: 1 }] }
+          : { path: 'preferences/mcp.md', title: 'MCP 偏好', body: '# MCP 偏好\n\n- 走服务 API 读到的偏好内容。' }
+      res.setHeader('Content-Type', 'application/json')
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ text: JSON.stringify(payload) }], isError: false } }))
+    })
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  const port = server.address().port
+  try {
+    const r = await ensureNativeExport(uid, { mem: { port, token: 'tok-test' } })
+    assert.equal(r.ok, true, `应经 MCP 成功：${r.reason || ''}`)
+    assert.equal(r.changed, true)
+    const out = await fs.readFile(path.join(process.env.H_USERS_ROOT, uid, '.grok', 'memory', 'MEMORY.md'), 'utf8')
+    assert.ok(out.includes('[preferences/mcp.md]'), 'MCP 页锚缺失')
+    assert.ok(out.includes('走服务 API 读到的偏好内容'), 'MCP 页正文缺失')
+    // 作用域必须显式钉死（沙箱无 hooks 判空陷阱同源）
+    for (const c of calls) {
+      assert.equal(c.args.workspace, 'default', `${c.name} 漏 workspace`)
+      assert.equal(c.args.project, '_global', `${c.name} 作用域不对`)
+    }
+  } finally {
+    server.close()
+  }
+})
+
+test('sqlite 与 MCP 双失败 → fail-safe 不动现有文件', async () => {
+  const uid = 'u-doublefail'
+  const file = await mkGrokTree(uid, '# Global Memory\n\n- 既有内容别动我\n')
+  const r = await ensureNativeExport(uid, { mem: { port: 1, token: 'tok' } }) // 端口 1 必连不上
+  assert.equal(r.ok, false)
+  assert.match(r.reason, /双失败/)
+  assert.equal(await fs.readFile(file, 'utf8'), '# Global Memory\n\n- 既有内容别动我\n')
+})
