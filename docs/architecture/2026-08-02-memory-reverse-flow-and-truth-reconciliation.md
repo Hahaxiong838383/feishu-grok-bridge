@@ -134,3 +134,17 @@ ai-memory（hub，唯一可编辑真源）
 | D5 | memory_search 连字符教法补丁 | 随 D1 一起 | 已实锤的静默失败坑 |
 
 署名：cc（Claude）| 2026-08-02
+
+---
+
+## 附：D2 探针结果（2026-08-02，实施日补记）
+
+用川哥自己号的 BYOS 订阅凭据（OAuth JWT）经 xray 通道实测 `api.x.ai/v1`：
+
+| 请求 | 结果 | 含义 |
+|---|---|---|
+| `GET /v1/models` | 200，模型清单正常 | 凭据与通道本身是好的（对照组） |
+| `GET /v1/embedding-models` | **200 `{"models":[]}`** | 端点存在、鉴权通过，**但该订阅 team 无任何 embedding 模型** |
+| `POST /v1/embeddings`（探路名） | 404 `does not exist or your team … does not have access` | 同上 |
+
+**结论：BYOS 通道下 grok 原生向量腿暂不可开启**——不是网络或配置问题，是 xAI 未向该订阅开放 embedding 模型。跟进方式：定期（或用户反馈检索变强时）重打 `GET /v1/embedding-models`，清单非空当天在 `USER_GROK_CONFIG_TEMPLATE` 的 `[memory.embedding]` 配上 model 即点亮。在此之前，导出腿的 **ASCII 锚设计是原生检索的唯一通路**（D1 已按此实现）。

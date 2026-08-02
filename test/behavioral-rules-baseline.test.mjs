@@ -19,12 +19,12 @@ test('预置基线非空且规模合理（锚：模板真的被读进来了）',
   assert.ok(RULES.length < 20000, `模板过长会挤占每轮对话的上下文：${RULES.length} 字符`)
 })
 
-test('预置 24 条 P 规则', () => {
+test('预置 25 条 P 规则', () => {
   const ps = RULES.match(/^### P\d\d /gm) || []
-  assert.equal(ps.length, 24, `预置规则条数不对：${ps.length}`)
+  assert.equal(ps.length, 25, `预置规则条数不对：${ps.length}`)
   // 编号必须连续，缺号说明下放时漏了或改错了
   const nums = ps.map((s) => Number(s.match(/P(\d\d)/)[1]))
-  assert.deepEqual(nums, Array.from({ length: 24 }, (_, i) => i + 1))
+  assert.deepEqual(nums, Array.from({ length: 25 }, (_, i) => i + 1))
 })
 
 test('P07 规则晋升循环必须在——它是整份文件的发动机', () => {
@@ -72,4 +72,23 @@ test('注册表仍指向同一份内容（后台可读可改可重置）', async
   const rules = PROFILE_FILES.find((f) => f.key === 'rules')
   assert.equal(rules.rel, 'workspace/BEHAVIORAL_RULES.md')
   assert.equal(await defaultContentFor('u-test', 'rules'), RULES)
+})
+
+test('P25：偏好写记忆 + 不一致请用户定（D4，2026-08-02）', async () => {
+  const fs = await import('node:fs/promises')
+  const text = await fs.readFile(new URL('../lib/data/default-behavioral-rules.md', import.meta.url), 'utf8')
+  const p25 = text.split('### P25')[1]?.split('### ')[0] || ''
+  assert.ok(p25.includes('scope: "global"') || p25.includes('scope:"global"'), 'P25 缺常驻偏好写入姿势')
+  assert.ok(p25.includes('SOUL.md'), 'P25 缺 SOUL.md 分工')
+  assert.ok(p25.includes('摆给用户确认') || p25.includes('请用户'), 'P25 缺人工仲裁指引')
+  assert.ok(!p25.includes('代改') || p25.includes('不要代改'), 'P25 不得允许代改 SOUL')
+})
+
+test('存量升级：24 条版已登记为 legacy（一字未改的租户能升到 25 条）', async () => {
+  const fs = await import('node:fs/promises')
+  const src = await fs.readFile(new URL('../lib/profile-files.mjs', import.meta.url), 'utf8')
+  assert.ok(src.includes('legacy-behavioral-rules-2026-08-01.md'), '24 条版快照未登记')
+  assert.ok(src.includes('LEGACY_BEHAVIORAL_RULES_V2401]'), 'legacyValues 未包含 24 条版')
+  const legacy = await fs.readFile(new URL('../lib/data/legacy-behavioral-rules-2026-08-01.md', import.meta.url), 'utf8')
+  assert.ok(legacy.includes('### P24') && !legacy.includes('### P25'), 'legacy 快照内容不对')
 })
