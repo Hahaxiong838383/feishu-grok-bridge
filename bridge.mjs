@@ -275,6 +275,19 @@ async function pushMirror(uid, org) {
       // engine 必传：健康判据按引擎分派，不传会把 kimi/omp 用户按 grok 判成故障
       const m = await buildMirror(uid, { engine: engineByUid.get(uid) })
       if (m) {
+        // H-D3 双真源冲突检测（SOUL vs 常驻记忆）：吃 mirror 的 pages（同源，
+        // excerpt 与后台展示的正文必然对得上），结论随 mirror 推给用户后台。
+        // 指纹门控在 detect 内部——内容没变零开销。失败只降级（mirror 里
+        // scanOk=false 可见），不拖垮镜像推送。
+        if (process.env.H_MEMORY_CONFLICT !== '0') {
+          try {
+            const { detectMemoryConflicts, conflictsForMirror } = await import('./lib/memory-conflict.mjs')
+            const cState = await detectMemoryConflicts(uid, { pages: m.pages, log })
+            m.conflicts = conflictsForMirror(cState)
+          } catch (e) {
+            log('memory conflict detect fail', uid, String(e.message || e).slice(0, 120))
+          }
+        }
         const h = mirrorHash(m)
         if (mirrorSent.get(uid) !== h) {
           await memCtl.pushMemoryMirror(uid, m)

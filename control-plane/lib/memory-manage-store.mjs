@@ -22,6 +22,12 @@ function safeUidFile(dir, uid, suffix) {
   return path.join(dir, `${safe}.${suffix}.json`)
 }
 
+/** 队列/日志里的展示名：resolve-conflict 没有 path，别让它冒充「SOUL.md」。 */
+function opDisplay(op) {
+  if (op.kind === 'resolve-conflict') return `记忆校准 ${op.conflictId || ''}`.trim()
+  return String(op.path || op.profileKey || 'SOUL.md')
+}
+
 export function createMemoryManageStore(dir, { log = () => {} } = {}) {
   const ready = fs.mkdir(dir, { recursive: true })
 
@@ -69,7 +75,7 @@ export function createMemoryManageStore(dir, { log = () => {} } = {}) {
       const item = { ...op, id: crypto.randomUUID().slice(0, 8), at: new Date().toISOString() }
       st.pending.push(item)
       await writeJsonUnlocked(file, st)
-      log('memory op queued', uid, op.kind, String(op.path || op.profileKey || 'SOUL.md'))
+      log('memory op queued', uid, op.kind, opDisplay(op))
       return { ok: true, id: item.id }
     })
   }
@@ -92,7 +98,7 @@ export function createMemoryManageStore(dir, { log = () => {} } = {}) {
           st.done.unshift({
             id: op.id,
             kind: op.kind,
-            path: op.path || op.profileKey || 'SOUL.md',
+            path: opDisplay(op),
             ok: Boolean(r.ok),
             error: r.ok ? undefined : String(r.error || '').slice(0, 160),
             doneAt: new Date().toISOString(),
@@ -114,7 +120,7 @@ export function createMemoryManageStore(dir, { log = () => {} } = {}) {
     return withFileMutationQueue(file, async () => {
       const st = await readJson(file, { pending: [], done: [] })
       return {
-        pending: st.pending.map((o) => ({ id: o.id, kind: o.kind, path: o.path || o.profileKey || 'SOUL.md', at: o.at })),
+        pending: st.pending.map((o) => ({ id: o.id, kind: o.kind, path: opDisplay(o), at: o.at })),
         done: st.done.slice(0, 10),
       }
     })

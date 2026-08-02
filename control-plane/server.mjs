@@ -1478,6 +1478,42 @@ async function main() {
             // ——执行面 3aae526 起就在推 health，而落盘的一直是这个 clean，
             // 于是生产 11 个镜像无一带 health，界面永远拿不到判据。
             health: cleanHealth(m.health),
+            // H-D3 双真源冲突（SOUL vs 常驻记忆）：用户后台「记忆校准」仲裁卡的数据。
+            // scanOk=false 必须原样透传——「检测暂不可用」与「无冲突」在界面上必须分开说。
+            conflicts:
+              m.conflicts && typeof m.conflicts === 'object'
+                ? {
+                    scanOk: m.conflicts.scanOk !== false,
+                    lastScanAt: m.conflicts.lastScanAt ? String(m.conflicts.lastScanAt).slice(0, 32) : null,
+                    lastOkScanAt: m.conflicts.lastOkScanAt
+                      ? String(m.conflicts.lastOkScanAt).slice(0, 32)
+                      : null,
+                    error: m.conflicts.error ? String(m.conflicts.error).slice(0, 160) : null,
+                    open: (Array.isArray(m.conflicts.open) ? m.conflicts.open : []).slice(0, 20).map((c) => ({
+                      id: String(c?.id || '').slice(0, 16),
+                      topic: String(c?.topic || '').slice(0, 120),
+                      soul: { excerpt: String(c?.soul?.excerpt || '').slice(0, 600) },
+                      memory: {
+                        excerpt: String(c?.memory?.excerpt || '').slice(0, 600),
+                        path: String(c?.memory?.path || '').slice(0, 200),
+                        project: String(c?.memory?.project || '').slice(0, 64),
+                        updatedAt: c?.memory?.updatedAt ? String(c.memory.updatedAt).slice(0, 32) : null,
+                      },
+                      detectedAt: c?.detectedAt ? String(c.detectedAt).slice(0, 32) : null,
+                    })),
+                    dismissed: Math.max(0, Math.min(999, Number(m.conflicts.dismissed) || 0)),
+                    resolved: (Array.isArray(m.conflicts.resolved) ? m.conflicts.resolved : [])
+                      .slice(0, 10)
+                      .map((r) => ({
+                        id: String(r?.id || '').slice(0, 16),
+                        topic: String(r?.topic || '').slice(0, 120),
+                        choice: ['memory', 'soul', 'custom', 'dismiss'].includes(String(r?.choice || ''))
+                          ? String(r.choice)
+                          : '',
+                        decidedAt: r?.decidedAt ? String(r.decidedAt).slice(0, 32) : null,
+                      })),
+                  }
+                : null,
           }
           await memoryManage.saveMirror(who, clean)
           log('memory mirror', who, `pages=${clean.totals.pages}`, `q=${clean.quarantined.length}`)
@@ -2227,12 +2263,28 @@ async function main() {
           // 用户操作只入队；执行面轮询后在**该用户自己的实例**上执行。
           const body = await readBody(req, 128 * 1024)
           const kind = String(body.action || '')
-          if (!['edit', 'delete', 'soul', 'profile', 'profile-reset'].includes(kind)) {
+          if (!['edit', 'delete', 'soul', 'profile', 'profile-reset', 'resolve-conflict'].includes(kind)) {
             return json(res, 400, { ok: false, error: 'bad action' })
           }
           const PROFILE_KEYS = ['soul', 'agents-global', 'agents-workspace', 'rules']
           const op = { kind }
-          if (kind === 'soul') {
+          if (kind === 'resolve-conflict') {
+            // H-D3 仲裁判决：只带 conflictId + 选择，正文替换发生在执行面
+            //（那边持有磁盘真源做乐观锁）。id 是执行面生成的 12 位 hash。
+            const cid = String(body.conflictId || '').trim()
+            if (!/^[0-9a-f]{6,16}$/.test(cid)) return json(res, 400, { ok: false, error: 'bad conflictId' })
+            const choice = String(body.choice || '')
+            if (!['memory', 'soul', 'custom', 'dismiss'].includes(choice)) {
+              return json(res, 400, { ok: false, error: 'bad choice' })
+            }
+            op.conflictId = cid
+            op.choice = choice
+            if (choice === 'custom') {
+              const custom = String(body.custom || '').trim()
+              if (!custom) return json(res, 400, { ok: false, error: 'empty custom' })
+              op.custom = custom.slice(0, 500)
+            }
+          } else if (kind === 'soul') {
             op.content = String(body.content || '').slice(0, 16_000)
           } else if (kind === 'profile' || kind === 'profile-reset') {
             const pk = String(body.profileKey || '')

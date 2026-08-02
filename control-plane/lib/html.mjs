@@ -2038,6 +2038,7 @@ function memoryPaneBody() {
     </div>
   </div>
 </div>
+<div id="memConflicts"></div>
 <div id="memQuar"></div>
 <div id="memSync"></div>
 </div>`
@@ -2420,8 +2421,93 @@ async function memLoad(){
     q.append(memEl('p','tiny sect-d','以下内容命中敏感词被拦在执行机，没有同步进记忆。如属误拦请联系管理员。'))
     qs.forEach(x=>{ q.append(memEl('div','tiny mono','· '+x.path+'（命中：'+(x.hit||[]).join('、')+'）')) })
   }
+  memConflictsRender()
   memSyncRender()
   if(MEM_SEL>=0 && MEM_SEL<pages.length) memPick(MEM_SEL)
+}
+// ── 记忆校准（H-D3）：SOUL.md 与长期记忆对同一件事说法不一致时，请用户仲裁。
+// 判决下发执行机：赢家版本写进输家载体（两处改一致），输家原文留档可查。
+// scanOk=false 必须显式说「检测暂不可用」——那不是「无冲突」（故障不得伪装成正常）。
+function memConflictsRender(){
+  const box = document.getElementById('memConflicts'); if(!box) return
+  box.replaceChildren()
+  const C = MEM && MEM.conflicts
+  if(!C) return
+  const open = C.open || []
+  const resolved = C.resolved || []
+  if(!open.length && !resolved.length && C.scanOk) return
+  const h = memEl('div','sect-t'); h.append(memEl('span',null,'记忆校准')); h.style.marginTop='16px'
+  box.append(h)
+  if(!C.scanOk){
+    const w = memEl('span','badge b-warn','冲突检测暂不可用')
+    w.title = (C.error||'') + (C.lastOkScanAt ? ('；上次成功检测：'+hWhen(C.lastOkScanAt,true)) : '')
+    const wrap = memEl('div',null); wrap.style.margin='4px 0 8px'; wrap.append(w)
+    wrap.append(memEl('span','tiny',' 稍后会自动重试；这不代表没有冲突。'))
+    box.append(wrap)
+  }
+  if(open.length){
+    box.append(memEl('p','tiny sect-d',
+      '助手发现 SOUL.md 和长期记忆对同一件事的说法不一致。选一个作准，另一处会自动改成一致；被替换的原文会留档，可在下方历史里查。'))
+    open.forEach(c=>{
+      const card = memEl('div',null)
+      card.style.cssText='border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0'
+      const t = memEl('div',null,c.topic||'同一信息两处说法不一致')
+      t.style.cssText='font-weight:650;font-size:13px;margin-bottom:6px'
+      card.append(t)
+      const grid = memEl('div',null)
+      grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px'
+      const side = (label, excerpt, srcLine)=>{
+        const s = memEl('div',null)
+        s.style.cssText='border:1px solid var(--line);border-radius:6px;padding:7px 9px;min-width:0'
+        const l = memEl('div','tiny',label); l.style.cssText='font-weight:600;margin-bottom:3px'
+        s.append(l)
+        const e = memEl('div',null,excerpt)
+        e.style.cssText='font:12px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word'
+        s.append(e)
+        if(srcLine){ const m = memEl('div','tiny mono',srcLine); m.style.cssText='opacity:.65;margin-top:4px'; s.append(m) }
+        return s
+      }
+      const memWhen = c.memory && c.memory.updatedAt ? ('，更新于 '+hAgo(c.memory.updatedAt)) : ''
+      grid.append(side('长期记忆', c.memory&&c.memory.excerpt||'', '出处：'+(c.memory&&c.memory.project||'')+'/'+(c.memory&&c.memory.path||'')+memWhen))
+      grid.append(side('SOUL.md', c.soul&&c.soul.excerpt||'', '出处：人格档案 SOUL.md'))
+      card.append(grid)
+      const btns = memEl('div',null)
+      btns.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center'
+      const mk=(label,cls,fn)=>{ const b=memEl('button',cls,label); b.onclick=fn; return b }
+      btns.append(mk('以记忆为准','btn sm',()=>memResolve(c,'memory')))
+      btns.append(mk('以 SOUL.md 为准','btn sm ghost',()=>memResolve(c,'soul')))
+      btns.append(mk('都不对，我来写','btn sm ghost',()=>{
+        const v = prompt('输入正确的说法（两处都会改成这个）：', c.memory&&c.memory.excerpt||'')
+        if(v && v.trim()) memResolve(c,'custom',v.trim())
+      }))
+      btns.append(mk('不是冲突，忽略','btn sm ghost',()=>memResolve(c,'dismiss')))
+      if(c.detectedAt){ const d = memEl('span','tiny','发现于 '+hAgo(c.detectedAt)); d.style.opacity='.65'; btns.append(d) }
+      card.append(btns)
+      box.append(card)
+    })
+  }
+  if(resolved.length){
+    const d = document.createElement('details'); d.style.marginTop='6px'
+    const s = document.createElement('summary'); s.className='tiny'; s.style.cursor='pointer'
+    s.textContent = '已校准 '+resolved.length+' 项（被替换的原文有留档）'
+    d.append(s)
+    const CN = {memory:'以记忆为准', soul:'以 SOUL.md 为准', custom:'手动改写', dismiss:'忽略'}
+    resolved.forEach(r=>{
+      d.append(memEl('div','tiny mono','· '+(r.topic||r.id)+' — '+(CN[r.choice]||r.choice)
+        +(r.decidedAt ? ('  '+String(r.decidedAt).slice(5,16).replace('T',' ')) : '')))
+    })
+    box.append(d)
+  }
+}
+function memResolve(c, choice, custom){
+  const body = {action:'resolve-conflict', conflictId:c.id, choice}
+  if(choice==='custom') body.custom = custom
+  const LB = {memory:'按记忆校准', soul:'按 SOUL.md 校准', custom:'按你的版本校准', dismiss:'忽略该冲突'}
+  memOp(body,{
+    label: LB[choice]||'校准',
+    acceptDone:true,
+    verify:(mirror)=>{ const cf=mirror&&mirror.conflicts; return Boolean(cf && !(cf.open||[]).some(x=>x.id===c.id)) },
+  })
 }
 // 同步账本：助手自己攒的记忆是怎么进到这个库里来的。
 // 没有这块时，用户看到「它没记住我说的话」完全无从判断是没同步、被卡口拦了，
