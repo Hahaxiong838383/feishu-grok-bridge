@@ -2160,6 +2160,11 @@ const MEMORY_CSS = `
 .memcf .vs>div{background:var(--surface);border-radius:10px;padding:8px 11px;min-width:0}
 .memcf .vs .src{font-size:10.5px;color:var(--text-3);margin-bottom:2px}
 .memcf .vs .ex{font:11.5px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
+.memcf .prog{display:flex;gap:8px;align-items:center;font-size:12.5px;color:var(--pend-fg);
+ padding:4px 0;line-height:1.6}
+.memcf .prog .spin{flex:none;border-color:var(--pend-fg);border-top-color:transparent}
+.memcf-done{background:var(--ok-bg);color:var(--ok-fg);border-radius:12px;
+ padding:10px 14px;font-size:12.5px;font-weight:600;margin:0 0 12px}
 @media (max-width:760px){
  .memsplit{grid-template-columns:1fr}
  .memdwrap{display:none;position:fixed;inset:0;z-index:60;background:rgba(20,22,26,.4);
@@ -2329,6 +2334,10 @@ async function rtLoad(){
 }
 
 let MEM = null, MEM_SEL = -1, MEM_PENDING = null, MEM_ARCH_OPEN = false
+// 冲突判决的界面在途/完成态（v1.37.1）：判决执行要过 10s 队列轮询 + mirror 回推，
+// 二三十秒很正常。没有这两个态时，点完按钮到卡片消失之间整卡纹丝不动，
+// 用户以为没点上（川哥真机反馈）。busy 从点击瞬间到 op 结算；done 是 5 秒确认横幅。
+let MEM_CF_BUSY = null, MEM_CF_DONE = null
 let MEM_META = { lifecycle:'long', cognitiveType:'semantic', kind:'fact', pinned:false, expOpen:false }
 function memEl(tag, cls, text){ const e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e }
 function memIsMobile(){ const w=innerWidth||document.documentElement.clientWidth||1280; return w<=760 }
@@ -2540,6 +2549,16 @@ function memConflictsRender(){
   if(!C) return
   const open = C.open || []
   const resolved = C.resolved || []
+  if(MEM_CF_DONE && Date.now() > MEM_CF_DONE.until) MEM_CF_DONE = null
+  // 判决完成后的 5 秒确认横幅：从「正在校准…」直接跳到卡片消失太突兀，
+  // 用户不确定刚才那下算不算数
+  if(MEM_CF_DONE){
+    const d = memEl('div','memcf-done',
+      MEM_CF_DONE.choice==='dismiss'
+        ? '已忽略，这条不再提示。'
+        : '已校准，两处说法已改成一致；被替换的原文在「已校准」历史里留档。')
+    box.append(d)
+  }
   if(!open.length && !resolved.length && C.scanOk) return
   if(!C.scanOk){
     const w = memEl('span','badge b-warn','冲突检测暂不可用')
@@ -2566,18 +2585,34 @@ function memConflictsRender(){
     vs.append(side('长期记忆里'+memWhen+' · '+(c.memory&&c.memory.path||''), c.memory&&c.memory.excerpt))
     vs.append(side('人格设定 SOUL.md 里', c.soul&&c.soul.excerpt))
     inner.append(vs)
-    const btns = memEl('div',null)
-    btns.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center'
-    const mk=(label,cls,fn)=>{ const b=memEl('button',cls,label); b.onclick=fn; return b }
-    btns.append(mk('以记忆为准','btn sm',()=>memResolve(c,'memory')))
-    btns.append(mk('以 SOUL.md 为准','btn sm ghost',()=>memResolve(c,'soul')))
-    btns.append(mk('都不对，我来写','btn sm ghost',()=>{
-      const v = prompt('输入正确的说法（两处都会改成这个）：', c.memory&&c.memory.excerpt||'')
-      if(v && v.trim()) memResolve(c,'custom',v.trim())
-    }))
-    btns.append(mk('不是冲突，忽略','btn sm ghost',()=>memResolve(c,'dismiss')))
-    if(c.detectedAt){ const dt = memEl('span','tiny','发现于 '+hAgo(c.detectedAt)); dt.style.opacity='.65'; btns.append(dt) }
-    inner.append(btns)
+    const busyHere = MEM_CF_BUSY && MEM_CF_BUSY.id === c.id
+    const busyElse = (MEM_CF_BUSY && MEM_CF_BUSY.id !== c.id) || Boolean(MEM_PENDING)
+    if(busyHere){
+      // 在途态替换按钮区：判决要过队列下发 + 执行机写回 + 快照回推，二三十秒正常
+      const prog = memEl('div','prog')
+      const sp = memEl('span','spin'); prog.append(sp)
+      prog.append(memEl('span',null, MEM_CF_BUSY.choice==='dismiss'
+        ? ' 正在忽略这条…'
+        : ' 正在校准：写回两处并等执行机确认，通常二三十秒。完成后这张卡会自动消失，你可以先做别的。'))
+      inner.append(prog)
+    } else {
+      const btns = memEl('div',null)
+      btns.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center'
+      const mk=(label,cls,fn)=>{
+        const b=memEl('button',cls,label); b.onclick=fn
+        if(busyElse){ b.disabled=true; b.title='有一个改动正在下发，等它完成再操作' }
+        return b
+      }
+      btns.append(mk('以记忆为准','btn sm',()=>memResolve(c,'memory')))
+      btns.append(mk('以 SOUL.md 为准','btn sm ghost',()=>memResolve(c,'soul')))
+      btns.append(mk('都不对，我来写','btn sm ghost',()=>{
+        const v = prompt('输入正确的说法（两处都会改成这个）：', c.memory&&c.memory.excerpt||'')
+        if(v && v.trim()) memResolve(c,'custom',v.trim())
+      }))
+      btns.append(mk('不是冲突，忽略','btn sm ghost',()=>memResolve(c,'dismiss')))
+      if(c.detectedAt){ const dt = memEl('span','tiny','发现于 '+hAgo(c.detectedAt)); dt.style.opacity='.65'; btns.append(dt) }
+      inner.append(btns)
+    }
     cf.append(inner)
     box.append(cf)
   })
@@ -2595,13 +2630,25 @@ function memConflictsRender(){
   }
 }
 function memResolve(c, choice, custom){
+  if(MEM_PENDING || MEM_CF_BUSY) return
   const body = {action:'resolve-conflict', conflictId:c.id, choice}
   if(choice==='custom') body.custom = custom
   const LB = {memory:'按记忆校准', soul:'按 SOUL.md 校准', custom:'按你的版本校准', dismiss:'忽略该冲突'}
+  // 点击瞬间先进入在途态再发请求——反馈不能等 fetch 往返
+  MEM_CF_BUSY = { id:c.id, choice }
+  memConflictsRender()
   memOp(body,{
     label: LB[choice]||'校准',
     acceptDone:true,
     verify:(mirror)=>{ const cf=mirror&&mirror.conflicts; return Boolean(cf && !(cf.open||[]).some(x=>x.id===c.id)) },
+  }).then((ok)=>{
+    const was = MEM_CF_BUSY; MEM_CF_BUSY = null
+    if(ok && was){
+      MEM_CF_DONE = { choice:was.choice, until:Date.now()+5000 }
+      setTimeout(memConflictsRender, 5300)
+    }
+    memConflictsRender()
+    memMetersRender()
   })
 }
 // 同步账本：助手自己攒的记忆是怎么进到这个库里来的。
