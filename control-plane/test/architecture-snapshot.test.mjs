@@ -81,21 +81,37 @@ test('没有独立健康信号的组件保持未知或已接线，不能被站�
   assert.equal(snapshot.sites.mini.status, 'unknown')
 })
 
-test('架构注册表的真实代码路径存在，且页面描述使用 H 引擎产品名', () => {
-  const root = path.resolve(import.meta.dirname, '../..')
+test('架构注册表的真实代码路径存在，且页面描述使用 H 引擎产品名', (t) => {
+  const planeRoot = path.resolve(import.meta.dirname, '..')
+  const repoRoot = path.resolve(planeRoot, '..')
+  // 生产只部署 control-plane/ 子树（如 /srv/h-control/app），repoRoot 不是完整仓库；
+  // 仓根特征（bridge.mjs 或 .git）任一在场就必须全量校验，防止误删文件时静默降级。
+  const fullRepo = fs.existsSync(path.join(repoRoot, 'bridge.mjs')) || fs.existsSync(path.join(repoRoot, '.git'))
+  const skipped = []
+  const assertCodeFile = (ownerId, file) => {
+    if (file.startsWith('control-plane/')) {
+      // control-plane 文件相对子树自身定位，完整仓库与子树部署两种布局都成立
+      assert.equal(fs.existsSync(path.join(planeRoot, file.slice('control-plane/'.length))), true, `${ownerId} 引用了不存在的文件 ${file}`)
+      return
+    }
+    if (!fullRepo) {
+      skipped.push(`${ownerId}:${file}`)
+      return
+    }
+    assert.equal(fs.existsSync(path.join(repoRoot, file)), true, `${ownerId} 引用了不存在的文件 ${file}`)
+  }
   const registry = architectureRegistry()
   for (const component of registry.components) {
     assert.ok(component.humanDescription, `${component.id} 缺人话说明`)
     assert.ok(component.technicalName, `${component.id} 缺技术名称`)
-    for (const file of component.codeFiles) {
-      assert.equal(fs.existsSync(path.join(root, file)), true, `${component.id} 引用了不存在的文件 ${file}`)
-    }
+    for (const file of component.codeFiles) assertCodeFile(component.id, file)
   }
   for (const stage of registry.tenantManagement.stages) {
     assert.ok(stage.description, `${stage.id} 缺多租户人话说明`)
-    for (const file of stage.codeFiles) {
-      assert.equal(fs.existsSync(path.join(root, file)), true, `${stage.id} 引用了不存在的文件 ${file}`)
-    }
+    for (const file of stage.codeFiles) assertCodeFile(stage.id, file)
+  }
+  if (skipped.length > 0) {
+    t.diagnostic(`control-plane 子树部署布局：跳过 ${skipped.length} 个仓根侧文件存在性校验（repoRoot 无 bridge.mjs/.git）`)
   }
   const serialized = JSON.stringify(registry)
   assert.match(serialized, /H 引擎 Runner/)
