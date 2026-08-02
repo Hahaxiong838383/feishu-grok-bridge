@@ -79,7 +79,7 @@
 
 | 优先级 | TODO | 预期收益 / 价值 | 完成判据 |
 |---|---|---|---|
-| P0 | 多 App 公平顺序主动验收 | 验收设施已完成，待生产双测试 Bot 实跑后关闭 | 两个测试 Bot 同时制造超容量等待；按归一化服务量交替获批；两侧均收到主动完成卡和 message_id |
+| P0 | 多 App 公平顺序主动验收 | **已完成**：当前生产版本双测试 Bot 8 个真实长任务在全局容量 3 下形成 5 个等待者，持续交替获批并全部主动送达 | 8/8 具备 `task_accepted → delivery_started → delivery_acked → task_completed`；均取得唯一飞书消息 ID；验收前后 orphan 指标增量为 0 |
 | P0 | Outbox/Recovery chaos 验收 | 已完成：证明崩溃、429、断网、坏尾、磁盘异常下不会丢结果或重复副作用 | 进程断点、退避、稳定 UUID、terminal gap 补记、RPC orphan 与生产两次重启均通过 |
 | P1 | 独立 Runner worker 进程 | 已完成：隔离 Runner 卡死、内存泄漏和升级风险；Bridge 可持续收消息与发状态 | Bridge/worker 独立 systemd 单元；心跳、租约、远端 child 取消、worker kill/restart 与自动重注册通过 |
 | P2 | 跨主机事务层 | 为多 Bridge/多 worker 水平扩展提供一致 lease 与去重 | PostgreSQL/等价事务库；租约续期、主备切换、跨节点幂等测试通过 |
@@ -99,13 +99,15 @@
 
 ## 推荐顺序
 
-1. 用两个自有测试 Bot 补做多 App 公平顺序主动验收；本轮生产部署、管理员探测、二次确认重跑、真实 Grok、Outbox ACK 与新完成卡已通过。
-2. 跨主机事务层。
-3. AI 语义 compaction/fork UI。
-4. Native Kimi 影子看板与灰度闸门。
+1. 系统架构 Tab 二阶段：代码/路由/服务未登记漂移门、架构历史 Diff 和异常主动告警。
+2. Mini B2 物理隔离和 A/B 对等验收。
+3. 签名 tenantContext 与 Mandatory Action Gateway 真实工具链接线。
+4. 跨主机事务层。
+5. AI 语义 compaction/fork UI。
+6. Native Kimi 影子看板与灰度闸门。
 
-前两项先证明“完成必送达、崩溃可恢复且 Bridge 不被 Runner 拖死”；中间三项解决公平性、
-可运营性和水平扩展；最后两项优化长期 token 成本并降低新 Runner 切换风险。
+多 App 公平验收已经证明单站容量竞争下双方都能获批、完成并主动送达。下一阶段先让架构真值
+可持续自校验，再完成物理隔离与强制动作门，随后补跨主机事务和长期上下文能力。
 
 ## 明确不采用
 
