@@ -4,6 +4,7 @@
 // 再断言新 DOM 锚与旧引用清零。任何一项失败 exit 1。
 import vm from 'node:vm'
 const { dashboardPage } = await import(new URL('../control-plane/lib/html.mjs', import.meta.url).href)
+const { H_VERSION } = await import(new URL('../control-plane/lib/version.mjs', import.meta.url).href)
 
 const html = dashboardPage(
   { uid: 'u-test', name: '测试', engine: 'grok', org: '', role: 'user' },
@@ -44,8 +45,10 @@ for (const fn of ['function memMetersRender', 'function memMetaRender', 'functio
   'memMetersRender()', 'memMetaRender()', "classList.add('open')"]) {
   check(html.includes(fn), `JS 片段存在: ${fn}`)
 }
-// 5) 版本号已升
-check(html.includes('v1.37.1'), '版本号 v1.37.1 已注入页面')
+// 5) 版本号已注入——取 version.mjs 单一真源，锚定顶栏 badge 文本节点 `>ver<`。
+// 裸 includes(版本串) 会被源码注释里的版本标注撞中（html.mjs 有「（v1.37.1）」注释，
+// 升到 v1.38.0 时旧断言靠它假绿过一次）；写死版本串则每次发版都要手改这里。
+check(html.includes('>' + H_VERSION + '<'), `版本号 ${H_VERSION} 已注入页面（badge 文本）`)
 // 6) 判决进度反馈（v1.37.1）：点击瞬间在途态、他卡禁用、完成横幅
 for (const frag of ['MEM_CF_BUSY = { id:c.id, choice }', '正在校准：写回两处', 'busyElse', 'b.disabled=true',
   'memcf-done', '已校准，两处说法已改成一致', "MEM_CF_BUSY.choice==='dismiss'"]) {
