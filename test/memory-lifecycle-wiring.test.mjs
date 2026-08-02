@@ -23,11 +23,22 @@ test('控制面只允许固定的生命周期、认知类型、内容类别和�
 })
 
 test('用户后台提供双维分类、固定与显式到期清理控件', async () => {
+  // v1.37.0 混合版：四个下拉 + 两个勾选换成编辑窗的圆片组（memMetaRender），
+  // 锁的意图不变——lifecycle / cognitiveType / kind 双维分类、固定、显式到期
+  // 六项能力一个都不能少；memSave 必须把它们全部随 edit op 发往执行机。
   const source = await fs.readFile(new URL('../control-plane/lib/html.mjs', import.meta.url), 'utf8')
-  for (const id of ['memLifecycle', 'memCognitive', 'memKind', 'memPinned', 'memExpires', 'memAutoExpire']) {
+  for (const id of ['memExpires', 'memAutoExpire', 'memMetaOpts']) {
     assert.match(source, new RegExp(`id="${id}"`))
   }
-  assert.match(source, /生命周期/)
-  assert.match(source, /认知类型/)
+  const meta = source.match(/function memMetaRender[\s\S]*?\n}/)[0]
+  assert.match(meta, /\['short','短期'\],\['mid','中期'\],\['long','长期'\]/)
+  assert.match(meta, /\['episodic','情景'\],\['semantic','语义'\]/)
+  assert.match(meta, /\['fact','事实'\],\['rule','规则'\],\['decision','决策'\],\['gotcha','踩坑'\]/)
+  assert.match(meta, /MEM_META\.pinned/)
   assert.match(source, /到期后自动删除/)
+  // memSave 必须从 MEM_META 取全六项发 op——控件换形态不许丢字段
+  const save = source.match(/function memSave[\s\S]*?\n}/)[0]
+  for (const field of ['lifecycle', 'cognitiveType', 'memoryKind', 'pinned', 'expiresAt', 'autoExpire']) {
+    assert.match(save, new RegExp(field))
+  }
 })

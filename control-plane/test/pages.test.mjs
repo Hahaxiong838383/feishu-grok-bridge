@@ -339,11 +339,14 @@ test('扫码时就申请通讯录权限（否则开通那刻读不到姓名与�
  * 唯一可靠的检索腿，所以「有没有向量」等价于「这条记忆还算不算数」。
  * 下面锁的是「这个状态必须说出来」，不是某种样式。
  */
-test('缺向量时头部要报检索索引不全，且给出分子分母', () => {
-  const block = DASH.match(/const vecBox[\s\S]*?const pend =/)[0]
-  assert.ok(block.includes('检索索引'), '没有检索索引徽标')
+test('缺向量时仪表带要报语义索引不全，且给出分子分母', () => {
+  // v1.37.0 混合版：检索状态从头部徽标挪进仪表带（memMetersRender），
+  // 锁的意图不变——「这个状态必须说出来」，且缺失时必须与正常态不同色。
+  const block = DASH.match(/function memMetersRender[\s\S]*?\n}/)[0]
+  assert.ok(block.includes('语义索引'), '没有语义索引仪表格')
   assert.ok(block.includes('V.withVector') && block.includes('V.total'), '没把分子分母显示出来')
-  assert.ok(block.includes('b-warn'), '缺向量时必须是告警色，不能和正常态同色')
+  assert.ok(/warm:\s*V\.missing>0/.test(block), '缺向量时必须是告警色（warm），不能和正常态同色')
+  assert.ok(block.includes('待补'), '缺失时没告诉用户会自动补建')
 })
 
 test('三态不许被压成两态：hasVector 为 null（读不到）不能标成未建索引', () => {
@@ -368,11 +371,11 @@ test('同步账本要说清上次同步时间与被拦份数', () => {
   assert.ok(/if\(!L\)\s*return/.test(block), '缺少无账本时的早退')
 })
 
-test('账本与检索徽标都用 DOM API 渲染，不拼 innerHTML（路径来自用户记忆内容）', () => {
+test('账本与仪表带都用 DOM API 渲染，不拼 innerHTML（路径来自用户记忆内容）', () => {
   const sync = DASH.match(/function memSyncRender[\s\S]*?\n}/)[0]
   assert.ok(!sync.includes('.innerHTML'), 'memSyncRender 里出现了 innerHTML')
-  const vec = DASH.match(/const vecBox[\s\S]*?const pend =/)[0]
-  assert.ok(!vec.includes('.innerHTML'), '检索徽标用了 innerHTML')
+  const vec = DASH.match(/function memMetersRender[\s\S]*?\n}/)[0]
+  assert.ok(!vec.includes('.innerHTML'), '仪表带用了 innerHTML')
 })
 
 /* ── 上下文装配实况（B 档白盒，v1.13.8）────────────────────────────

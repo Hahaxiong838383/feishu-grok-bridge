@@ -189,7 +189,10 @@ const SHELL_CSS = `
 /* 次要列的两档收窄：md 用于表格拥挤的笔记本宽度，sm 见 SKILLS_TABLE_CSS */
 @media (max-width:1180px){.col-md-hide,td.col-md-hide,th.col-md-hide{display:none}}
 .pane{display:none}
-.pane.on{display:block;animation:paneIn .34s cubic-bezier(.16,1,.3,1) both}
+/* fill 不能用 both/forwards：会把 to 帧的 transform 永久固化在 pane 上（哪怕值是
+ * 恒等矩阵），从而劫持后代 position:fixed 的包含块——记忆页手机端弹层因此定位
+ * 到 pane 内而不是视口（v1.37.0 真机抓到）。to 帧就是自然状态，不固化零视觉差。 */
+.pane.on{display:block;animation:paneIn .34s cubic-bezier(.16,1,.3,1)}
 @keyframes paneIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.pane.on{animation:none}}
 .phead{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin:0 0 16px}
@@ -1992,53 +1995,42 @@ function providerRow(key, label, info, extra = '') {
  * `/api/memory`，分开请求纯属浪费。
  */
 function memoryPaneBody() {
-  return `<div class="card" style="padding:15px 20px 18px">
-<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
-  <span id="memCnt" class="badge b-mute">加载中…</span>
+  // v1.37.0 混合版（川哥 2026-08-02 拍板）：A 单页分组骨架 + B 常驻内容编辑窗
+  // + B 仪表带 + C 软视觉。渲染层重排；/api/memory 与 /api/memory-op 的数据流不动。
+  // 校准收件箱（memConflicts）置于仪表带之下、清单之上——它是全页唯一要用户
+  // 做决定的东西，不能再埋到折叠线下（旧版实测在首屏外，用户不知道它存在）。
+  return `<div class="card memroot" style="padding:16px 18px 20px">
+<div class="memhero">
   <span id="memHealth"></span>
-  <span id="memVec"></span>
   <span id="memFresh"></span>
   <span id="memPend" style="display:flex;gap:6px;flex-wrap:wrap"></span>
   <button class="btn ghost sm" style="margin-left:auto" onclick="memLoad()">刷新</button>
 </div>
-<div class="memgrid">
-  <div id="memList" class="memlist"></div>
-  <div style="min-width:0">
-    <div class="tiny mono" id="memPath" style="margin-bottom:5px;color:var(--text-3)">选左侧任一条目查看内容</div>
-    <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:8px" id="memMetaControls">
-      <label class="tiny">生命周期
-        <select id="memLifecycle" style="display:block;width:100%;margin-top:3px" disabled>
-          <option value="short">短期</option><option value="mid">中期</option><option value="long">长期</option>
-        </select>
-      </label>
-      <label class="tiny">认知类型
-        <select id="memCognitive" style="display:block;width:100%;margin-top:3px" disabled>
-          <option value="episodic">情景记忆</option><option value="semantic">语义记忆</option>
-        </select>
-      </label>
-      <label class="tiny">内容类别
-        <select id="memKind" style="display:block;width:100%;margin-top:3px" disabled>
-          <option value="fact">事实</option><option value="rule">规则</option><option value="decision">决策</option><option value="gotcha">踩坑</option>
-        </select>
-      </label>
-      <label class="tiny">到期时间（可选）
-        <input id="memExpires" type="datetime-local" style="display:block;width:100%;margin-top:3px" disabled>
-      </label>
-    </div>
-    <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
-      <label class="tiny"><input id="memPinned" type="checkbox" disabled> 固定，不参与清理</label>
-      <label class="tiny"><input id="memAutoExpire" type="checkbox" disabled> 到期后自动删除</label>
-      <span class="tiny" id="memRuntimeMeta" style="color:var(--text-3)"></span>
-    </div>
-    <textarea id="memBody" spellcheck="false" class="code" style="width:100%;height:296px" disabled></textarea>
-    <div style="margin-top:8px;display:flex;gap:8px">
-      <button class="btn sm" id="memSaveBtn" onclick="memSave()" disabled>保存修改</button>
-      <button class="btn danger sm" id="memDelBtn" onclick="memDel()" disabled>删除此条</button>
-      <span id="memStatus" class="tiny" style="color:var(--text-3);align-self:center"></span>
+<div class="memmeters" id="memMeters"></div>
+<div id="memConflicts"></div>
+<div class="memsplit">
+  <div id="memList" style="min-width:0"></div>
+  <div class="memdwrap" id="memDwrap">
+    <div class="memdetail">
+      <div class="memgrip"></div>
+      <div class="mdh"><span class="mdt" id="memDT">先选一条</span><span id="memDTbadges" style="display:flex;gap:5px"></span></div>
+      <div class="mdsub" id="memPath">从左侧选择任一条目查看与编辑</div>
+      <textarea id="memBody" class="mdta" spellcheck="false" disabled></textarea>
+      <div class="mopts" id="memMetaOpts"></div>
+      <div class="memexp" id="memExpRow" style="display:none">
+        <label class="tiny">到期时间 <input id="memExpires" type="datetime-local" style="margin-left:4px"></label>
+        <label class="tiny"><input id="memAutoExpire" type="checkbox"> 到期后自动删除</label>
+      </div>
+      <div class="mdacts">
+        <button class="btn sm" id="memSaveBtn" onclick="memSave()" disabled>保存修改</button>
+        <button class="btn danger sm" id="memDelBtn" onclick="memDel()" disabled>删除此条</button>
+        <span id="memStatus" class="tiny" style="color:var(--text-3);align-self:center"></span>
+      </div>
+      <div class="tiny" id="memRuntimeMeta" style="margin-top:8px;color:var(--text-3)"></div>
+      <details class="msrc"><summary class="tiny">来源与同步</summary><div class="tiny mono" id="memSrc" style="margin-top:4px;word-break:break-all"></div></details>
     </div>
   </div>
 </div>
-<div id="memConflicts"></div>
 <div id="memQuar"></div>
 <div id="memSync"></div>
 </div>`
@@ -2096,17 +2088,86 @@ const MEMORY_CSS = `
 .mrules b{flex:none;width:8.5em;font-size:12.5px;font-weight:650}
 .mrules span{font-size:12.5px;line-height:1.6;color:var(--text-2)}
 @media (max-width:560px){.mrules>div{flex-direction:column;gap:2px}.mrules b{width:auto}}
-.memgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:16px;align-items:start}
-@media (max-width:760px){.memgrid{grid-template-columns:1fr}}
-@media (max-width:760px){#memMetaControls{grid-template-columns:repeat(2,minmax(0,1fr))!important}}
-.memlist{height:352px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:4px;
- display:flex;flex-direction:column;gap:1px}
-.memlist>.tiny:only-child{margin:auto;text-align:center;max-width:24ch;line-height:1.8;padding:0 12px}
-.memitem{padding:7px 9px;border-radius:6px;cursor:pointer;transition:background .12s}
-.memitem:hover{background:color-mix(in srgb,var(--line) 40%,transparent)}
-.memitem.on{background:color-mix(in srgb,var(--accent) 9%,transparent)}
-.memitem .mt{display:flex;align-items:center;gap:5px;font-weight:600;font-size:12.5px}
-.memitem .mt svg{flex:none;color:var(--text-3)}
+/* ── 记忆 tab 混合版（v1.37.0）：全部走主题变量，深浅色同源 ── */
+.memroot{--mshadow:0 2px 6px rgba(20,22,26,.04),0 10px 24px rgba(20,22,26,.05)}
+@media (prefers-color-scheme:dark){.memroot{--mshadow:0 2px 6px rgba(0,0,0,.28),0 10px 24px rgba(0,0,0,.22)}}
+.memhero{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.memmeters{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+@media (max-width:680px){.memmeters{grid-template-columns:repeat(2,1fr)}}
+.memmeter{background:var(--surface);border:1px solid var(--line);border-radius:14px;
+ padding:11px 14px 9px;box-shadow:var(--mshadow)}
+.memmeter .lb{font-size:11px;font-weight:600;color:var(--text-3);letter-spacing:.04em}
+.memmeter .v{font-size:25px;font-weight:800;letter-spacing:-.02em;line-height:1.25;
+ font-variant-numeric:tabular-nums;color:var(--text)}
+.memmeter .v small{font-size:13px;font-weight:600;color:var(--text-3)}
+.memmeter .nt{font-size:11px;color:var(--text-3);line-height:1.5}
+.memmeter.warm{background:var(--pend-bg);border-color:transparent;cursor:pointer}
+.memmeter.warm .lb,.memmeter.warm .v,.memmeter.warm .nt{color:var(--pend-fg)}
+.memsplit{display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);gap:14px;align-items:start}
+.memgh{display:flex;align-items:baseline;gap:8px;margin:14px 0 8px}
+.memgh:first-child{margin-top:0}
+.memgh b{font-size:13.5px;font-weight:700}
+.memgh span{font-size:11.5px;color:var(--text-3)}
+.memgh .fold{margin-left:auto;font-size:11.5px;color:var(--text-2);cursor:pointer;user-select:none;
+ background:var(--surface);border:1px solid var(--line);border-radius:99px;padding:2px 11px}
+.memgcard{background:var(--surface);border:1px solid var(--line);border-radius:14px;
+ padding:3px 5px;box-shadow:var(--mshadow)}
+.memgcard>.tiny{padding:14px 12px;line-height:1.8}
+.memitem{display:flex;align-items:baseline;gap:8px;padding:10px 10px;cursor:pointer;
+ border-radius:9px;border-bottom:1px solid var(--line);position:relative;transition:background .12s}
+.memgcard .memitem:last-child,.memarchx .memitem:last-child{border-bottom:0}
+.memitem:hover{background:color-mix(in srgb,var(--line) 35%,transparent)}
+.memitem.on{background:color-mix(in srgb,var(--line) 55%,transparent)}
+.memitem.on::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;
+ border-radius:99px;background:var(--ink)}
+.memitem .mt{font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;
+ text-overflow:ellipsis;min-width:0;display:flex;align-items:center;gap:5px}
+.memitem .mt svg{flex:none;color:var(--pend-fg)}
+.memitem.arch .mt{font-weight:500;color:var(--text-2)}
+.memitem .when{margin-left:auto;flex:none;font-size:11px;color:var(--text-3)}
+.memarchx{display:none}
+.memarch-open .memarchx{display:block}
+.memdwrap{position:sticky;top:12px;min-width:0}
+.memdetail{background:var(--surface);border:1px solid var(--line);border-radius:16px;
+ padding:16px 18px 14px;box-shadow:var(--mshadow)}
+.memgrip{display:none}
+.mdh{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.mdt{font-size:15.5px;font-weight:750;letter-spacing:-.01em}
+.mdsub{font-size:11.5px;color:var(--text-3);margin:2px 0 10px;word-break:break-all}
+.mdta{width:100%;font:13px/1.8 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;
+ border:1px solid var(--line-2);border-radius:12px;padding:11px 13px;min-height:170px;
+ resize:vertical;background:var(--bg);color:var(--text)}
+.mdta:focus{outline:2px solid var(--ink);outline-offset:-1px;background:var(--surface)}
+.mdta[disabled]{opacity:.55}
+.mopts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.mopts .mlb{font-size:10.5px;color:var(--text-3);margin:0 2px 0 6px}
+.mopts .mlb:first-child{margin-left:0}
+.mopt{font-size:11.5px;border-radius:99px;padding:3px 11px;background:var(--line);
+ color:var(--text-2);cursor:pointer;user-select:none}
+.mopt.on{background:var(--ink);color:var(--on-ink)}
+.mopt.ghost{background:transparent;border:1px dashed var(--line-2);color:var(--text-3)}
+.mopts.dis .mopt{opacity:.5;pointer-events:none}
+.memexp{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:0 0 10px}
+.mdacts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:2px}
+.msrc{margin-top:8px}
+.msrc summary{cursor:pointer;user-select:none}
+.memcf{background:var(--pend-bg);border-radius:16px;padding:5px;margin:0 0 14px;box-shadow:var(--mshadow)}
+.memcf .inner{background:color-mix(in srgb,var(--surface) 78%,transparent);border-radius:12px;padding:13px 15px}
+.memcf .cap{font-size:10.5px;font-weight:800;letter-spacing:.14em;color:var(--pend-fg);margin-bottom:6px}
+.memcf .q{font-size:13.5px;font-weight:650;margin:0 0 8px}
+.memcf .vs{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:10px}
+@media (max-width:640px){.memcf .vs{grid-template-columns:1fr}}
+.memcf .vs>div{background:var(--surface);border-radius:10px;padding:8px 11px;min-width:0}
+.memcf .vs .src{font-size:10.5px;color:var(--text-3);margin-bottom:2px}
+.memcf .vs .ex{font:11.5px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word}
+@media (max-width:760px){
+ .memsplit{grid-template-columns:1fr}
+ .memdwrap{display:none;position:fixed;inset:0;z-index:60;background:rgba(20,22,26,.4);
+  align-items:flex-end;justify-content:center;-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
+ .memdwrap.open{display:flex}
+ .memdwrap .memdetail{width:100%;max-height:82vh;overflow:auto;border-radius:18px 18px 0 0;border:0}
+ .memgrip{display:block;width:38px;height:4px;border-radius:99px;background:var(--line-2);margin:2px auto 12px}
+}
 textarea.code{font:12px/1.65 ui-monospace,"SF Mono",Menlo,monospace;border-radius:8px;padding:10px;
  box-sizing:border-box;resize:vertical}
 `
@@ -2267,8 +2328,48 @@ async function rtLoad(){
   box.append(row('版本', (c.engine&&c.engine.version)||'读不到', false, '出问题时报给管理员用得上。'))
 }
 
-let MEM = null, MEM_SEL = -1, MEM_PENDING = null
+let MEM = null, MEM_SEL = -1, MEM_PENDING = null, MEM_ARCH_OPEN = false
+let MEM_META = { lifecycle:'long', cognitiveType:'semantic', kind:'fact', pinned:false, expOpen:false }
 function memEl(tag, cls, text){ const e=document.createElement(tag); if(cls)e.className=cls; if(text!=null)e.textContent=text; return e }
+function memIsMobile(){ const w=innerWidth||document.documentElement.clientWidth||1280; return w<=760 }
+// B 的仪表带：四个数字各自把口径说清（旧版侧导航 12 / 状态条 9 条 / 同步 7 份
+// 三个数各说各话，用户无从对齐）。「待校准」有待办时变暖色、点击滚到收件箱卡。
+function memMetersRender(){
+  const box = document.getElementById('memMeters'); if(!box) return
+  box.replaceChildren()
+  const pages = (MEM && MEM.pages) || []
+  const nS = pages.filter(p=>/\\/sessions\\//.test(p.path||'')).length
+  const nM = pages.length - nS
+  const V = (MEM && MEM.vectors) || null
+  const C = (MEM && MEM.conflicts) || null
+  const nOpen = ((C && C.open) || []).length
+  const nRes = ((C && C.resolved) || []).length
+  const meter = (lb, vText, vSmall, nt, opts)=>{
+    const m = memEl('div','memmeter'+((opts&&opts.warm)?' warm':''))
+    m.append(memEl('div','lb',lb))
+    const v = memEl('div','v',vText)
+    if(vSmall){ const s=memEl('small',null,vSmall); v.append(s) }
+    m.append(v)
+    m.append(memEl('div','nt',nt))
+    if(opts&&opts.onclick){ m.onclick=opts.onclick; m.title='点击查看' }
+    return m
+  }
+  box.append(meter('记忆条目', String(nM), '', '你教它的 + 它自己攒的'))
+  box.append(meter('会话存档', String(nS), '', '自动生成，可随时删'))
+  if(V && V.total){
+    // missing>0 走暖色：向量是中文语义检索唯一可靠的腿，「有没有索引」等价于
+    // 「这条记忆助手还召回得到吗」——这个状态必须显著说出来（v1.13.5 真机故障教训）
+    box.append(meter('语义索引', String(V.withVector), '/'+V.total,
+      V.missing>0 ? (V.missing+' 条待补，下次同步自动建') : '全部可按意思召回',
+      { warm: V.missing>0 }))
+  } else {
+    box.append(meter('语义索引', '—', '', '暂无数据'))
+  }
+  const scanBad = C && C.scanOk===false
+  box.append(meter('待校准', String(nOpen), '',
+    nOpen>0 ? '说法不一致，点这里处理' : (scanBad ? '检测暂不可用' : ('历史已校准 '+nRes+' 项')),
+    { warm: nOpen>0, onclick: ()=>{ const t=document.getElementById('memConflicts'); if(t) t.scrollIntoView({behavior:'smooth',block:'center'}) } }))
+}
 function memTextEqual(actual, expected){
   const a = String(actual||''), e = String(expected||'')
   if(a===e) return true
@@ -2311,10 +2412,8 @@ async function memLoad(){
     MEM_PENDING = null; memBusy(false, label+'成功')
   }
   MEM = d.mirror
-  const cnt = document.getElementById('memCnt')
   const list = document.getElementById('memList'); list.replaceChildren()
   const pages = (MEM && MEM.pages) || []
-  cnt.textContent = pages.length ? (pages.length + ' 条') : '暂无内容'
   // 记忆系统健康。判据与措辞都来自执行面 lib/memory-health.mjs（唯一真源），
   // 这一屏只负责显示 —— 不按 engine 猜，也不自己从布尔堆里判。
   const H = (MEM && MEM.health) || null
@@ -2328,59 +2427,75 @@ async function memLoad(){
     b.title=H.summary.text+(H.checkedAt?'（检查于 '+hWhen(H.checkedAt,true)+'）':'')
     hBox.append(b)
   }
+  // v1.37.0 混合版：A 的分组清单——记忆条目一张卡、会话存档一张卡（默认只露 1 条，
+  // 其余折叠）。行只留「标题 + 固定 + 相对时间」，长期/语义等元数据下沉到编辑窗；
+  // 旧版每行三行信息 + 技术路径裸奔，真机实测把 4 条真记忆淹在 5 条同名存档里。
+  // （注意：本段身处外层模板字符串，注释里也绝不能出现反引号——会当场截断整页）
+  // 只分组不动 MEM.pages 数组——memPick(i) 按原始索引取值。
+  const isSession = (p)=>/\\/sessions\\//.test(p.path||'')
+  const memIdx=[], archIdx=[]
+  pages.forEach((p,i)=>{ (isSession(p)?archIdx:memIdx).push(i) })
+  const mkRow = (i)=>{
+    const p = pages[i]
+    const it = memEl('div','memitem'+(isSession(p)?' arch':''))
+    const t = memEl('div','mt')
+    // 会话存档的 title 是文件名 slug（机器串），显示成「会话存档 · 日期」，
+    // 原 slug 下沉到编辑窗的「来源与同步」里，要查还查得到
+    const dm = isSession(p) ? (p.path||'').match(/(\\d{4})-(\\d{2})-(\\d{2})/) : null
+    t.append(memEl('span',null, dm ? ('会话存档 · '+dm[2]+'-'+dm[3]) : p.title))
+    it.append(t)
+    if(p.pinned){ const pin=memEl('span','badge b-pend','固定'); pin.style.flex='none'; it.append(pin) }
+    if(p.expired){ const ex=memEl('span','badge b-warn','已到期'); ex.style.flex='none'; it.append(ex) }
+    if(p.hasVector===false){
+      // 用词要点：内容并没有丢，能看能改。缺的只是「语义索引」——
+      // 助手按意思回忆时召回不到它。说成"搜不到"会被当成内容出问题。
+      const w = memEl('span','badge b-warn','未建索引'); w.style.flex='none'
+      w.title = '这条内容是完整的，你能看也能改。缺的是语义索引：助手按意思回忆时召回不到它，除非你正好提到原文里的词。通常下一次同步会自动补上。'
+      it.append(w)
+    }
+    const when = memEl('span','when', hAgo(p.updatedAt)||'')
+    when.title = String(p.updatedAt||'').slice(0,16).replace('T',' ')
+    it.append(when)
+    it.dataset.idx = i
+    it.onclick = ()=>memPick(i)
+    return it
+  }
   if(!pages.length){
     // 空列表有两种成因完全不同的情况，必须分开说。以前一律写「还没有记忆…多聊几轮」
     // ——于是记忆功能坏掉的用户被指导去多聊，越聊越攒不下，还以为是自己没聊够。
     const broken = H && H.summary && (H.summary.level==='error' || H.summary.level==='warn')
-    list.append(memEl('div','tiny', broken
+    const card = memEl('div','memgcard')
+    card.append(memEl('div','tiny', broken
       ? (H.summary.text+' —— 这不是「还没攒下」，是记忆功能本身有问题，多聊也不会有。已同步给管理员。')
       : '还没有记忆。跟你的助手多聊几轮，或者直接说「记住：…」。'))
+    list.append(card)
   }
-  // 分两组渲染：记忆条目在前，会话存档（引擎自动生成的对话摘要）收在后面。
-  // 混排的真机反馈：8 条里 5 条是 2026-07-30-agents-md-soul-md 这种 slug
-  // 标题的会话快照，把真正的记忆淹了，川哥的原话是「显示很奇怪」。
-  // （注意：本段身处外层模板字符串，注释里也绝不能出现反引号——会当场截断整页）
-  // 只重排渲染顺序，不动 MEM.pages 数组——memPick(i) 按原始索引取值。
-  const isSession = (p)=>/\\/sessions\\//.test(p.path||'')
-  const order = pages.map((p,i)=>i).sort((a,b)=>(isSession(pages[a])?1:0)-(isSession(pages[b])?1:0))
-  const nSess = pages.filter(isSession).length
-  let sessHeaderDone = false
-  order.forEach((i)=>{
-    const p = pages[i]
-    if(isSession(p) && !sessHeaderDone){
-      sessHeaderDone = true
-      const h = memEl('div','tiny')
-      h.style.cssText='margin:10px 0 4px;color:var(--text-3);font-weight:600'
-      h.textContent = '会话存档（'+nSess+'）· 助手自动生成的对话摘要，供它回忆用'
-      list.append(h)
+  if(memIdx.length){
+    const gh = memEl('div','memgh')
+    const b = memEl('b','','它记住你的事'); gh.append(b, memEl('span',null, memIdx.length+' 条'))
+    list.append(gh)
+    const card = memEl('div','memgcard')
+    memIdx.forEach(i=>card.append(mkRow(i)))
+    list.append(card)
+  }
+  if(archIdx.length){
+    const gh = memEl('div','memgh')
+    gh.append(memEl('b','','会话存档'), memEl('span',null, archIdx.length+' 份 · 助手自动生成的对话要点'))
+    const card = memEl('div','memgcard'+(MEM_ARCH_OPEN?' memarch-open':''))
+    if(archIdx.length>1){
+      const fold = memEl('span','fold', MEM_ARCH_OPEN?'收起':'展开')
+      fold.onclick = ()=>{ MEM_ARCH_OPEN=!MEM_ARCH_OPEN; card.classList.toggle('memarch-open',MEM_ARCH_OPEN); fold.textContent=MEM_ARCH_OPEN?'收起':'展开' }
+      gh.append(fold)
     }
-    const it = memEl('div','memitem')
-    const t = memEl('div','mt')
-    if(p.pinned) t.innerHTML = ${JSON.stringify(I.pin)}
-    // 会话存档的 title 是文件名 slug（机器串），显示成「会话存档 · 日期」，
-    // 原 slug 下沉到条目底部的路径行，要查还查得到
-    const dm = isSession(p) ? (p.path||'').match(/(\\d{4})-(\\d{2})-(\\d{2})/) : null
-    t.append(memEl('span',null, dm ? ('会话存档 · '+dm[2]+'-'+dm[3]) : p.title))
-    it.append(t)
-    if(p.note){ const n=memEl('div','tiny',p.note); n.style.cssText='opacity:.8;line-height:1.5;margin:2px 0'; it.append(n) }
-    if(p.hasVector===false){
-      // 用词要点：内容并没有丢，能看能改。缺的只是「语义索引」——
-      // 助手按意思回忆时召回不到它。说成"搜不到"会被当成内容出问题。
-      const w = memEl('span','badge b-warn','未建索引')
-      w.title = '这条内容是完整的，你能看也能改。缺的是语义索引：助手按意思回忆时召回不到它，除非你正好提到原文里的词。通常下一次同步会自动补上。'
-      const wrap = memEl('div',null); wrap.style.margin='3px 0'; wrap.append(w); it.append(wrap)
+    list.append(gh)
+    card.append(mkRow(archIdx[0]))
+    if(archIdx.length>1){
+      const extra = memEl('div','memarchx')
+      archIdx.slice(1).forEach(i=>extra.append(mkRow(i)))
+      card.append(extra)
     }
-    const lifeName={short:'短期',mid:'中期',long:'长期'}[p.lifecycle]||'长期'
-    const cognitiveName={episodic:'情景',semantic:'语义'}[p.cognitiveType]||'语义'
-    const tags=memEl('div',null)
-    tags.style.cssText='display:flex;gap:5px;flex-wrap:wrap;margin:3px 0'
-    tags.append(memEl('span','badge b-mute',lifeName),memEl('span','badge b-mute',cognitiveName))
-    if(p.expired) tags.append(memEl('span','badge b-warn','已到期'))
-    it.append(tags)
-    it.append(memEl('div','tiny mono', p.project+'/'+p.path+' · '+String(p.updatedAt).slice(5,16).replace('T',' ')))
-    it.onclick = ()=>memPick(i)
-    list.append(it)
-  })
+    list.append(card)
+  }
   // 数据新鲜度：这一屏是执行机推上来的**快照**，不是实时查询。
   // 不说清楚的话，看到的数字可能是十几分钟前的，而用户会当成现状去判断
   // ——修好了以为没修好、坏了以为还好，两个方向都会错。
@@ -2394,17 +2509,7 @@ async function memLoad(){
       + (stale ? '已经有一会儿没更新了——你刚做的改动可能还没反映到这里。' : '')
     freshBox.append(f)
   }
-  const vecBox = document.getElementById('memVec'); vecBox.replaceChildren()
-  const V = MEM && MEM.vectors
-  if(V && V.total){
-    const bad = V.missing > 0
-    const b = memEl('span', bad ? 'badge b-warn' : 'badge b-ok',
-      bad ? ('检索索引 '+V.withVector+'/'+V.total) : ('检索索引齐全 '+V.total+'/'+V.total))
-    b.title = bad
-      ? ('有 '+V.missing+' 条记忆还没建语义索引：内容都在、你能看能改，只是助手按意思回忆时召回不到它们。通常下一次同步会自动补上。')
-      : '全部记忆都建好了语义索引，助手按意思也能回忆得到。'
-    vecBox.append(b)
-  }
+  memMetersRender()
   const pend = document.getElementById('memPend'); pend.replaceChildren()
   const po = (d.ops && d.ops.pending) || []
   const dn = ((d.ops && d.ops.done) || []).filter(x=>!x.ok)
@@ -2436,58 +2541,48 @@ function memConflictsRender(){
   const open = C.open || []
   const resolved = C.resolved || []
   if(!open.length && !resolved.length && C.scanOk) return
-  const h = memEl('div','sect-t'); h.append(memEl('span',null,'记忆校准')); h.style.marginTop='16px'
-  box.append(h)
   if(!C.scanOk){
     const w = memEl('span','badge b-warn','冲突检测暂不可用')
     w.title = (C.error||'') + (C.lastOkScanAt ? ('；上次成功检测：'+hWhen(C.lastOkScanAt,true)) : '')
-    const wrap = memEl('div',null); wrap.style.margin='4px 0 8px'; wrap.append(w)
+    const wrap = memEl('div',null); wrap.style.margin='0 0 10px'; wrap.append(w)
     wrap.append(memEl('span','tiny',' 稍后会自动重试；这不代表没有冲突。'))
     box.append(wrap)
   }
-  if(open.length){
-    box.append(memEl('p','tiny sect-d',
-      '助手发现 SOUL.md 和长期记忆对同一件事的说法不一致。选一个作准，另一处会自动改成一致；被替换的原文会留档，可在下方历史里查。'))
-    open.forEach(c=>{
-      const card = memEl('div',null)
-      card.style.cssText='border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0'
-      const t = memEl('div',null,c.topic||'同一信息两处说法不一致')
-      t.style.cssText='font-weight:650;font-size:13px;margin-bottom:6px'
-      card.append(t)
-      const grid = memEl('div',null)
-      grid.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px'
-      const side = (label, excerpt, srcLine)=>{
-        const s = memEl('div',null)
-        s.style.cssText='border:1px solid var(--line);border-radius:6px;padding:7px 9px;min-width:0'
-        const l = memEl('div','tiny',label); l.style.cssText='font-weight:600;margin-bottom:3px'
-        s.append(l)
-        const e = memEl('div',null,excerpt)
-        e.style.cssText='font:12px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-word'
-        s.append(e)
-        if(srcLine){ const m = memEl('div','tiny mono',srcLine); m.style.cssText='opacity:.65;margin-top:4px'; s.append(m) }
-        return s
-      }
-      const memWhen = c.memory && c.memory.updatedAt ? ('，更新于 '+hAgo(c.memory.updatedAt)) : ''
-      grid.append(side('长期记忆', c.memory&&c.memory.excerpt||'', '出处：'+(c.memory&&c.memory.project||'')+'/'+(c.memory&&c.memory.path||'')+memWhen))
-      grid.append(side('SOUL.md', c.soul&&c.soul.excerpt||'', '出处：人格档案 SOUL.md'))
-      card.append(grid)
-      const btns = memEl('div',null)
-      btns.style.cssText='display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center'
-      const mk=(label,cls,fn)=>{ const b=memEl('button',cls,label); b.onclick=fn; return b }
-      btns.append(mk('以记忆为准','btn sm',()=>memResolve(c,'memory')))
-      btns.append(mk('以 SOUL.md 为准','btn sm ghost',()=>memResolve(c,'soul')))
-      btns.append(mk('都不对，我来写','btn sm ghost',()=>{
-        const v = prompt('输入正确的说法（两处都会改成这个）：', c.memory&&c.memory.excerpt||'')
-        if(v && v.trim()) memResolve(c,'custom',v.trim())
-      }))
-      btns.append(mk('不是冲突，忽略','btn sm ghost',()=>memResolve(c,'dismiss')))
-      if(c.detectedAt){ const d = memEl('span','tiny','发现于 '+hAgo(c.detectedAt)); d.style.opacity='.65'; btns.append(d) }
-      card.append(btns)
-      box.append(card)
-    })
-  }
+  // C 的收件箱形态：暖色外框 + 半透明内芯 + 两版本并排 + pill 按钮。
+  // 位置已提到仪表带下方首屏内——它是全页唯一要用户做决定的东西。
+  open.forEach((c,ci)=>{
+    const cf = memEl('div','memcf')
+    const inner = memEl('div','inner')
+    inner.append(memEl('div','cap','需要你确认 · '+(ci+1)+'/'+open.length))
+    inner.append(memEl('p','q',(c.topic||'同一件事两处说法不一致')+'：'))
+    const vs = memEl('div','vs')
+    const side = (srcLabel, excerpt)=>{
+      const s = memEl('div',null)
+      s.append(memEl('div','src',srcLabel))
+      s.append(memEl('div','ex',excerpt||''))
+      return s
+    }
+    const memWhen = c.memory && c.memory.updatedAt ? ('（更新于 '+hAgo(c.memory.updatedAt)+'）') : ''
+    vs.append(side('长期记忆里'+memWhen+' · '+(c.memory&&c.memory.path||''), c.memory&&c.memory.excerpt))
+    vs.append(side('人格设定 SOUL.md 里', c.soul&&c.soul.excerpt))
+    inner.append(vs)
+    const btns = memEl('div',null)
+    btns.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center'
+    const mk=(label,cls,fn)=>{ const b=memEl('button',cls,label); b.onclick=fn; return b }
+    btns.append(mk('以记忆为准','btn sm',()=>memResolve(c,'memory')))
+    btns.append(mk('以 SOUL.md 为准','btn sm ghost',()=>memResolve(c,'soul')))
+    btns.append(mk('都不对，我来写','btn sm ghost',()=>{
+      const v = prompt('输入正确的说法（两处都会改成这个）：', c.memory&&c.memory.excerpt||'')
+      if(v && v.trim()) memResolve(c,'custom',v.trim())
+    }))
+    btns.append(mk('不是冲突，忽略','btn sm ghost',()=>memResolve(c,'dismiss')))
+    if(c.detectedAt){ const dt = memEl('span','tiny','发现于 '+hAgo(c.detectedAt)); dt.style.opacity='.65'; btns.append(dt) }
+    inner.append(btns)
+    cf.append(inner)
+    box.append(cf)
+  })
   if(resolved.length){
-    const d = document.createElement('details'); d.style.marginTop='6px'
+    const d = document.createElement('details'); d.style.margin='0 0 10px'
     const s = document.createElement('summary'); s.className='tiny'; s.style.cursor='pointer'
     s.textContent = '已校准 '+resolved.length+' 项（被替换的原文有留档）'
     d.append(s)
@@ -2536,27 +2631,76 @@ function memSyncRender(){
     box.append(d)
   }
 }
+// 编辑窗的元数据圆片（生命周期 / 类别 / 认知 / 固定 / 到期）。
+// 旧版是 4 个下拉 + 2 个勾选常驻一整行；圆片把同一组能力压进一行流式排布，
+// 功能全集不减（memSave 读的就是 MEM_META + 到期输入框）。
+function memMetaRender(){
+  const box = document.getElementById('memMetaOpts'); if(!box) return
+  box.replaceChildren()
+  const disabled = MEM_SEL < 0
+  box.className = 'mopts' + (disabled ? ' dis' : '')
+  const opt = (label, on, fn, title)=>{
+    const o = memEl('span','mopt'+(on?' on':''), label)
+    if(title) o.title = title
+    o.onclick = fn
+    return o
+  }
+  const LIFE=[['short','短期'],['mid','中期'],['long','长期']]
+  const COG=[['episodic','情景'],['semantic','语义']]
+  const KIND=[['fact','事实'],['rule','规则'],['decision','决策'],['gotcha','踩坑']]
+  box.append(memEl('span','mlb','保留'))
+  LIFE.forEach(([v,l])=>box.append(opt(l, MEM_META.lifecycle===v, ()=>{ MEM_META.lifecycle=v; memMetaRender() }, '这条记忆保留多久')))
+  box.append(memEl('span','mlb','类型'))
+  COG.forEach(([v,l])=>box.append(opt(l, MEM_META.cognitiveType===v, ()=>{ MEM_META.cognitiveType=v; memMetaRender() }, '情景=具体经历；语义=一般知识')))
+  box.append(memEl('span','mlb','类别'))
+  KIND.forEach(([v,l])=>box.append(opt(l, MEM_META.kind===v, ()=>{ MEM_META.kind=v; memMetaRender() })))
+  box.append(memEl('span','mlb',''))
+  box.append(opt('固定不清理', MEM_META.pinned, ()=>{ MEM_META.pinned=!MEM_META.pinned; memMetaRender() }, '固定后不参与自动清理'))
+  const expOn = MEM_META.expOpen
+  const g = memEl('span','mopt'+(expOn?' on':' ghost'), expOn?'到期时间 ×':'+ 设到期时间')
+  g.onclick = ()=>{
+    MEM_META.expOpen = !MEM_META.expOpen
+    if(!MEM_META.expOpen){ document.getElementById('memExpires').value=''; document.getElementById('memAutoExpire').checked=false }
+    document.getElementById('memExpRow').style.display = MEM_META.expOpen?'flex':'none'
+    memMetaRender()
+  }
+  box.append(g)
+}
 function memPick(i){
   MEM_SEL = i
   const p = MEM.pages[i]; if(!p) return
-  document.getElementById('memPath').textContent = (p.note ? p.note+'  —  ' : '') + p.workspace+'/'+p.project+' · '+p.path
+  document.getElementById('memDT').textContent = p.title || p.path
+  const db = document.getElementById('memDTbadges'); db.replaceChildren()
+  if(p.pinned) db.append(memEl('span','badge b-pend','固定'))
+  if(p.expired) db.append(memEl('span','badge b-warn','已到期'))
+  document.getElementById('memPath').textContent =
+    (p.note ? p.note+'  —  ' : '') + (/\\/sessions\\//.test(p.path||'') ? '会话存档 · 自动生成' : '记忆条目')
+    + (p.updatedAt ? (' · 更新于 '+hAgo(p.updatedAt)) : '')
   const ta = document.getElementById('memBody'); ta.value = p.content; ta.disabled = false
-  const lifecycle=document.getElementById('memLifecycle'); lifecycle.value=p.lifecycle||'long'; lifecycle.disabled=false
-  const cognitive=document.getElementById('memCognitive'); cognitive.value=p.cognitiveType||'semantic'; cognitive.disabled=false
-  const kind=document.getElementById('memKind'); kind.value=p.kind||'fact'; kind.disabled=false
-  const pinned=document.getElementById('memPinned'); pinned.checked=Boolean(p.pinned); pinned.disabled=false
-  const autoExpire=document.getElementById('memAutoExpire'); autoExpire.checked=Boolean(p.autoExpire); autoExpire.disabled=false
-  const expires=document.getElementById('memExpires')
-  expires.value=p.expiresAt ? new Date(p.expiresAt).toISOString().slice(0,16) : ''
-  expires.disabled=false
+  MEM_META = {
+    lifecycle: p.lifecycle||'long',
+    cognitiveType: p.cognitiveType||'semantic',
+    kind: p.kind||'fact',
+    pinned: Boolean(p.pinned),
+    expOpen: Boolean(p.expiresAt),
+  }
+  document.getElementById('memAutoExpire').checked = Boolean(p.autoExpire)
+  document.getElementById('memExpires').value = p.expiresAt ? new Date(p.expiresAt).toISOString().slice(0,16) : ''
+  document.getElementById('memExpRow').style.display = MEM_META.expOpen ? 'flex' : 'none'
+  memMetaRender()
   const rt=[]
   if(p.createdAt) rt.push('创建 '+String(p.createdAt).slice(0,16).replace('T',' '))
   if(p.lastAccessedAt) rt.push('最近使用 '+String(p.lastAccessedAt).slice(0,16).replace('T',' '))
   rt.push('被使用 '+Number(p.accessCount||0)+' 次')
   document.getElementById('memRuntimeMeta').textContent=rt.join(' · ')
-  document.getElementById('memSaveBtn').disabled = false
-  document.getElementById('memDelBtn').disabled = false
-  document.querySelectorAll('#memList .memitem').forEach((e,j)=>{ e.classList.toggle('on', j===i) })
+  document.getElementById('memSrc').textContent = p.workspace+'/'+p.project+' · '+p.path
+    + (p.updatedAt ? (' · '+String(p.updatedAt).slice(0,16).replace('T',' ')+' 同步') : '')
+  document.getElementById('memSaveBtn').disabled = Boolean(MEM_PENDING)
+  document.getElementById('memDelBtn').disabled = Boolean(MEM_PENDING)
+  document.querySelectorAll('#memList .memitem').forEach((e)=>{ e.classList.toggle('on', Number(e.dataset.idx)===i) })
+  // 手机端：编辑窗以底部弹层弹出——旧版点了条目页面纹丝不动（编辑器在首屏外），
+  // 用户以为没反应。桌面端 .open 无副作用（媒体查询外 memdwrap 恒为 sticky 常驻）。
+  if(memIsMobile()) document.getElementById('memDwrap').classList.add('open')
 }
 async function memOp(body, options){
   if(MEM_PENDING) return false
@@ -2582,12 +2726,12 @@ async function memOp(body, options){
 function memSave(){
   const p = MEM && MEM.pages[MEM_SEL]; if(!p) return
   const content = document.getElementById('memBody').value
-  const lifecycle=document.getElementById('memLifecycle').value
-  const cognitiveType=document.getElementById('memCognitive').value
-  const memoryKind=document.getElementById('memKind').value
-  const pinned=document.getElementById('memPinned').checked
+  const lifecycle=MEM_META.lifecycle
+  const cognitiveType=MEM_META.cognitiveType
+  const memoryKind=MEM_META.kind
+  const pinned=MEM_META.pinned
   const autoExpire=document.getElementById('memAutoExpire').checked
-  const rawExpires=document.getElementById('memExpires').value
+  const rawExpires=MEM_META.expOpen ? document.getElementById('memExpires').value : ''
   const expiresAt=rawExpires ? new Date(rawExpires).toISOString() : null
   const tier={short:'working',mid:'episodic',long:'semantic'}[lifecycle]||'semantic'
   memOp({action:'edit',path:p.path,workspace:p.workspace,project:p.project,content,pinned,tier,lifecycle,cognitiveType,memoryKind,expiresAt,autoExpire},{
@@ -2603,7 +2747,14 @@ function memDel(){
     label:'删除记忆',
     applyLocal:()=>{
       MEM.pages.splice(MEM_SEL,1); MEM_SEL=-1
-      document.getElementById('memBody').value=''; document.getElementById('memBody').disabled=true
+      const ta=document.getElementById('memBody'); ta.value=''; ta.disabled=true
+      document.getElementById('memDT').textContent='先选一条'
+      document.getElementById('memDTbadges').replaceChildren()
+      document.getElementById('memPath').textContent='从左侧选择任一条目查看与编辑'
+      document.getElementById('memSrc').textContent=''
+      document.getElementById('memRuntimeMeta').textContent=''
+      memMetaRender()
+      document.getElementById('memDwrap').classList.remove('open')
     },
     verify:(mirror)=>!(mirror&&mirror.pages||[]).some(x=>x.path===p.path&&x.workspace===p.workspace&&x.project===p.project),
   })
@@ -2653,6 +2804,12 @@ function profReset(){
     verify:(mirror)=>Boolean(mirror && (mirror.generatedAt!==before || (mirror.profiles||[]).some(x=>x.key===cur.key&&x.content!==cur.content))),
   })
 }
+// 手机端弹层：点遮罩空白处收起（编辑窗本体的点击不冒泡关闭）
+;(function(){
+  const dw = document.getElementById('memDwrap')
+  if(dw) dw.addEventListener('click', (e)=>{ if(e.target===dw) dw.classList.remove('open') })
+})()
+memMetaRender()
 memLoad(); setInterval(memLoad, 45000)
 rtLoad()
 `
