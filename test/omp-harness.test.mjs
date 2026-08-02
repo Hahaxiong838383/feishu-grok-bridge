@@ -94,7 +94,12 @@ test('system append 确定性包含四类用户配置和冲突路由', async () 
   for (const needle of ['称呼我：川哥', '所有任务先验收', '只改当前仓库', '不重复犯错']) {
     assert.ok(out.includes(needle), `system append 缺少：${needle}`)
   }
-  assert.ok(out.includes('身份、称呼、语气和做事偏好只认 SOUL.md'))
+  assert.ok(out.includes('身份、称呼、语气和协作风格只认 SOUL.md'))
+  // 2026-08-02 教法互斥修复：旧句「做事偏好只认 SOUL」与 P25（偏好认记忆、
+  // 不一致摆两出处）打架，真机实锤 bot 首句直接「听 SOUL.md 的」。锁死新归属。
+  assert.ok(out.includes('常驻偏好与长期事实以助手记忆为准'), '偏好归属句缺失')
+  assert.ok(out.includes('摆给用户确认'), '两出处仲裁句缺失')
+  assert.ok(!out.includes('做事偏好只认'), '旧互斥措辞回归')
 })
 
 test('mcp.json：注入 ai-memory、保留用户自配 server、幂等；注入后记忆指引块出现', async () => {
