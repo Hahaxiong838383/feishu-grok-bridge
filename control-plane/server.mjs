@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url'
 
 import QRCode from 'qrcode'
 import { createAppPlacementStore } from './lib/app-placement-store.mjs'
+import { buildArchitectureSnapshot } from './lib/architecture-snapshot.mjs'
 import { createBotStore } from './lib/bot-store.mjs'
 import { createDigestStore } from './lib/digest-store.mjs'
 import { createMemoryManageStore } from './lib/memory-manage-store.mjs'
@@ -632,6 +633,46 @@ async function main() {
     expectedSites: String(process.env.H_RUNTIME_SITES || 'dev198,mini').split(',').map((site) => site.trim()).filter(Boolean),
   })
   await runtimeMetrics.load()
+  const architectureClients = new Set()
+  let architectureRevision = ''
+  async function architectureSnapshot(reason = 'poll', recoveryView = null) {
+    return buildArchitectureSnapshot({
+      runtime: runtimeMetrics.view(),
+      users: store.list(),
+      persons: store.listPersons(),
+      leases: appPlacements.snapshot().leases,
+      orphanRecovery: recoveryView || await orphanRecovery.view(),
+      controlVersion: H_VERSION,
+      reason,
+    })
+  }
+  function writeArchitectureEvent(res, snapshot) {
+    res.write(`id: ${snapshot.revision}\n`)
+    res.write('event: architecture\n')
+    res.write(`data: ${JSON.stringify(snapshot)}\n\n`)
+  }
+  async function publishArchitecture(reason = 'change-detected', { force = false } = {}) {
+    try {
+      const snapshot = await architectureSnapshot(reason)
+      if (!force && snapshot.revision === architectureRevision) return false
+      architectureRevision = snapshot.revision
+      for (const client of architectureClients) {
+        try { writeArchitectureEvent(client, snapshot) } catch { architectureClients.delete(client) }
+      }
+      return true
+    } catch (error) {
+      log('architecture publish error', String(error?.message || error).slice(0, 120))
+      return false
+    }
+  }
+  const architectureWatch = setInterval(() => { void publishArchitecture('change-detected') }, 5_000)
+  const architectureHeartbeat = setInterval(() => {
+    for (const client of architectureClients) {
+      try { client.write(`: heartbeat ${Date.now()}\n\n`) } catch { architectureClients.delete(client) }
+    }
+  }, 20_000)
+  architectureWatch.unref?.()
+  architectureHeartbeat.unref?.()
   const sharedPrivacyPatterns = await loadSharedPrivacyPatterns(
     process.env.SKILL_PRIVACY_TERMS_FILE || path.join(__dirname, 'scripts', 'scrub-terms.local.json'),
   )
@@ -1000,6 +1041,7 @@ async function main() {
               `bots=${view.latest?.platform?.botsConnected || 0}/${view.latest?.platform?.botsTotal || 0}`,
               `risk=${view.capacity.level}`,
             )
+            void publishArchitecture('runtime-report')
             return json(res, 200, { ok: true })
           } catch (error) {
             log('runtime report rejected', String(error?.message || error).slice(0, 120))
@@ -1959,6 +2001,7 @@ async function main() {
             o.skills += 1
             orgMap.set(name, o)
           }
+          const recoveryView = await orphanRecovery.view()
           return html(res, 200, adminPage({
             users,
             unlinkedBots,
@@ -1968,8 +2011,9 @@ async function main() {
             addonsRev: H_ADDONS_REV,
             // Phase C：person 视角（绑定状态真源 + 一人多 Bot 聚簇/归属标注）
             persons: store.listPersons(),
-            orphanRecovery: await orphanRecovery.view(),
+            orphanRecovery: recoveryView,
             runtimeMetrics: runtimeMetrics.view(),
+            architecture: await architectureSnapshot('page-render', recoveryView),
             issueTrackerUrl: ISSUE_TRACKER_URL,
           }))
         }
@@ -1979,6 +2023,22 @@ async function main() {
         }
         if (req.method === 'GET' && p === '/admin/api/runtime') {
           return json(res, 200, { ok: true, runtime: runtimeMetrics.view() })
+        }
+        if (req.method === 'GET' && p === '/admin/api/architecture') {
+          return json(res, 200, { ok: true, architecture: await architectureSnapshot('poll') })
+        }
+        if (req.method === 'GET' && p === '/admin/api/architecture/events') {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-store',
+            Connection: 'keep-alive',
+            'X-Accel-Buffering': 'no',
+          })
+          res.write('retry: 5000\n\n')
+          architectureClients.add(res)
+          writeArchitectureEvent(res, await architectureSnapshot('sse-connect'))
+          req.on('close', () => architectureClients.delete(res))
+          return
         }
         if (req.method === 'POST' && p === '/admin/api/orphan') {
           const body = await readBody(req)
@@ -2563,6 +2623,10 @@ async function main() {
 
   const shutdown = () => {
     log('shutdown')
+    clearInterval(architectureWatch)
+    clearInterval(architectureHeartbeat)
+    for (const client of architectureClients) client.end()
+    architectureClients.clear()
     server.close(() => process.exit(0))
     setTimeout(() => process.exit(0), 3000).unref?.()
   }

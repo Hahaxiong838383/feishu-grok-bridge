@@ -23,6 +23,7 @@ import {
   landingPage,
   registerPage,
 } from '../lib/html.mjs'
+import { buildArchitectureSnapshot } from '../lib/architecture-snapshot.mjs'
 
 const skill = (name, layer, createdBy) => ({
   key: layer.startsWith('user:') ? `${layer}/${name}` : name,
@@ -37,6 +38,22 @@ const skill = (name, layer, createdBy) => ({
   origin: { type: 'manual', sourceUrl: '' },
   createdBy,
   addedAt: '2026-07-25T10:00:00Z',
+})
+
+const ARCHITECTURE = buildArchitectureSnapshot({
+  generatedAt: '2026-07-29T15:00:00.000Z',
+  reason: 'test-fixture',
+  controlVersion: '1.38.0',
+  users: [{ uid: 'u1', personId: 'p1', appId: 'cli_1', active: true, executionSite: 'dev198' }],
+  persons: [{ personId: 'p1', subs: { xai: { bound: true } } }],
+  leases: [{ appId: 'cli_1', site: 'dev198' }],
+  orphanRecovery: { report: { summary: { total: 0 } }, pending: [] },
+  runtime: {
+    sites: {
+      dev198: { stale: false, latest: { collectedAt: '2026-07-29T15:00:00.000Z', site: { version: '08074df' }, platform: { bridgeConnected: true, runnerWorkerConnected: true, behaviorContractVersion: '2026-08-02.5', botsConnected: 9, botsTotal: 9, activeTasks: 1 } } },
+      mini: { stale: false, latest: { collectedAt: '2026-07-29T15:00:00.000Z', site: { version: '022618c' }, platform: { bridgeConnected: true, runnerWorkerConnected: true, behaviorContractVersion: '2026-08-02.5', botsConnected: 1, botsTotal: 1 } } },
+    },
+  },
 })
 
 const ADMIN = adminPage({
@@ -75,6 +92,7 @@ const ADMIN = adminPage({
     windowHours: 24,
     stale: false,
   },
+  architecture: ARCHITECTURE,
 })
 
 const DASH = dashboardPage(
@@ -105,11 +123,47 @@ test('每个页面的每个 <script> 块都能解析（模板字符串拼装最�
   }
 })
 
-test('管理台六个面板齐全，且 tab 与面板一一对应', () => {
-  for (const t of ['overview', 'recovery', 'runtime', 'users', 'skills', 'orgs']) {
+test('管理台七个面板齐全，且 tab 与面板一一对应', () => {
+  for (const t of ['overview', 'recovery', 'architecture', 'runtime', 'users', 'skills', 'orgs']) {
     assert.ok(ADMIN.includes(`id="pane-${t}"`), `缺面板 ${t}`)
     assert.ok(ADMIN.includes(`data-tab="${t}"`), `缺导航项 ${t}`)
   }
+})
+
+test('系统架构 Tab 提供完整白盒画板、真实代码、人话说明和实时更新', () => {
+  const pane = ADMIN.slice(ADMIN.indexOf('id="pane-architecture"'), ADMIN.indexOf('id="pane-runtime"'))
+  assert.match(pane, /当前系统架构/)
+  assert.match(pane, /系统实时总览/)
+  assert.match(pane, /data-arch-node="site:dev198"/)
+  assert.match(pane, /data-arch-node="site:mini"/)
+  assert.match(pane, /H 引擎 Runner/)
+  assert.match(pane, /lib\/grok-runner\.mjs/)
+  assert.match(pane, /动作与权限网关/)
+  assert.match(pane, /人格与规则装配/)
+  assert.match(pane, /TaskSessionLog \/ SQLite \/ Delivery Outbox/)
+  assert.match(pane, /多租户管理核心/)
+  assert.match(pane, /Person \/ Bot 账号/)
+  assert.match(pane, /BYOS 订阅与凭据保险库/)
+  assert.match(pane, /全租户行为一致性/)
+  assert.match(pane, /同一人在同一租户下的多个 Bot 归到同一个 Person/)
+  assert.match(pane, /lib\/fair-capacity-scheduler\.mjs/)
+  assert.match(pane, /data-arch-flow="multi-tenant"/)
+  assert.match(pane, /绿色只代表有实时证据/)
+  assert.match(pane, /滚轮缩放/)
+  assert.match(pane, /data-arch-action="zoom-in"/)
+  assert.match(pane, /data-arch-action="fit"/)
+  assert.match(pane, /data-arch-flow="long-task"/)
+  assert.match(pane, /id="archDrawer"/)
+  assert.doesNotMatch(pane, /xray|Grok Build/i)
+  assert.match(ADMIN, /new EventSource\('\/admin\/api\/architecture\/events'\)/)
+  assert.match(ADMIN, /document\.hidden\?120000:30000/)
+  assert.match(ADMIN, /SSE 断开，轮询兜底/)
+  assert.match(ADMIN, /addEventListener\('wheel'/)
+  assert.match(ADMIN, /setPointerCapture/)
+  assert.match(ADMIN, /archFocusNode/)
+  assert.match(ADMIN, /\.statbar\.arch-statbar\{display:grid;overflow:hidden/)
+  assert.match(ADMIN, /\.statbar\.arch-statbar>div\{min-width:0\}/)
+  assert.match(ADMIN, /@media\(max-width:760px\).*\.statbar\.arch-statbar\{grid-template-columns:repeat\(2,minmax\(0,1fr\)\)\}/)
 })
 
 test('站点性能 Tab 并列展示 Mini 与 dev198 的资源、版本、任务和容量建议，且不出现敏感主机明细', () => {
