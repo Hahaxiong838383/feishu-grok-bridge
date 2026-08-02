@@ -91,15 +91,34 @@ def post_chat_retry(
     code, data, err = 0, b"", ""
     for attempt in range(retries + 1):
         code, data, err = post_chat(base, api_key, body, timeout)
-        if 200 <= code < 300 and data:
+        if 200 <= code < 300 and data and _has_content(data):
             if attempt:
                 log.info("%s ok after retry #%s status=%s", label, attempt, code)
             return code, data, err
         if 400 <= code < 500:
             return code, data, err  # 客户端错误，重试无意义
         if attempt < retries:
-            log.info("%s retry %s/%s (status=%s err=%s)", label, attempt + 1, retries, code, err[:80])
+            log.info("%s retry %s/%s (status=%s err=%s empty=%s)",
+                     label, attempt + 1, retries, code, err[:80],
+                     bool(200 <= code < 300 and data and not _has_content(data)))
     return code, data, err
+
+
+def _has_content(data: bytes) -> bool:
+    """应答里 message.content 是否非空。
+
+    Ollama 会返回信封完整但 content 为空、0 token 的空壳 200（2026-08-02 真机：
+    Studio 雷电转发半断时连续出现）。空壳透传出去，下游把它当「LLM 判定无内容」
+    ——对 memory-capture 是漏记，对 conflict-detect 是 JSON 解析失败——而
+    fallback 永远不触发。解析失败（非 JSON）时返回 True 交给上层原样透传，
+    本函数只负责识别「格式良好的空壳」。
+    """
+    try:
+        msg = json.loads(data.decode("utf-8"))["choices"][0]["message"]
+        content = msg.get("content") or msg.get("reasoning_content") or ""
+        return bool(str(content).strip())
+    except Exception:
+        return True
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -151,7 +170,11 @@ class Handler(BaseHTTPRequestHandler):
         code, data, err = post_chat_retry(
             PRIMARY_BASE, PRIMARY_KEY, primary_body, PRIMARY_TIMEOUT, PRIMARY_RETRY, "primary"
         )
-        if 200 <= code < 300 and data:
+        # 「HTTP 200 且 body 非空」不等于「答了」：2026-08-02 真机——Studio 雷电
+        # 转发半断时 Ollama 返回信封完整、content 为空、0 token 的空壳应答，
+        # 这里按 ok 透传，下游把空当「LLM 判定无内容」，fallback 形同虚设。
+        # 判定改为 content 非空才算 primary ok；空壳走 fallback（火山方舟）。
+        if 200 <= code < 300 and data and _has_content(data):
             log.info("primary ok model=%s status=%s", PRIMARY_MODEL, code)
             self._send(code, data)
             return
