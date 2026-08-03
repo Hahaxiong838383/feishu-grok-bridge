@@ -716,3 +716,32 @@ test('同一人多 Bot 合并：姓名 rowspan 只渲染一次，uid 下沉到 a
   assert.equal((html.match(/op\('ua','engine'/g) || []).length, 1)
   assert.equal((html.match(/op\('ub','engine'/g) || []).length, 1)
 })
+
+// ── P0b（2026-08-03）：grok 模型选择器 ──────────────────────────────────
+
+test('xai 用户 + 已上报列表 → 渲染模型下拉与 setGrokModel，script 块可解析', () => {
+  const page = dashboardPage(
+    { uid: 'u1', engine: 'xai', xai: {}, kimi: {} },
+    {
+      mySkills: [],
+      sharedSkills: [],
+      grokModel: { current: 'grok-4.3', available: ['grok-4.20-0309-reasoning', 'grok-4.3', 'grok-4.5'], defaultModel: 'grok-4.5' },
+    },
+  )
+  assert.match(page, /setGrokModel\(this\.value\)/)
+  assert.match(page, /平台默认（grok-4\.5）/)
+  assert.match(page, /<option value="grok-4\.3" selected>/)
+  assert.match(page, /<option value="grok-4\.5">/)
+  for (const m of page.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    assert.doesNotThrow(() => new Function(m[1]), 'xai 模型选择器页面 script 块必须可解析')
+  }
+})
+
+test('xai 用户 + 列表未上报 → 占位说明（不渲染空下拉）', () => {
+  const page = dashboardPage(
+    { uid: 'u1', engine: 'xai', xai: {}, kimi: {} },
+    { mySkills: [], sharedSkills: [], grokModel: { current: '', available: [], defaultModel: 'grok-4.5' } },
+  )
+  assert.ok(!page.includes('setGrokModel(this.value)'))
+  assert.match(page, /随助手下一次任务自动刷新/)
+})

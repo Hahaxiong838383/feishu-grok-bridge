@@ -3433,6 +3433,24 @@ ${shellPane('overview', {
         .join('\n      ')}
     </div>
     ${(() => {
+      // P0b（2026-08-03）· grok（xai 订阅型）模型选择：列表来自 Bot 上报的
+      // models_cache（CLI 每任务自己刷新——grok-4.6 上线后自动出现，平台零维护）。
+      // 教训同 v1.19.0：scaffold 钉死 grok-code-fast-1 下架后 CLI 静默降级到
+      // 非推理档，全租户智力降级还零观测。空选择 = 平台默认（当前 grok-4.5）。
+      if (engine === 'xai') {
+        const gm = extras.grokModel || {}
+        const list = Array.isArray(gm.available) ? gm.available : []
+        const chosen = gm.current || ''
+        const def = gm.defaultModel || 'grok-4.5'
+        if (!list.length) {
+          return `<div class="tiny" style="margin-top:9px">模型：${escapeHtml(chosen || `平台默认（${def}）`)}——可选列表随助手下一次任务自动刷新，之后可在这里切换</div>`
+        }
+        return `<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
+      <select onchange="setGrokModel(this.value)">
+        <option value=""${chosen ? '' : ' selected'}>平台默认（${escapeHtml(def)}）</option>
+        ${list.map((id) => `<option value="${escapeHtml(id)}"${chosen === id ? ' selected' : ''}>${escapeHtml(id)}</option>`).join('')}
+      </select><span class="tiny" id="gmMsg"></span></div>`
+      }
       // v1.19.0 · apikey 型引擎的模型选择：列表来自厂商 /models 动态发现，
       // 默认「自动·最新」——钉死旧模型的教训（M3 出了还在跑 M2.1）
       const pv = PROVIDERS[engine]
@@ -3601,6 +3619,13 @@ async function setEngineModel(p, m) {
   try {
     const r = await api('/api/engine-model', { provider: p, model: m })
     el.textContent = r.ok ? (m ? '已固定为 ' + m : '已恢复自动最新') + '，≤18s 生效' : (r.error || '失败')
+  } catch (e) { el.textContent = '网络错误：' + e.message }
+}
+async function setGrokModel(m) {
+  const el = document.getElementById('gmMsg')
+  try {
+    const r = await api('/api/model', { model: m })
+    el.textContent = r.ok ? (m ? '已切换为 ' + m : '已恢复平台默认') + '，下一个任务生效' : (r.error || '失败')
   } catch (e) { el.textContent = '网络错误：' + e.message }
 }
 async function schedSave() {

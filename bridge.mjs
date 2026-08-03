@@ -48,6 +48,7 @@ import {
 import {
   ensureGrokMemoryEnabled,
   ensureLarkStrictMode,
+  ensureGrokModelPin,
   ensureUserGrokHooks,
   ensureUserGrokScaffold,
   ensureUserMemoryMcp,
@@ -1918,6 +1919,14 @@ async function startApp(cred, ctx, shared) {
     // 引擎无关（lark-cli 对所有引擎沙箱可见），每任务自愈配置漂移。
     // fail-open：失败只 log，不阻断任务。
     await ensureLarkStrictMode(sandbox, { log })
+    // P0b（契约 2026-08-03.7）：租户 grok 主模型钉死 + 池校验——scaffold 曾钉死
+    // 已下架的 grok-code-fast-1，CLI 静默 fallback 到非推理档（实测全租户
+    // grok-4.20-non-reasoning，owner 却是 grok-4.5）。钉定结果挂 sandbox，
+    // grok-runner 的 trace task_begin 记实际模型（此前恒 null，平台零观测）。
+    if ((sandbox.engine || 'grok') === 'grok') {
+      const pin = await ensureGrokModelPin(sandbox, { desired: ctx.grokModel || null, log })
+      sandbox.grokModelPinned = pin?.pinned || null
+    }
     if (sandbox.engine === 'kimi') {
       await ensureUserKimiScaffold(sandbox, { log })
       // ②（2026-07-27）kimi 记忆+人设补齐——照 omp 成熟三件套：

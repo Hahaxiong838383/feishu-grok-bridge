@@ -1064,6 +1064,20 @@ async function main() {
                   bytes: Math.max(0, Math.min(2 ** 32, Number(x?.bytes) || 0)),
                 }))
               : null
+          // P0b：模型现状随报告落到 user store（用户后台「模型」选择器的数据源；
+          // 白名单抽取，列表上限 20 项防灌爆）。与下面 saveContext 的管理台档分开：
+          // 模型列表不是 prompt 装配信息，进用户面无注入风险。
+          if (r.grokModels && typeof r.grokModels === 'object') {
+            const avail = Array.isArray(r.grokModels.available)
+              ? r.grokModels.available.slice(0, 20).map((x) => cap(x, 64)).filter(Boolean)
+              : []
+            await store.upsert(who, {
+              grokModelPinned: cap(r.grokModels.pinned, 64) || '',
+              grokModelsAvailable: avail,
+              grokModelsDefault: cap(r.grokModels.defaultModel, 64) || '',
+              grokModelsAt: new Date().toISOString(),
+            })
+          }
           await memoryManage.saveContext(who, {
             uid: who,
             generatedAt: new Date().toISOString(),
@@ -1246,6 +1260,8 @@ async function main() {
             botName: u.botName || '',
             role: u.role || 'member',
             executionSite: String(u.executionSite || 'dev198'),
+            // P0b：用户自选 grok 模型（空 = 平台默认）；执行面 merge 后钉进 config
+            grokModel: String(u.grokModel || ''),
           }))
           return json(res, 200, { ok: true, users })
         }
@@ -2238,6 +2254,12 @@ async function main() {
             agents,
             subs,
             schedules: store.listSchedules(uid),
+            // P0b：grok 模型选择器数据（current=用户选择，available=Bot 上报）
+            grokModel: {
+              current: user.grokModel || '',
+              available: Array.isArray(user.grokModelsAvailable) ? user.grokModelsAvailable : [],
+              defaultModel: user.grokModelsDefault || 'grok-4.5',
+            },
           }),
         )
       }
@@ -2253,6 +2275,31 @@ async function main() {
          * uid 换发会话 cookie —— 其余所有 /api/* 继续按 cookie uid 隔离，
          * 一行都不用改。
          */
+        // P0b（2026-08-03）：用户自选 grok 模型。空值 = 恢复平台默认。
+        // 校验两层：形状白名单（对话模型 grok-N 系，imagine/build 不收）+
+        // 已知可用列表内（列表来自 Bot 上报的 models_cache，随 CLI 自动更新——
+        // grok-4.6 上线后无需改平台代码即可被选）。列表还没上报时只做形状校验，
+        // 钉入端 ensureGrokModelPin 仍会按池校验兜底，不会把不存在的名字写死。
+        if (req.method === 'POST' && p === '/api/model') {
+          const body = await readBody(req)
+          const v = String(body.model || '').trim()
+          if (v) {
+            if (!/^grok-[a-z0-9.-]{1,40}$/.test(v) || /imagine|build/.test(v)) {
+              return json(res, 400, { ok: false, error: '模型名不合法' })
+            }
+            const avail = Array.isArray(user.grokModelsAvailable) ? user.grokModelsAvailable : []
+            if (avail.length && !avail.includes(v)) {
+              return json(res, 400, {
+                ok: false,
+                error: '该模型不在你的可用列表里（列表随助手下一次任务自动刷新）',
+              })
+            }
+          }
+          await store.upsert(uid, { grokModel: v })
+          log('user model choice', uid, v || '(platform-default)')
+          return json(res, 200, { ok: true, model: v })
+        }
+
         if (req.method === 'POST' && p === '/api/agent-switch') {
           const body = await readBody(req)
           const target = String(body.uid || '')

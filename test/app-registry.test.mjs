@@ -475,3 +475,23 @@ main().catch((e) => {
   console.error(e)
   process.exit(1)
 })
+
+// P0b（2026-08-03）：grokModel 在控制面↔执行面同步链里的透传（三态）
+{
+  const a = mergeControlUsers(
+    [{ uid: 'u1', name: 'A', grokModel: 'grok-4.3' }],
+    [{ uid: 'u1', name: 'A', engine: 'xai', active: true, appId: 'cli_x' }],
+  )
+  if (a[0].grokModel !== 'grok-4.3') throw new Error('remote 未带 grokModel 时必须保留 local 选择')
+  const b = mergeControlUsers(
+    [{ uid: 'u1', grokModel: 'grok-4.3' }],
+    [{ uid: 'u1', engine: 'xai', active: true, appId: 'cli_x', grokModel: 'grok-4.5' }],
+  )
+  if (b[0].grokModel !== 'grok-4.5') throw new Error('remote 的 grokModel 必须覆盖 local')
+  const c = mergeControlUsers(
+    [],
+    [{ uid: 'u2', engine: 'xai', active: true, appId: 'cli_y', grokModel: 'grok-4.20-0309-reasoning' }],
+  )
+  if (c[0].grokModel !== 'grok-4.20-0309-reasoning') throw new Error('新用户必须带入 grokModel')
+  console.log('  ✓ grokModel merge 三态（P0b）')
+}

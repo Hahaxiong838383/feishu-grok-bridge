@@ -15,10 +15,25 @@ async function runHook(input, { auditLines = [], entries = null, offset = 0 } = 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'stopverify-'))
   const logPath = path.join(dir, 'audit.log')
   const head = 'PRIOR\n'
-  // entries：混排 {cmd} / {meta}（meta 挂在前一条 cmd 上，wrapper 同 pid 语义）
-  const bodies = entries
-    ? entries.map((e, i) => (e.cmd ? `pid=${i}\tcmd=${e.cmd}` : `pid=${i}\tmeta=${e.meta}`))
-    : auditLines.map((c) => `pid=1\tcmd=${c}`)
+  // entries：混排 {cmd} / {meta} / {rc}。meta/rc 是 wrapper 在**同一进程**里
+  // 执行后补记的，所以沿用前一条 cmd 的 pid（hook 与 lib/lark-audit 都按 pid 配对）。
+  let bodies
+  if (entries) {
+    bodies = []
+    let lastPid = -1
+    entries.forEach((e, i) => {
+      if (e.cmd) {
+        lastPid = i
+        bodies.push(`pid=${i}\tcmd=${e.cmd}`)
+      } else if (e.meta) {
+        bodies.push(`pid=${lastPid}\tmeta=${e.meta}`)
+      } else if (e.rc != null) {
+        bodies.push(`pid=${lastPid}\trc=${e.rc}`)
+      }
+    })
+  } else {
+    bodies = auditLines.map((c) => `pid=1\tcmd=${c}`)
+  }
   await fs.writeFile(
     logPath,
     head + bodies.map((b) => `2026-08-03T00:00:00Z\tuid=u-test\t${b}`).join('\n') + (bodies.length ? '\n' : ''),
@@ -192,4 +207,59 @@ test('写后未回读优先级高于未读全（一次只拦一条，先拦更�
   )
   assert.equal(r.decision?.decision, 'block')
   assert.match(r.decision.reason, /写操作/)
+})
+
+// ── 判定④（P0a/契约 .7）：写声明 + 只读零写 ─────────────────────────────
+
+test('判定④：声称批量更新而审计只有读 → block（2026-08-03 真机形态）', async () => {
+  const r = await runHook(
+    {
+      ...END_TURN,
+      lastAssistantMessage:
+        '子贤，10条本周任务中8条未开始的（3163、3249-3254、3340、3350）已批量更新为进行中（2576原本就是进行中）。进展按P16写了人话，状态同步改动。P2表自检通过，FEISHU_TASKLOG.md已追加。',
+    },
+    { auditLines: ['base +record-list --base-token --limit --filter-json', 'base +record-list --base-token --limit'] },
+  )
+  assert.equal(r.decision?.decision, 'block')
+  assert.match(r.decision.reason, /没有任何飞书写命令/)
+  assert.match(r.decision.reason, /只做了读取/)
+})
+
+test('判定④负例：只提本地产物「FEISHU_TASKLOG.md 已更新」→ 放行', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '统计好了，共 4 条到期任务。FEISHU_TASKLOG.md 已更新。' },
+    { auditLines: ['base +record-list --base-token --limit'] },
+  )
+  assert.equal(r.decision, null)
+})
+
+test('判定④负例：真实写入 + 回读 + 写声明 → 放行', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '8 条已批量更新为进行中，回读确认状态一致。' },
+    { auditLines: ['base +record-batch-update --data', 'base +record-list --base-token --limit'] },
+  )
+  assert.equal(r.decision, null)
+})
+
+test('判定④与②分工：零调用 + 写声明仍走判定②文案', async () => {
+  const r = await runHook({ ...END_TURN, lastAssistantMessage: '已批量更新为进行中。' })
+  assert.equal(r.decision?.decision, 'block')
+  assert.match(r.decision.reason, /没有执行任何飞书命令/)
+})
+
+test('rc 行按 pid 配对，不干扰翻页判定（翻到底 + rc 全 0 → 放行）', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '全表 497 条统计完成。' },
+    {
+      entries: [
+        { cmd: 'base +record-list --base-token --limit' },
+        { meta: 'has_more:true,count:200,total:497' },
+        { rc: 0 },
+        { cmd: 'base +record-list --base-token --limit --offset' },
+        { meta: 'has_more:false,count:97,total:497' },
+        { rc: 0 },
+      ],
+    },
+  )
+  assert.equal(r.decision, null)
 })

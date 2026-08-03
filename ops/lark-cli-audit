@@ -272,6 +272,16 @@ if [ "$_cap" = 1 ]; then
         "$_hm" "${_cnt:--}" "${_tot:--}" >> "$LOG"
     fi
   } 2>/dev/null || true
+  # P0a（契约 2026-08-03.7）：退出码入审计（同 pid 第三种行 rc=<n>）。
+  # 为什么需要它：2026-08-03 真机两例——agent 的 okr 调用全部 rc=3 权限失败，
+  # 它把失败吞掉编造了成功结果；审计里只有 cmd 行，"调了"和"调成了"分不开，
+  # 事实行还给编造背了书（"10 次调用"看着很勤奋）。rc 行让消费端能数出
+  # "其中 M 次失败"。只在业务域（capture 路径）记录：管理类命令走 exec 拿不到
+  # rc，而权限失败恰好都发生在业务域。
+  printf '%s\tuid=%s\tpid=%s\trc=%s\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "${H_AUDIT_UID:-unknown}" \
+    "$$" "$_rc" >> "$LOG" 2>/dev/null || true
   if [ "$_hm" = "true" ]; then
     printf '⚠️ 平台提示：本次读取未到末尾（has_more=true%s%s）。任务需要全量数据就继续翻页（--offset / --page-token，api 命令可用 --page-all）直到 has_more=false；只需要部分就在最终回复里明确写出「仅基于前 N 条」。\n' \
       "${_cnt:+，本页 $_cnt 条}" "${_tot:+，共 $_tot 条}" >&2 || true

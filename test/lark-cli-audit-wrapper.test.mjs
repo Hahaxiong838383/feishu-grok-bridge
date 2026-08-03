@@ -211,3 +211,29 @@ test('ensureLarkStrictMode：CLI 失败 fail-open 返回 false 不抛', async ()
   )
   assert.equal(ok, false)
 })
+
+// ── P0a（契约 .7）：退出码入审计（rc= 行） ──────────────────────────────
+
+test('业务命令成功 → 补 rc=0 行（与 cmd 行同 pid）', async () => {
+  const r = await runWrapper(['base', '+record-list', '--base-token', 'x'], { stdout: 'row\n', exit: 0 })
+  assert.equal(r.code, 0)
+  const cmdPid = r.log.match(/pid=(\d+)\tcmd=/)?.[1]
+  const rcPid = r.log.match(/pid=(\d+)\trc=0/)?.[1]
+  assert.ok(cmdPid, '必须有 cmd 行')
+  assert.equal(rcPid, cmdPid, 'rc 行必须与 cmd 行同 pid')
+})
+
+test('业务命令失败（权限类 rc=3）→ rc=3 入审计且 exit 保真', async () => {
+  const r = await runWrapper(['okr', '+cycle-list', '--user-id', 'ou_x'], {
+    stdout: '',
+    exit: 3,
+  })
+  assert.equal(r.code, 3, 'wrapper 必须透传真实退出码')
+  assert.match(r.log, /\trc=3\n/)
+})
+
+test('管理类命令（auth status）走 exec，无 rc 行', async () => {
+  const r = await runWrapper(['auth', 'status'], { stdout: 'ok\n', exit: 0 })
+  assert.equal(r.code, 0)
+  assert.ok(!/\trc=/.test(r.log), '管理类不捕获，不该有 rc 行')
+})

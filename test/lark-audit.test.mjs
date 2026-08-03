@@ -374,3 +374,57 @@ test('collect：blocked 调用计数进事实行', async () => {
   assert.equal(r.blocked.length, 1)
   assert.match(audit.formatFactLine(r), /拦截 1 次身份越权调用/)
 })
+
+test('collect：rc 行按 pid 合并，failed 统计非零退出（P0a）', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'larkaudit-'))
+  const logPath = path.join(dir, 'a.log')
+  await fs.writeFile(logPath, '')
+  const audit = createLarkAudit()
+  const h = await audit.begin(logPath)
+  await fs.appendFile(
+    logPath,
+    [
+      '2026-08-03T10:00:00Z\tuid=u1\tpid=1\tcmd=okr +cycle-list --user-id\tas=user',
+      '2026-08-03T10:00:01Z\tuid=u1\tpid=1\trc=3',
+      '2026-08-03T10:00:02Z\tuid=u1\tpid=2\tcmd=contact +get-user --user-id\tas=user',
+      '2026-08-03T10:00:03Z\tuid=u1\tpid=2\trc=0',
+      '2026-08-03T10:00:04Z\tuid=u1\tpid=3\tcmd=okr +cycle-detail --cycle-id\tas=user',
+      '2026-08-03T10:00:05Z\tuid=u1\tpid=3\trc=3',
+    ].join('\n') + '\n',
+  )
+  const r = await audit.collect(h)
+  assert.equal(r.calls.length, 3)
+  assert.equal(r.failed.length, 2)
+  assert.equal(r.calls[0].rc, 3)
+  assert.equal(r.calls[1].rc, 0)
+  const line = audit.formatFactLine(r)
+  assert.match(line, /其中 2 次调用失败（非零退出）/)
+  assert.match(line, /okr \+cycle-list/)
+  assert.match(line, /失败调用不产生结果/)
+})
+
+test('collect：全部 rc=0 → 事实行不加失败噪音', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'larkaudit-'))
+  const logPath = path.join(dir, 'a.log')
+  await fs.writeFile(logPath, '')
+  const audit = createLarkAudit()
+  const h = await audit.begin(logPath)
+  await fs.appendFile(
+    logPath,
+    '2026-08-03T10:00:00Z\tuid=u1\tpid=1\tcmd=base +record-list --limit\tas=user\n' +
+      '2026-08-03T10:00:01Z\tuid=u1\tpid=1\trc=0\n',
+  )
+  const r = await audit.collect(h)
+  assert.equal(r.failed.length, 0)
+  assert.ok(!/失败/.test(audit.formatFactLine(r)))
+})
+
+test('parseAuditLine：rc 行独立解析且不误吞 cmd 行', () => {
+  const rc = parseAuditLine('2026-08-03T10:00:01Z\tuid=u1\tpid=42\trc=3')
+  assert.equal(rc.kind, 'rc')
+  assert.equal(rc.rc, 3)
+  assert.equal(rc.pid, '42')
+  const cmd = parseAuditLine('2026-08-03T10:00:00Z\tuid=u1\tpid=42\tcmd=okr +cycle-list --user-id\tas=user')
+  assert.equal(cmd.kind, 'read')
+  assert.equal(cmd.as, 'user')
+})
