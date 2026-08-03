@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 
 import { createControlClient } from '../lib/control-client.mjs'
 import { createOrphanRecoveryCoordinator } from '../lib/orphan-recovery-coordinator.mjs'
+
+const bridgeUrl = new URL('../bridge.mjs', import.meta.url)
 
 test('控制面客户端给恢复报告、拉取和回执都绑定 executionSite', async () => {
   const previousFetch = globalThis.fetch
@@ -123,6 +126,46 @@ test('成功终态操作会先移除本地恢复项再重发报告', async () =>
   await coordinator.publish()
   await coordinator.processOps()
   assert.equal(reports.at(-1).summary.total, 0)
+})
+
+test('纯 compute orphan 终态操作会把原始 identity 透传给 App handler', async () => {
+  let report
+  let resolvedItem
+  const controlClient = {
+    enabled: true,
+    pushOrphanReport: async (value) => { report = value },
+    fetchOrphanOps: async () => ({
+      ops: [{ opId: 'cancel-compute', orphanId: report.orphans[0].orphanId, action: 'cancel' }],
+    }),
+    reportOrphanOpResults: async () => {},
+  }
+  const coordinator = createOrphanRecoveryCoordinator({ controlClient })
+  coordinator.updateApp({
+    appKey: 'app',
+    scope: 'scope',
+    engine: 'grok',
+    plan: { actions: [{ type: 'orphaned_compute', taskId: 'task-compute-only', status: 'running' }] },
+    handler: {
+      probe: async () => ({ ok: true }),
+      rerun: async () => ({ ok: true }),
+      resolve: async (item) => {
+        resolvedItem = item
+        return { ok: true, code: 'ORPHAN_CANCELLED' }
+      },
+    },
+  })
+  await coordinator.publish()
+  const [result] = await coordinator.processOps()
+  assert.equal(result.ok, true)
+  assert.equal(resolvedItem.identity, 'task-compute-only')
+  assert.equal(resolvedItem.replayRecord, null)
+  assert.equal(resolvedItem.rpcRecord, null)
+})
+
+test('Bridge 取消纯 compute orphan 时用 identity 写回原任务终态', async () => {
+  const source = await fs.readFile(bridgeUrl, 'utf8')
+  assert.match(source, /resolve: async \(\{ replayRecord, rpcRecord, identity \}, action\) =>/)
+  assert.match(source, /replayRecord\?\.taskId \|\| rpcRecord\?\.taskId \|\| identity \|\| ''/)
 })
 
 test('同一 task 的 compute、follow-up 与 RPC orphan 合并成一个恢复项，避免重复重跑', () => {

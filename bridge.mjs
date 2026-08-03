@@ -1036,7 +1036,7 @@ async function startApp(cred, ctx, shared) {
             sessionRuntime.clearStop(recoverySessionKey)
           }
         },
-        resolve: async ({ replayRecord, rpcRecord }, action) => {
+        resolve: async ({ replayRecord, rpcRecord, identity }, action) => {
           if (replayRecord?.requestId) {
             if (action === 'cancel') await followUpQueue.cancel(deliveryScope, replayRecord.requestId)
             else await followUpQueue.ack(deliveryScope, replayRecord.requestId, 'operator_completed')
@@ -1044,7 +1044,7 @@ async function startApp(cred, ctx, shared) {
           if (rpcRecord?.requestId) {
             await runnerRpc.resolve(deliveryScope, rpcRecord.requestId, action === 'cancel' ? 'cancelled' : 'completed')
           }
-          const originalTaskId = replayRecord?.taskId || rpcRecord?.taskId || ''
+          const originalTaskId = replayRecord?.taskId || rpcRecord?.taskId || identity || ''
           if (originalTaskId) {
             await taskSessionLog.append(ctx.kind === 'user' ? ctx.uid : '', {
               taskId: originalTaskId,

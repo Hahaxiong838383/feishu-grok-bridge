@@ -29,11 +29,29 @@ test('人格与规则保存后重读不回退，规则可恢复默认', async ()
   let profiles = await readProfiles(uid)
   assert.match(profiles.find((p) => p.key === 'soul').content, /# 新人格/)
   assert.match(profiles.find((p) => p.key === 'rules').content, /# 新规则/)
-  assert.ok(profiles.every((p) => p.content.includes('h-profile-index:start')))
+  assert.ok(profiles.every((p) => !p.content.includes('h-profile-index:start')), '编辑面不得混入平台只读索引')
+  const rawSoul = await fs.readFile(path.join(usersRoot, uid, 'SOUL.md'), 'utf8')
+  assert.ok(rawSoul.includes('h-profile-index:start'), '真实文件仍须保留供助手读取的配置索引')
 
   await writeProfile(uid, 'rules', null, { reset: true })
   profiles = await readProfiles(uid)
   assert.ok(profiles.find((p) => p.key === 'rules').content.includes('### R01 — 一句话说清约束'))
+})
+
+test('用户误改旧版可见索引时只保存正文，不进入等待确认死循环', async () => {
+  const uid = 'profile-managed-index-edit'
+  await ensureProfileScaffold(uid)
+  const before = (await readProfiles(uid)).find((p) => p.key === 'soul')
+  assert.ok(!before.content.includes('h-profile-index:start'))
+
+  const requested = `${before.content.trim()}\n\n- 用户新增的人格规则。\n`
+  await writeProfile(uid, 'soul', requested)
+  const after = (await readProfiles(uid)).find((p) => p.key === 'soul')
+  assert.equal(after.content, requested)
+
+  const raw = await fs.readFile(path.join(usersRoot, uid, 'SOUL.md'), 'utf8')
+  assert.ok(raw.includes('h-profile-index:start'))
+  assert.ok(raw.includes('- 用户新增的人格规则。'))
 })
 
 test('任意用户首次出现都会补齐四份配置，重复初始化不覆盖人工编辑', async () => {
@@ -101,10 +119,10 @@ test('旧默认称呼只迁移未编辑模板；自定义称呼保留且工作�
   assert.ok(!workspace.includes('称呼我：老板'), '工作区不得残留旧称呼')
   const ui = (await readProfiles(uid)).find((p) => p.key === 'agents-workspace').content
   assert.ok(!ui.includes('h-soul:begin'), '用户界面不展示运行镜像')
-  assert.ok(ui.includes('h-profile-index:start'), '用户界面必须展示配置索引')
+  assert.ok(!ui.includes('h-profile-index:start'), '用户编辑框不得展示平台维护索引')
 })
 
-test('保存全局约定保留平台托管块，界面只展示可编辑正文与索引', async () => {
+test('保存全局约定保留平台托管块，编辑框只展示可编辑正文', async () => {
   const uid = 'profile-managed-save'
   await ensureProfileScaffold(uid)
   const file = path.join(usersRoot, uid, '.grok', 'AGENTS.md')
@@ -115,7 +133,7 @@ test('保存全局约定保留平台托管块，界面只展示可编辑正文�
   const ui = (await readProfiles(uid)).find((p) => p.key === 'agents-global').content
   assert.ok(ui.includes('删除前确认'))
   assert.ok(!ui.includes('平台身份'))
-  assert.ok(ui.includes('h-profile-index:start'))
+  assert.ok(!ui.includes('h-profile-index:start'))
 })
 
 test('Grok 记忆编辑同时回写原生源并更新同步状态', async () => {

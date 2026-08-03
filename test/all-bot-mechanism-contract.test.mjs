@@ -39,9 +39,11 @@ test('共享机制契约有单一版本和明确边界', () => {
     'delivery_attempt_deduplication',
     'runner_rpc_replay_capsule',
     'parallel_orphan_rerun',
+    'orphan_terminal_reconciliation',
     'unified_proactive_task_pipeline',
     'base_intake_worker',
     'memory_lifecycle',
+    'profile_editable_boundary',
     'evolve_card_actions',
     'verified_new_session_command',
   ]) {

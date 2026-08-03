@@ -2451,6 +2451,16 @@ function profilePaneBody() {
   return `${methodCard()}<div class="card" style="padding:15px 20px 18px">
 <div id="profTabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
 <div id="profDesc" class="tiny" style="margin:0 0 8px;line-height:1.7"></div>
+<details style="margin:0 0 10px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface)">
+  <summary class="tiny" style="cursor:pointer;font-weight:650">这四份配置如何配合（平台维护，只读）</summary>
+  <div class="tiny" style="margin-top:8px;line-height:1.75;color:var(--text-2)">
+    <div><b>SOUL.md</b>：称呼、人设、语气与协作风格。</div>
+    <div><b>全局约定</b>：跨工作区都生效的通用规矩。</div>
+    <div><b>工作区约定</b>：只在当前项目或工作目录生效。</div>
+    <div><b>积累的规则</b>：助手从纠正、事故和自检中沉淀的规则。</div>
+    <div style="margin-top:5px;color:var(--text-3)">配置索引仍会写入真实文件供助手读取，但不会混进下方编辑框；下方正文全部可编辑。</div>
+  </div>
+</details>
 <textarea id="profBody" spellcheck="false" class="code" style="width:100%;height:300px"></textarea>
 <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
   <button class="btn sm" id="profSaveBtn" onclick="profSave()">保存</button>
