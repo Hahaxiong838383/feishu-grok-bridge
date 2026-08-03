@@ -47,6 +47,7 @@ import {
 } from './lib/grok-session.mjs'
 import {
   ensureGrokMemoryEnabled,
+  ensureUserGrokHooks,
   ensureUserGrokScaffold,
   ensureUserMemoryMcp,
   ensureUserKimiScaffold,
@@ -1826,6 +1827,9 @@ async function startApp(cred, ctx, shared) {
       }
     } else {
       await ensureUserGrokScaffold(sandbox, { log })
+      // P1（契约 2026-08-03.4）：下发 Stop 验证门 hook——写后未读/零调用交付
+      // 声明在 CLI 收尾前被拦，理由喂回模型自纠。失败不阻断（fail-open）。
+      await ensureUserGrokHooks(sandbox, { log })
       // H-P3.5：存量用户 config 的 [memory] enabled=false → true（写侧管线）。
       await ensureGrokMemoryEnabled(sandbox, { log })
       // H-P3.1：拉起该用户专属的 ai-memory 实例并挂成沙箱内 MCP。
@@ -2074,6 +2078,12 @@ async function startApp(cred, ctx, shared) {
       }
     }
     const started = Date.now()
+    // P1c（契约 2026-08-03.4）：proactive 链路补审计——此前只有主对话链路有，
+    // 信箱探针/后台任务的回复没有事实行，也测不到门禁（旁路盲区实锤）。
+    const proactiveAuditHandle =
+      ctx.kind === 'user' && larkAuditEnabledFor(ctx.uid)
+        ? await larkAudit.begin(auditLogPathFor(ctx.uid))
+        : null
     try {
       const reply = await runTask(normalizedPrompt, {
         runnerTaskId: taskJournal.taskId,
@@ -2137,6 +2147,28 @@ async function startApp(cred, ctx, shared) {
           log('user action delivered (proactive)', request.kind, `uid=${ctx.uid}`)
         },
       })
+      // P1c：与主链路同构的事实行（有调用/零调用+声明/tampered 三分支）。
+      // 只拼进发送载荷，不改 reply 本身（reply 还要进 evidence 与调用方消费）。
+      let proactiveFacts = ''
+      if (proactiveAuditHandle) {
+        const audited = await larkAudit.collect(proactiveAuditHandle)
+        const line = resolveLarkFactLine({
+          audited,
+          reply,
+          formatFactLine: larkAudit.formatFactLine,
+        })
+        if (line) {
+          proactiveFacts = `\n\n---\n${line}`
+          log(
+            'lark-audit (proactive)',
+            `uid=${ctx.uid}`,
+            `calls=${audited.calls.length}`,
+            `writes=${audited.writes.length}`,
+            audited.tampered ? 'TAMPERED' : '',
+          )
+        }
+      }
+      const proactiveBody = String(reply || '（无输出）') + proactiveFacts
       const terminalEvent = {
         type: 'task_completed',
         payload: {
@@ -2156,14 +2188,14 @@ async function startApp(cred, ctx, shared) {
         payload: {
           kind: 'card',
           title,
-          body: String(reply || '（无输出）'),
+          body: proactiveBody,
           template,
         },
         terminalEvent,
         deliver: (delivery) => sendCard(client, normalizedReceiveId, {
           title,
           template,
-          body: String(reply || '（无输出）'),
+          body: proactiveBody,
         }, receiveIdType, delivery.requestUuid),
       })
       health.lastOutboundOkAt = Date.now()
