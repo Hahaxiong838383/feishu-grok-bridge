@@ -126,16 +126,24 @@ fi
 _s=''
 _seenflag=0
 _asval=''
+_tid=''
+_vid=''
 _hashelp=0
 _json=0
 _next=''
 for _a in "$@"; do
   case "$_next" in
     as) _asval="$_a"; _next='' ;;
+    tid) _tid="$_a"; _next='' ;;
+    vid) _vid="$_a"; _next='' ;;
   esac
   case "$_a" in
     --as) _next=as ;;
     --as=*) _asval="${_a#--as=}" ;;
+    --table-id) _next=tid ;;
+    --table-id=*) _tid="${_a#--table-id=}" ;;
+    --view-id) _next=vid ;;
+    --view-id=*) _vid="${_a#--view-id=}" ;;
     --help|-h) _hashelp=1 ;;
     --json) _json=1 ;;
   esac
@@ -156,6 +164,16 @@ case "$_asval" in
   ''|user|bot|auto) ;;
   *) _asval='other' ;;
 esac
+
+# --table-id/--view-id 值白名单化（P2c+ 2026-08-03 双 bot 同题分歧事故）。
+# 它们是资源 id 不是用户数据，记下来 Stop hook 才能做「范围披露门」与
+# 范围漂移排障（读残 27% 报「按视图全量」那次，audit 只有 flag 名无从对账）。
+# 含任何非字母数字字符即丢弃（脏值绝不入日志），前缀不符也丢弃。
+case "$_tid" in *[!A-Za-z0-9]*) _tid='' ;; tbl*) ;; *) _tid='' ;; esac
+case "$_vid" in *[!A-Za-z0-9]*) _vid='' ;; vew*) ;; *) _vid='' ;; esac
+_res=''
+[ -n "$_tid" ] && _res="table:$_tid"
+[ -n "$_vid" ] && _res="${_res:+$_res,}view:$_vid"
 
 # ─────────────────────────────────────────────────────────────────────
 # 身份硬约束判定（P2a）。--help 一律放行——查帮助不是执行。
@@ -188,13 +206,14 @@ fi
   [ "$_inject" = 1 ] && _s="$_s --no-wait(injected)"
   [ "$_failfast" = 1 ] && _s="$_s (failfast:platform-takeover)"
   [ -n "$_blocked" ] && _s="$_s (blocked:$_blocked)"
-  printf '%s\tuid=%s\tpid=%s\tcmd=%s%s%s\n' \
+  printf '%s\tuid=%s\tpid=%s\tcmd=%s%s%s%s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "${H_AUDIT_UID:-unknown}" \
     "$$" \
     "${_s# }" \
     "${_authreq:+	authreq=$_authreq}" \
-    "${_asval:+	as=$_asval}" >> "$LOG"
+    "${_asval:+	as=$_asval}" \
+    "${_res:+	res=$_res}" >> "$LOG"
 } 2>/dev/null || true
 
 # ─────────────────────────────────────────────────────────────────────

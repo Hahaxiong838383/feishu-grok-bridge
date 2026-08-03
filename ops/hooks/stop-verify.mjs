@@ -11,6 +11,10 @@
  *     8 条」实际 2 次 record-list 就是从这个真空格穿过去的。
  *   ② 本轮零飞书调用、但最终回复含「已完成/已写入」类交付声明 → block，
  *     逼它当场执行或改写措辞（P0b 的出站披露升级为收尾前拦截）。
+ *   ⑤（P2c+ 2026-08-03）本轮有带范围参数（res=table/view）的表格批量读、回复
+ *     给出数量结论但未披露读取范围 → block。双 bot 同题事故：has_more 判定对
+ *     「范围错误」全盲（offset 翻过头的空页照样 false），读残 27% 报「按视图
+ *     全量」四道门全绿。结论披露范围是用户能核对范围对错的唯一入口。
  *   ③（P2c/H-0070）最后一条列表读停在 has_more=true → block，逼它翻页读全
  *     或在回复里明确声明「仅基于前 N 条」。分页事实来自 wrapper 补记的
  *     `meta=has_more:…` 行（同 pid 紧跟 cmd 行），不是模型自述。
@@ -119,7 +123,8 @@ try {
     const pid = l.match(/\tpid=(\S*)\t/)?.[1] || ''
     const mc = l.match(/\tcmd=([^\t]*)/)
     if (mc && mc[1].trim()) {
-      entries.push({ pid, cmd: mc[1].trim(), meta: null, rc: null })
+      const res = l.match(/\tres=([^\t\n]*)/)?.[1] || null
+      entries.push({ pid, cmd: mc[1].trim(), meta: null, rc: null, res })
       continue
     }
     const mr = l.match(/\trc=(\d+)\s*$/)
@@ -198,6 +203,22 @@ try {
         '② 任务只需要部分 → 在最终回复里明确写出「仅基于前 N 条（共 M 条，未读全）」。' +
         '即使用户没有要求读全，也必须二选一，不允许把部分数据当全量陈述。',
     )
+  }
+
+  // ⑤（P2c+）范围披露门：带范围参数的批量读 + 数量结论 + 零范围披露 → block。
+  // 阈值 ≥3 次带 res= 的读（批量读取任务特征），避免误伤单次点查。
+  const resReads = entries.filter((e) => e.res && classify(e.cmd) === 'read')
+  const msg5 = String(input?.lastAssistantMessage || '')
+  if (resReads.length >= 3 && msg5 && /\d+\s*[条项个]/.test(msg5)) {
+    const disclosed = /视图|全表|整表|vew[A-Za-z0-9]{4,}|tbl[A-Za-z0-9]{4,}|全部记录/.test(msg5)
+    if (!disclosed) {
+      block(
+        '平台验证门：你基于表格读取给出了数量结论，但没有披露读取范围。' +
+          '必须在最终回复里写明：①读取的是哪个视图（给出视图 id）还是全表；' +
+          '②累计读取了多少条记录。任务链接里带 table/view 参数时读取范围必须' +
+          '与之一致，不一致必须说明原因。补上这两项披露后再结束。',
+      )
+    }
   }
 
   const msg = String(input?.lastAssistantMessage || '')

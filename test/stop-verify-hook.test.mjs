@@ -24,7 +24,7 @@ async function runHook(input, { auditLines = [], entries = null, offset = 0 } = 
     entries.forEach((e, i) => {
       if (e.cmd) {
         lastPid = i
-        bodies.push(`pid=${i}\tcmd=${e.cmd}`)
+        bodies.push(`pid=${i}\tcmd=${e.cmd}${e.res ? `\tres=${e.res}` : ''}`)
       } else if (e.meta) {
         bodies.push(`pid=${lastPid}\tmeta=${e.meta}`)
       } else if (e.rc != null) {
@@ -260,6 +260,51 @@ test('rc 行按 pid 配对，不干扰翻页判定（翻到底 + rc 全 0 → �
         { rc: 0 },
       ],
     },
+  )
+  assert.equal(r.decision, null)
+})
+
+// ── 判定⑤ 范围披露门（P2c+ 2026-08-03 双 bot 同题分歧事故）──
+
+const SCOPED_READS = [
+  { cmd: 'base +record-list --base-token --table-id --view-id --offset --limit --as', res: 'table:tblWV1bopvDT6DTr,view:vewtgglpKH' },
+  { cmd: 'base +record-list --base-token --table-id --view-id --offset --limit --as', res: 'table:tblWV1bopvDT6DTr,view:vewtgglpKH' },
+  { cmd: 'base +record-list --base-token --table-id --view-id --offset --limit --as', res: 'table:tblWV1bopvDT6DTr,view:vewtgglpKH' },
+]
+
+test('⑤ 批量范围读 + 数量结论 + 零范围披露 → block 要求披露', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '你主责的任务共 79 条，其中 2 条已逾期。' },
+    { entries: SCOPED_READS },
+  )
+  assert.equal(r.decision?.decision, 'block')
+  assert.match(r.decision.reason, /读取范围/)
+  assert.match(r.decision.reason, /累计读取/)
+})
+
+test('⑤ 披露了视图 id 与条数 → 放行', async () => {
+  const r = await runHook(
+    {
+      ...END_TURN,
+      lastAssistantMessage: '按视图 vewtgglpKH 累计读取 121 条：你主责 32 条，其中 0 条逾期。',
+    },
+    { entries: SCOPED_READS },
+  )
+  assert.equal(r.decision, null)
+})
+
+test('⑤ 少于 3 次范围读（单点查询）→ 不触发', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '查到 3 条记录。' },
+    { entries: SCOPED_READS.slice(0, 2) },
+  )
+  assert.equal(r.decision, null)
+})
+
+test('⑤ 说了「全表」也算披露 → 放行', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '全表共 2698 条，你名下 297 条，逾期 14 项。' },
+    { entries: SCOPED_READS },
   )
   assert.equal(r.decision, null)
 })

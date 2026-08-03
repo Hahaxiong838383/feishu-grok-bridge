@@ -10,7 +10,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { applyTaskHints, isCalendarWriteTask, CALENDAR_HINT, isMemoryRecallTask, MEMORY_RECALL_HINT } from '../lib/task-hints.mjs'
+import { applyTaskHints, isCalendarWriteTask, CALENDAR_HINT, isMemoryRecallTask, MEMORY_RECALL_HINT, extractFeishuUrlScopes, buildUrlScopeHint } from '../lib/task-hints.mjs'
 
 test('① 命中：各种「建/改日程」的自然说法', () => {
   const YES = [
@@ -128,4 +128,52 @@ test('⑪ 回忆 hint 可照抄：带 scopes 双对象原文 + memory_search 警
   // 幂等：续跑带着上一轮 prompt 再进来不叠加
   const again = applyTaskHints(prompt, {})
   assert.equal(again.prompt, prompt, '重复注入了')
+})
+
+// ── url-scope：飞书链接范围参数透传（P2c+ 2026-08-03）──
+
+test('url-scope: wiki 链接带 table+view → 命中且 hint 含参数原值', () => {
+  const msg =
+    '仔细全量读取 https://futurus.feishu.cn/wiki/OP4wwwuv8iIxHJkRswCccBHbnGe?table=tblWV1bopvDT6DTr&view=vewtgglpKH 这个文档的所有内容，列一下哪些我主责的任务即将到期了。'
+  const scopes = extractFeishuUrlScopes(msg)
+  assert.equal(scopes.length, 1)
+  assert.equal(scopes[0].table, 'tblWV1bopvDT6DTr')
+  assert.equal(scopes[0].view, 'vewtgglpKH')
+  const { prompt, hints } = applyTaskHints(msg)
+  assert.ok(hints.includes('url-scope'))
+  assert.match(prompt, /任务链接带范围参数/)
+  assert.match(prompt, /view=vewtgglpKH/)
+  assert.match(prompt, /累计读取条数/)
+  // 注入在用户指令之后
+  assert.ok(prompt.indexOf('即将到期') < prompt.indexOf('任务链接带范围参数'))
+})
+
+test('url-scope: 链接无范围参数 → 不命中', () => {
+  const msg = '看看 https://futurus.feishu.cn/wiki/OP4wwwuv8iIxHJkRswCccBHbnGe 里写了什么'
+  assert.equal(extractFeishuUrlScopes(msg).length, 0)
+  const { hints } = applyTaskHints(msg)
+  assert.ok(!hints.includes('url-scope'))
+})
+
+test('url-scope: 幂等——已含 hint 标题不重复追加', () => {
+  const msg =
+    '读 https://futurus.feishu.cn/base/AbCdEfGh123?table=tblXXXX1&view=vewYYYY1 统计条数'
+  const once = applyTaskHints(msg).prompt
+  const twice = applyTaskHints(once).prompt
+  assert.equal(once, twice)
+})
+
+test('url-scope: 参数值形态校验——脏值不入 hint', () => {
+  const msg = '读 https://x.feishu.cn/base/AbCdEfGh123?table=tbl%22evil&view=ok 一下'
+  const scopes = extractFeishuUrlScopes(msg)
+  // table 值含 % 非法被丢弃；view=ok 不足 4 位字母数字也丢弃 → 整体不命中
+  assert.equal(scopes.length, 0)
+})
+
+test('url-scope: sheets 链接 sheet 参数同样透传', () => {
+  const msg = '统计 https://x.feishu.cn/sheets/ShtAbc123?sheet=abcd12 的行数'
+  const scopes = extractFeishuUrlScopes(msg)
+  assert.equal(scopes.length, 1)
+  assert.equal(scopes[0].sheet, 'abcd12')
+  assert.match(buildUrlScopeHint(scopes), /sheet=abcd12/)
 })
