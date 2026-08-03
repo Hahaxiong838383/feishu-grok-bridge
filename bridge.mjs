@@ -1941,7 +1941,7 @@ async function startApp(cred, ctx, shared) {
         title: '⚠️ 新会话未开启',
         template: 'orange',
         body: [
-          `${engineCliLabel(ctx.engine)} 没有返回成功确认，因此平台没有假报“已开启”。`,
+          `${engineCliLabel(ctx.engine)}没有返回成功确认，因此平台没有假报“已开启”。`,
           '原会话已保留，请稍后再点一次「新会话」。',
         ].join('\n'),
       })
@@ -1961,7 +1961,7 @@ async function startApp(cred, ctx, shared) {
         sendText(
           client,
           chatId,
-          `✅ ${result.engineLabel} 已实际启动并完成新会话初始化（/new）。`,
+          `✅ ${result.engineLabel}已实际启动并完成新会话初始化（/new）。`,
         ),
       )
     } catch (deliveryError) {
@@ -2292,7 +2292,7 @@ async function startApp(cred, ctx, shared) {
           return {
             toast: {
               type: 'info',
-              content: `正在让 ${engineCliLabel(ctx.engine)} 执行新会话（/new）…`,
+              content: `正在让 ${engineCliLabel(ctx.engine)}执行新会话（/new）…`,
             },
           }
         } catch (err) {

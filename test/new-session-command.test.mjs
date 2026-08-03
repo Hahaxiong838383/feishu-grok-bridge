@@ -44,12 +44,16 @@ function baseDeps(overrides = {}) {
   }
 }
 
-test('引擎标签和成功反馈说清 CLI 确实执行', () => {
-  assert.equal(engineCliLabel('grok'), 'Grok CLI')
-  assert.equal(engineCliLabel('kimi'), 'Kimi CLI')
-  assert.equal(engineCliLabel('omp-minimax'), 'H 引擎 CLI')
-  assert.match(buildNewSessionInitPrompt('grok'), /Grok CLI.*新会话.*\/new/s)
-  assert.match(buildNewSessionSuccessBody({ engine: 'grok', sessionId: '1234567890' }), /Grok CLI 已实际启动/)
+test('引擎标签统一为 H 引擎，不暴露供应商品牌', () => {
+  assert.equal(engineCliLabel('grok'), 'H 引擎')
+  assert.equal(engineCliLabel('kimi'), 'H 引擎')
+  assert.equal(engineCliLabel('omp-minimax'), 'H 引擎')
+  for (const engine of ['grok', 'kimi']) {
+    assert.doesNotMatch(buildNewSessionInitPrompt(engine), /grok|kimi/i)
+    assert.doesNotMatch(buildNewSessionSuccessBody({ engine, sessionId: 'x' }), /grok|kimi/i)
+  }
+  assert.match(buildNewSessionInitPrompt('grok'), /H 引擎.*新会话.*\/new/s)
+  assert.match(buildNewSessionSuccessBody({ engine: 'grok', sessionId: '1234567890' }), /H 引擎已实际启动/)
   assert.match(buildNewSessionSuccessBody({ engine: 'grok', sessionId: '1234567890' }), /session: `12345678…`/)
 })
 
@@ -65,7 +69,7 @@ test('只有真实 Runner child 启动并成功退出后才写 reset marker', as
 
   const result = await executeNewSessionCommand(deps)
   assert.equal(result.ok, true)
-  assert.equal(result.engineLabel, 'Grok CLI')
+  assert.equal(result.engineLabel, 'H 引擎')
   assert.equal(result.sessionId, '11111111-1111-4111-8111-111111111111')
   assert.equal(deps.mapStore.map.sk.sessionId, result.sessionId)
   assert.equal(receivedOptions.taskMode.mode, 'short')
@@ -84,7 +88,7 @@ test('Runner 未启动 child 时不假报成功并恢复旧会话', async () => 
   const deps = baseDeps()
   deps.runTask = async () => '未绑定 xAI 订阅'
 
-  await assert.rejects(() => executeNewSessionCommand(deps), /Grok CLI did not start/)
+  await assert.rejects(() => executeNewSessionCommand(deps), /H 引擎 did not start/)
   assert.deepEqual(deps.mapStore.map.sk, { sessionId: 'old-session', reason: 'old' })
   assert.equal(deps.history.length, 0)
 })
