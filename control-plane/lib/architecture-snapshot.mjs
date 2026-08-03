@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 
 import { architectureRegistry } from './architecture-registry.mjs'
+import { routeArchitectureEdges } from './architecture-routing.mjs'
 import { PROVIDER_KEYS } from './providers.mjs'
 
 const STATUS = new Set(['healthy', 'attention', 'critical', 'unknown', 'configured', 'experimental'])
@@ -127,7 +128,7 @@ function siteGraphNodes(sites = {}) {
   const names = Object.keys(sites)
   return names.map((name, index) => {
     const site = sites[name]
-    const y = 430 + index * 118
+    const y = 430 + index * 132
     return {
       id: `site:${name}`,
       kind: 'site',
@@ -137,6 +138,7 @@ function siteGraphNodes(sites = {}) {
       x: 1164,
       y,
       w: 204,
+      h: 118,
       status: site.status,
       maturity: name === 'mini' ? 'experimental' : 'production',
       humanDescription: `承载 ${site.assignedBots} 个分配 Bot、${site.leasedBots} 个有效租约的执行站点。`,
@@ -241,12 +243,19 @@ export function buildArchitectureSnapshot({
   })
   const dynamicNodes = siteGraphNodes(sites)
 
+  const allComponents = [...components, ...dynamicNodes]
+  const allEdges = routeArchitectureEdges({
+    components: allComponents,
+    edges: [...registry.edges, ...siteGraphEdges(sites)],
+    canvas: registry.canvas,
+  })
+
   const stable = {
-    schemaVersion: 3,
+    schemaVersion: 4,
     canvas: registry.canvas,
     layers: registry.layers,
-    components: [...components, ...dynamicNodes],
-    edges: [...registry.edges, ...siteGraphEdges(sites)],
+    components: allComponents,
+    edges: allEdges,
     protocols: registry.protocols,
     flows: registry.flows,
     tenantManagement: {

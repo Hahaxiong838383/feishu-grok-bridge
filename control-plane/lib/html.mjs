@@ -1018,6 +1018,7 @@ function architecturePaneBody(view = {}) {
   const statusClass = (status) => status === 'healthy' ? 'b-ok' : status === 'attention' ? 'b-pend' : status === 'critical' ? 'b-warn' : status === 'configured' ? 'b-info' : status === 'experimental' ? 'b-pend' : 'b-mute'
   const statusLabel = (status) => ({ healthy: '正常', attention: '注意', critical: '异常', configured: '已接线', experimental: '实验中', unknown: '未上报' }[status] || '未上报')
   const edgePath = (edge) => {
+    if (edge.path) return String(edge.path)
     const from = componentMap.get(edge.from)
     const to = componentMap.get(edge.to)
     if (!from || !to) return ''
@@ -1036,12 +1037,12 @@ function architecturePaneBody(view = {}) {
   const edgeMarkup = (view.edges || []).map((edge) => {
     const path = edgePath(edge)
     if (!path) return ''
-    return `<path class="arch-edge" data-arch-edge="${escapeHtml(edge.id)}" data-arch-flows="${escapeHtml((edge.flows || []).join(' '))}" d="${path}"><title>${escapeHtml(`${edge.label} · ${edge.protocol}`)}</title></path>`
+    return `<g class="arch-edge-group" data-arch-edge="${escapeHtml(edge.id)}" data-arch-from="${escapeHtml(edge.from)}" data-arch-to="${escapeHtml(edge.to)}" data-arch-flows="${escapeHtml((edge.flows || []).join(' '))}"><path class="arch-edge-halo" d="${path}"></path><path class="arch-edge" d="${path}"><title>${escapeHtml(`${edge.label} · ${edge.protocol}`)}</title></path></g>`
   }).join('')
   const nodeMarkup = components.map((item) => {
     const flows = [...(flowsForNode.get(item.id) || [])]
     const site = item.site || null
-    return `<button type="button" class="arch-node${item.kind === 'site' ? ' arch-site' : ''}" data-arch-node="${escapeHtml(item.id)}" data-arch-flows="${escapeHtml(flows.join(' '))}" style="left:${Number(item.x) || 0}px;top:${Number(item.y) || 0}px;width:${Number(item.w) || 220}px" aria-label="查看 ${escapeHtml(item.label)} 详情">
+    return `<button type="button" class="arch-node${item.kind === 'site' ? ' arch-site' : ''}" data-arch-node="${escapeHtml(item.id)}" data-arch-flows="${escapeHtml(flows.join(' '))}" style="left:${Number(item.x) || 0}px;top:${Number(item.y) || 0}px;width:${Number(item.w) || 220}px;height:${Number(item.h) || 118}px" aria-label="查看 ${escapeHtml(item.label)} 详情">
   <span class="arch-node-top"><b data-arch-field="label">${escapeHtml(item.label)}</b><span data-arch-field="status" class="badge ${statusClass(item.status)}">${statusLabel(item.status)}</span></span>
   <span class="arch-tech mono">${escapeHtml(item.technicalName || item.id)}</span>
   <span data-arch-field="detail" class="arch-human">${escapeHtml(item.humanDescription || item.detail || '')}</span>
@@ -1089,10 +1090,11 @@ function architecturePaneBody(view = {}) {
   </article>`).join('')}</div>
 </section>
 
-<div class="arch-workbench">
+  <div class="arch-workbench">
   <div class="arch-toolbar">
     <div class="arch-flow-tabs" id="archFlowTabs">${(view.flows || []).map((flow, index) => `<button type="button" class="arch-flow-btn${index === 0 ? ' on' : ''}" data-arch-flow="${escapeHtml(flow.id)}" title="${escapeHtml(flow.description)}">${escapeHtml(flow.label)}</button>`).join('')}</div>
     <div class="arch-tools" aria-label="架构画板控制">
+      <span class="arch-relation-summary" id="archRelationSummary" aria-live="polite">点击卡片查看上下游</span>
       <button type="button" class="arch-tool" data-arch-action="zoom-out" aria-label="缩小">−</button>
       <button type="button" class="arch-tool arch-scale mono" data-arch-action="scale" aria-label="当前缩放比例">100%</button>
       <button type="button" class="arch-tool" data-arch-action="zoom-in" aria-label="放大">＋</button>
@@ -1107,7 +1109,7 @@ function architecturePaneBody(view = {}) {
         <svg class="arch-lines" width="${Number(view.canvas?.width) || 1900}" height="${Number(view.canvas?.height) || 1180}" viewBox="0 0 ${Number(view.canvas?.width) || 1900} ${Number(view.canvas?.height) || 1180}" aria-hidden="true"><defs><marker id="archArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path class="arch-arrowhead" d="M 0 0 L 10 5 L 0 10 z"></path></marker></defs>${edgeMarkup}</svg>
         <div id="archNodes">${nodeMarkup}</div>
       </div>
-      <div class="arch-board-hint">滚轮缩放 · 空白处拖拽 · 双击节点聚焦 · F 适配全局</div>
+      <div class="arch-board-hint">点击节点看上下游 · 滚轮缩放 · 空白处拖拽 · F 适配全局</div>
     </div>
     <aside class="arch-drawer" id="archDrawer" aria-live="polite" aria-hidden="true">
       <button type="button" class="arch-drawer-close" data-arch-action="close-detail" aria-label="关闭详情">×</button>
@@ -1131,6 +1133,33 @@ function architecturePaneBody(view = {}) {
 <style>
 .arch-tenant-core{margin-bottom:14px;padding:16px;border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--accent) 3%,var(--surface))}.arch-tenant-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.arch-tenant-metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin-top:13px;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--surface)}.arch-tenant-metrics>div{min-width:0;padding:10px 12px;border-left:1px solid var(--line)}.arch-tenant-metrics>div:first-child{border-left:0}.arch-tenant-metrics span{display:block;color:var(--text-3);font-size:10.5px}.arch-tenant-metrics b{display:block;margin-top:4px;font-size:13px;overflow-wrap:anywhere}.arch-tenant-stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}.arch-tenant-stage{padding:11px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}.arch-tenant-stage>b{font-size:12.5px}.arch-tenant-stage p{margin:6px 0 0;color:var(--text-2);font-size:11px;line-height:1.55}.arch-tenant-code{display:flex;flex-direction:column;gap:3px;margin-top:8px;color:var(--text-3);font-size:9.5px;overflow-wrap:anywhere}@media(max-width:1120px){.arch-tenant-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.arch-tenant-metrics>div:nth-child(4){border-left:0}.arch-tenant-metrics>div:nth-child(n+4){border-top:1px solid var(--line)}.arch-tenant-stages{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:760px){.arch-tenant-head{align-items:flex-start;flex-direction:column}.arch-tenant-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.arch-tenant-metrics>div:nth-child(n+3){border-top:1px solid var(--line)}.arch-tenant-metrics>div:nth-child(odd){border-left:0}.arch-tenant-stages{grid-template-columns:1fr}}
 .arch-summary{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:15px 0 14px;margin-bottom:14px}.arch-summary-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}.arch-live-row{display:flex;align-items:center;gap:8px}.statbar.arch-statbar{display:grid;overflow:hidden;margin-top:13px;grid-template-columns:repeat(6,minmax(0,1fr))}.statbar.arch-statbar>div{min-width:0}.arch-refresh{margin-top:10px;max-width:96ch}.arch-workbench{border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}.arch-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:7px 9px 7px 12px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--surface) 94%,var(--bg))}.arch-flow-tabs{display:flex;gap:3px;overflow-x:auto;scrollbar-width:none}.arch-flow-tabs::-webkit-scrollbar{display:none}.arch-flow-btn,.arch-tool{border:1px solid transparent;background:transparent;color:var(--text-2);font:inherit;cursor:pointer;border-radius:7px;white-space:nowrap;transition:background .16s,color .16s,border-color .16s,transform .1s}.arch-flow-btn{padding:6px 9px;font-size:12.5px}.arch-flow-btn:hover,.arch-tool:hover{color:var(--text);background:var(--bg)}.arch-flow-btn.on{color:var(--text);background:var(--surface);border-color:var(--line-2);font-weight:650}.arch-tools{display:flex;align-items:center;gap:2px;flex:none}.arch-tool{min-width:30px;height:30px;padding:0 7px;font-size:15px}.arch-tool:active{transform:scale(.96)}.arch-tool-text{font-size:12px;padding:0 9px}.arch-scale{min-width:48px;font-size:11px}.arch-stage{position:relative}.arch-viewport{position:relative;height:650px;overflow:hidden;outline:none;cursor:grab;background-color:var(--bg);background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px),linear-gradient(color-mix(in srgb,var(--line) 38%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--line) 38%,transparent) 1px,transparent 1px);background-size:80px 80px,80px 80px,16px 16px,16px 16px}.arch-viewport:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}.arch-viewport.is-panning{cursor:grabbing}.arch-world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;user-select:none}.arch-layer{position:absolute;border:1px solid color-mix(in srgb,var(--line-2) 72%,transparent);border-radius:18px;background:color-mix(in srgb,var(--surface) 60%,transparent)}.arch-layer-title{position:absolute;left:18px;top:12px;font-size:13px;font-weight:700;letter-spacing:.02em;color:var(--text-2)}.arch-layer-desc{position:absolute;left:18px;top:34px;font-size:11.5px;color:var(--text-3)}.arch-lines{position:absolute;inset:0;overflow:visible;pointer-events:none}.arch-arrowhead{fill:var(--text-3)}.arch-edge{fill:none;stroke:color-mix(in srgb,var(--text-3) 46%,transparent);stroke-width:2;marker-end:url(#archArrow);vector-effect:non-scaling-stroke;transition:opacity .2s,stroke .2s,stroke-width .2s}.arch-edge.is-active{stroke:var(--accent);stroke-width:2.6}.arch-edge.is-dim{opacity:.09}.arch-node{position:absolute;display:flex;flex-direction:column;align-items:stretch;min-height:104px;padding:12px;text-align:left;color:var(--text);font-family:inherit;border:1px solid var(--line-2);border-radius:11px;background:color-mix(in srgb,var(--surface) 96%,var(--bg));box-shadow:0 4px 14px rgba(20,20,20,.045);cursor:pointer;transition:border-color .18s,box-shadow .18s,opacity .18s,transform .18s}.arch-node:hover{border-color:color-mix(in srgb,var(--accent) 44%,var(--line-2));box-shadow:0 8px 24px rgba(20,20,20,.085);transform:translateY(-2px)}.arch-node:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.arch-node.is-selected{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 13%,transparent)}.arch-node.is-active{border-color:color-mix(in srgb,var(--accent) 50%,var(--line-2))}.arch-node.is-dim{opacity:.2}.arch-site{border-style:dashed}.arch-node-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.arch-node-top b{font-size:13.5px;line-height:1.35}.arch-node .badge{font-size:10.5px;padding:1px 7px}.arch-tech{display:block;margin-top:6px;color:var(--text-3);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.arch-human{display:-webkit-box;margin-top:7px;color:var(--text-2);font-size:11.5px;line-height:1.5;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.arch-site-facts{margin-top:auto;padding-top:8px;color:var(--text-3);font-size:10.5px}.arch-board-hint{position:absolute;left:12px;bottom:11px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:color-mix(in srgb,var(--surface) 88%,transparent);color:var(--text-3);font-size:10.5px;pointer-events:none;backdrop-filter:blur(8px)}.arch-drawer{position:absolute;top:12px;right:12px;width:min(360px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;padding:18px;border:1px solid var(--line-2);border-radius:12px;background:color-mix(in srgb,var(--surface) 96%,transparent);box-shadow:0 18px 48px rgba(20,20,20,.16);backdrop-filter:blur(18px);transform:translateX(calc(100% + 28px));opacity:0;pointer-events:none;transition:transform .24s cubic-bezier(.16,1,.3,1),opacity .18s;z-index:5}.arch-drawer.on{transform:none;opacity:1;pointer-events:auto}.arch-drawer-close{position:absolute;right:10px;top:8px;border:0;background:transparent;color:var(--text-2);font-size:22px;cursor:pointer}.arch-detail-title{padding-right:28px;font-size:17px;font-weight:700;letter-spacing:-.015em}.arch-detail-tech{margin-top:4px;color:var(--text-3);font-size:11px}.arch-detail-human{margin:14px 0 0;line-height:1.75}.arch-detail-grid{display:grid;grid-template-columns:92px minmax(0,1fr);gap:9px 12px;margin-top:16px;padding-top:15px;border-top:1px solid var(--line)}.arch-detail-grid dt{color:var(--text-3);font-size:11.5px}.arch-detail-grid dd{margin:0;color:var(--text-2);font-size:11.5px;overflow-wrap:anywhere}.arch-code-list{display:flex;flex-direction:column;gap:4px}.arch-reference{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,.8fr);gap:28px;padding:20px 0;border-bottom:1px solid var(--line)}.arch-mechanisms{margin:10px 0 0;padding-left:20px;line-height:1.9}.arch-protocols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}.arch-protocol{padding:9px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:2px}.arch-protocol b{font-size:11.5px}.arch-protocol span{color:var(--text-3);font-size:10.5px;line-height:1.5}.arch-foot{padding:11px 0;color:var(--text-3);overflow-wrap:anywhere}@media(max-width:1120px){.statbar.arch-statbar{grid-template-columns:repeat(3,minmax(0,1fr))}.statbar.arch-statbar>div:nth-child(n+4){border-top:1px solid var(--line)}.statbar.arch-statbar .sep:nth-child(4){border-left:0;padding-left:18px}.arch-reference{grid-template-columns:1fr}.arch-viewport{height:600px}}@media(max-width:760px){.arch-toolbar{align-items:flex-start;flex-direction:column}.arch-tools{width:100%;justify-content:flex-end}.arch-viewport{height:540px}.statbar.arch-statbar{grid-template-columns:repeat(2,minmax(0,1fr))}.statbar.arch-statbar>div:nth-child(n+3){border-top:1px solid var(--line)}.statbar.arch-statbar>div:nth-child(odd){border-left:0}.arch-protocols{grid-template-columns:1fr}.arch-board-hint{display:none}}
+.arch-relation-summary{display:inline-flex;align-items:center;min-height:28px;padding:0 9px;margin-right:4px;border:1px solid var(--line);border-radius:7px;background:color-mix(in srgb,var(--surface) 90%,var(--bg));color:var(--text-3);font-size:10.5px;white-space:nowrap}
+.arch-node{min-height:0;overflow:hidden}
+.arch-edge-group{opacity:1;transition:opacity .2s}
+.arch-edge-halo{fill:none;stroke:color-mix(in srgb,var(--surface) 92%,transparent);stroke-width:7;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;transition:opacity .2s,stroke-width .2s}
+.arch-edge{stroke-linecap:round;stroke-linejoin:round}
+.arch-arrowhead{fill:context-stroke}
+.arch-edge-group.is-dim{opacity:.07}
+.arch-edge-group.is-active .arch-edge{stroke:var(--accent);stroke-width:2.6}
+.arch-edge-group.is-incoming .arch-edge{stroke:#2f6fed;stroke-width:3.2}
+.arch-edge-group.is-outgoing .arch-edge{stroke:#7c5ce7;stroke-width:3.2}
+.arch-edge-group.is-incoming .arch-edge-halo,.arch-edge-group.is-outgoing .arch-edge-halo{stroke-width:9}
+.arch-node.is-upstream{opacity:1;border-color:#2f6fed;box-shadow:0 0 0 2px color-mix(in srgb,#2f6fed 12%,transparent)}
+.arch-node.is-downstream{opacity:1;border-color:#7c5ce7;box-shadow:0 0 0 2px color-mix(in srgb,#7c5ce7 12%,transparent)}
+.arch-node.is-selected{opacity:1;border-color:var(--accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 16%,transparent),0 12px 32px rgba(20,20,20,.12);z-index:3}
+.arch-node.is-dim{opacity:.14}
+.arch-detail-relations{margin-top:16px;padding:14px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.arch-detail-relation-title{margin-bottom:10px;font-size:12px;font-weight:700;color:var(--text-2)}
+.arch-detail-relation-row{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:start;gap:8px;margin-top:8px}
+.arch-detail-relation-row>span{padding-top:5px;color:var(--text-3);font-size:10.5px}
+.arch-detail-relation-row>div{display:flex;flex-wrap:wrap;gap:5px}
+.arch-relation-chip{border:1px solid var(--line-2);border-radius:6px;padding:4px 7px;background:var(--surface);color:var(--text-2);font:inherit;font-size:10.5px;line-height:1.35;cursor:pointer;transition:border-color .16s,background .16s,color .16s}
+.arch-relation-chip:hover{color:var(--text);background:var(--bg)}
+.arch-relation-chip.incoming{border-color:color-mix(in srgb,#2f6fed 38%,var(--line-2));background:color-mix(in srgb,#2f6fed 5%,var(--surface))}
+.arch-relation-chip.outgoing{border-color:color-mix(in srgb,#7c5ce7 38%,var(--line-2));background:color-mix(in srgb,#7c5ce7 5%,var(--surface))}
+.arch-relation-empty{color:var(--text-3);font-size:10.5px;padding:5px 0}
+.arch-detail-relations+.arch-detail-grid{margin-top:0;padding-top:15px;border-top:0}
+@media(max-width:900px){.arch-relation-summary{display:none}}
 </style>`
 }
 
@@ -2014,6 +2043,7 @@ function archPoint(node,side){
   return side==='from'?[x+w,y+52]:[x,y+52]
 }
 function archPath(edge,nodes){
+  if(edge.path)return String(edge.path)
   const from=nodes[edge.from],to=nodes[edge.to];if(!from||!to)return''
   const a=archPoint(from,'from'),b=archPoint(to,'to'),bend=Math.max(70,Math.abs(b[0]-a[0])*.45)
   const c1=b[0]>=a[0]?a[0]+bend:a[0]+110,c2=b[0]>=a[0]?b[0]-bend:b[0]-110
@@ -2040,12 +2070,12 @@ function archBuildBoard(view){
   html+='<svg class="arch-lines" width="'+Number(canvas.width||1900)+'" height="'+Number(canvas.height||1180)+'" viewBox="0 0 '+Number(canvas.width||1900)+' '+Number(canvas.height||1180)+'" aria-hidden="true"><defs><marker id="archArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path class="arch-arrowhead" d="M 0 0 L 10 5 L 0 10 z"></path></marker></defs>'
   ;(view.edges||[]).forEach(function(edge){
     const path=archPath(edge,nodes);if(!path)return
-    html+='<path class="arch-edge" data-arch-edge="'+archEsc(edge.id)+'" data-arch-flows="'+archEsc((edge.flows||[]).join(' '))+'" d="'+path+'"><title>'+archEsc((edge.label||'')+' · '+(edge.protocol||''))+'</title></path>'
+    html+='<g class="arch-edge-group" data-arch-edge="'+archEsc(edge.id)+'" data-arch-from="'+archEsc(edge.from)+'" data-arch-to="'+archEsc(edge.to)+'" data-arch-flows="'+archEsc((edge.flows||[]).join(' '))+'"><path class="arch-edge-halo" d="'+path+'"></path><path class="arch-edge" d="'+path+'"><title>'+archEsc((edge.label||'')+' · '+(edge.protocol||''))+'</title></path></g>'
   })
   html+='</svg><div id="archNodes">'
   ;(view.components||[]).forEach(function(item){
     const status=archStatus(item.status),flows=flowMap[item.id]?[...flowMap[item.id]].join(' '):'',site=item.site||null
-    html+='<button type="button" class="arch-node'+(item.kind==='site'?' arch-site':'')+'" data-arch-node="'+archEsc(item.id)+'" data-arch-flows="'+archEsc(flows)+'" style="left:'+Number(item.x||0)+'px;top:'+Number(item.y||0)+'px;width:'+Number(item.w||220)+'px" aria-label="查看 '+archEsc(item.label)+' 详情">'
+    html+='<button type="button" class="arch-node'+(item.kind==='site'?' arch-site':'')+'" data-arch-node="'+archEsc(item.id)+'" data-arch-flows="'+archEsc(flows)+'" style="left:'+Number(item.x||0)+'px;top:'+Number(item.y||0)+'px;width:'+Number(item.w||220)+'px;height:'+Number(item.h||118)+'px" aria-label="查看 '+archEsc(item.label)+' 详情">'
     html+='<span class="arch-node-top"><b data-arch-field="label">'+archEsc(item.label)+'</b><span data-arch-field="status" class="badge '+status[1]+'">'+status[0]+'</span></span>'
     html+='<span class="arch-tech mono">'+archEsc(item.technicalName||item.id)+'</span><span data-arch-field="detail" class="arch-human">'+archEsc(item.humanDescription||item.detail||'')+'</span>'
     if(site)html+='<span class="arch-site-facts mono">Bot '+Number(site.connectedBots||0)+'/'+Number(site.totalBots||0)+' · 租约 '+Number(site.leasedBots||0)+'/'+Number(site.assignedBots||0)+'</span>'
@@ -2056,7 +2086,7 @@ function archBuildBoard(view){
   archApplyFlow();if(ARCH_SELECTED)archOpenDetail(ARCH_SELECTED,false)
 }
 function archStructure(view){
-  return JSON.stringify({canvas:view.canvas,layers:(view.layers||[]).map(function(item){return[item.id,item.x,item.y,item.w,item.height]}),components:(view.components||[]).map(function(item){return[item.id,item.x,item.y,item.w,item.kind]}),edges:(view.edges||[]).map(function(item){return[item.id,item.from,item.to]})})
+  return JSON.stringify({canvas:view.canvas,layers:(view.layers||[]).map(function(item){return[item.id,item.x,item.y,item.w,item.height]}),components:(view.components||[]).map(function(item){return[item.id,item.x,item.y,item.w,item.h,item.kind]}),edges:(view.edges||[]).map(function(item){return[item.id,item.from,item.to,item.path]})})
 }
 function archUpdateBoard(view){
   ;(view.components||[]).forEach(function(component){
@@ -2089,35 +2119,67 @@ function archZoom(delta,clientX,clientY){
 }
 function archFocusNode(id){
   const viewport=document.getElementById('archViewport'),node=ARCH_VIEW&&(ARCH_VIEW.components||[]).find(function(item){return item.id===id});if(!viewport||!node)return
-  const scale=Math.max(.72,Math.min(1.25,ARCH_TRANSFORM.scale)),cx=Number(node.x||0)+Number(node.w||220)/2,cy=Number(node.y||0)+54
+  const scale=Math.max(.72,Math.min(1.25,ARCH_TRANSFORM.scale)),cx=Number(node.x||0)+Number(node.w||220)/2,cy=Number(node.y||0)+Number(node.h||118)/2
   ARCH_TRANSFORM.scale=scale;ARCH_TRANSFORM.x=viewport.clientWidth/2-cx*scale;ARCH_TRANSFORM.y=viewport.clientHeight/2-cy*scale;archApplyTransform()
 }
+function archRelations(id){
+  const result={upstream:new Set(),downstream:new Set(),incoming:new Set(),outgoing:new Set()}
+  if(!id||!ARCH_VIEW)return result
+  ;(ARCH_VIEW.edges||[]).forEach(function(edge){
+    if(edge.to===id){result.upstream.add(edge.from);result.incoming.add(edge.id)}
+    if(edge.from===id){result.downstream.add(edge.to);result.outgoing.add(edge.id)}
+  })
+  return result
+}
+function archFocusNeighborhood(id){
+  const viewport=document.getElementById('archViewport'),drawer=document.getElementById('archDrawer');if(!viewport||!ARCH_VIEW)return
+  const relations=archRelations(id),ids=new Set([id,...relations.upstream,...relations.downstream])
+  const nodes=(ARCH_VIEW.components||[]).filter(function(item){return ids.has(item.id)});if(!nodes.length)return
+  const minX=Math.min.apply(null,nodes.map(function(node){return Number(node.x||0)})),minY=Math.min.apply(null,nodes.map(function(node){return Number(node.y||0)}))
+  const maxX=Math.max.apply(null,nodes.map(function(node){return Number(node.x||0)+Number(node.w||220)})),maxY=Math.max.apply(null,nodes.map(function(node){return Number(node.y||0)+Number(node.h||118)}))
+  const drawerWidth=drawer&&drawer.classList.contains('on')?Math.min(390,viewport.clientWidth*.42):0,pad=54,visibleWidth=Math.max(320,viewport.clientWidth-drawerWidth)
+  const width=Math.max(1,maxX-minX),height=Math.max(1,maxY-minY),scale=Math.max(.42,Math.min(1.18,(visibleWidth-pad*2)/width,(viewport.clientHeight-pad*2)/height))
+  ARCH_TRANSFORM.scale=scale;ARCH_TRANSFORM.x=(visibleWidth-width*scale)/2-minX*scale;ARCH_TRANSFORM.y=(viewport.clientHeight-height*scale)/2-minY*scale;archApplyTransform()
+}
+function archRelationLabel(id){
+  const item=ARCH_VIEW&&(ARCH_VIEW.components||[]).find(function(component){return component.id===id})
+  return item?(item.label||item.id):id
+}
 function archApplyFlow(){
+  const relations=archRelations(ARCH_SELECTED),hasSelection=Boolean(ARCH_SELECTED)
   document.querySelectorAll('[data-arch-flow]').forEach(function(button){button.classList.toggle('on',button.dataset.archFlow===ARCH_FLOW)})
   document.querySelectorAll('[data-arch-node]').forEach(function(node){
-    const active=ARCH_FLOW==='all'||String(node.dataset.archFlows||'').split(' ').includes(ARCH_FLOW)
-    node.classList.toggle('is-dim',!active);node.classList.toggle('is-active',ARCH_FLOW!=='all'&&active);node.classList.toggle('is-selected',node.dataset.archNode===ARCH_SELECTED)
+    const id=node.dataset.archNode,flowActive=ARCH_FLOW==='all'||String(node.dataset.archFlows||'').split(' ').includes(ARCH_FLOW),selected=id===ARCH_SELECTED,upstream=relations.upstream.has(id),downstream=relations.downstream.has(id),related=selected||upstream||downstream
+    node.classList.toggle('is-dim',hasSelection?!related:!flowActive);node.classList.toggle('is-active',!hasSelection&&ARCH_FLOW!=='all'&&flowActive);node.classList.toggle('is-selected',selected);node.classList.toggle('is-upstream',upstream);node.classList.toggle('is-downstream',downstream)
   })
   document.querySelectorAll('[data-arch-edge]').forEach(function(edge){
-    const active=ARCH_FLOW==='all'||String(edge.dataset.archFlows||'').split(' ').includes(ARCH_FLOW)
-    edge.classList.toggle('is-dim',!active);edge.classList.toggle('is-active',ARCH_FLOW!=='all'&&active)
+    const id=edge.dataset.archEdge,flowActive=ARCH_FLOW==='all'||String(edge.dataset.archFlows||'').split(' ').includes(ARCH_FLOW),incoming=relations.incoming.has(id),outgoing=relations.outgoing.has(id),related=incoming||outgoing
+    edge.classList.toggle('is-dim',hasSelection?!related:!flowActive);edge.classList.toggle('is-active',!hasSelection&&ARCH_FLOW!=='all'&&flowActive);edge.classList.toggle('is-incoming',incoming);edge.classList.toggle('is-outgoing',outgoing)
+    if(related&&edge.parentNode)edge.parentNode.appendChild(edge)
   })
+  const summary=document.getElementById('archRelationSummary')
+  if(summary)summary.textContent=hasSelection?archRelationLabel(ARCH_SELECTED)+' · 上游 '+relations.upstream.size+' · 下游 '+relations.downstream.size:'点击卡片查看上下游'
 }
 function archDetailRows(item){
   const protocols={},view=ARCH_VIEW||{}
   ;(view.protocols||[]).forEach(function(protocol){protocols[protocol.id]=protocol.label})
   const list=function(values){return(values||[]).map(archEsc).join('、')||'未声明'}
   const code=(item.codeFiles||[]).map(function(file){return'<span class="mono">'+archEsc(file)+'</span>'}).join('')||'<span>未声明</span>'
+  const relations=archRelations(item.id),relationButtons=function(ids,kind){
+    const values=[...ids];if(!values.length)return'<span class="arch-relation-empty">无</span>'
+    return values.map(function(id){return'<button type="button" class="arch-relation-chip '+kind+'" data-arch-related="'+archEsc(id)+'">'+archEsc(archRelationLabel(id))+'</button>'}).join('')
+  }
+  const relation='<section class="arch-detail-relations"><div class="arch-detail-relation-title">直接关联</div><div class="arch-detail-relation-row"><span>上游输入</span><div>'+relationButtons(relations.upstream,'incoming')+'</div></div><div class="arch-detail-relation-row"><span>下游输出</span><div>'+relationButtons(relations.downstream,'outgoing')+'</div></div></section>'
   let site=''
   if(item.site)site='<dt>站点状态</dt><dd>版本 '+archEsc(item.site.version||'未上报')+' · Bot '+Number(item.site.connectedBots||0)+'/'+Number(item.site.totalBots||0)+' · 运行 '+Number(item.site.activeTasks||0)+' · 等待 '+Number(item.site.waitingTasks||0)+'</dd>'
-  return'<dl class="arch-detail-grid"><dt>所属进程</dt><dd>'+archEsc(item.process||'未声明')+'</dd><dt>当前证据</dt><dd>'+archEsc(item.source||'未上报')+'</dd><dt>成熟度</dt><dd>'+(item.maturity==='experimental'?'实验中':'生产接线')+'</dd><dt>输入</dt><dd>'+list(item.inputs)+'</dd><dt>输出</dt><dd>'+list(item.outputs)+'</dd><dt>通讯协议</dt><dd>'+list((item.protocols||[]).map(function(id){return protocols[id]||id}))+'</dd><dt>真实代码</dt><dd><span class="arch-code-list">'+code+'</span></dd>'+site+'</dl>'
+  return relation+'<dl class="arch-detail-grid"><dt>所属进程</dt><dd>'+archEsc(item.process||'未声明')+'</dd><dt>当前证据</dt><dd>'+archEsc(item.source||'未上报')+'</dd><dt>成熟度</dt><dd>'+(item.maturity==='experimental'?'实验中':'生产接线')+'</dd><dt>输入</dt><dd>'+list(item.inputs)+'</dd><dt>输出</dt><dd>'+list(item.outputs)+'</dd><dt>通讯协议</dt><dd>'+list((item.protocols||[]).map(function(id){return protocols[id]||id}))+'</dd><dt>真实代码</dt><dd><span class="arch-code-list">'+code+'</span></dd>'+site+'</dl>'
 }
 function archOpenDetail(id,focus){
   const item=ARCH_VIEW&&(ARCH_VIEW.components||[]).find(function(component){return component.id===id});if(!item)return
   ARCH_SELECTED=id;const drawer=document.getElementById('archDrawer'),body=document.getElementById('archDrawerBody'),status=archStatus(item.status)
   if(body)body.innerHTML='<div class="arch-detail-title">'+archEsc(item.label)+'</div><div class="arch-detail-tech mono">'+archEsc(item.technicalName||item.id)+'</div><div style="margin-top:10px"><span class="badge '+status[1]+'">'+status[0]+'</span></div><p class="arch-detail-human">'+archEsc(item.humanDescription||item.detail||'')+'</p>'+archDetailRows(item)
   if(drawer){drawer.classList.add('on');drawer.setAttribute('aria-hidden','false')}
-  archApplyFlow();if(focus!==false)archFocusNode(id)
+  archApplyFlow();if(focus!==false)requestAnimationFrame(function(){archFocusNeighborhood(id)})
 }
 function archCloseDetail(){ARCH_SELECTED='';const drawer=document.getElementById('archDrawer');if(drawer){drawer.classList.remove('on');drawer.setAttribute('aria-hidden','true')}archApplyFlow()}
 function archBind(){
@@ -2134,6 +2196,7 @@ function archBind(){
   })
   root.addEventListener('click',function(event){
     const flow=event.target.closest('[data-arch-flow]');if(flow){ARCH_FLOW=flow.dataset.archFlow||'all';archApplyFlow();return}
+    const related=event.target.closest('[data-arch-related]');if(related){archOpenDetail(related.dataset.archRelated);return}
     const node=event.target.closest('[data-arch-node]');if(node){archOpenDetail(node.dataset.archNode);return}
     const action=event.target.closest('[data-arch-action]');if(!action)return
     const name=action.dataset.archAction;if(name==='zoom-in')archZoom(1.12);else if(name==='zoom-out')archZoom(.89);else if(name==='fit')archFit();else if(name==='reset'||name==='scale')archReset();else if(name==='close-detail')archCloseDetail()

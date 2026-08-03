@@ -9,6 +9,7 @@ export const ARCHITECTURE_LAYERS = Object.freeze([
 const component = (value) => Object.freeze({
   maturity: 'production',
   baseStatus: 'configured',
+  h: 118,
   protocols: [],
   codeFiles: [],
   inputs: [],
@@ -91,19 +92,19 @@ export const ARCHITECTURE_COMPONENTS = Object.freeze([
     inputs: ['Runner 请求'], outputs: ['模型结果、进度和执行状态'], dependencies: ['task-orchestrator', 'isolation'], source: '执行站点 Runtime Report',
   }),
   component({
-    id: 'h-engine', label: 'H 引擎 Runner', technicalName: 'lib/grok-runner.mjs', layer: 'execution', x: 1680, y: 430, w: 176,
+    id: 'h-engine', label: 'H 引擎 Runner', technicalName: 'lib/grok-runner.mjs', layer: 'execution', x: 1680, y: 430, w: 176, h: 90,
     humanDescription: '使用 H 引擎执行复杂任务，并维护可恢复的会话与进度。',
     process: 'Runner Worker', protocols: ['subprocess-stdio'], codeFiles: ['lib/grok-runner.mjs', 'lib/grok-session.mjs'],
     inputs: ['任务与会话上下文'], outputs: ['H 引擎执行结果'], dependencies: ['runner-worker'], source: '等待引擎独立探针',
   }),
   component({
-    id: 'kimi-engine', label: 'Kimi Runner', technicalName: 'lib/kimi-runner.mjs', layer: 'execution', x: 1680, y: 526, w: 176,
+    id: 'kimi-engine', label: 'Kimi Runner', technicalName: 'lib/kimi-runner.mjs', layer: 'execution', x: 1680, y: 526, w: 176, h: 90,
     humanDescription: '使用用户自己的 Kimi Code 订阅执行任务，返回统一 Runner 结果。',
     process: 'Runner Worker', protocols: ['subprocess-stdio'], codeFiles: ['lib/kimi-runner.mjs', 'lib/kimi-model.mjs'],
     inputs: ['任务与 Kimi 订阅'], outputs: ['统一 Runner 结果'], dependencies: ['runner-worker'], source: '等待引擎独立探针',
   }),
   component({
-    id: 'omp-engine', label: 'OMP 国产引擎适配', technicalName: 'lib/omp-runner.mjs', layer: 'execution', x: 1680, y: 622, w: 176,
+    id: 'omp-engine', label: 'OMP 国产引擎适配', technicalName: 'lib/omp-runner.mjs', layer: 'execution', x: 1680, y: 622, w: 176, h: 90,
     humanDescription: '适配智谱、MiniMax 等订阅，把不同协议收敛为同一执行接口。',
     process: 'Runner Worker', protocols: ['subprocess-stdio'], codeFiles: ['lib/omp-runner.mjs', 'lib/omp-harness.mjs'],
     inputs: ['任务与国产订阅'], outputs: ['统一 Runner 结果'], dependencies: ['runner-worker'], source: '等待引擎独立探针',
