@@ -1201,17 +1201,20 @@ async function main() {
           if (!body.report || typeof body.report !== 'object') {
             return json(res, 400, { ok: false, error: 'bad report' })
           }
-          const report = await orphanRecovery.saveReport(body.report)
-          log('orphan report', `total=${report.summary.total}`, `replayable=${report.summary.replayable}`)
+          const site = String(body.site || 'legacy')
+          const report = await orphanRecovery.saveReport(site, body.report)
+          log('orphan report', `site=${site}`, `total=${report.summary.total}`, `replayable=${report.summary.replayable}`)
           return json(res, 200, { ok: true })
         }
         if (req.method === 'GET' && p === '/internal/orphan-ops') {
-          return json(res, 200, { ok: true, ops: await orphanRecovery.pendingOps() })
+          const site = String(url.searchParams.get('site') || 'legacy')
+          return json(res, 200, { ok: true, ops: await orphanRecovery.pendingOps(site) })
         }
         if (req.method === 'POST' && p === '/internal/orphan-ops-result') {
           const body = await readBody(req, 256 * 1024)
+          const site = String(body.site || 'legacy')
           const results = Array.isArray(body.results) ? body.results.slice(0, 50) : []
-          return json(res, 200, { ok: true, ...(await orphanRecovery.applyResults(results)) })
+          return json(res, 200, { ok: true, ...(await orphanRecovery.applyResults(site, results)) })
         }
         if (req.method === 'GET' && p === '/internal/tunnel-status') {
           // bridge 拉这个决定要不要给管理员推「隧道断了」的卡片。

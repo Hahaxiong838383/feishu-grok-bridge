@@ -147,8 +147,8 @@ export const ARCHITECTURE_COMPONENTS = Object.freeze([
   }),
   component({
     id: 'recovery', label: '异常恢复与人工决策', technicalName: 'Recovery Planner / Orphan Recovery', layer: 'capability', x: 1140, y: 790, w: 228,
-    humanDescription: '重启后对账任务与送达状态，安全补发、自动恢复或交给管理员判断。',
-    process: 'Bridge + Control Plane', protocols: ['internal-json', 'sqlite-wal'], codeFiles: ['lib/recovery-planner.mjs', 'lib/orphan-recovery-coordinator.mjs', 'control-plane/lib/orphan-recovery-store.mjs'],
+    humanDescription: '重启后按执行站点汇总任务与送达状态，安全补发、自动恢复或交给管理员判断，避免 Mini 与 dev198 相互覆盖。',
+    process: 'Bridge + Control Plane', protocols: ['site-scoped-json', 'sqlite-wal'], codeFiles: ['lib/recovery-planner.mjs', 'lib/orphan-recovery-coordinator.mjs', 'control-plane/lib/orphan-recovery-store.mjs'],
     inputs: ['任务日志、Outbox 和 RPC 状态'], outputs: ['恢复动作或人工决策项'], dependencies: ['durable-state', 'control-plane'], source: 'Recovery Planner',
   }),
   component({

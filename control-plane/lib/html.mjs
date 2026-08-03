@@ -1219,7 +1219,7 @@ export function adminPage(data) {
       : (item.userName || linkedUser?.name || '未知用户')
     const botName = linkedUser?.botName || item.botName || '未知 Bot'
     return `<tr>
-<td style="min-width:320px;max-width:460px"><b>${escapeHtml(item.taskSummary || '无法获取原任务描述')}</b><div class="tiny" style="margin-top:5px;line-height:1.6">${escapeHtml(orphanKindLabel[item.kind] || item.kind || '执行任务')} · ${escapeHtml(item.engine || 'unknown')} · 发起于 ${escapeHtml(recoveryTime(item.taskAt || item.detectedAt))}<br><span class="mono">恢复 ID ${escapeHtml(item.orphanId)}</span></div></td>
+<td style="min-width:320px;max-width:460px"><b>${escapeHtml(item.taskSummary || '无法获取原任务描述')}</b><div class="tiny" style="margin-top:5px;line-height:1.6">${escapeHtml(orphanKindLabel[item.kind] || item.kind || '执行任务')} · ${escapeHtml(item.engine || 'unknown')} · 站点 ${escapeHtml(item.site || 'legacy')} · 发起于 ${escapeHtml(recoveryTime(item.taskAt || item.detectedAt))}<br><span class="mono">恢复 ID ${escapeHtml(item.orphanId)}</span></div></td>
 <td style="min-width:150px"><b>${escapeHtml(userName)}</b><div class="tiny" style="margin-top:4px">${escapeHtml(botName)}</div></td>
 <td>${escapeHtml(orphanStatusLabel[item.status] || item.status || '状态未收口')}</td>
 <td>${item.replayAvailable ? '<span class="badge b-ok">可确认重跑</span>' : '<span class="badge b-mute">仅处置</span>'}</td>

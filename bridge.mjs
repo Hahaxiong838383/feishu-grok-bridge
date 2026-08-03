@@ -4729,12 +4729,14 @@ async function main() {
     log,
   })
 
+  const executionSite = String(process.env.H_EXECUTION_SITE || 'dev198').trim() || 'dev198'
   // H-P1.4：控制面客户端（BYOS 凭据 + magic link）。dev198 直连 ai.kidshub.cn，
   // 不走 xray。未配置 H_CONTROL_URL/H_CONTROL_TOKEN 时 enabled=false，user app
   // 退化为「无 BYOS 凭据」（owner 完全不受影响）。
   const controlClient = createControlClient({
     baseUrl: process.env.H_CONTROL_URL || '',
     token: process.env.H_CONTROL_TOKEN || '',
+    site: executionSite,
     log,
   })
   log(
@@ -4742,7 +4744,6 @@ async function main() {
     controlClient.enabled ? `enabled url=${process.env.H_CONTROL_URL}` : 'disabled',
   )
   memCtl = controlClient
-  const executionSite = String(process.env.H_EXECUTION_SITE || 'dev198').trim() || 'dev198'
   const appPlacement = {
     enabled: process.env.H_APP_PLACEMENT_ENFORCE === '1',
     site: executionSite,

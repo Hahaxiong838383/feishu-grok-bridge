@@ -1,7 +1,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
+import { createControlClient } from '../lib/control-client.mjs'
 import { createOrphanRecoveryCoordinator } from '../lib/orphan-recovery-coordinator.mjs'
+
+test('控制面客户端给恢复报告、拉取和回执都绑定 executionSite', async () => {
+  const previousFetch = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), method: options.method, body: options.body ? JSON.parse(options.body) : null })
+    return { ok: true, json: async () => ({ ok: true, ops: [] }) }
+  }
+  try {
+    const client = createControlClient({ baseUrl: 'https://control.example', token: 'test-token', site: 'mini' })
+    await client.pushOrphanReport({ summary: { total: 0 } })
+    await client.fetchOrphanOps()
+    await client.reportOrphanOpResults([{ opId: 'op-1', ok: true }])
+  } finally {
+    globalThis.fetch = previousFetch
+  }
+  assert.equal(calls[0].body.site, 'mini')
+  assert.match(calls[1].url, /\/internal\/orphan-ops\?site=mini$/)
+  assert.equal(calls[2].body.site, 'mini')
+})
 
 test('coordinator 上报脱敏任务摘要和显示名，并把确认重跑交给原 App handler', async () => {
   const calls = []
@@ -20,7 +41,7 @@ test('coordinator 上报脱敏任务摘要和显示名，并把确认重跑交�
     userName: '测试用户',
     botName: '测试用户 Bot',
     plan: { actions: [{ type: 'orphaned_compute', taskId: 'task-1', status: 'running' }] },
-    followUpState: { appliedRecords: [{ requestId: 'task-1', taskId: 'task-1', prompt: '查询本周绩效 token=top-secret', receiveId: 'private chat' }] },
+    followUpState: { appliedRecords: [{ requestId: 'task-1', taskId: 'task-1', prompt: 'https://example.com/callback?code=oauth-code&state=oauth-state 查询本周绩效 token=top-secret Authorization: Bearer TK-exec-0099', receiveId: 'private chat' }] },
     handler: {
       probe: async () => ({ ok: true }),
       rerun: async (item) => ({ ok: Boolean(item.replayRecord.prompt), code: 'RERUN_DELIVERED' }),
@@ -31,9 +52,10 @@ test('coordinator 上报脱敏任务摘要和显示名，并把确认重跑交�
   assert.equal(report.summary.replayable, 1)
   assert.equal(report.orphans[0].userName, '测试用户')
   assert.equal(report.orphans[0].botName, '测试用户 Bot')
-  assert.equal(report.orphans[0].taskSummary, '查询本周绩效 token=[已脱敏]')
+  // Bearer 那段是回归锚：旧正则只吃掉 "Bearer" 这个词，真 token 会留在摘要里
+  assert.equal(report.orphans[0].taskSummary, '[URL已脱敏] 查询本周绩效 token=[已脱敏] Authorization=[已脱敏]')
   assert.ok(report.orphans[0].taskAt)
-  assert.doesNotMatch(JSON.stringify(report), /private-app-id|private-scope|private chat|task-1|top-secret/)
+  assert.doesNotMatch(JSON.stringify(report), /private-app-id|private-scope|private chat|task-1|top-secret|oauth-code|oauth-state|TK-exec-0099/)
   const results = await coordinator.processOps({ workerConnected: true })
   assert.equal(results[0].ok, true)
   assert.equal(calls[0][0].code, 'RERUN_DELIVERED')

@@ -8,6 +8,7 @@ const ACTIONS = new Set(['probe', 'rerun', 'complete', 'cancel'])
 const MAX_ORPHANS = 200
 const MAX_PENDING = 50
 const MAX_AUDIT = 200
+const SAFE_SITE = /^[A-Za-z0-9._-]{1,64}$/
 
 function cap(value, max = 128) {
   return value == null ? null : String(value).slice(0, max)
@@ -18,11 +19,36 @@ function safeNumber(value) {
   return Number.isFinite(number) && number >= 0 ? number : 0
 }
 
-function sanitizeOrphan(item = {}) {
+function safeSummary(value) {
+  return String(value || '')
+    .replace(/\s+/g, ' ')
+    .replace(/https?:\/\/\S+/gi, '[URL已脱敏]')
+    // key=value / key: value —— 值可能带 Bearer/Basic 认证前缀，必须连前缀带值一起吃掉。
+    // ⚠️ 旧式 `authorization\s*[:=]\s*\S+` 把 "Bearer" 这个词当成值吃掉，真 token 原样
+    //    留在摘要里（2026-08-04 对抗探针实测），而这正是 HTTP 凭据最标准的写法。
+    .replace(
+      /\b(?:bearer|token|secret|authorization|cookie|api[_-]?key|app[_-]?secret|access[_-]?token|refresh[_-]?token|client[_-]?secret|user[_-]?code|flow[_-]?id|signature)\s*[:=]\s*(?:(?:bearer|basic)\s+)?\S+/gi,
+      (match) => `${match.split(/[:=]/, 1)[0].trim()}=[已脱敏]`,
+    )
+    // 裸 Bearer/Basic 凭据（前面没有 Authorization 键名）
+    .replace(/\b(?:bearer|basic)\s+\S+/gi, '[凭据已脱敏]')
+    // OAuth 授权参数：只认 `=` 形式，避免把「错误 code: 500」这类正常描述误伤
+    .replace(/\b(?:code|state|nonce)\s*=\s*\S+/gi, (match) => `${match.split('=', 1)[0].trim()}=[已脱敏]`)
+    .trim()
+    .slice(0, 180)
+}
+
+function safeSite(value) {
+  const site = String(value || '').trim()
+  return SAFE_SITE.test(site) ? site : 'legacy'
+}
+
+function sanitizeOrphan(item = {}, site = 'legacy') {
   const orphanId = cap(item.orphanId, 64)
   if (!orphanId || !/^[a-f0-9-]{12,64}$/i.test(orphanId)) return null
   return {
     orphanId,
+    site: safeSite(site),
     kind: cap(item.kind, 32) || 'compute',
     engine: cap(item.engine, 32) || 'unknown',
     status: cap(item.status, 32) || 'orphaned',
@@ -30,7 +56,7 @@ function sanitizeOrphan(item = {}) {
     taskRef: cap(item.taskRef, 24),
     userName: cap(item.userName, 80) || '未知用户',
     botName: cap(item.botName, 80) || '未知 Bot',
-    taskSummary: cap(item.taskSummary, 180) || '无法获取原任务描述',
+    taskSummary: safeSummary(item.taskSummary) || '无法获取原任务描述',
     taskAt: cap(item.taskAt, 40),
     detectedAt: cap(item.detectedAt, 40),
     ageMs: safeNumber(item.ageMs),
@@ -61,7 +87,11 @@ function sanitizeSqliteOps(value = {}) {
   }
 }
 
-function sanitizeReport(report = {}) {
+function sanitizeReport(report = {}, site = 'legacy') {
+  const normalizedSite = safeSite(site)
+  const orphans = Array.isArray(report.orphans)
+    ? report.orphans.slice(0, MAX_ORPHANS).map((item) => sanitizeOrphan(item, normalizedSite)).filter(Boolean)
+    : []
   return {
     generatedAt: cap(report.generatedAt, 40) || new Date().toISOString(),
     workerConnected: Boolean(report.workerConnected),
@@ -75,16 +105,50 @@ function sanitizeReport(report = {}) {
         }
       : null,
     summary: {
-      total: safeNumber(report.summary?.total),
-      replayable: safeNumber(report.summary?.replayable),
-      compute: safeNumber(report.summary?.compute),
-      followUp: safeNumber(report.summary?.followUp),
-      rpc: safeNumber(report.summary?.rpc),
+      total: orphans.length,
+      replayable: orphans.filter((item) => item.replayAvailable).length,
+      compute: orphans.filter((item) => item.kind === 'compute').length,
+      followUp: orphans.filter((item) => item.kind === 'follow_up').length,
+      rpc: orphans.filter((item) => item.kind === 'rpc').length,
     },
-    orphans: Array.isArray(report.orphans)
-      ? report.orphans.slice(0, MAX_ORPHANS).map(sanitizeOrphan).filter(Boolean)
-      : [],
+    orphans,
     sqliteOps: sanitizeSqliteOps(report.sqliteOps),
+  }
+}
+
+function aggregateReports(reports = {}) {
+  const entries = Object.entries(reports).sort(([left], [right]) => left.localeCompare(right))
+  const orphans = entries.flatMap(([, report]) => report.orphans || []).slice(0, MAX_ORPHANS)
+  const schedulerReports = entries.map(([, report]) => report.scheduler).filter(Boolean)
+  const generatedAt = entries
+    .map(([, report]) => report.generatedAt)
+    .filter(Boolean)
+    .sort()
+    .at(-1) || new Date().toISOString()
+  const primary = reports.dev198 || entries[0]?.[1] || sanitizeReport({})
+  return {
+    generatedAt,
+    workerConnected: entries.length > 0 && entries.every(([, report]) => report.workerConnected),
+    scheduler: schedulerReports.length
+      ? {
+          policy: [...new Set(schedulerReports.map((item) => item.policy).filter(Boolean))].join('+').slice(0, 40),
+          active: schedulerReports.reduce((sum, item) => sum + safeNumber(item.active), 0),
+          waiting: schedulerReports.reduce((sum, item) => sum + safeNumber(item.waiting), 0),
+          oldestWaitMs: schedulerReports.reduce((max, item) => Math.max(max, safeNumber(item.oldestWaitMs)), 0),
+          averageWaitMs: schedulerReports.length
+            ? Math.round(schedulerReports.reduce((sum, item) => sum + safeNumber(item.averageWaitMs), 0) / schedulerReports.length)
+            : 0,
+        }
+      : null,
+    summary: {
+      total: orphans.length,
+      replayable: orphans.filter((item) => item.replayAvailable).length,
+      compute: orphans.filter((item) => item.kind === 'compute').length,
+      followUp: orphans.filter((item) => item.kind === 'follow_up').length,
+      rpc: orphans.filter((item) => item.kind === 'rpc').length,
+    },
+    orphans,
+    sqliteOps: primary.sqliteOps,
   }
 }
 
@@ -96,14 +160,32 @@ export function createOrphanRecoveryStore(dir, { log = () => {} } = {}) {
     await ready
     try {
       const state = JSON.parse(await fs.readFile(file, 'utf8'))
+      const rawReports = state.reports && typeof state.reports === 'object'
+        ? state.reports
+        : state.report && typeof state.report === 'object'
+          ? { legacy: state.report }
+          : {}
+      const reports = {}
+      for (const [site, report] of Object.entries(rawReports)) {
+        const normalizedSite = safeSite(site)
+        reports[normalizedSite] = sanitizeReport(report, normalizedSite)
+      }
+      const pending = (Array.isArray(state.pending) ? state.pending : []).map((op) => {
+        const matches = Object.entries(reports).filter(([, report]) =>
+          report.orphans.some((item) => item.orphanId === op.orphanId))
+        return {
+          ...op,
+          site: safeSite(op.site || (matches.length === 1 ? matches[0][0] : 'legacy')),
+        }
+      })
       return {
-        report: state.report || sanitizeReport({}),
-        pending: Array.isArray(state.pending) ? state.pending : [],
+        reports,
+        pending,
         audit: Array.isArray(state.audit) ? state.audit : [],
       }
     } catch (error) {
       if (error?.code !== 'ENOENT') log('orphan recovery store read fail', String(error?.message || error).slice(0, 120))
-      return { report: sanitizeReport({}), pending: [], audit: [] }
+      return { reports: {}, pending: [], audit: [] }
     }
   }
 
@@ -121,10 +203,16 @@ export function createOrphanRecoveryStore(dir, { log = () => {} } = {}) {
     })
   }
 
-  async function saveReport(report) {
+  async function saveReport(site, report) {
+    if (report === undefined && site && typeof site === 'object') {
+      report = site
+      site = 'legacy'
+    }
+    const normalizedSite = safeSite(site)
     return mutate((state) => {
-      state.report = sanitizeReport(report)
-      return state.report
+      state.reports[normalizedSite] = sanitizeReport(report, normalizedSite)
+      if (normalizedSite !== 'legacy') delete state.reports.legacy
+      return state.reports[normalizedSite]
     })
   }
 
@@ -135,8 +223,11 @@ export function createOrphanRecoveryStore(dir, { log = () => {} } = {}) {
       return { ok: false, error: '重新执行需要二次确认' }
     }
     return mutate((state) => {
-      const orphan = state.report.orphans.find((item) => item.orphanId === orphanId)
-      if (!orphan) return { ok: false, error: '恢复项已消失，请刷新' }
+      const matches = Object.entries(state.reports).flatMap(([site, report]) =>
+        report.orphans.filter((item) => item.orphanId === orphanId).map((orphan) => ({ site, orphan })))
+      if (matches.length === 0) return { ok: false, error: '恢复项已消失，请刷新' }
+      if (matches.length > 1) return { ok: false, error: '恢复项跨站点冲突，请先刷新并人工处理' }
+      const [{ site, orphan }] = matches
       if (normalizedAction === 'rerun' && !orphan.replayAvailable) {
         return { ok: false, error: '该恢复项没有可安全重放的任务胶囊' }
       }
@@ -146,6 +237,7 @@ export function createOrphanRecoveryStore(dir, { log = () => {} } = {}) {
       const op = {
         opId: crypto.randomUUID(),
         orphanId,
+        site,
         action: normalizedAction,
         requestedAt: new Date().toISOString(),
       }
@@ -154,20 +246,34 @@ export function createOrphanRecoveryStore(dir, { log = () => {} } = {}) {
     })
   }
 
-  async function pendingOps() {
-    return (await readState()).pending.slice(0, MAX_PENDING)
+  async function pendingOps(site = '') {
+    const normalizedSite = site ? safeSite(site) : ''
+    const pending = (await readState()).pending
+    return pending.filter((item) => !normalizedSite || item.site === normalizedSite).slice(0, MAX_PENDING)
   }
 
-  async function applyResults(results = []) {
+  async function applyResults(site, results) {
+    if (Array.isArray(site) && results === undefined) {
+      results = site
+      site = ''
+    }
+    const normalizedSite = site ? safeSite(site) : ''
+    results = Array.isArray(results) ? results : []
     return mutate((state) => {
       const byId = new Map(results.map((result) => [String(result.opId || ''), result]))
       const nextPending = []
+      let applied = 0
       for (const op of state.pending) {
+        if (normalizedSite && op.site !== normalizedSite) {
+          nextPending.push(op)
+          continue
+        }
         const result = byId.get(op.opId)
         if (!result) {
           nextPending.push(op)
           continue
         }
+        applied += 1
         const entry = {
           ...op,
           ok: Boolean(result.ok),
@@ -176,19 +282,30 @@ export function createOrphanRecoveryStore(dir, { log = () => {} } = {}) {
           completedAt: new Date().toISOString(),
         }
         state.audit.unshift(entry)
-        const orphan = state.report.orphans.find((item) => item.orphanId === op.orphanId)
-        if (orphan && op.action === 'probe' && result.probe) orphan.probe = sanitizeOrphan({ orphanId: orphan.orphanId, probe: result.probe })?.probe || null
+        const orphan = state.reports[op.site]?.orphans.find((item) => item.orphanId === op.orphanId)
+        if (orphan && op.action === 'probe' && result.probe) {
+          orphan.probe = sanitizeOrphan({ orphanId: orphan.orphanId, site: op.site, probe: result.probe }, op.site)?.probe || null
+        }
         if (orphan && result.ok && ['rerun', 'complete', 'cancel'].includes(op.action)) orphan.status = `operator_${op.action}`
       }
       state.pending = nextPending
       state.audit = state.audit.slice(0, MAX_AUDIT)
-      return { applied: results.length, pending: nextPending.length }
+      return { applied, pending: nextPending.length }
     })
   }
 
   async function view() {
     const state = await readState()
-    return { report: state.report, pending: state.pending, audit: state.audit.slice(0, 50) }
+    return {
+      report: aggregateReports(state.reports),
+      sites: Object.fromEntries(Object.entries(state.reports).map(([site, report]) => [site, {
+        generatedAt: report.generatedAt,
+        workerConnected: report.workerConnected,
+        summary: report.summary,
+      }])),
+      pending: state.pending,
+      audit: state.audit.slice(0, 50),
+    }
   }
 
   return { saveReport, enqueue, pendingOps, applyResults, view }

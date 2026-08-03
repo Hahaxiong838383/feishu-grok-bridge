@@ -199,7 +199,7 @@ test('恢复面显示脱敏任务摘要和用户，重跑必须二次确认并�
       report: {
         summary: { total: 1, replayable: 1 },
         orphans: [{
-          orphanId: 'abcdef1234567890', kind: 'rpc', engine: 'kimi', status: 'acked',
+          orphanId: 'abcdef1234567890', site: 'mini', kind: 'rpc', engine: 'kimi', status: 'acked',
           appRef: createHash('sha256').update('cli_hx').digest('hex').slice(0, 12),
           taskRef: 'taskref123456', replayAvailable: true,
           userName: '旧用户名', botName: '旧 Bot 名', taskSummary: '查询本周绩效',
@@ -219,6 +219,7 @@ test('恢复面显示脱敏任务摘要和用户，重跑必须二次确认并�
   assert.match(pane, /鸿轩产品 Bot/)
   assert.doesNotMatch(pane, /旧用户名|旧 Bot 名/)
   assert.match(pane, /已接单，结果未知/)
+  assert.match(pane, /站点 mini/)
   assert.match(pane, /发起于/)
   assert.doesNotMatch(pane, /prompt|receiveId|sessionKey|open_id/)
 })

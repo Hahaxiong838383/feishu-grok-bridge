@@ -54,7 +54,10 @@ test('Runner RPC 重启后可检测已 ACK 但无终态的 orphan', async () => 
         requestId: 'r1',
         taskId: 't1',
         method: 'runText',
-        args: { prompt: '任务', options: { chatId: 'chat-1', sessionKey: 'session-1', taskMode: { mode: 'full' } } },
+        args: {
+          prompt: 'http://127.0.0.1/callback?code=secret-code&state=secret-state 授权后的地址栏 Authorization: Bearer TK-rpc-0099',
+          options: { chatId: 'chat-1', sessionKey: 'session-1', taskMode: { mode: 'full' } },
+        },
       },
     }),
     JSON.stringify({
@@ -71,9 +74,10 @@ test('Runner RPC 重启后可检测已 ACK 但无终态的 orphan', async () => 
     maxPending: 32,
   })
   const [orphan] = await restarted.orphans('scope')
-  assert.equal(orphan.taskSummary, '任务')
+  // Bearer 那段是回归锚：旧正则只吃掉 "Bearer" 这个词，真 token 会留在摘要里
+  assert.equal(orphan.taskSummary, '[URL已脱敏] 授权后的地址栏 Authorization=[已脱敏]')
   assert.ok(orphan.requestedAt)
-  assert.equal(orphan.replayRecord.prompt, '任务')
+  assert.match(orphan.replayRecord.prompt, /secret-code/)
   assert.equal(orphan.replayRecord.receiveId, 'chat-1')
   assert.equal(orphan.replayRecord.sessionKey, 'session-1')
   assert.equal(orphan.replayRecord.taskMode, 'full')
