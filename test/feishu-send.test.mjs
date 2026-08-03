@@ -11,9 +11,9 @@ import { createFeishuSender } from '../lib/feishu-send.mjs'
 import { buildCommandButtonsV1, PANEL_COMMANDS } from '../lib/feishu-card.mjs'
 
 /** 每次 create 返回递增 message_id，便于断言"取的是最后一条"。 */
-function stubClient({ failCard = false } = {}) {
+function stubClient({ failCard = false, failPatch = false } = {}) {
   let n = 0
-  const calls = { create: [], followUp: [] }
+  const calls = { create: [], followUp: [], patch: [] }
   return {
     calls,
     im: {
@@ -25,6 +25,11 @@ function stubClient({ failCard = false } = {}) {
           }
           n += 1
           return { code: 0, data: { message_id: `om_${n}` } }
+        },
+        patch: async (req) => {
+          calls.patch.push(req)
+          if (failPatch) return { code: 230099, msg: 'patch boom' }
+          return { code: 0 }
         },
         pushFollowUp: async (req) => {
           calls.followUp.push(req)
@@ -128,4 +133,30 @@ test('pushFollowUp 永不抛：没有 message_id / 接口炸了都只返回 fals
     im: { message: { pushFollowUp: async () => ({ code: 230003, msg: 'only support p2p chat.' }) } },
   }
   assert.equal(await s.pushFollowUp(rejected, 'om_1', ['配置']), false)
+})
+
+test('updateCard 走 im.message.patch 且卡片声明 update_multi（新会话状态卡依赖）', async () => {
+  const c = stubClient()
+  const s = createFeishuSender()
+  await s.updateCard(c, 'om_status', {
+    title: '🚀 H 引擎已启动',
+    template: 'blue',
+    body: '正在初始化新会话…',
+  })
+  assert.equal(c.calls.patch.length, 1, '必须恰好一次 patch')
+  const req = c.calls.patch[0]
+  assert.equal(req.path.message_id, 'om_status', 'patch 目标必须是传入的 message_id')
+  const card = JSON.parse(req.data.content)
+  assert.equal(card.config.update_multi, true, 'patch 的卡片必须声明 update_multi')
+  assert.equal(card.header.title.content, '🚀 H 引擎已启动')
+  assert.match(card.elements[0].content, /初始化新会话/)
+})
+
+test('updateCard 在 code!=0 时抛错（调用方据此降级发新卡，不静默吞）', async () => {
+  const c = stubClient({ failPatch: true })
+  const s = createFeishuSender()
+  await assert.rejects(
+    () => s.updateCard(c, 'om_status', { title: 'x', body: 'y' }),
+    /patch failed: 230099/,
+  )
 })

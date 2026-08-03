@@ -503,7 +503,7 @@ async function startApp(cred, ctx, shared) {
     orphanRecovery,
     appPlacement,
   } = shared
-  const { sendText, sendCard, sendActionCard, sendRawCard, sendReply, sendJsonFile } = sender
+  const { sendText, sendCard, updateCard, sendActionCard, sendRawCard, sendReply, sendJsonFile } = sender
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
 
   /**
@@ -1905,9 +1905,23 @@ async function startApp(cred, ctx, shared) {
 
   function queueNewSessionCommand({ sessionKey, chatId, cwd, role = 'leader', reason, resetMarker }) {
     const existing = newSessionJobs.get(sessionKey)
-    if (existing) return { job: existing, started: false }
+    if (existing) return { job: existing.job, statusCardId: existing.statusCardId, started: false }
     sessionRuntime.stop(sessionKey)
     sessionRuntime.bumpGeneration(sessionKey)
+    // 点击瞬间先出「处理中」状态卡（CLI 验证要 10-20s，不能让用户对着静默黑盒
+    // 猜「是创建了还是失败了」）。发卡失败只降级为无状态卡（老体验），不阻断主链。
+    const statusCardId = sendCard(client, chatId, {
+      title: '⏳ 正在创建新会话',
+      template: 'blue',
+      body: [
+        `已受理。正在启动 ${engineCliLabel(ctx.engine)}并完成新会话初始化，约需 10-20 秒…`,
+        '完成后本卡片会更新为最终结果。',
+      ].join('\n'),
+      updateMulti: true,
+    }).catch((err) => {
+      log('new session status card fail', String(err?.message || err).slice(0, 140))
+      return ''
+    })
     const queued = sessionQueue.enqueue(sessionKey, () =>
       executeNewSessionCommand({
         engine: ctx.engine,
@@ -1922,21 +1936,51 @@ async function startApp(cred, ctx, shared) {
         runTask,
         appendHistory,
         historyDir: historyRoot(cwd),
+        onStage: (stage) => {
+          if (stage !== 'spawned') return
+          void statusCardId
+            .then((mid) =>
+              mid
+                ? updateCard(client, mid, {
+                    title: '🚀 H 引擎已启动',
+                    template: 'blue',
+                    body: `${engineCliLabel(ctx.engine)}已实际启动，正在初始化新会话…`,
+                  })
+                : null,
+            )
+            .catch((err) =>
+              log('new session stage card fail', String(err?.message || err).slice(0, 140)),
+            )
+        },
       }),
     )
-    const job = Promise.resolve(queued).finally(() => {
-      if (newSessionJobs.get(sessionKey) === job) newSessionJobs.delete(sessionKey)
+    const entry = {}
+    entry.statusCardId = statusCardId
+    entry.job = Promise.resolve(queued).finally(() => {
+      if (newSessionJobs.get(sessionKey) === entry) newSessionJobs.delete(sessionKey)
     })
-    newSessionJobs.set(sessionKey, job)
-    return { job, started: true }
+    newSessionJobs.set(sessionKey, entry)
+    return { job: entry.job, statusCardId, started: true }
   }
 
-  async function sendNewSessionResult({ chatId, job, title = '🆕 新会话已就绪' }) {
+  async function sendNewSessionResult({ chatId, job, statusCardId = null, title = '🆕 新会话已就绪' }) {
+    const statusMid = await Promise.resolve(statusCardId).catch(() => '')
     let result
     try {
       result = await job
     } catch (error) {
       log('new session cli fail', String(error?.message || error).slice(0, 160))
+      // 失败：状态卡改终态（清掉悬空的「创建中」）+ 另发新消息强提醒——
+      // 用户可能已切走，patch 不产生推送，失败必须有提醒。
+      if (statusMid) {
+        await updateCard(client, statusMid, {
+          title: '⚠️ 新会话未开启',
+          template: 'orange',
+          body: '创建未成功，原会话已保留。详见下方消息。',
+        }).catch((err) =>
+          log('new session fail-state card update fail', String(err?.message || err).slice(0, 120)),
+        )
+      }
       await sendCard(client, chatId, {
         title: '⚠️ 新会话未开启',
         template: 'orange',
@@ -1952,6 +1996,20 @@ async function startApp(cred, ctx, shared) {
       return
     }
 
+    // 成功：优先把状态卡原地更新为终态（单卡 ⏳→🚀→✅，不刷屏）；
+    // 状态卡缺失或 patch 失败时回退为发新卡（旧行为），保证结果必达。
+    if (statusMid) {
+      try {
+        await updateCard(client, statusMid, {
+          title,
+          template: 'purple',
+          body: buildNewSessionSuccessBody(result),
+        })
+        return
+      } catch (err) {
+        log('new session final card update fail, fallback new card', String(err?.message || err).slice(0, 140))
+      }
+    }
     try {
       await sendCard(client, chatId, {
         title,
@@ -2288,11 +2346,15 @@ async function startApp(cred, ctx, shared) {
             reason: 'card_new_cli',
             resetMarker: '(session reset by 新会话按钮)',
           })
-          if (queued.started) void sendNewSessionResult({ chatId, job: queued.job })
+          if (queued.started) {
+            void sendNewSessionResult({ chatId, job: queued.job, statusCardId: queued.statusCardId })
+          }
           return {
             toast: {
               type: 'info',
-              content: `正在让 ${engineCliLabel(ctx.engine)}执行新会话（/new）…`,
+              content: queued.started
+                ? `正在让 ${engineCliLabel(ctx.engine)}执行新会话（/new）…`
+                : '新会话正在创建中，请稍候，完成后状态卡会更新。',
             },
           }
         } catch (err) {
@@ -2966,6 +3028,7 @@ async function startApp(cred, ctx, shared) {
               void sendNewSessionResult({
                 chatId,
                 job: queued.job,
+                statusCardId: queued.statusCardId,
                 title: bt(badge, '🆕 新会话已就绪'),
               })
             }

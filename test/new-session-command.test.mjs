@@ -115,3 +115,34 @@ test('首次会话初始化失败时删除临时映射', async () => {
   await assert.rejects(() => executeNewSessionCommand(deps), /offline/)
   assert.equal(mapStore.map.sk, undefined)
 })
+
+test('CLI child 启动瞬间通过 onStage(spawned) 通知外层（状态卡进度依赖）', async () => {
+  const stages = []
+  const deps = baseDeps({ onStage: (stage) => stages.push(stage) })
+  deps.runTask = async (prompt, options) => {
+    assert.deepEqual(stages, [], 'child 启动前不得有任何 stage')
+    options.onChildSpawn({ pid: 123 })
+    assert.deepEqual(stages, ['spawned'], 'spawn 即刻通知，不等 CLI 退出')
+    return '新会话已就绪。'
+  }
+
+  const result = await executeNewSessionCommand(deps)
+  assert.equal(result.ok, true)
+  assert.deepEqual(stages, ['spawned'], '全程恰好一次 spawned')
+})
+
+test('onStage 回调抛错不得反噬会话创建主链', async () => {
+  const deps = baseDeps({
+    onStage: () => {
+      throw new Error('ui channel down')
+    },
+  })
+  deps.runTask = async (prompt, options) => {
+    options.onChildSpawn({ pid: 123 })
+    return '新会话已就绪。'
+  }
+
+  const result = await executeNewSessionCommand(deps)
+  assert.equal(result.ok, true, 'UI 通知失败时会话创建必须照常成功')
+  assert.equal(deps.history.length, 1, 'reset marker 照常写入')
+})
