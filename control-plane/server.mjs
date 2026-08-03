@@ -23,7 +23,7 @@ import { createBotStore } from './lib/bot-store.mjs'
 import { createDigestStore } from './lib/digest-store.mjs'
 import { createMemoryManageStore } from './lib/memory-manage-store.mjs'
 import { createOrphanRecoveryStore } from './lib/orphan-recovery-store.mjs'
-import { createRuntimeMetricsStore } from './lib/runtime-metrics-store.mjs'
+import { createRuntimeMetricsStore, summarizeRuntimeStatus } from './lib/runtime-metrics-store.mjs'
 import { createFlows } from './lib/flows.mjs'
 import {
   adminLoginPage,
@@ -1048,6 +1048,15 @@ async function main() {
             return json(res, 400, { ok: false, error: 'bad runtime report' })
           }
         }
+        if (req.method === 'GET' && p === '/internal/runtime-status') {
+          return json(res, 200, {
+            ok: true,
+            status: summarizeRuntimeStatus(runtimeMetrics.view(), {
+              controlVersion: H_VERSION,
+              generatedAt: new Date().toISOString(),
+            }),
+          })
+        }
         if (req.method === 'POST' && p === '/internal/context-report') {
           // 上下文装配实况（管理员白盒 B 档）。**只进管理台，不进用户后台**：
           // 公开 prompt 装配顺序给租户，等于给提示注入标靶点（对抗审查的结论）。
@@ -1064,6 +1073,12 @@ async function main() {
                   bytes: Math.max(0, Math.min(2 ** 32, Number(x?.bytes) || 0)),
                 }))
               : null
+          const runtimeEntry = (value) => {
+            const entry = cap(value, 200)
+            return /^\/(?:home|Users|srv|root|private|tmp)(?:\/|$)|^\/var\/folders(?:\/|$)/.test(entry || '')
+              ? null
+              : entry
+          }
           // P0b：模型现状随报告落到 user store（用户后台「模型」选择器的数据源；
           // 白名单抽取，列表上限 20 项防灌爆）。与下面 saveContext 的管理台档分开：
           // 模型列表不是 prompt 装配信息，进用户面无注入风险。
@@ -1085,7 +1100,16 @@ async function main() {
             // v1.21.0 起报告按引擎出：name 进白名单，渲染端靠它分支
             engine: {
               name: cap(r.engine?.name, 16),
-              bin: cap(r.engine?.bin, 200),
+              // 老字段 `bin` 只兼容已升级执行面；服务端再次拒绝宿主私人路径，
+              // 避免旧执行面或脏报告把管理员 HOME 带进管理台。
+              bin: runtimeEntry(r.engine?.bin),
+              entry: runtimeEntry(r.engine?.entry),
+              runtime: ['bwrap', 'native'].includes(String(r.engine?.runtime || ''))
+                ? String(r.engine.runtime)
+                : null,
+              executionSite: /^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$/.test(String(r.engine?.executionSite || ''))
+                ? String(r.engine.executionSite)
+                : null,
               version: cap(r.engine?.version, 80),
             },
             systemPrompt: {

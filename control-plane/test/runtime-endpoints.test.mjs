@@ -8,6 +8,8 @@ test('运行指标写入口受 SERVICE_TOKEN 保护，管理台运行与架构�
   assert.match(internal, /bearerOk\(req, SERVICE_TOKEN\)/)
   assert.match(internal, /p === '\/internal\/runtime-report'/)
   assert.match(internal, /runtimeMetrics\.ingest\(body\.report\)/)
+  assert.match(internal, /p === '\/internal\/runtime-status'/)
+  assert.match(internal, /summarizeRuntimeStatus\(runtimeMetrics\.view\(\)/)
   assert.match(source, /H_RUNTIME_SITES \|\| 'dev198,mini'/)
   const admin = source.slice(source.indexOf("const isAdmin = sessions.verifyAdminCookie"))
   assert.match(admin, /if \(!isAdmin\) return json\(res, 401/)

@@ -79,6 +79,7 @@ curl -fsS http://127.0.0.1:18765/health | jq '.apps'
   `GROK_MAX_PARALLEL` 后才进入队列。
 - `/health` 顶层和每个 App 都暴露 `behaviorContractVersion`；全量一致才算发布完成。
 - 定时任务、Base Intake、运维验收等主动任务统一经过公平容量、TaskSessionLog、Delivery Outbox 与飞书 ACK。
+- Base Intake 在成功送达前还会校验验收码、控制面可信运行状态、敏感信息与 lark-cli 调用审计；不合格结果只发失败卡，不回填成功。
 - 记忆的生命周期与认知类型是两个独立维度；生命周期映射 ai-memory 原生 tier，扩展元数据按用户私有 sidecar 保存。
 - 详细规则与验收门禁见 `docs/all-bot-behavior-contract.md`。
 - 基于 Pi 源码对照得到的可靠性路线、收益与不采用项见 `docs/pi-inspired-roadmap.md`。

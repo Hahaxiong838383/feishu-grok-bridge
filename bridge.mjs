@@ -270,6 +270,9 @@ const digestSent = new Map()
 // 事故：kimi 用户被 grok 尺子量出满屏「不存在」）。不走参数透传——org 就是
 // 三条调用路径漏了两条的前科（见上），改为 startApp 登记单点、这里查表。
 const engineByUid = new Map()
+// uid → 租户实际运行环境。上下文白盒必须展示租户在 Runner 里真正看到的入口，
+// 不能再把执行站宿主机的 `/home/chuan/.grok/bin/grok` 当成租户路径。
+const runtimeByUid = new Map()
 
 async function pushMirror(uid, org) {
   // 镜像与上下文报告是**两件事**，去重策略也不同：镜像有 hash 去重（内容没变
@@ -341,7 +344,12 @@ async function pushContext(uid, org) {
     // 运行时 ReferenceError，而 node --check 抓不到这种错。
     // engine 查 engineByUid（startApp 登记）；没登记到 = 该 uid 没有在跑的
     // user app，按 grok 兜底（与 sanitizeEngine 的缺省一致）。
-    const r = await buildContextReport(uid, { org, root: ROOT, engine: engineByUid.get(uid) })
+    const r = await buildContextReport(uid, {
+      org,
+      root: ROOT,
+      engine: engineByUid.get(uid),
+      runtime: runtimeByUid.get(uid),
+    })
     await memCtl.pushContextReport(uid, r)
     log('context report pushed', uid, `engine=${r.engine.name} ${r.engine.version || '?'}`)
   } catch (e) {
@@ -1955,6 +1963,12 @@ async function startApp(cred, ctx, shared) {
             : null,
         })
       : null
+  if (ctx.kind === 'user' && ctx.uid) {
+    runtimeByUid.set(ctx.uid, {
+      mode: sandbox?.runtime || 'native',
+      executionSite: ctx.executionSite || process.env.H_EXECUTION_SITE || '',
+    })
+  }
   // owner 的家目录取自环境，**不再兜底成写死的 /home/chuan**：那个值只在 dev198
   // 恰好正确，换台机器（如 Mini 的 /Users/...）就会静默指向一个不存在的路径，
   // 而「长得像真值的兜底值」出错时不会报错，只会安静地做错事。
@@ -2275,6 +2289,7 @@ async function startApp(cred, ctx, shared) {
     requestUuid = '',
     model = '',
     onLeaseGranted = null,
+    validateResult = null,
   } = {}) {
     const normalizedPrompt = String(prompt || '').trim()
     const normalizedReceiveId = String(receiveId || '').trim()
@@ -2382,8 +2397,10 @@ async function startApp(cred, ctx, shared) {
       // P1c：与主链路同构的事实行（有调用/零调用+声明/tampered 三分支）。
       // 只拼进发送载荷，不改 reply 本身（reply 还要进 evidence 与调用方消费）。
       let proactiveFacts = ''
+      let proactiveAudited = null
       if (proactiveAuditHandle) {
         const audited = await larkAudit.collect(proactiveAuditHandle)
+        proactiveAudited = audited
         const line = resolveLarkFactLine({
           audited,
           reply,
@@ -2399,6 +2416,14 @@ async function startApp(cred, ctx, shared) {
             audited.tampered ? 'TAMPERED' : '',
           )
         }
+      }
+      if (typeof validateResult === 'function') {
+        await validateResult({
+          reply: String(reply || ''),
+          larkAudit: proactiveAudited,
+          engine: ctx.engine,
+          model: String(model || ''),
+        })
       }
       const proactiveBody = String(reply || '（无输出）') + proactiveFacts
       const terminalEvent = {
@@ -2440,6 +2465,7 @@ async function startApp(cred, ctx, shared) {
         runId: taskJournal.runId,
         runner: ctx.engine,
         model: String(model || ''),
+        larkAudit: proactiveAudited,
         evidence: [
           `TaskSessionLog task_id=${taskJournal.taskId}`,
           `run_id=${taskJournal.runId}`,
@@ -5097,6 +5123,7 @@ async function main() {
           path.join(ROOT, 'workspace', '.state', 'base-intake-state.v1.json'),
         viewId: process.env.H_BASE_VIEW_ID || '',
         intervalMs: Math.max(15_000, Number(process.env.H_BASE_INTAKE_INTERVAL_MS || 60_000)),
+        getTrustedContext: () => controlClient.fetchRuntimeStatus(),
         getTarget: (engine) => {
           const target = targets.get(String(engine || '').trim().toLowerCase())
           if (!target) return null
@@ -5105,7 +5132,7 @@ async function main() {
           if (String(handle.ctx.engine || '').trim().toLowerCase() !== String(engine || '').trim().toLowerCase()) return null
           return { ...target, handle }
         },
-        execute: ({ target, record, prompt, requestUuid, taskId }) => target.handle.runProactiveTask({
+        execute: ({ target, record, prompt, requestUuid, taskId, validateResult }) => target.handle.runProactiveTask({
           prompt,
           receiveId: target.openId,
           receiveIdType: 'open_id',
@@ -5116,6 +5143,7 @@ async function main() {
           taskId,
           requestUuid,
           model: target.model,
+          validateResult,
         }),
         log,
       })

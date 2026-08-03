@@ -1775,7 +1775,13 @@ async function ctxView(uid){
     // 不适用的项显式说「未接入/不适用」，不再用「不存在」冒充异常。
     const eng=(c.engine&&c.engine.name)||'grok'
     L.push('── 引擎 ──')
-    L.push('  '+eng+'   版本 '+(c.engine&&c.engine.version||'读不到')+'   '+(c.engine&&c.engine.bin||''))
+    const er=c.engine||{}
+    L.push('  '+eng+'   版本 '+(er.version||'读不到'))
+    L.push('  执行站点 '+(er.executionSite||'未上报')+'   隔离模式 '+(er.runtime||'未上报'))
+    const privateRoots=['/home/','/Users/','/srv/','/root/','/private/','/var/folders/']
+    const rawEntry=er.entry||er.bin||''
+    const safeEntry=(privateRoots.some(x=>rawEntry.startsWith(x))?'':rawEntry)||'站点共享 H 引擎'
+    L.push('  租户运行入口 '+safeEntry)
     L.push('')
     const sp=c.systemPrompt||{}
     if(sp.wired===false){

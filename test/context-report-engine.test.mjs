@@ -21,7 +21,7 @@ const TMP = await fs.mkdtemp(path.join(os.tmpdir(), 'ctx-report-'))
 process.env.H_USERS_ROOT = path.join(TMP, 'users')
 process.env.H_MEMORY_ROOT = path.join(TMP, 'memory')
 process.env.H_SHARED_ROOT = path.join(TMP, 'shared')
-const { buildContextReport } = await import('../lib/context-report.mjs')
+const { buildContextReport, runtimeEngineInfo } = await import('../lib/context-report.mjs')
 
 // 隐私锁的暗号：出现在轨迹正文里，绝不允许出现在报告 JSON 里
 const SECRET_PROMPT = '暗号XYZZY这是用户对话正文绝不能出境'
@@ -62,7 +62,7 @@ test('kimi：按 kimi 装配面出报告（② 后：SOUL 经托管块、记忆�
   const root = await seedUser('u-kimi1', { engine: 'kimi' })
   const r = await buildContextReport('u-kimi1', { engine: 'kimi' })
   assert.equal(r.engine.name, 'kimi')
-  assert.match(r.engine.bin, /kimi/, 'engine.bin 必须指向 kimi 二进制，不是 grok')
+  assert.equal(r.engine.bin, '/opt/kimi/kimi', 'bwrap 报告必须展示租户内 kimi 入口，不是宿主路径')
   assert.equal(r.systemPrompt.wired, true, '② 起 SOUL 经 workspace/AGENTS.md 托管块注入')
   assert.match(r.systemPrompt.via, /AGENTS\.md/)
   assert.equal(r.memory.mcpConfigured, null, '无 mcp.json → null（读不到），不是 false')
@@ -81,6 +81,34 @@ test('kimi：按 kimi 装配面出报告（② 后：SOUL 经托管块、记忆�
   )
   const r2 = await buildContextReport('u-kimi1', { engine: 'kimi' })
   assert.equal(r2.memory.mcpConfigured, true, 'mcp.json 有 ai-memory → 探针必须翻真')
+})
+
+test('引擎运行信息只展示租户可见入口，native 不泄露管理员 HOME', async () => {
+  const bwrap = runtimeEngineInfo('grok', { mode: 'bwrap', executionSite: 'dev198' })
+  assert.deepEqual(bwrap, {
+    mode: 'bwrap',
+    executionSite: 'dev198',
+    entry: '/opt/grok/grok',
+  })
+  const native = runtimeEngineInfo('grok', {
+    mode: 'native',
+    executionSite: 'mini',
+    entry: '/Users/rayman.chen/.grok/bin/grok',
+  })
+  assert.deepEqual(native, {
+    mode: 'native',
+    executionSite: 'mini',
+    entry: '站点共享 H 引擎（native）',
+  })
+  const r = await buildContextReport('u-native1', {
+    engine: 'grok',
+    runtime: { mode: 'native', executionSite: 'mini' },
+  })
+  const json = JSON.stringify(r.engine)
+  assert.equal(r.engine.runtime, 'native')
+  assert.equal(r.engine.executionSite, 'mini')
+  assert.ok(!json.includes('/home/chuan'))
+  assert.ok(!json.includes('/Users/'))
 })
 
 test('trace-layer：任务解析正确，且正文一个字不出境（隐私锁）', async () => {

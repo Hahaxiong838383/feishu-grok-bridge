@@ -559,6 +559,22 @@ test('服务端按白名单收摩擦统计（上游多写字段不会漏出去�
   }
 })
 
+test('上下文引擎信息展示租户入口与隔离模式，拒绝宿主私人路径', async () => {
+  const ctx = ADMIN.match(/async function ctxView[\s\S]*?\n\}/)[0]
+  assert.ok(ctx.includes('租户运行入口'))
+  assert.ok(ctx.includes('执行站点'))
+  assert.ok(ctx.includes('隔离模式'))
+  assert.ok(ctx.includes("'/var/folders/'"), '前端缺宿主路径兜底过滤')
+  assert.match(ctx, /rawEntry=er\.entry\|\|er\.bin\|\|''/, '前端必须统一过滤 entry/bin，不能让 entry 绕过兜底')
+  const { readFile } = await import('node:fs/promises')
+  const server = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
+  const ep = server.match(/p === '\/internal\/context-report'[\s\S]*?log\('context report'/)[0]
+  for (const field of ['entry:', 'runtime:', 'executionSite:']) assert.ok(ep.includes(field), `服务端白名单缺 ${field}`)
+  assert.match(ep, /runtimeEntry\(r\.engine\?\.bin\)/)
+  assert.match(ep, /runtimeEntry\(r\.engine\?\.entry\)/)
+  assert.match(ep, /home\|Users\|srv\|root/)
+})
+
 test('租户标识端点：只在变化时写，未知 uid 拒绝', async () => {
   const { readFile } = await import('node:fs/promises')
   const src = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')

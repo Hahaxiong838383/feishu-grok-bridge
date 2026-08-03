@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { createRuntimeMetricsStore, sanitizeReport } from '../lib/runtime-metrics-store.mjs'
+import { createRuntimeMetricsStore, sanitizeReport, summarizeRuntimeStatus } from '../lib/runtime-metrics-store.mjs'
 
 const report = (at, patch = {}) => ({
   schemaVersion: 1,
@@ -125,4 +125,30 @@ test('加载多站点文件时以外层站点键为准，不能被嵌套 executi
   assert.equal(view.sites.mini.latest.site.executionSite, 'mini')
   assert.equal(view.sites.mini.sampleCount, 1)
   assert.equal(view.sites.dev198.latest, null)
+})
+
+test('Base Intake 只拿到脱敏运行真值，不含主机路径或用户标识', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runtime-status-'))
+  const now = Date.parse('2026-08-03T10:00:00Z')
+  const store = createRuntimeMetricsStore(path.join(dir, 'runtime.json'), { now: () => now })
+  await store.load()
+  await store.ingest(report(now, {
+    site: 'dev198',
+    platform: { activeTasks: 2, waitingTasks: 1, queueDepth: 3, outboxPending: 1 },
+  }))
+  const status = summarizeRuntimeStatus(store.view(), {
+    controlVersion: 'v1.39.3',
+    generatedAt: '2026-08-03T10:00:01Z',
+  })
+  assert.equal(status.controlVersion, 'v1.39.3')
+  assert.deepEqual(status.summary, {
+    botsConnected: 9,
+    botsTotal: 9,
+    activeTasks: 2,
+    waitingTasks: 1,
+    queueDepth: 3,
+    outboxPending: 1,
+  })
+  assert.equal(status.sites[0].executionSite, 'dev198')
+  assert.doesNotMatch(JSON.stringify(status), /\/home\/|\/Users\/|cli_|ou_|\bu-/)
 })

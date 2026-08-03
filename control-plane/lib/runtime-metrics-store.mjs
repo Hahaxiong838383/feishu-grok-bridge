@@ -228,4 +228,35 @@ export function createRuntimeMetricsStore(file, { now = () => Date.now(), window
   return { load, ingest, view }
 }
 
+export function summarizeRuntimeStatus(view, { controlVersion = '', generatedAt = new Date().toISOString() } = {}) {
+  const sites = Object.entries(view?.sites || {}).map(([executionSite, item]) => ({
+    executionSite,
+    siteVersion: String(item?.latest?.site?.version || '').slice(0, 80),
+    behaviorContractVersion: String(item?.latest?.platform?.behaviorContractVersion || '').slice(0, 40),
+    botsConnected: Number(item?.latest?.platform?.botsConnected || 0),
+    botsTotal: Number(item?.latest?.platform?.botsTotal || 0),
+    activeTasks: Number(item?.latest?.platform?.activeTasks || 0),
+    waitingTasks: Number(item?.latest?.platform?.waitingTasks || 0),
+    queueDepth: Number(item?.latest?.platform?.queueDepth || 0),
+    outboxPending: Number(item?.latest?.platform?.outboxPending || 0),
+    stale: item?.stale !== false,
+  }))
+  const sum = (key) => sites.reduce((total, site) => total + Number(site[key] || 0), 0)
+  return {
+    schemaVersion: 1,
+    generatedAt: new Date(generatedAt).toISOString(),
+    controlVersion: String(controlVersion || '').slice(0, 40),
+    fresh: sites.length > 0 && sites.every((site) => !site.stale),
+    summary: {
+      botsConnected: sum('botsConnected'),
+      botsTotal: sum('botsTotal'),
+      activeTasks: sum('activeTasks'),
+      waitingTasks: sum('waitingTasks'),
+      queueDepth: sum('queueDepth'),
+      outboxPending: sum('outboxPending'),
+    },
+    sites,
+  }
+}
+
 export { capacity, sanitizeReport }
