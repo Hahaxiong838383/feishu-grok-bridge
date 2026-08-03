@@ -140,12 +140,12 @@ test('待重新授权 >0 → 出现 lark_reauth 回调按钮且禁转发', () =>
     tokenScopeCount: 171,
     grantableByReauth: Array.from({ length: 341 }, (_, i) => `s:${i}`),
   })
-  const action = card.body.elements.find((e) => e.tag === 'action')
-  assert.ok(action, '必须有 action 元素')
-  const btn = action.actions[0]
+  // 2.0 废弃 tag:action（真机 400），按钮必须直接躺在 body.elements
+  assert.ok(!card.body.elements.some((e) => e.tag === 'action'), '2.0 禁用 action 模块')
+  const btn = card.body.elements.find((e) => e.tag === 'button')
+  assert.ok(btn, '必须有 button 元素')
   assert.equal(btn.behaviors[0].type, 'callback')
   assert.equal(btn.behaviors[0].value.cmd, 'lark_reauth')
-  assert.equal(btn.value.cmd, 'lark_reauth', '旧版回调路径也要带 value')
   assert.match(btn.text.content, /分 2 批/, '341 项按 200/批 = 2 批，按钮要说清')
   assert.equal(card.config.enable_forward, false, '带回调按钮必须禁转发')
 })
@@ -157,6 +157,6 @@ test('无待重新授权 → 不出按钮、不禁转发', () => {
     tokenScopeCount: 512,
     grantableByReauth: [],
   })
-  assert.ok(!card.body.elements.some((e) => e.tag === 'action'))
+  assert.ok(!card.body.elements.some((e) => e.tag === 'button' || e.tag === 'action'))
   assert.equal(card.config.enable_forward, undefined)
 })
