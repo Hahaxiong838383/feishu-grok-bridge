@@ -294,3 +294,83 @@ test('空/null 不炸', () => {
   assert.deepEqual(auditedDomains({}), [])
   assert.deepEqual(auditedDomains({ calls: [] }), [])
 })
+
+// ── P2（契约 2026-08-03.5）：as= 字段、blocked 标记、meta 行合并与读全量事实 ──
+
+test('parseAuditLine：as= 字段与 (blocked:) 标记', () => {
+  const c = parseAuditLine('2026-08-03T10:00:00Z\tuid=u1\tpid=42\tcmd=base +record-update --record-id (blocked:identity-bot)\tas=bot')
+  assert.equal(c.kind, 'write')
+  assert.equal(c.as, 'bot')
+  assert.equal(c.blocked, 'identity-bot')
+  const ok = parseAuditLine('2026-08-03T10:00:00Z\tuid=u1\tpid=43\tcmd=base +record-get --record-id\tas=user')
+  assert.equal(ok.as, 'user')
+  assert.equal(ok.blocked, null)
+})
+
+test('parseAuditLine：meta 行解析（has_more/count/total，- 视为空）', () => {
+  const m = parseAuditLine('2026-08-03T10:00:01Z\tuid=u1\tpid=42\tmeta=has_more:true,count:10,total:-')
+  assert.equal(m.kind, 'meta')
+  assert.equal(m.meta.hasMore, true)
+  assert.equal(m.meta.count, 10)
+  assert.equal(m.meta.total, null)
+})
+
+test('collect：meta 按 pid 合并；最后列表读停在 has_more=true → unfinishedListRead', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'larkaudit-'))
+  const logPath = path.join(dir, 'a.log')
+  await fs.writeFile(logPath, 'PRIOR\n')
+  const audit = createLarkAudit()
+  const h = await audit.begin(logPath)
+  await fs.appendFile(
+    logPath,
+    [
+      '2026-08-03T10:00:00Z\tuid=u1\tpid=7\tcmd=base +record-list --base-token --limit',
+      '2026-08-03T10:00:01Z\tuid=u1\tpid=7\tmeta=has_more:true,count:10,total:497',
+    ].join('\n') + '\n',
+  )
+  const r = await audit.collect(h)
+  assert.equal(r.calls.length, 1, 'meta 行不能算独立调用')
+  assert.equal(r.calls[0].meta.hasMore, true)
+  assert.deepEqual(r.unfinishedListRead, { hasMore: true, count: 10, total: 497 })
+  const line = audit.formatFactLine(r)
+  assert.match(line, /未读到末尾/)
+  assert.match(line, /本页 10 条/)
+  assert.match(line, /共 497 条/)
+})
+
+test('collect：翻页到底（末条 has_more=false）不算未读全；search 不触发', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'larkaudit-'))
+  const logPath = path.join(dir, 'a.log')
+  await fs.writeFile(logPath, '')
+  const audit = createLarkAudit()
+  const h = await audit.begin(logPath)
+  await fs.appendFile(
+    logPath,
+    [
+      '2026-08-03T10:00:00Z\tuid=u1\tpid=1\tcmd=base +record-list --base-token --limit',
+      '2026-08-03T10:00:01Z\tuid=u1\tpid=1\tmeta=has_more:true,count:200,total:497',
+      '2026-08-03T10:00:02Z\tuid=u1\tpid=2\tcmd=base +record-list --base-token --limit --offset',
+      '2026-08-03T10:00:03Z\tuid=u1\tpid=2\tmeta=has_more:false,count:97,total:497',
+      '2026-08-03T10:00:04Z\tuid=u1\tpid=3\tcmd=base +record-search --base-token --keyword',
+      '2026-08-03T10:00:05Z\tuid=u1\tpid=3\tmeta=has_more:true,count:5,total:-',
+    ].join('\n') + '\n',
+  )
+  const r = await audit.collect(h)
+  assert.equal(r.unfinishedListRead, null, 'search 命中即停是正常行为，列表读已翻到底')
+  assert.ok(!/未读到末尾/.test(audit.formatFactLine(r)))
+})
+
+test('collect：blocked 调用计数进事实行', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'larkaudit-'))
+  const logPath = path.join(dir, 'a.log')
+  await fs.writeFile(logPath, '')
+  const audit = createLarkAudit()
+  const h = await audit.begin(logPath)
+  await fs.appendFile(
+    logPath,
+    '2026-08-03T10:00:00Z\tuid=u1\tpid=9\tcmd=base +record-update --record-id (blocked:identity-bot)\tas=bot\n',
+  )
+  const r = await audit.collect(h)
+  assert.equal(r.blocked.length, 1)
+  assert.match(audit.formatFactLine(r), /拦截 1 次身份越权调用/)
+})

@@ -11,13 +11,17 @@ import path from 'node:path'
 
 const SCRIPT = new URL('../ops/hooks/stop-verify.mjs', import.meta.url).pathname
 
-async function runHook(input, { auditLines = [], offset = 0 } = {}) {
+async function runHook(input, { auditLines = [], entries = null, offset = 0 } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'stopverify-'))
   const logPath = path.join(dir, 'audit.log')
   const head = 'PRIOR\n'
+  // entries：混排 {cmd} / {meta}（meta 挂在前一条 cmd 上，wrapper 同 pid 语义）
+  const bodies = entries
+    ? entries.map((e, i) => (e.cmd ? `pid=${i}\tcmd=${e.cmd}` : `pid=${i}\tmeta=${e.meta}`))
+    : auditLines.map((c) => `pid=1\tcmd=${c}`)
   await fs.writeFile(
     logPath,
-    head + auditLines.map((c) => `2026-08-03T00:00:00Z\tuid=u-test\tpid=1\tcmd=${c}`).join('\n') + (auditLines.length ? '\n' : ''),
+    head + bodies.map((b) => `2026-08-03T00:00:00Z\tuid=u-test\t${b}`).join('\n') + (bodies.length ? '\n' : ''),
   )
   const realOffset = offset || head.length
   return new Promise((resolve, reject) => {
@@ -125,4 +129,67 @@ test('base 复合读命令（+url-resolve / +record-get）判 read，写后回�
     { auditLines: ['base +record-batch-update --data', 'base +record-get --record'] },
   )
   assert.equal(r.decision, null, '写后有 +record-get 回读应放行')
+})
+
+// ── 判定③（P2c/H-0070）：列表读未读到末尾 ──────────────────────────────
+
+test('列表读停在 has_more=true → block 逼翻页或声明部分覆盖', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '统计完了，一共 10 条。' },
+    {
+      entries: [
+        { cmd: 'base +record-list --base-token --limit' },
+        { meta: 'has_more:true,count:10,total:497' },
+      ],
+    },
+  )
+  assert.equal(r.decision?.decision, 'block')
+  assert.match(r.decision.reason, /没有读到末尾/)
+  assert.match(r.decision.reason, /本页只有 10 条/)
+  assert.match(r.decision.reason, /表内共 497 条/)
+})
+
+test('翻页翻到底（最后一页 has_more=false）→ 放行', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '全表 497 条统计完成。' },
+    {
+      entries: [
+        { cmd: 'base +record-list --base-token --limit' },
+        { meta: 'has_more:true,count:200,total:497' },
+        { cmd: 'base +record-list --base-token --limit --offset' },
+        { meta: 'has_more:true,count:200,total:497' },
+        { cmd: 'base +record-list --base-token --limit --offset' },
+        { meta: 'has_more:false,count:97,total:497' },
+      ],
+    },
+  )
+  assert.equal(r.decision, null)
+})
+
+test('search 命中即停（has_more=true）不拦——只对列表族生效', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '找到了目标记录 H-0070。' },
+    {
+      entries: [
+        { cmd: 'base +record-search --base-token --keyword --limit' },
+        { meta: 'has_more:true,count:5,total:-' },
+      ],
+    },
+  )
+  assert.equal(r.decision, null)
+})
+
+test('写后未回读优先级高于未读全（一次只拦一条，先拦更重的）', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '改好了。' },
+    {
+      entries: [
+        { cmd: 'base +record-list --base-token --limit' },
+        { meta: 'has_more:true,count:10,total:497' },
+        { cmd: 'base +record-update --record-id --yes' },
+      ],
+    },
+  )
+  assert.equal(r.decision?.decision, 'block')
+  assert.match(r.decision.reason, /写操作/)
 })

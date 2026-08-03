@@ -47,6 +47,7 @@ import {
 } from './lib/grok-session.mjs'
 import {
   ensureGrokMemoryEnabled,
+  ensureLarkStrictMode,
   ensureUserGrokHooks,
   ensureUserGrokScaffold,
   ensureUserMemoryMcp,
@@ -667,6 +668,78 @@ async function startApp(cred, ctx, shared) {
       `token=${probe?.tokenStatus || 'unknown'}`,
     )
     return true
+  }
+
+  /**
+   * P2b（契约 2026-08-03.5）· 自助重授权链：把「待重新授权」的全部 scope 分批
+   * 补进 user token。飞书设备流有 scope 数量上限（2026-08-03 实测 250 过 350 拒），
+   * 取 200/批；每批授权完成（broker onComplete）自动发下一批的卡，最后一批完成后
+   * 重探并回发刷新的对账卡——用户全程只需要逐张点按钮。
+   *
+   * 只请求 grantableByReauth（应用侧已配、token 缺）：飞书授权按 user×app 累积，
+   * 已持有的 scope 不会因新授权丢失（历史 171 项即多轮小额授权累积的结果）；
+   * 若真机出现回退（token 项数不升反降），先停链再排查，不要重试。
+   */
+  const LARK_REAUTH_CHUNK = Math.max(50, Number(process.env.H_LARK_REAUTH_CHUNK || 200))
+  async function startLarkReauthChain({ chatId, scopes, index = 0, total = 0 }) {
+    if (!larkAuthTarget?.userRoot || !larkAuthBroker || !chatId) return
+    const chunks = Math.max(1, Math.ceil(scopes.length / LARK_REAUTH_CHUNK))
+    const batch = scopes.slice(index * LARK_REAUTH_CHUNK, (index + 1) * LARK_REAUTH_CHUNK)
+    if (!batch.length) return
+    const flow = await larkAuthBroker.start({
+      uid: larkAuthTarget.uid,
+      userRoot: larkAuthTarget.userRoot,
+      scopes: batch,
+      onComplete: async ({ ok }) => {
+        if (!ok) {
+          await sendText(
+            client,
+            chatId,
+            `第 ${index + 1}/${chunks} 批授权未完成（超时或失败）。发「权限」可重新查看状态并再次发起。`,
+          ).catch(() => {})
+          return
+        }
+        larkAuthBroker.bustProbeCache?.(larkAuthTarget.uid)
+        if (index + 1 < chunks) {
+          await startLarkReauthChain({ chatId, scopes, index: index + 1, total }).catch((e) =>
+            log('lark reauth chain fail', `uid=${larkAuthTarget.uid}`, String(e?.message || e).slice(0, 120)),
+          )
+          return
+        }
+        // 最后一批完成：重探，回发刷新后的对账卡（拿真实读数收口，不说"应该好了"）
+        const after = await larkAuthBroker.probe?.(larkAuthTarget.uid, larkAuthTarget.userRoot).catch(() => null)
+        if (after?.reachable) {
+          const card = buildScopeTableCard({
+            requiredCount: larkStandardScopeCount(),
+            appScopeCount: after.appScopeCount,
+            tokenScopeCount: after.tokenScopeCount,
+            missingInApp: after.missingInApp,
+            grantableByReauth: after.grantableByReauth,
+            forbidden: after.forbidden,
+            consoleUrl: after.consoleUrl,
+            title: '✅ 重新授权完成 · 最新对账',
+          })
+          await sendRawCard(client, chatId, card).catch(() =>
+            sendText(client, chatId, `重新授权完成：token 现有 ${after.tokenScopeCount} 项权限。`).catch(() => {}),
+          )
+        } else {
+          await sendText(client, chatId, '重新授权完成，但对账探测暂时不可用，稍后发「权限」复核。').catch(() => {})
+        }
+        log('lark reauth chain done', `uid=${larkAuthTarget.uid}`, `token=${after?.tokenScopeCount ?? '?'}`)
+      },
+    })
+    await sendActionCard(client, chatId, {
+      title: `🔐 重新授权（第 ${index + 1}/${chunks} 批）`,
+      template: 'orange',
+      body:
+        chunks > 1
+          ? `本批补 ${batch.length} 项权限（共 ${scopes.length} 项分 ${chunks} 批）。点按钮完成授权后，**下一批的卡会自动发来**，请依次点完。链接约 10 分钟内有效。`
+          : `本次补齐 ${batch.length} 项权限（应用侧已开通、你的授权还没带上的部分）。点按钮完成即可，链接约 10 分钟内有效。`,
+      buttons: flow.url ? [{ text: '授权当前机器人', url: flow.url, primary: true }] : [],
+    }).catch(() =>
+      sendText(client, chatId, flow.url ? `授权链接（第 ${index + 1}/${chunks} 批）：${flow.url}` : '授权卡发送失败，请稍后再试。').catch(() => {}),
+    )
+    log('lark reauth chunk sent', `uid=${larkAuthTarget.uid}`, `batch=${index + 1}/${chunks}`, `scopes=${batch.length}`)
   }
   const outboxRetryMs = Math.max(1_000, Number(process.env.H_DELIVERY_OUTBOX_RETRY_MS || 15_000))
   let outboxRetryTimer = null
@@ -1776,6 +1849,10 @@ async function startApp(cred, ctx, shared) {
     // 所有 BYOS 用户共用同一套可编辑配置契约，不再按引擎补一部分：
     // SOUL / 全局约定 / 工作区约定 / 行为规则缺一不可，且只补缺失不覆盖人工编辑。
     await ensureProfileScaffold(ctx.uid, { log })
+    // P2a（契约 2026-08-03.5）：lark-cli 身份策略钉死 strict-mode=user——
+    // 引擎无关（lark-cli 对所有引擎沙箱可见），每任务自愈配置漂移。
+    // fail-open：失败只 log，不阻断任务。
+    await ensureLarkStrictMode(sandbox, { log })
     if (sandbox.engine === 'kimi') {
       await ensureUserKimiScaffold(sandbox, { log })
       // ②（2026-07-27）kimi 记忆+人设补齐——照 omp 成熟三件套：
@@ -2345,6 +2422,33 @@ async function startApp(cred, ctx, shared) {
 
       if (['evolve_accept', 'evolve_detail', 'evolve_ignore', 'evolve_apply'].includes(cmd)) {
         return handleEvolveCardAction(client, chatId, data, cmd)
+      }
+
+      // P2b：权限对账卡的「重新授权」按钮 → 分批授权链（详见 startLarkReauthChain）。
+      // 探测+发卡走异步，回调先 toast——卡片回调有 3s 超时，probe 起两个子进程扛不住。
+      if (cmd === 'lark_reauth') {
+        if (!larkAuthTarget?.userRoot || !larkAuthBroker) {
+          return { toast: { type: 'error', content: '这个 Bot 还没绑定飞书身份' } }
+        }
+        void (async () => {
+          try {
+            const probe = await larkAuthBroker.probe?.(larkAuthTarget.uid, larkAuthTarget.userRoot)
+            const scopes = probe?.grantableByReauth || []
+            if (!probe?.reachable) {
+              await sendText(client, chatId, '查不到权限状态（可能还没完成过首次授权）。发「授权」走首次授权流程。').catch(() => {})
+              return
+            }
+            if (!scopes.length) {
+              await sendText(client, chatId, '当前没有「待重新授权」的权限——token 已与应用侧配置对齐，无需操作。').catch(() => {})
+              return
+            }
+            await startLarkReauthChain({ chatId, scopes })
+          } catch (err) {
+            log('lark reauth trigger fail', `uid=${larkAuthTarget?.uid}`, String(err?.message || err).slice(0, 140))
+            await sendText(client, chatId, '生成授权卡失败，请稍后重试或发「权限」复查。').catch(() => {})
+          }
+        })()
+        return { toast: { type: 'info', content: '正在生成授权卡…' } }
       }
 
       if (cmd === 'new_session') {
@@ -4387,6 +4491,10 @@ async function main() {
     probeScopes: probeScopesForAuth,
     tenantScopes: larkBaselineTenantScopes(),
   })
+  // P2b 自助重授权（lark_reauth 按钮）在授权完成后要立刻重探刷新对账卡；
+  // 探测缓存在本（main）作用域，startApp 作用域够不着（08-01 handler crash
+  // 教训：跨作用域引用只在分支真被执行时才 ReferenceError）——显式挂到 broker 上。
+  larkAuthBroker.bustProbeCache = (uid) => scopeProbeCache.delete(uid)
 
   const sessionRuntime = createSessionRuntime()
   const foregroundYields = createForegroundYieldController({

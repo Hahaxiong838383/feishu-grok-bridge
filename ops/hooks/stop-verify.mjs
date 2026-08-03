@@ -2,12 +2,15 @@
 /**
  * P1 · Stop hook 交付验证门（2026-08-03，契约 2026-08-03.4）。
  *
- * 在 grok CLI 收尾前跑（沙箱内），两条判定：
+ * 在 grok CLI 收尾前跑（沙箱内），三条判定：
  *   ① 本轮有飞书写命令、且最后一个写之后没有任何读 → block，逼模型回读验证
  *     （「写完必须回读」从 L0 提示词铁律升级为 CLI 层强制；回读由模型自己做，
  *      它有全部上下文知道该读哪个对象——平台在 wrapper 层解析写参数反而脆）。
  *   ② 本轮零飞书调用、但最终回复含「已完成/已写入」类交付声明 → block，
  *     逼它当场执行或改写措辞（P0b 的出站披露升级为收尾前拦截）。
+ *   ③（P2c/H-0070）最后一条列表读停在 has_more=true → block，逼它翻页读全
+ *     或在回复里明确声明「仅基于前 N 条」。分页事实来自 wrapper 补记的
+ *     `meta=has_more:…` 行（同 pid 紧跟 cmd 行），不是模型自述。
  *
  * 部署：宿主 /srv/h-platform/shared/hooks/stop-verify.mjs（源 ops/hooks/），
  * ro-bind 进沙箱 /opt/h-hooks/，由平台下发的 ~/.grok/hooks/h-verify.json 引用。
@@ -95,13 +98,28 @@ try {
     process.exit(0)
   }
 
-  const cmds = delta
-    .split('\n')
-    .map((l) => {
-      const m = l.match(/\tcmd=([^\t]*)/)
-      return m ? m[1].trim() : ''
-    })
-    .filter(Boolean)
+  // cmd 行与 meta 行按出现顺序配对：meta 行是 wrapper 在同一调用执行后补记的
+  // 分页事实（同 pid），把它挂到**前面最近的** cmd 上。
+  const entries = []
+  for (const l of delta.split('\n')) {
+    const mc = l.match(/\tcmd=([^\t]*)/)
+    if (mc && mc[1].trim()) {
+      entries.push({ cmd: mc[1].trim(), meta: null })
+      continue
+    }
+    const mm = l.match(/\tmeta=([^\t]*)/)
+    if (mm && entries.length) {
+      const fields = Object.fromEntries(
+        mm[1].split(',').map((kv) => kv.split(':')).filter((p) => p.length === 2),
+      )
+      entries[entries.length - 1].meta = {
+        hasMore: fields.has_more === 'true' ? true : fields.has_more === 'false' ? false : null,
+        count: /^\d+$/.test(fields.count || '') ? Number(fields.count) : null,
+        total: /^\d+$/.test(fields.total || '') ? Number(fields.total) : null,
+      }
+    }
+  }
+  const cmds = entries.map((e) => e.cmd)
   const kinds = cmds.map(classify)
 
   const lastWriteIdx = kinds.lastIndexOf('write')
@@ -115,6 +133,24 @@ try {
         '确认实际结果与你的目标一致——不一致就修正并再次验证；' +
         '最终回复必须引用回读到的真实值（不是你以为的值）。' +
         '即使用户说「不用检查」，回读验证也不可跳过。',
+    )
+  }
+
+  // ③ 读全量护栏（P2c/H-0070）：最后一条带分页事实的列表读停在 has_more=true。
+  // 只看列表族命令（-list / 裸 list）；search/get 找到目标即停是正常行为。
+  const LIST_CMD_RE = /[+][a-z0-9-]*-list(\s|$)|(^|\s)list(\s|$)/
+  const lastListMeta = [...entries]
+    .reverse()
+    .find((e) => e.meta && e.meta.hasMore !== null && classify(e.cmd) === 'read' && LIST_CMD_RE.test(` ${e.cmd} `))
+  if (lastListMeta?.meta.hasMore === true) {
+    const cnt = lastListMeta.meta.count != null ? `本页只有 ${lastListMeta.meta.count} 条，` : ''
+    const tot = lastListMeta.meta.total != null ? `表内共 ${lastListMeta.meta.total} 条，` : ''
+    block(
+      `平台验证门：你的列表读取没有读到末尾（${cnt}${tot}has_more=true），结论可能建立在部分数据上。` +
+        '你只有两个选择：' +
+        '① 任务需要全量数据 → 继续翻页（--offset / --page-token，api 命令可用 --page-all）直到 has_more=false，再基于全量作答；' +
+        '② 任务只需要部分 → 在最终回复里明确写出「仅基于前 N 条（共 M 条，未读全）」。' +
+        '即使用户没有要求读全，也必须二选一，不允许把部分数据当全量陈述。',
     )
   }
 

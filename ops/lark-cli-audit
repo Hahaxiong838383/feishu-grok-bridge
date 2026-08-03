@@ -1,5 +1,6 @@
 #!/bin/sh
-# lark-cli 调用审计 wrapper（H 平台 · 2026-07-30，2026-07-31 加 --no-wait 注入）
+# lark-cli 调用审计 wrapper（H 平台 · 2026-07-30；07-31 加 --no-wait 注入；
+# 2026-08-03 P2 加：身份硬约束（--as bot / 策略修改拦截）+ 读取覆盖捕获 readmeta）
 #
 # 为什么存在：Bot 会声称"已更新飞书表格"而实际一次写命令都没发过
 # （2026-07-30 实证：某用户 Bot 全天只跑了 wiki spaces + sheets +cells-get 两条读命令，
@@ -10,11 +11,14 @@
 # 直接调二进制"也会经过本 wrapper。真二进制被 ro-bind 到 $REAL。
 #
 # ⚠️ 铁律 fail-open：本脚本任何自身故障都不得阻断用户命令。
-#    记录部分整体包在 { } 2>/dev/null || true 里，主体只有最后一行 exec。
+#    记录/捕获部分整体包在 { } 2>/dev/null || true 里；唯一的例外是**有意的**
+#    身份拦截（identity/policy block）——那是策略本身，不是故障。
 #
 # 隐私：只记命令结构——遇到第一个 '-' 开头的参数后，不再记录任何位置参数。
 #    因此 `--cells '[{"value":"张三 绩效…"}]'` 这类载荷的**值永不进日志**，
 #    只留下 flag 名（--cells）。
+#    例外白名单（都是权限/身份声明，不含用户数据）：--domain/--scope 的值
+#    进 authreq= 字段；--as 的值进 as= 字段。
 
 REAL="${H_LARK_REAL:-/opt/lark-cli-real}"
 LOG="${H_LARK_AUDIT_LOG:-/var/lark-audit}"
@@ -39,7 +43,7 @@ LOG="${H_LARK_AUDIT_LOG:-/var/lark-audit}"
 # 实测（2026-07-31，lark-cli 1.0.71）：`--device-code` 优先于 `--no-wait`，
 # 与给出顺序无关，两者同给等价于只给 --device-code（都报无效码，exit=3）。
 # 所以无条件注入其实也安全；这里仍然显式排除 --device-code，是为了 CLI 升级
-# 后万一优先级变了不会静默改变行为（线上 1.0.71，最新 1.0.80）。
+# 后万一优先级变了不会静默改变行为（线上 1.0.71，最新 1.0.81）。
 #
 # 灰度开关，语义与 .env 的 H_LARK_AUDIT 对齐，别记两套：
 #   all = 全体 / 空 = 全关 / 其余 = 空格分隔的 uid 白名单
@@ -50,22 +54,31 @@ NOWAIT_UIDS="all"
 # fail-fast 开关（方案 2′，2026-07-31）。1=拦下 auth login 由平台接管；0=退回注入 --no-wait。
 FAILFAST_AUTH_LOGIN=1
 
+# 身份硬约束开关（P2a · 2026-08-03，契约 2026-08-03.5）。语义同 NOWAIT_UIDS。
+# 拦两类：① 任何命令带 --as bot（用户数据操作必须用户本人身份；平台已在
+# 租户 config 钉 strict-mode=user，这里是"改不回去"的另一半）；
+# ② `config strict-mode/default-as` 的**修改**调用（无参查看放行）。
+STRICT_UIDS="all"
+
+_uid_match() {
+  # $1 = 开关值；命中当前 uid 输出 1
+  case "$1" in
+    '') echo 0 ;;
+    all) echo 1 ;;
+    *) case " $1 " in *" ${H_AUDIT_UID:-unknown} "*) echo 1 ;; *) echo 0 ;; esac ;;
+  esac
+}
+_nw_on=$(_uid_match "$NOWAIT_UIDS")
+_strict_on=$(_uid_match "$STRICT_UIDS")
+
 _inject=0
 _failfast=0
 _authreq=''
-_nw_on=0
-case "$NOWAIT_UIDS" in
-  '') _nw_on=0 ;;
-  all) _nw_on=1 ;;
-  *) case " $NOWAIT_UIDS " in *" ${H_AUDIT_UID:-unknown} "*) _nw_on=1 ;; esac ;;
-esac
 
 if [ "$_nw_on" = 1 ] && [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
   # --device-code 是「完成授权」调用，平台 broker 在宿主侧自己跑，沙箱内不该出现；
   # 真出现了也放行（它只会因为拿不到自己的码而失败），不拦不注入。
-  # --device-code 是「完成授权」调用；--help/-h 只是查帮助。两者都不是授权请求，
-  # 一律放行走真 CLI。**--help 曾被误拦**（2026-07-31 真机：agent 查帮助被当成
-  # 授权请求拦下，还多发了一次授权信号），判据只看子命令名不够。
+  # --help/-h 只是查帮助，**曾被误拦**（2026-07-31 真机），判据只看子命令名不够。
   _isfinish=0
   _ishelp=0
   for _a in "$@"; do
@@ -84,10 +97,10 @@ if [ "$_nw_on" = 1 ] && [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
       done
     fi
     # ── 结构化授权请求，写给平台看的 ────────────────────────────
-    # ⚠️ 这里**故意记下 --domain / --scope 的值**，是本 wrapper「只记 flag 名不记值」
-    # 隐私规则的唯一例外：它们是权限范围声明（calendar / slides / a:b:c），
-    # 不含任何用户数据或载荷，而平台需要它才能申请到对的 scope。
-    # 认不出就退回 recommend，脏值绝不外传（消费端 lib/auth-signal.mjs 还会再过一遍白名单）。
+    # ⚠️ 这里**故意记下 --domain / --scope 的值**：它们是权限范围声明
+    # （calendar / slides / a:b:c），不含任何用户数据或载荷，而平台需要它
+    # 才能申请到对的 scope。认不出就退回 recommend，脏值绝不外传
+    # （消费端 lib/auth-signal.mjs 还会再过一遍白名单）。
     _d=''; _sc=''; _next=''
     for _a in "$@"; do
       case "$_next" in
@@ -109,43 +122,103 @@ if [ "$_nw_on" = 1 ] && [ "${1:-}" = "auth" ] && [ "${2:-}" = "login" ]; then
 fi
 
 # ─────────────────────────────────────────────────────────────────────
-# 审计记录。**记的是真正要执行的那条命令**（含注入的 flag）——
-# 记账必须匹配实际发生的事，否则日后查这条日志会得到假信息。
-{
-  _s=''
-  _seenflag=0
-  for _a in "$@"; do
-    case "$_a" in
-      -*)
-        _seenflag=1
-        # --flag=value → --flag（值丢弃）
-        _s="$_s ${_a%%=*}"
-        ;;
-      *)
-        # 位置参数只在尚未出现任何 flag 前记录（= 域/子命令/方法）
-        [ "$_seenflag" = 0 ] && _s="$_s $_a"
+# 主参数扫描（一趟）：审计串 _s、--as 值、--help、--json。
+_s=''
+_seenflag=0
+_asval=''
+_hashelp=0
+_json=0
+_next=''
+for _a in "$@"; do
+  case "$_next" in
+    as) _asval="$_a"; _next='' ;;
+  esac
+  case "$_a" in
+    --as) _next=as ;;
+    --as=*) _asval="${_a#--as=}" ;;
+    --help|-h) _hashelp=1 ;;
+    --json) _json=1 ;;
+  esac
+  case "$_a" in
+    -*)
+      _seenflag=1
+      # --flag=value → --flag（值丢弃）
+      _s="$_s ${_a%%=*}"
+      ;;
+    *)
+      # 位置参数只在尚未出现任何 flag 前记录（= 域/子命令/方法）
+      [ "$_seenflag" = 0 ] && _s="$_s $_a"
+      ;;
+  esac
+done
+# --as 值白名单化（脏值不入日志）
+case "$_asval" in
+  ''|user|bot|auto) ;;
+  *) _asval='other' ;;
+esac
+
+# ─────────────────────────────────────────────────────────────────────
+# 身份硬约束判定（P2a）。--help 一律放行——查帮助不是执行。
+_blocked=''
+if [ "$_strict_on" = 1 ] && [ "$_hashelp" = 0 ]; then
+  # ① 任何命令显式 --as bot
+  [ "$_asval" = "bot" ] && _blocked='identity-bot'
+  # ② config strict-mode / default-as 带修改参数（无参 = 查看，放行）
+  if [ "${1:-}" = "config" ]; then
+    case "${2:-}" in
+      strict-mode|default-as)
+        _i=0
+        for _a in "$@"; do
+          _i=$((_i+1))
+          [ "$_i" -le 2 ] && continue
+          case "$_a" in
+            user|bot|off|auto|--reset|--reset=*) _blocked='policy-config' ;;
+          esac
+        done
         ;;
     esac
-  done
+  fi
+fi
+
+# ─────────────────────────────────────────────────────────────────────
+# 审计记录（执行前落一行，保证命令挂死/被杀也有账）。
+# **记的是真正要执行的那条命令**（含注入的 flag 与拦截标记）——
+# 记账必须匹配实际发生的事，否则日后查这条日志会得到假信息。
+{
   [ "$_inject" = 1 ] && _s="$_s --no-wait(injected)"
   [ "$_failfast" = 1 ] && _s="$_s (failfast:platform-takeover)"
-  printf '%s\tuid=%s\tpid=%s\tcmd=%s%s\n' \
+  [ -n "$_blocked" ] && _s="$_s (blocked:$_blocked)"
+  printf '%s\tuid=%s\tpid=%s\tcmd=%s%s%s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "${H_AUDIT_UID:-unknown}" \
     "$$" \
     "${_s# }" \
-    "${_authreq:+	authreq=$_authreq}" >> "$LOG"
+    "${_authreq:+	authreq=$_authreq}" \
+    "${_asval:+	as=$_asval}" >> "$LOG"
 } 2>/dev/null || true
+
+# ─────────────────────────────────────────────────────────────────────
+# 身份拦截（P2a）。文案纪律（gate reason 是攻击面，2026-08-03 教训）：
+# 只给行为性出口（换用户身份 / 触发授权 / 找管理员），不给措辞性出口。
+if [ -n "$_blocked" ]; then
+  if [ "$_blocked" = "identity-bot" ]; then
+    _bmsg='平台身份约束：该账号的所有飞书操作必须以用户本人身份执行，bot 身份不可用。去掉 --as bot 重新执行（默认即用户身份）。若因用户身份缺权限而想换身份：不要换身份，改为正常执行让平台发授权卡，用户授权后任务会自动续跑。'
+  else
+    _bmsg='平台身份策略（strict-mode / default-as）由平台统一管理，会话内禁止修改，当前策略固定为「仅用户身份」。继续用用户身份完成任务；确有调整需要时请在回复里告知用户联系平台管理员。'
+  fi
+  if [ "$_json" = 1 ]; then
+    printf '{"ok":false,"error":{"type":"platform","subtype":"identity_policy","message":"blocked by platform identity policy","hint":"%s"}}\n' "$_bmsg"
+  else
+    printf '%s\n' "$_bmsg" >&2
+  fi
+  exit 1
+fi
 
 # fail-fast：不真跑设备流。理由——agent 自己起的那条流没人轮询（平台 broker
 # 起的是自己的另一条），纯粹为了产生一个能被正则匹配的字符串；而现在信号走审计日志，
 # 不再需要它。少一条孤儿流，也不会再出现「用户看到两条 URL 点错那条」。
 # 输出格式跟着 --json 走，免得 agent 解析炸掉。
 if [ "$_failfast" = 1 ]; then
-  _json=0
-  for _a in "$@"; do
-    case "$_a" in --json) _json=1 ;; esac
-  done
   if [ "$_json" = 1 ]; then
     printf '{"ok":false,"error":{"type":"platform","subtype":"auth_delegated","message":"authorization is handled by the platform","hint":"平台已收到你的授权请求并会给用户发授权卡。请在回复里告诉用户「等待授权卡并点击按钮」，然后结束本轮；授权完成后平台会自动续跑本任务。不要重试本命令，不要跑 auth login --device-code，不要跑 config init。"}}\n'
   else
@@ -158,4 +231,54 @@ if [ "$_inject" = 1 ]; then
   shift 2
   exec "$REAL" auth login --no-wait "$@"
 fi
+
+# ─────────────────────────────────────────────────────────────────────
+# 读取覆盖捕获（P2c · H-0070「读 10 行就下结论」）。
+#
+# 业务域命令经临时文件转发 stdout，从输出**尾部**抽分页事实：
+#   markdown 尾行  `Meta: count=N; has_more=true`（lark-cli 自带，实测 1.0.71）
+#   json 信封      `"has_more": true` / `"total": N`
+# 抽到就补一行 `meta=` 审计（与前面 cmd= 行同 pid，消费端按 pid 合并）；
+# has_more=true 时向 stderr 给 agent 一条**当场**提示（stderr 不破坏
+# --format json 的 stdout 可解析性）。
+#
+# 不捕获的：管理类命令（auth/config/…，无分页语义）、--help、以及 event
+# （长轮询流式，缓冲会改变行为）。mktemp 失败 → 直接 exec（fail-open）。
+_cap=0
+case "${1:-}" in
+  ''|auth|config|doctor|profile|update|help|schema|skills|event|version|completion) _cap=0 ;;
+  *) _cap=1 ;;
+esac
+[ "$_hashelp" = 1 ] && _cap=0
+
+if [ "$_cap" = 1 ]; then
+  _tmp=$(mktemp "${TMPDIR:-/tmp}/.larkcap.XXXXXX" 2>/dev/null) || exec "$REAL" "$@"
+  "$REAL" "$@" >"$_tmp"
+  _rc=$?
+  _hm=''; _cnt=''; _tot=''
+  {
+    if tail -c 4096 "$_tmp" | grep -qE '"has_more"[[:space:]]*:[[:space:]]*true|has_more=true'; then
+      _hm=true
+    elif tail -c 4096 "$_tmp" | grep -qE '"has_more"[[:space:]]*:[[:space:]]*false|has_more=false'; then
+      _hm=false
+    fi
+    if [ -n "$_hm" ]; then
+      _cnt=$(tail -c 4096 "$_tmp" | grep -oE 'Meta: count=[0-9]+' | tail -n 1 | grep -oE '[0-9]+')
+      _tot=$(tail -c 4096 "$_tmp" | grep -oE '"total"[[:space:]]*:[[:space:]]*[0-9]+' | tail -n 1 | grep -oE '[0-9]+$')
+      printf '%s\tuid=%s\tpid=%s\tmeta=has_more:%s,count:%s,total:%s\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        "${H_AUDIT_UID:-unknown}" \
+        "$$" \
+        "$_hm" "${_cnt:--}" "${_tot:--}" >> "$LOG"
+    fi
+  } 2>/dev/null || true
+  if [ "$_hm" = "true" ]; then
+    printf '⚠️ 平台提示：本次读取未到末尾（has_more=true%s%s）。任务需要全量数据就继续翻页（--offset / --page-token，api 命令可用 --page-all）直到 has_more=false；只需要部分就在最终回复里明确写出「仅基于前 N 条」。\n' \
+      "${_cnt:+，本页 $_cnt 条}" "${_tot:+，共 $_tot 条}" >&2 || true
+  fi
+  cat "$_tmp" 2>/dev/null
+  rm -f "$_tmp" 2>/dev/null
+  exit "$_rc"
+fi
+
 exec "$REAL" "$@"
