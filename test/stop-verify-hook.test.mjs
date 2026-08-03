@@ -109,3 +109,20 @@ test('stdin 非 JSON / 日志缺失 → fail-open 放行', async () => {
   assert.equal(r.out, '')
   assert.equal(r.code, 0)
 })
+
+test('base 复合写命令（+record-batch-update）不再是分类盲区', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '已完成修改。' },
+    { auditLines: ['base +record-batch-update --data'] },
+  )
+  assert.equal(r.decision?.decision, 'block', '+record-batch-update 必须判 write 并触发回读门')
+  assert.match(r.decision.reason, /写操作/)
+})
+
+test('base 复合读命令（+url-resolve / +record-get）判 read，写后回读可放行', async () => {
+  const r = await runHook(
+    { ...END_TURN, lastAssistantMessage: '已完成修改，回读确认值为「门禁测试123」。' },
+    { auditLines: ['base +record-batch-update --data', 'base +record-get --record'] },
+  )
+  assert.equal(r.decision, null, '写后有 +record-get 回读应放行')
+})

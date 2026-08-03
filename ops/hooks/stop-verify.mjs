@@ -27,10 +27,10 @@
  */
 
 const READ_RE =
-  /(^|\s)(schema|auth\s+status|auth\s+list)(\s|$)|[+](cells-get|csv-get|sheet-info|changeset-get|history-list|dropdown-get|chart-list|cond-format-list|filter-view-list|fetch|search|preview|media-download|media-preview|resource-download|agenda|freebusy|suggestion|get-my-tasks)(\s|$)|(\s)(get|list|query|find|search|read|batch_query|get_node|raw_content)(\s|$)/
+  /(^|\s)(schema|auth\s+status|auth\s+list)(\s|$)|[+][a-z0-9-]*(get|list|info|search|query|resolve|preview|download|fetch|agenda|freebusy|suggestion)(\s|$)|(\s)(get|list|query|find|search|read|batch_query|get_node|raw_content)(\s|$)/
 
 const WRITE_RE =
-  /[+](cells-set|cells-set-style|cells-batch-set-style|cells-set-image|cells-clear|cells-batch-clear|cells-merge|cells-unmerge|cells-replace|csv-put|batch-update|dim-insert|dim-delete|dim-move|dim-hide|dim-unhide|dim-group|dim-ungroup|dim-freeze|cols-resize|rows-resize|sheet-create|sheet-copy|sheet-delete|sheet-rename|sheet-move|sheet-hide|sheet-set-tab-color|chart-create|chart-update|chart-delete|cond-format-create|cond-format-update|cond-format-delete|dropdown-set|dropdown-update|dropdown-delete|filter-create|filter-view-create|float-image-create|pivot-create|range-copy|range-move|update|create|delete|append|insert|upload|send|reply|whiteboard-update|media-insert|media-upload|resource-update|resource-delete|history-revert)(\s|$)|(\s)(create|update|delete|patch|append|insert|upload|send|reply|transfer|approve|move|copy|write|set)(\s|$)/
+  /[+][a-z0-9-]*(create|update|upsert|delete|set|set-style|set-image|set-tab-color|clear|merge|unmerge|replace|put|insert|move|copy|resize|hide|unhide|group|ungroup|freeze|rename|append|upload|send|reply|revert|batch-set-style|batch-clear|batch-update|batch-delete|batch-create)(\s|$)|(\s)(create|update|delete|patch|append|insert|upload|send|reply|transfer|approve|move|copy|write|set)(\s|$)/
 
 const CLAIM_PATTERNS = [
   /已(?:经)?(?:为你|帮你|给你)?(?:完成|写入|创建|更新|修改|调整|排序|保存|提交|发送|上传|录入|同步|归档|部署|配置|设置|添加|删除|移动|重命名)/,
