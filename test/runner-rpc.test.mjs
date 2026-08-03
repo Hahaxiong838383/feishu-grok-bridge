@@ -79,6 +79,35 @@ test('Runner RPC 重启后可检测已 ACK 但无终态的 orphan', async () => 
   assert.equal(orphan.replayRecord.taskMode, 'full')
 })
 
+test('内部新会话初始化可显式禁止 orphan 自动重放', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-no-replay-'))
+  const rpc = createRunnerRpc({ root, worker: { execute: async () => 'unused' } })
+  const file = rpc.fileOf('scope')
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, [
+    JSON.stringify({
+      v: 1, seq: 1, eventId: 'e1', type: 'rpc_requested', requestId: 'new-session', ts: new Date().toISOString(),
+      record: {
+        requestId: 'new-session',
+        taskId: 'new-session',
+        method: 'runText',
+        args: {
+          prompt: '【系统新会话初始化】',
+          options: { chatId: 'chat-1', sessionKey: 'session-1', replayable: false },
+        },
+      },
+    }),
+    JSON.stringify({
+      v: 1, seq: 2, eventId: 'e2', type: 'rpc_acked', requestId: 'new-session', ts: new Date().toISOString(),
+    }),
+    '',
+  ].join('\n'), { mode: 0o600 })
+
+  const restarted = createRunnerRpc({ root, worker: { execute: async () => 'unused' } })
+  const [orphan] = await restarted.orphans('scope')
+  assert.equal(orphan.replayRecord, null)
+})
+
 test('Runner RPC durable args 不保存运行时对象、回调或凭据', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-sanitize-'))
   const rpc = createRunnerRpc({ root, worker: { execute: async () => 'ok' } })

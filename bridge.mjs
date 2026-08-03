@@ -117,6 +117,11 @@ import { stickyMapKey } from './lib/session-key.mjs'
 import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionQueue } from './lib/session-queue.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
+import {
+  buildNewSessionSuccessBody,
+  engineCliLabel,
+  executeNewSessionCommand,
+} from './lib/new-session-command.mjs'
 import { createForegroundYieldController } from './lib/foreground-yield-controller.mjs'
 import { parseWeightMap } from './lib/fair-capacity-scheduler.mjs'
 import { createBackgroundRegistry, fmtElapsed } from './lib/background-tasks.mjs'
@@ -1896,6 +1901,74 @@ async function startApp(cred, ctx, shared) {
     )
   }
 
+  const newSessionJobs = new Map()
+
+  function queueNewSessionCommand({ sessionKey, chatId, cwd, role = 'leader', reason, resetMarker }) {
+    const existing = newSessionJobs.get(sessionKey)
+    if (existing) return { job: existing, started: false }
+    sessionRuntime.stop(sessionKey)
+    sessionRuntime.bumpGeneration(sessionKey)
+    const queued = sessionQueue.enqueue(sessionKey, () =>
+      executeNewSessionCommand({
+        engine: ctx.engine,
+        sessionKey,
+        chatId,
+        cwd,
+        role,
+        reason,
+        resetMarker,
+        mapStore,
+        sessionRuntime,
+        runTask,
+        appendHistory,
+        historyDir: historyRoot(cwd),
+      }),
+    )
+    const job = Promise.resolve(queued).finally(() => {
+      if (newSessionJobs.get(sessionKey) === job) newSessionJobs.delete(sessionKey)
+    })
+    newSessionJobs.set(sessionKey, job)
+    return { job, started: true }
+  }
+
+  async function sendNewSessionResult({ chatId, job, title = '🆕 新会话已就绪' }) {
+    let result
+    try {
+      result = await job
+    } catch (error) {
+      log('new session cli fail', String(error?.message || error).slice(0, 160))
+      await sendCard(client, chatId, {
+        title: '⚠️ 新会话未开启',
+        template: 'orange',
+        body: [
+          `${engineCliLabel(ctx.engine)} 没有返回成功确认，因此平台没有假报“已开启”。`,
+          '原会话已保留，请稍后再点一次「新会话」。',
+        ].join('\n'),
+      })
+        .catch(() => sendText(client, chatId, '⚠️ 新会话未开启，原会话已保留，请稍后重试。'))
+        .catch((deliveryError) =>
+          log('new session failure delivery fail', String(deliveryError?.message || deliveryError).slice(0, 120)),
+        )
+      return
+    }
+
+    try {
+      await sendCard(client, chatId, {
+        title,
+        template: 'purple',
+        body: buildNewSessionSuccessBody(result),
+      }).catch(() =>
+        sendText(
+          client,
+          chatId,
+          `✅ ${result.engineLabel} 已实际启动并完成新会话初始化（/new）。`,
+        ),
+      )
+    } catch (deliveryError) {
+      log('new session success delivery fail', String(deliveryError?.message || deliveryError).slice(0, 120))
+    }
+  }
+
   async function runProactiveTask({
     prompt,
     receiveId,
@@ -2184,7 +2257,6 @@ async function startApp(cred, ctx, shared) {
       }
 
       if (cmd === 'new_session') {
-        // 与文字命令 /new 同一套动作：停当前 → 换代 → 写新 sessionId
         try {
           // 首选卡片自带的 sessionKey（发卡片时算好的真值）。回退路径只在外部
           // 脚本发的卡片上用到 —— 它复现不了 role/threadId，仅作尽力而为。
@@ -2209,24 +2281,23 @@ async function startApp(cred, ctx, shared) {
             })
             log('card new_session fallback key', key.slice(0, 48))
           }
-          sessionRuntime.stop(key)
-          sessionRuntime.bumpGeneration(key)
-          const nextId = randomUUID()
-          await mapStore.setEntry(key, {
-            sessionId: nextId,
-            rotatedAt: new Date().toISOString(),
-            reason: 'card_new',
+          const queued = queueNewSessionCommand({
+            sessionKey: key,
+            chatId,
+            cwd,
+            reason: 'card_new_cli',
+            resetMarker: '(session reset by 新会话按钮)',
           })
-          await appendHistory(
-            historyRoot(cwd),
-            key,
-            { role: 'system', text: '(session reset by 新会话按钮)', reset: true },
-            { limit: 40 },
-          )
-          return { toast: { type: 'success', content: '🆕 已开启新会话，后续消息不再带旧上下文' } }
+          if (queued.started) void sendNewSessionResult({ chatId, job: queued.job })
+          return {
+            toast: {
+              type: 'info',
+              content: `正在让 ${engineCliLabel(ctx.engine)} 执行新会话（/new）…`,
+            },
+          }
         } catch (err) {
           log('card new_session fail', String(err.message || err).slice(0, 140))
-          return { toast: { type: 'error', content: '重置失败，请改用 /new' } }
+          return { toast: { type: 'error', content: '新会话命令未进入执行队列，请稍后重试' } }
         }
       }
 
@@ -2882,6 +2953,26 @@ async function startApp(cred, ctx, shared) {
         }
 
         if (resolved.isNewTopic) {
+          if (!String(body || '').trim()) {
+            const queued = queueNewSessionCommand({
+              sessionKey,
+              chatId,
+              cwd,
+              role,
+              reason: 'user_new_cli',
+              resetMarker: '(session reset by /new)',
+            })
+            if (queued.started) {
+              void sendNewSessionResult({
+                chatId,
+                job: queued.job,
+                title: bt(badge, '🆕 新会话已就绪'),
+              })
+            }
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
+
           sessionRuntime.stop(sessionKey)
           sessionRuntime.bumpGeneration(sessionKey)
           const nextId = randomUUID()
@@ -2900,20 +2991,6 @@ async function startApp(cred, ctx, shared) {
             },
             { limit: 40 },
           )
-          // 若新话题后还带了任务正文，继续往下执行；否则只确认
-          if (!String(body || '').trim()) {
-            await sendCard(client, chatId, {
-              title: bt(badge, '🆕 新话题'),
-              template: 'purple',
-              body: [
-                '已切换新 Grok session，后续消息不再 resume 旧上下文。',
-                `session: \`${nextId.slice(0, 8)}…\``,
-                `key: \`${sessionKey.slice(0, 42)}…\``,
-              ].join('\n'),
-            }).catch(() => sendText(client, chatId, '🆕 已开启新会话'))
-            await dedupe.commit(messageId)
-            return 'ok'
-          }
         }
 
         const hasMedia = resources.length > 0 || (mediaResult.files || []).length > 0

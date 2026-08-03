@@ -43,6 +43,7 @@ test('共享机制契约有单一版本和明确边界', () => {
     'base_intake_worker',
     'memory_lifecycle',
     'evolve_card_actions',
+    'verified_new_session_command',
   ]) {
     assert.ok(SHARED_BOT_MECHANISMS.includes(mechanism), `共享机制缺失: ${mechanism}`)
   }
@@ -103,6 +104,19 @@ test('所有 Bot 私聊共用 120 秒后台移交，不再按 owner/user 分叉'
   assert.match(helper, /chatType !== 'p2p'/)
   assert.match(helper, /H_BG_YIELD_MS/)
   assert.doesNotMatch(helper, /ctx\.kind|H_BG_YIELD_OWNER/)
+})
+
+test('新会话按钮和纯文本命令共用真实 CLI 初始化链', async () => {
+  const source = await fs.readFile(bridgeUrl, 'utf8')
+  const start = source.indexOf('function queueNewSessionCommand(')
+  const end = source.indexOf('\n  async function sendNewSessionResult', start)
+  const helper = source.slice(start, end)
+  assert.ok(start > 0 && end > start)
+  assert.match(helper, /executeNewSessionCommand\(\{/)
+  assert.match(helper, /sessionQueue\.enqueue\(sessionKey/)
+  assert.doesNotMatch(helper, /ctx\.kind|uid|appId|bot_name|test_account/)
+  assert.equal((source.match(/queueNewSessionCommand\(\{/g) || []).length, 3)
+  assert.match(source, /已实际启动并完成新会话初始化（\/new）/)
 })
 
 test('同会话新任务在容量允许时立即触发前台转后台，而不是固定等待 120 秒', async () => {

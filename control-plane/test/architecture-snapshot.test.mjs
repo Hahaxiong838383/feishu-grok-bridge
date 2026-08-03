@@ -17,7 +17,7 @@ test('架构快照聚合双站、Bot 分配与唯一租约，不暴露用户和 
           latest: {
             collectedAt: '2026-08-02T07:59:58.000Z',
             site: { version: 'abc1234' },
-            platform: { bridgeConnected: true, runnerWorkerConnected: true, behaviorContractVersion: '2026-08-02.5', botsConnected: 11, botsTotal: 11 },
+            platform: { bridgeConnected: true, runnerWorkerConnected: true, behaviorContractVersion: '2026-08-03.1', botsConnected: 11, botsTotal: 11 },
           },
         },
         mini: {
@@ -25,7 +25,7 @@ test('架构快照聚合双站、Bot 分配与唯一租约，不暴露用户和 
           latest: {
             collectedAt: '2026-08-02T07:59:57.000Z',
             site: { version: 'def5678' },
-            platform: { bridgeConnected: true, runnerWorkerConnected: true, behaviorContractVersion: '2026-08-02.5', botsConnected: 1, botsTotal: 1 },
+            platform: { bridgeConnected: true, runnerWorkerConnected: true, behaviorContractVersion: '2026-08-03.1', botsConnected: 1, botsTotal: 1 },
           },
         },
       },
@@ -60,7 +60,7 @@ test('架构快照聚合双站、Bot 分配与唯一租约，不暴露用户和 
   assert.ok(snapshot.flows.some((flow) => flow.id === 'multi-tenant'))
   assert.equal(snapshot.components.find((item) => item.id === 'site:mini').status, 'healthy')
   assert.equal(snapshot.components.find((item) => item.id === 'behavior-parity').status, 'healthy')
-  assert.deepEqual(snapshot.tenantManagement.metrics.contractVersions, ['2026-08-02.5'])
+  assert.deepEqual(snapshot.tenantManagement.metrics.contractVersions, ['2026-08-03.1'])
   assert.equal(snapshot.tenantManagement.metrics.people, 2)
   assert.equal(snapshot.tenantManagement.metrics.boundSubscriptions, 2)
   assert.equal(snapshot.tenantManagement.metrics.subscriptionsNeedRebind, 1)

@@ -50,8 +50,8 @@ const ARCHITECTURE = buildArchitectureSnapshot({
   orphanRecovery: { report: { summary: { total: 0 } }, pending: [] },
   runtime: {
     sites: {
-      dev198: { stale: false, latest: { collectedAt: '2026-07-29T15:00:00.000Z', site: { version: '08074df' }, platform: { bridgeConnected: true, runnerWorkerConnected: true, behaviorContractVersion: '2026-08-02.5', botsConnected: 9, botsTotal: 9, activeTasks: 1 } } },
-      mini: { stale: false, latest: { collectedAt: '2026-07-29T15:00:00.000Z', site: { version: '022618c' }, platform: { bridgeConnected: true, runnerWorkerConnected: true, behaviorContractVersion: '2026-08-02.5', botsConnected: 1, botsTotal: 1 } } },
+      dev198: { stale: false, latest: { collectedAt: '2026-07-29T15:00:00.000Z', site: { version: '08074df' }, platform: { bridgeConnected: true, runnerWorkerConnected: true, behaviorContractVersion: '2026-08-03.1', botsConnected: 9, botsTotal: 9, activeTasks: 1 } } },
+      mini: { stale: false, latest: { collectedAt: '2026-07-29T15:00:00.000Z', site: { version: '022618c' }, platform: { bridgeConnected: true, runnerWorkerConnected: true, behaviorContractVersion: '2026-08-03.1', botsConnected: 1, botsTotal: 1 } } },
     },
   },
 })
