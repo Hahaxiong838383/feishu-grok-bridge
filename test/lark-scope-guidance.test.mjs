@@ -7,6 +7,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  buildConsoleGapOwnerCard,
   buildGuidance,
   buildImportJson,
   consoleUrl,
@@ -276,4 +277,39 @@ test('被挡住时的文案要先讲清「我连缺什么都查不到」', () =>
   assert.match(text, /连"你缺哪些权限"我都查不出来/)
   assert.match(text, /admin:app\.info:readonly/, '必须点名要补哪几项')
   assert.ok(!/ou_[a-z0-9]{16,}/.test(text))
+})
+
+// ── owner 摘要卡（P2b 事件驱动化，2026-08-03）───────────────────────────
+
+test('owner 摘要卡：正常缺口形态含谁/缺口汇总/appId/权限页', () => {
+  const g = buildGuidance({ uid: 'u-abc', appId: APP, missingInApp: MISSING })
+  const card = buildConsoleGapOwnerCard({ userName: '张三', uid: 'u-abc', appId: APP, guidance: g })
+  assert.equal(card.template, 'orange')
+  assert.match(card.body, /张三（u-abc）/)
+  assert.match(card.body, new RegExp(APP))
+  assert.match(card.body, /缺口：/)
+  assert.ok(card.body.includes(String(g.missingCount)), '缺口项数必须出现在摘要里')
+  assert.match(card.body, /权限页：https:\/\/open\.feishu\.cn\//)
+  assert.match(card.body, /24 小时内只提醒一次/)
+})
+
+test('owner 摘要卡：探测被元权限挡住时要说清「连自查都查不出」', () => {
+  const g = buildGuidance({
+    uid: 'u-x', appId: APP, missingInApp: [],
+    blockedByScopes: ['admin:app.info:readonly'],
+  })
+  const card = buildConsoleGapOwnerCard({ userName: '', uid: 'u-x', appId: APP, guidance: g })
+  assert.match(card.body, /连权限自查都被挡住/)
+  assert.match(card.body, /admin:app\.info:readonly/)
+  // 没有 userName 时退回 uid，不出现「（」空括号
+  assert.match(card.body, /\*\*u-x\*\*/)
+})
+
+test('owner 摘要卡：guidance 缺 url 时退化为后台搜索指引，不留空行', () => {
+  const card = buildConsoleGapOwnerCard({
+    userName: '李四', uid: 'u-y', appId: APP,
+    guidance: { summary: '日历(3)', missingCount: 3, url: '', urlFallback: `开发者后台搜索应用 ${APP} → 权限管理` },
+  })
+  assert.match(card.body, /开发者后台搜索应用/)
+  assert.ok(!card.body.includes('undefined'), '任何字段缺失都不得渲染出 undefined')
 })

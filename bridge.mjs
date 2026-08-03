@@ -143,8 +143,9 @@ import { readSqliteMaintenanceStatus } from './lib/sqlite-maintenance.mjs'
 import { createNativeKimiShadow } from './lib/kimi-native-shadow.mjs'
 import { BOT_BEHAVIOR_CONTRACT_VERSION } from './lib/bot-behavior-contract.mjs'
 import { createLarkAuthBroker } from './lib/lark-auth-broker.mjs'
-import { renderGuidanceText, splitImportJsonByDomain } from './lib/lark-scope-guidance.mjs'
+import { renderGuidanceText, splitImportJsonByDomain, buildConsoleGapOwnerCard } from './lib/lark-scope-guidance.mjs'
 import { buildScopeTableCard } from './lib/lark-scope-card.mjs'
+import { createReauthFollowUp } from './lib/lark-reauth-followup.mjs'
 import { ensureLarkCliConfig } from './lib/lark-cli-scaffold.mjs'
 import { presentTaskFailure } from './lib/task-failure.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
@@ -505,6 +506,7 @@ async function startApp(cred, ctx, shared) {
     runnerWorkerClient,
     orphanRecovery,
     appPlacement,
+    sendOwnerAlert,
   } = shared
   const { sendText, sendCard, updateCard, sendActionCard, sendRawCard, sendReply, sendJsonFile } = sender
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
@@ -528,6 +530,64 @@ async function startApp(cred, ctx, shared) {
   }
 
   /**
+   * 窄流授权完成后的「一次补齐」跟发（P2b 事件驱动化，2026-08-03）。
+   * 逻辑在 lib/lark-reauth-followup.mjs（阈值/去重/预占回滚）；这里只做接线：
+   * bust 缓存 → 复扫 → 待重新授权 ≥ 阈值就发完整对账卡（「重新授权」按钮
+   * 走 lark_reauth 回调 + 200/批链，点击时才起流，卡片不过期不怕重启）。
+   * 调用点一律 `void`——观测性通道，绝不拖慢或搞挂续跑链。
+   */
+  const reauthFollowUp = createReauthFollowUp({ log })
+  async function followUpFullReauth(receiveId, receiveIdType = 'chat_id') {
+    if (!receiveId || !larkAuthTarget?.userRoot || !larkAuthBroker?.probe) return
+    await reauthFollowUp.maybeFollowUp({
+      uid: larkAuthTarget.uid,
+      bust: () => larkAuthBroker.bustProbeCache?.(larkAuthTarget.uid),
+      probe: () => larkAuthBroker.probe(larkAuthTarget.uid, larkAuthTarget.userRoot),
+      buildCard: (p) =>
+        buildScopeTableCard({
+          requiredCount: larkStandardScopeCount(),
+          appScopeCount: p.appScopeCount,
+          tokenScopeCount: p.tokenScopeCount,
+          missingInApp: p.missingInApp || [],
+          grantableByReauth: p.grantableByReauth || [],
+          forbidden: p.forbidden || [],
+          consoleUrl: p.consoleUrl || null,
+          title: '✅ 刚才的授权已生效 · 剩余权限可一次补齐',
+        }),
+      send: (card) => sendRawCard(client, receiveId, card, receiveIdType),
+    })
+  }
+
+  /**
+   * 「应用未配置」的 owner 摘要告警（P2b 事件驱动化，2026-08-03）。
+   * 用户侧引导卡（deliverConsoleGuidance）解决「用户该做什么」；这条解决
+   * 「管理员怎么知道谁卡住了」——后台补勾是只有管理员能做的动作，名单
+   * 从「定期扫表」改为事件送达。同一应用 24h 去重；owner 自己的缺口不告警
+   * （引导卡本来就发在他对话里）。发失败回滚去重窗口，不烧掉下一次机会。
+   */
+  let consoleGapNotifiedAt = 0
+  async function notifyOwnerConsoleGap(guidance) {
+    if (typeof sendOwnerAlert !== 'function' || ctx.kind === 'owner') return
+    const nowTs = Date.now()
+    if (nowTs - consoleGapNotifiedAt < Number(process.env.H_CONSOLE_GAP_ALERT_DEDUPE_MS || 24 * 3600 * 1000)) return
+    consoleGapNotifiedAt = nowTs
+    try {
+      await sendOwnerAlert(
+        buildConsoleGapOwnerCard({
+          userName: ctx.name || '',
+          uid: larkAuthTarget?.uid || ctx.uid || '',
+          appId: cred.appId,
+          guidance,
+        }),
+      )
+      log('console gap owner alert sent', `uid=${ctx.uid}`, `missing=${guidance.missingCount}`)
+    } catch (e) {
+      consoleGapNotifiedAt = 0
+      log('console gap owner alert fail', `uid=${ctx.uid}`, String(e?.message || e).slice(0, 120))
+    }
+  }
+
+  /**
    * 发「这些权限得先去开发者后台开通」引导卡。
    *
    * 抽成函数是因为 `feishu_cli_auth` 的发卡入口有**三个**（权限申请卡 / proactive
@@ -539,6 +599,9 @@ async function startApp(cred, ctx, shared) {
    */
   async function deliverConsoleGuidance(receiveId, guidance, receiveIdType = 'chat_id') {
     if (!guidance) return
+    // owner 摘要与用户投递互相独立：最缺权限的用户可能连引导卡都收不到，
+    // 但管理员必须照样知道有人卡在后台配置上。
+    void notifyOwnerConsoleGap(guidance)
     try {
       // 卡片只承载「为什么/去哪/几步」，**JSON 一律单独送**：
       // 贴在卡片代码块里的内容只能框选，手机上几乎选不准；单独一条消息
@@ -1455,6 +1518,8 @@ async function startApp(cred, ctx, shared) {
                   template: 'green',
                   body: '平台已收到用户身份授权，正在自动重新执行刚才的任务；不用重新发送。',
                 })
+                // 窄流刚通、注意力在场——跟发「一次补齐」对账卡（不阻塞续跑）
+                void followUpFullReauth(chatId)
                 await onAuthorized?.()
               } else {
                 await sendCard(client, chatId, {
@@ -2196,6 +2261,8 @@ async function startApp(cred, ctx, shared) {
                       ? '当前机器人的飞书用户授权已完成，之后的任务可以直接使用飞书能力。'
                       : '授权链接已过期或未完成。平台会在下一次检测到缺权时重新生成申请卡。',
                   }, receiveIdType).catch(() => {})
+                  // 窄流刚通、注意力在场——跟发「一次补齐」对账卡
+                  if (ok) void followUpFullReauth(normalizedReceiveId, receiveIdType)
                 },
               })
               actionUrl = flow.url
@@ -3683,6 +3750,9 @@ async function startApp(cred, ctx, shared) {
                             // 推出域了就不该再退回推荐集——那会让引导重新覆盖全部缺口
                             recommend: Boolean(request.recommend) && !domains.length,
                             onComplete: async ({ ok }) => {
+                              // 跟发「一次补齐」对账卡放在续跑之前 void 掉：
+                              // retryAfterAuth 会等任务整个重跑完，卡不能等它
+                              if (ok) void followUpFullReauth(taskChatId)
                               if (ok) await retryAfterAuth('飞书权限授权')
                               else await sendCard(client, taskChatId, {
                                 title: '⚠️ 飞书授权未完成',
@@ -4650,9 +4720,24 @@ async function main() {
     runnerWorkerClient,
     orphanRecovery,
     appPlacement,
+    sendOwnerAlert,
   }
 
   const handles = []
+
+  /**
+   * 给管理员（owner Bot 绑定人）发一张摘要/告警卡。与隧道告警同一条通路：
+   * owner handle + loadAlertTarget（兜底收件人 = owner 凭据里的扫码人 open_id）。
+   * 函数声明提升，shared 字面量先于本定义求值也拿得到绑定；handles 只在
+   * 事件路径被调时才解引用，那时已填充完毕。
+   */
+  async function sendOwnerAlert(card) {
+    const owner = handles.find((h) => h.ctx?.kind === 'owner')
+    if (!owner?.client) throw new Error('no owner app')
+    const target = await loadAlertTarget(ROOT, { fallbackOpenId: owner.cred?.openId })
+    if (!target?.receiveId) throw new Error('no alert target (既没观察到 owner 单聊，凭据里也没有 openId)')
+    return sender.sendCard(owner.client, target.receiveId, card, target.receiveIdType)
+  }
   let baseIntakeWorker = null
   let proactiveAcceptance = null
   let evolveCardAcceptance = null
