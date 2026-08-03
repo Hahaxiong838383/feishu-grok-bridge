@@ -55,6 +55,7 @@ import {
   resolveSandboxSpec,
 } from './lib/sandbox.mjs'
 import { auditLogPathFor, auditedDomains, createLarkAudit } from './lib/lark-audit.mjs'
+import { resolveLarkFactLine } from './lib/delivery-claim-gate.mjs'
 import {
   buildHealthSnapshot,
   createHealthState,
@@ -3623,9 +3624,14 @@ async function startApp(cred, ctx, shared) {
                   let larkFacts = ''
                   if (larkAuditHandle) {
                     const audited = await larkAudit.collect(larkAuditHandle)
-                    const line = audited && audited.calls.length > 0
-                      ? larkAudit.formatFactLine(audited)
-                      : null
+                    // P0 门禁（契约 2026-08-03.3）：零调用不再一律静默——回复含
+                    // 交付声明时披露「本次未调用任何飞书命令」，让假完成当场有反证；
+                    // tampered 也无条件披露（旧条件会把它一起吞掉）。
+                    const line = resolveLarkFactLine({
+                      audited,
+                      reply,
+                      formatFactLine: larkAudit.formatFactLine,
+                    })
                     if (line) {
                       larkFacts = `\n\n---\n${line}`
                       log(
