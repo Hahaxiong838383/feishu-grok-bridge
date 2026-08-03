@@ -138,3 +138,26 @@ test('快照相关长句不拦——那是任务', () => {
     assert.equal(matchCommand(s), '', s)
   }
 })
+
+// ── model 档：「什么模型」网关代答（2026-08-03）──
+test('model 档：短问句与命令词命中', () => {
+  assert.equal(matchCommand('你现在什么模型'), 'model')
+  assert.equal(matchCommand('你是什么模型'), 'model')
+  assert.equal(matchCommand('模型'), 'model')
+  assert.equal(matchCommand('当前模型'), 'model')
+  assert.equal(matchCommand('你的引擎用的什么模型'), 'model')
+  assert.equal(matchCommand('「模型」'), 'model')
+})
+
+test('model 档：任务类与长句不拦', () => {
+  assert.equal(matchCommand('帮我训练一个模型'), '')
+  assert.equal(matchCommand('用这个模型生成一张图片'), '')
+  assert.equal(matchCommand('模型部署到哪里了'), '')
+  assert.equal(matchCommand('评估一下这几个模型在我们业务测试集上的效果并给出对比结论'), '')
+  assert.equal(matchCommand('模型的 api 调用价格是多少'), '')
+})
+
+test('model 档：不与授权/权限档互抢', () => {
+  assert.equal(matchCommand('授权状态'), 'auth')
+  assert.equal(matchCommand('我的权限'), 'scopes')
+})

@@ -1400,6 +1400,85 @@ async function startApp(cred, ctx, shared) {
    * lark-cli 登录），它只对最后一个有工具，于是必然猜到那上面去——真机就这么
    * 翻车过：跑了 `lark-cli config init --new`，给了条无关链接，还挂了两个进程。
    */
+  async function handleModelCommand(client, chatId) {
+    // 「什么模型」网关代答（川哥 2026-08-03 拍板）：拿真值不过 LLM。
+    // 配置意图（config.toml 钉定值）与最近实际调用（unified.jsonl 的
+    // model changed 事件）**并示**——两值不一致本身就是排障信号（2026-08-03
+    // resume 粘旧模型事故：trace 记 4.5、8 租户实际在 4.20 上跑了大半天）。
+    const engineChannel =
+      { grok: 'xAI 通道', kimi: 'Kimi Code 订阅', zhipu: '智谱订阅', minimax: 'MiniMax 订阅' }[
+        ctx.engine
+      ] || String(ctx.engine || 'grok')
+    const lines = [`- 引擎：H 引擎 · ${engineChannel}`]
+    if (ctx.engine === 'kimi') {
+      const km = await import('./lib/kimi-model.mjs')
+      lines.push(`- 模型：${km.KIMI_MODEL_ALIAS}（provider ${km.KIMI_PROVIDER_MODEL}，订阅固定档）`)
+    } else if (ctx.engine === 'zhipu' || ctx.engine === 'minimax') {
+      lines.push(
+        '- 模型：由订阅方模型目录动态选择（默认自动·最新）；当前选择与可选列表见后台「对话引擎」区',
+      )
+    } else {
+      const grokHome = sandbox
+        ? path.join(sandbox.userRootHost, '.grok')
+        : path.join(process.env.HOME || '', '.grok')
+      let pinned = null
+      try {
+        const toml = await fs.readFile(path.join(grokHome, 'config.toml'), 'utf8')
+        pinned =
+          (toml.match(/\[models\][^[]*/)?.[0] || '').match(
+            /(?:^|\n)\s*default\s*=\s*"([^"]+)"/,
+          )?.[1] || null
+      } catch {}
+      let actual = null
+      let actualTs = null
+      try {
+        // unified.jsonl 会长到几十 MB——只读尾部 512KB 找最后一条 model changed
+        const fh = await fs.open(path.join(grokHome, 'logs', 'unified.jsonl'), 'r')
+        try {
+          const size = (await fh.stat()).size
+          const start = Math.max(0, size - 512 * 1024)
+          const buf = Buffer.alloc(size - start)
+          await fh.read(buf, 0, buf.length, start)
+          for (const l of buf.toString('utf8').split('\n')) {
+            if (!l.includes('model changed')) continue
+            try {
+              const e = JSON.parse(l)
+              if (e?.ctx?.model) {
+                actual = String(e.ctx.model)
+                actualTs = e.ts || null
+              }
+            } catch {}
+          }
+        } finally {
+          await fh.close()
+        }
+      } catch {}
+      let whenCn = ''
+      if (actualTs) {
+        const t = Date.parse(actualTs)
+        // 服务端存 UTC、用户在北京——裸切 ISO 会差 8 小时（时间显示老教训）
+        if (Number.isFinite(t))
+          whenCn = ` · ${new Date(t + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ')}（北京时间）`
+      }
+      lines.push(
+        `- 配置模型：${pinned || '（读取失败）'}${pinned ? (ctx.grokModel ? '（你在后台自选）' : '（平台默认）') : ''}`,
+      )
+      lines.push(`- 最近实际调用：${actual || '暂无记录'}${whenCn}`)
+      if (pinned && actual && pinned !== actual) {
+        lines.push(
+          '',
+          '⚠️ 配置与最近实际调用不一致：最近没发过消息则属正常（新配置从下一条消息起生效）；持续不一致请反馈管理员。',
+        )
+      }
+    }
+    lines.push('', '可在后台「对话引擎」区查看或切换模型（发「配置」获取后台入口）。')
+    await sendCard(client, chatId, {
+      title: '🔎 引擎与模型',
+      template: 'blue',
+      body: lines.join('\n'),
+    }).catch((err) => log('model card fail', String(err?.message || err).slice(0, 120)))
+  }
+
   async function handleAuthCommand(client, chatId) {
     if (ctx.kind !== 'user' || !controlClient?.enabled) {
       await sendText(client, chatId, '这个账号没有平台授权状态可查。').catch(() => {})
@@ -2885,6 +2964,11 @@ async function startApp(cred, ctx, shared) {
           }
           if (hit === 'auth') {
             await handleAuthCommand(client, chatId)
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
+          if (hit === 'model') {
+            await handleModelCommand(client, chatId)
             await dedupe.commit(messageId)
             return 'ok'
           }
