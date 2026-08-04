@@ -40,7 +40,7 @@ export const ARCHITECTURE_COMPONENTS = Object.freeze([
   component({
     id: 'control-plane', label: 'H 控制面', technicalName: 'control-plane/server.mjs', layer: 'access', x: 330, y: 252, w: 228,
     humanDescription: '管理用户、Bot、订阅、站点、租约、Skills 和运行报告，并向管理台提供 API。',
-    process: 'Control Plane', protocols: ['browser-https', 'admin-json', 'internal-json', 'sse'], codeFiles: ['control-plane/server.mjs'],
+    process: 'Control Plane', protocols: ['browser-https', 'admin-json', 'internal-json', 'sse'], codeFiles: ['control-plane/server.mjs', 'control-plane/lib/architecture-registry.mjs'],
     inputs: ['管理操作与执行站点上报'], outputs: ['配置、租约与脱敏快照'], dependencies: ['web-console'], source: '当前控制面实例',
   }),
   component({
@@ -166,7 +166,7 @@ export const ARCHITECTURE_COMPONENTS = Object.freeze([
   component({
     id: 'observability', label: '健康、性能与部署版本', technicalName: 'Health / Runtime Metrics / Deploy Meta', layer: 'capability', x: 882, y: 964, w: 252,
     humanDescription: '采集站点资源、Bot 在线状态、Runner、队列、版本和上下文报告。',
-    process: 'Bridge + Control Plane', protocols: ['internal-json', 'sse'], codeFiles: ['lib/health-server.mjs', 'lib/system-metrics.mjs', 'lib/deploy-meta.mjs', 'lib/context-report.mjs'],
+    process: 'Bridge + Control Plane', protocols: ['internal-json', 'sse'], codeFiles: ['lib/health-server.mjs', 'lib/system-metrics.mjs', 'lib/deploy-meta.mjs', 'lib/context-report.mjs', 'control-plane/lib/architecture-snapshot.mjs', 'control-plane/lib/architecture-drift.mjs', 'control-plane/lib/architecture-history-store.mjs', 'control-plane/lib/runtime-metrics-store.mjs'],
     inputs: ['各进程与站点状态'], outputs: ['脱敏 Runtime Report 与架构快照'], dependencies: ['control-plane', 'runner-worker'], baseStatus: 'unknown', source: 'Runtime Report',
   }),
   component({
@@ -235,6 +235,77 @@ export const ARCHITECTURE_PROTOCOLS = Object.freeze([
   { id: 'filesystem', label: '租户文件系统', description: '人格、规则、Skills 和原生记忆文件。' },
   { id: 'oauth-device-flow', label: '飞书扫码注册 / 增量授权', description: '创建新 Bot 或给已有 Bot 增补平台能力，并回填用户身份和部门。' },
   { id: 'encrypted-vault', label: 'AES-GCM 凭据保险库', description: '按 Person / 租户隔离保存订阅凭据，控制面负责刷新和最小化下发。' },
+  { id: 'site-scoped-json', label: '站点作用域恢复 JSON', description: '恢复报告和人工操作按 executionSite 精确领取与回执。' },
+])
+
+const route = (method, path, componentId, description) => Object.freeze({
+  id: `${method}:${path}`,
+  method,
+  path,
+  componentId,
+  description,
+})
+
+export const ARCHITECTURE_ROUTES = Object.freeze([
+  route('GET', '/healthz', 'control-plane', '控制面公开健康检查。'),
+  route('POST', '/internal/runtime-report', 'observability', '执行站点上报脱敏运行状态。'),
+  route('GET', '/internal/runtime-status', 'observability', '执行站点读取全局运行摘要。'),
+  route('POST', '/internal/app-placement/set', 'app-placement', '设置 Bot 执行站点。'),
+  route('POST', '/internal/app-placement/claim', 'app-placement', '站点申请唯一租约。'),
+  route('POST', '/internal/app-placement/renew', 'app-placement', '站点续租唯一租约。'),
+  route('POST', '/internal/app-placement/release', 'app-placement', '站点释放唯一租约。'),
+  route('GET', '/internal/app-placement', 'app-placement', '读取站点分配与租约状态。'),
+  route('POST', '/internal/orphan-report', 'recovery', '执行站点上报待恢复任务。'),
+  route('GET', '/internal/orphan-ops', 'recovery', '执行站点领取恢复操作。'),
+  route('POST', '/internal/orphan-ops-result', 'recovery', '执行站点回写恢复结果。'),
+  route('POST', '/internal/memory-digest', 'memory-system', '执行站点上报记忆摘要。'),
+  route('POST', '/internal/memory-mirror', 'memory-system', '执行站点同步记忆镜像。'),
+  route('GET', '/internal/memory-ops', 'memory-system', '执行站点领取记忆操作。'),
+  route('POST', '/internal/memory-ops-result', 'memory-system', '执行站点回写记忆操作结果。'),
+  route('GET', '/internal/skills', 'skills-system', '执行站点读取共享 Skills。'),
+  route('POST', '/internal/skills-publish', 'skills-system', '执行站点发布待审核 Skill。'),
+  route('POST', '/internal/skills-installed', 'skills-system', '执行站点回写 Skills 安装状态。'),
+  route('GET', '/internal/skill-refs', 'skills-system', '执行站点读取 Skill 附属文件索引。'),
+  route('GET', '/internal/skill', 'skills-system', '执行站点读取单个 Skill。'),
+  route('GET', '/internal/skill-ref', 'skills-system', '执行站点读取单个 Skill 附属文件。'),
+  route('POST', '/internal/skill-refs-put', 'skills-system', '执行站点写入 Skill 附属文件。'),
+  route('GET', '/admin/api/orphans', 'recovery', '管理台读取恢复项。'),
+  route('POST', '/admin/api/orphan', 'recovery', '管理台提交恢复决策。'),
+  route('GET', '/admin/api/runtime', 'observability', '管理台读取站点性能。'),
+  route('GET', '/admin/api/architecture', 'control-plane', '管理台读取实时架构快照。'),
+  route('GET', '/admin/api/architecture/events', 'control-plane', '管理台订阅架构 SSE。'),
+  route('GET', '/admin/api/context', 'profile-rules', '管理台读取租户上下文真值。'),
+  route('GET', '/admin/api/memory', 'memory-system', '管理台读取用户记忆视图。'),
+  route('GET', '/admin/api/skill-search', 'skills-system', '管理台检索 Skills。'),
+  route('GET', '/admin/api/skill-content', 'skills-system', '管理台读取 Skill 内容。'),
+  route('POST', '/admin/api/skill', 'skills-system', '管理台安装、审批或移除 Skill。'),
+  route('GET', '/api/context', 'profile-rules', '用户后台读取自己的上下文。'),
+  route('GET', '/api/memory', 'memory-system', '用户后台读取自己的记忆。'),
+  route('POST', '/api/memory-op', 'memory-system', '用户后台提交记忆编辑操作。'),
+  route('GET', '/api/skill-search', 'skills-system', '用户后台检索 Skills。'),
+  route('GET', '/api/skill-content', 'skills-system', '用户后台读取 Skill 内容。'),
+  route('POST', '/api/skill', 'skills-system', '用户后台安装或管理自己的 Skill。'),
+])
+
+export const ARCHITECTURE_CODE_WATCH = Object.freeze([
+  Object.freeze({ file: 'control-plane/server.mjs', componentId: 'control-plane', description: '控制面 HTTP 路由与实时推送入口。' }),
+  Object.freeze({ file: 'control-plane/lib/architecture-registry.mjs', componentId: 'control-plane', description: '架构登记单一真源。' }),
+  Object.freeze({ file: 'control-plane/lib/architecture-snapshot.mjs', componentId: 'observability', description: '运行态架构快照聚合。' }),
+  Object.freeze({ file: 'control-plane/lib/architecture-drift.mjs', componentId: 'observability', description: '注册表、代码、路由与服务漂移门。' }),
+  Object.freeze({ file: 'control-plane/lib/architecture-history-store.mjs', componentId: 'observability', description: '脱敏历史、Diff 与告警审计。' }),
+  Object.freeze({ file: 'control-plane/lib/runtime-metrics-store.mjs', componentId: 'observability', description: '执行站点运行报告真源。' }),
+  Object.freeze({ file: 'control-plane/lib/app-placement-store.mjs', componentId: 'app-placement', description: '多站点租约控制面真源。' }),
+  Object.freeze({ file: 'bridge.mjs', componentId: 'bridge', description: '飞书消息主入口。' }),
+  Object.freeze({ file: 'runner-worker.mjs', componentId: 'runner-worker', description: '独立 Runner 执行进程。' }),
+  Object.freeze({ file: 'lib/bot-behavior-contract.mjs', componentId: 'behavior-parity', description: '全租户共享行为契约。' }),
+  Object.freeze({ file: 'lib/fair-capacity-scheduler.mjs', componentId: 'task-orchestrator', description: '公平容量调度。' }),
+  Object.freeze({ file: 'lib/app-placement.mjs', componentId: 'app-placement', description: '执行面唯一租约客户端。' }),
+  Object.freeze({ file: 'lib/task-session-log.mjs', componentId: 'durable-state', description: '任务事件审计。' }),
+  Object.freeze({ file: 'lib/delivery-outbox.mjs', componentId: 'durable-state', description: '可靠送达事务队列。' }),
+  Object.freeze({ file: 'lib/recovery-planner.mjs', componentId: 'recovery', description: '异常恢复策略。' }),
+  Object.freeze({ file: 'lib/memory-capture.mjs', componentId: 'memory-system', description: '任务结果记忆捕获。' }),
+  Object.freeze({ file: 'lib/lark-auth-broker.mjs', componentId: 'action-permission', description: '飞书权限恢复。' }),
+  Object.freeze({ file: 'poc/mini-ab/lib/action-gateway.mjs', componentId: 'action-permission', description: '强制动作网关 POC。' }),
 ])
 
 export const ARCHITECTURE_FLOWS = Object.freeze([
@@ -301,6 +372,8 @@ export function architectureRegistry() {
     components: ARCHITECTURE_COMPONENTS.map((item) => ({ ...item, protocols: [...item.protocols], codeFiles: [...item.codeFiles], inputs: [...item.inputs], outputs: [...item.outputs], dependencies: [...item.dependencies] })),
     edges: ARCHITECTURE_EDGES.map((item) => ({ ...item, flows: [...item.flows] })),
     protocols: ARCHITECTURE_PROTOCOLS.map((item) => ({ ...item })),
+    routes: ARCHITECTURE_ROUTES.map((item) => ({ ...item })),
+    codeWatch: ARCHITECTURE_CODE_WATCH.map((item) => ({ ...item })),
     flows: ARCHITECTURE_FLOWS.map((item) => ({ ...item })),
     tenantManagement: {
       ...ARCHITECTURE_TENANT_MANAGEMENT,

@@ -1054,11 +1054,16 @@ function architecturePaneBody(view = {}) {
   const tenantMetrics = tenantManagement.metrics || {}
   const contractVersions = Array.isArray(tenantMetrics.contractVersions) ? tenantMetrics.contractVersions : []
   const refresh = { visibleMs: 30_000, hiddenMs: 120_000, passive: 'sse', changeDetectionMs: 5_000, ...(view.refresh || {}) }
+  const drift = view.drift || { status: 'unknown', summary: {}, items: [] }
+  const alerts = view.alerts || { current: [], recent: [] }
+  const diff = view.diff || { hasChanges: false }
+  const history = view.history || { entries: [], retained: 0, maxEntries: 0 }
+  const inventory = view.inventory || {}
   return `<div id="architectureRoot">
 <div class="arch-summary">
   <div class="arch-summary-head">
     <div><div class="sect-t">系统实时总览</div><div class="tiny" style="margin-top:5px">绿色只代表有实时证据；代码接线、实验能力和未上报状态分开显示。</div></div>
-    <div class="arch-live-row"><span id="archLive" class="badge b-info">实时连接中</span><span class="tiny mono">v${Number(view.schemaVersion) || 3}</span></div>
+    <div class="arch-live-row"><span id="archLive" class="badge b-info">实时连接中</span><span id="archSchema" class="tiny mono">v${Number(view.schemaVersion) || 3}</span></div>
   </div>
   <div class="statbar arch-statbar">
     <div><div class="tiny">用户</div><div data-arch-summary="users" class="mono statnum">${Number(summary.users) || 0}</div></div>
@@ -1070,6 +1075,32 @@ function architecturePaneBody(view = {}) {
   </div>
   <div class="arch-refresh tiny">可见时 ${Math.round(refresh.visibleMs / 1000)} 秒轮询 · 后台 ${Math.round(refresh.hiddenMs / 1000)} 秒 · 状态变化最长 ${Math.round(refresh.changeDetectionMs / 1000)} 秒推送。<span data-arch-field="rationale">${escapeHtml(refresh.rationale || '')}</span></div>
 </div>
+
+<section class="arch-governance" aria-labelledby="archGovernanceTitle">
+  <div class="arch-governance-head">
+    <div><div class="sect-t" id="archGovernanceTitle">架构治理与漂移门</div><div class="tiny" style="margin-top:5px">把“文档里说有”与“代码、路由和实时服务确实存在”持续对账；变化只在 revision 改变时留历史。</div></div>
+    <span id="archDriftBadge" class="badge ${statusClass(drift.status)}">${statusLabel(drift.status)}</span>
+  </div>
+  <div class="arch-governance-grid">
+    <article class="arch-governance-card">
+      <div class="arch-governance-title"><b>漂移检查</b><span id="archDriftCounts" class="tiny mono">异常 ${Number(drift.summary?.critical) || 0} · 注意 ${Number(drift.summary?.attention) || 0} · 信息 ${Number(drift.summary?.info) || 0}</span></div>
+      <div id="archDriftList" class="arch-governance-list">${(drift.items || []).slice(0, 8).map((item) => `<div class="arch-governance-item"><span class="badge ${item.severity === 'critical' ? 'b-warn' : item.severity === 'attention' ? 'b-pend' : 'b-info'}">${escapeHtml(item.severity === 'critical' ? '异常' : item.severity === 'attention' ? '注意' : '说明')}</span><span><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.detail)}</small></span></div>`).join('') || '<div class="tiny">未发现架构漂移。</div>'}</div>
+    </article>
+    <article class="arch-governance-card">
+      <div class="arch-governance-title"><b>主动告警</b><span id="archAlertCounts" class="tiny mono">当前 ${Number(alerts.current?.length) || 0}</span></div>
+      <div id="archAlertList" class="arch-governance-list">${(alerts.current || []).slice(0, 6).map((item) => `<div class="arch-governance-item"><span class="badge ${item.severity === 'critical' ? 'b-warn' : 'b-pend'}">进行中</span><span><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.detail)}</small></span></div>`).join('') || '<div class="tiny">没有进行中的架构告警。</div>'}</div>
+    </article>
+    <article class="arch-governance-card">
+      <div class="arch-governance-title"><b>与上一版本对比</b><span id="archDiffRevision" class="tiny mono">${escapeHtml(diff.fromRevision ? `${diff.fromRevision.slice(0, 8)} → ${String(diff.toRevision || '').slice(0, 8)}` : '基线')}</span></div>
+      <div id="archDiffList" class="arch-governance-list"><div class="tiny">${diff.hasChanges ? '检测到架构变化，展开后可看组件、状态、协议、代码路径和漂移差异。' : '当前没有可展示的上一版本差异。'}</div></div>
+    </article>
+    <article class="arch-governance-card">
+      <div class="arch-governance-title"><b>历史与登记范围</b><span id="archHistoryCounts" class="tiny mono">保留 ${Number(history.retained) || 0}/${Number(history.maxEntries) || 0}</span></div>
+      <div id="archHistoryList" class="arch-history-list">${(history.entries || []).slice(0, 5).map((item) => `<div><span class="mono">${escapeHtml(String(item.revision || '').slice(0, 8))}</span><span>${escapeHtml(item.generatedAt ? new Date(item.generatedAt).toLocaleString('zh-CN', { hour12: false }) : '未知')}</span></div>`).join('') || '<div class="tiny">尚未形成历史基线。</div>'}</div>
+      <div id="archInventory" class="tiny arch-inventory">组件 ${Number(inventory.components) || 0} · 连线 ${Number(inventory.edges) || 0} · 协议 ${Number(inventory.protocols) || 0} · 路由 ${Number(inventory.routes) || 0} · 关键代码 ${Number(inventory.codeWatch) || 0}</div>
+    </article>
+  </div>
+</section>
 
 <section class="arch-tenant-core" aria-labelledby="archTenantTitle">
   <div class="arch-tenant-head">
@@ -1131,6 +1162,7 @@ function architecturePaneBody(view = {}) {
 <div class="tiny mono arch-foot">数据时间 <span id="archUpdated">${escapeHtml(view.generatedAt || '')}</span> · 原因 <span id="archReason">${escapeHtml(view.reason || 'page-render')}</span> · revision <span id="archRevision">${escapeHtml(view.revision || '')}</span></div>
 </div>
 <style>
+.arch-governance{padding:16px 0 20px;border-bottom:1px solid var(--line)}.arch-governance-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.arch-governance-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.arch-governance-card{min-width:0;padding:13px 14px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--surface) 94%,var(--bg))}.arch-governance-title{display:flex;align-items:center;justify-content:space-between;gap:12px}.arch-governance-title b{font-size:12.5px}.arch-governance-list{display:flex;flex-direction:column;gap:8px;margin-top:10px;max-height:210px;overflow:auto}.arch-governance-item{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:8px;padding-top:8px;border-top:1px solid var(--line)}.arch-governance-item:first-child{padding-top:0;border-top:0}.arch-governance-item b{display:block;font-size:11.5px;line-height:1.45}.arch-governance-item small{display:block;margin-top:2px;color:var(--text-3);font-size:10.5px;line-height:1.55}.arch-history-list{display:flex;flex-direction:column;gap:5px;margin-top:10px}.arch-history-list>div{display:flex;justify-content:space-between;gap:12px;color:var(--text-3);font-size:10.5px}.arch-inventory{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}@media(max-width:1120px){.arch-governance-grid{grid-template-columns:1fr}}
 .arch-tenant-core{margin-bottom:14px;padding:16px;border:1px solid color-mix(in srgb,var(--accent) 25%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--accent) 3%,var(--surface))}.arch-tenant-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.arch-tenant-metrics{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));margin-top:13px;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--surface)}.arch-tenant-metrics>div{min-width:0;padding:10px 12px;border-left:1px solid var(--line)}.arch-tenant-metrics>div:first-child{border-left:0}.arch-tenant-metrics span{display:block;color:var(--text-3);font-size:10.5px}.arch-tenant-metrics b{display:block;margin-top:4px;font-size:13px;overflow-wrap:anywhere}.arch-tenant-stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:10px}.arch-tenant-stage{padding:11px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}.arch-tenant-stage>b{font-size:12.5px}.arch-tenant-stage p{margin:6px 0 0;color:var(--text-2);font-size:11px;line-height:1.55}.arch-tenant-code{display:flex;flex-direction:column;gap:3px;margin-top:8px;color:var(--text-3);font-size:9.5px;overflow-wrap:anywhere}@media(max-width:1120px){.arch-tenant-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.arch-tenant-metrics>div:nth-child(4){border-left:0}.arch-tenant-metrics>div:nth-child(n+4){border-top:1px solid var(--line)}.arch-tenant-stages{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:760px){.arch-tenant-head{align-items:flex-start;flex-direction:column}.arch-tenant-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.arch-tenant-metrics>div:nth-child(n+3){border-top:1px solid var(--line)}.arch-tenant-metrics>div:nth-child(odd){border-left:0}.arch-tenant-stages{grid-template-columns:1fr}}
 .arch-summary{border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:15px 0 14px;margin-bottom:14px}.arch-summary-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}.arch-live-row{display:flex;align-items:center;gap:8px}.statbar.arch-statbar{display:grid;overflow:hidden;margin-top:13px;grid-template-columns:repeat(6,minmax(0,1fr))}.statbar.arch-statbar>div{min-width:0}.arch-refresh{margin-top:10px;max-width:96ch}.arch-workbench{border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}.arch-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:7px 9px 7px 12px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--surface) 94%,var(--bg))}.arch-flow-tabs{display:flex;gap:3px;overflow-x:auto;scrollbar-width:none}.arch-flow-tabs::-webkit-scrollbar{display:none}.arch-flow-btn,.arch-tool{border:1px solid transparent;background:transparent;color:var(--text-2);font:inherit;cursor:pointer;border-radius:7px;white-space:nowrap;transition:background .16s,color .16s,border-color .16s,transform .1s}.arch-flow-btn{padding:6px 9px;font-size:12.5px}.arch-flow-btn:hover,.arch-tool:hover{color:var(--text);background:var(--bg)}.arch-flow-btn.on{color:var(--text);background:var(--surface);border-color:var(--line-2);font-weight:650}.arch-tools{display:flex;align-items:center;gap:2px;flex:none}.arch-tool{min-width:30px;height:30px;padding:0 7px;font-size:15px}.arch-tool:active{transform:scale(.96)}.arch-tool-text{font-size:12px;padding:0 9px}.arch-scale{min-width:48px;font-size:11px}.arch-stage{position:relative}.arch-viewport{position:relative;height:650px;overflow:hidden;outline:none;cursor:grab;background-color:var(--bg);background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px),linear-gradient(color-mix(in srgb,var(--line) 38%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--line) 38%,transparent) 1px,transparent 1px);background-size:80px 80px,80px 80px,16px 16px,16px 16px}.arch-viewport:focus-visible{box-shadow:inset 0 0 0 2px var(--accent)}.arch-viewport.is-panning{cursor:grabbing}.arch-world{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;user-select:none}.arch-layer{position:absolute;border:1px solid color-mix(in srgb,var(--line-2) 72%,transparent);border-radius:18px;background:color-mix(in srgb,var(--surface) 60%,transparent)}.arch-layer-title{position:absolute;left:18px;top:12px;font-size:13px;font-weight:700;letter-spacing:.02em;color:var(--text-2)}.arch-layer-desc{position:absolute;left:18px;top:34px;font-size:11.5px;color:var(--text-3)}.arch-lines{position:absolute;inset:0;overflow:visible;pointer-events:none}.arch-arrowhead{fill:var(--text-3)}.arch-edge{fill:none;stroke:color-mix(in srgb,var(--text-3) 46%,transparent);stroke-width:2;marker-end:url(#archArrow);vector-effect:non-scaling-stroke;transition:opacity .2s,stroke .2s,stroke-width .2s}.arch-edge.is-active{stroke:var(--accent);stroke-width:2.6}.arch-edge.is-dim{opacity:.09}.arch-node{position:absolute;display:flex;flex-direction:column;align-items:stretch;min-height:104px;padding:12px;text-align:left;color:var(--text);font-family:inherit;border:1px solid var(--line-2);border-radius:11px;background:color-mix(in srgb,var(--surface) 96%,var(--bg));box-shadow:0 4px 14px rgba(20,20,20,.045);cursor:pointer;transition:border-color .18s,box-shadow .18s,opacity .18s,transform .18s}.arch-node:hover{border-color:color-mix(in srgb,var(--accent) 44%,var(--line-2));box-shadow:0 8px 24px rgba(20,20,20,.085);transform:translateY(-2px)}.arch-node:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.arch-node.is-selected{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 13%,transparent)}.arch-node.is-active{border-color:color-mix(in srgb,var(--accent) 50%,var(--line-2))}.arch-node.is-dim{opacity:.2}.arch-site{border-style:dashed}.arch-node-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}.arch-node-top b{font-size:13.5px;line-height:1.35}.arch-node .badge{font-size:10.5px;padding:1px 7px}.arch-tech{display:block;margin-top:6px;color:var(--text-3);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.arch-human{display:-webkit-box;margin-top:7px;color:var(--text-2);font-size:11.5px;line-height:1.5;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.arch-site-facts{margin-top:auto;padding-top:8px;color:var(--text-3);font-size:10.5px}.arch-board-hint{position:absolute;left:12px;bottom:11px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:color-mix(in srgb,var(--surface) 88%,transparent);color:var(--text-3);font-size:10.5px;pointer-events:none;backdrop-filter:blur(8px)}.arch-drawer{position:absolute;top:12px;right:12px;width:min(360px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;padding:18px;border:1px solid var(--line-2);border-radius:12px;background:color-mix(in srgb,var(--surface) 96%,transparent);box-shadow:0 18px 48px rgba(20,20,20,.16);backdrop-filter:blur(18px);transform:translateX(calc(100% + 28px));opacity:0;pointer-events:none;transition:transform .24s cubic-bezier(.16,1,.3,1),opacity .18s;z-index:5}.arch-drawer.on{transform:none;opacity:1;pointer-events:auto}.arch-drawer-close{position:absolute;right:10px;top:8px;border:0;background:transparent;color:var(--text-2);font-size:22px;cursor:pointer}.arch-detail-title{padding-right:28px;font-size:17px;font-weight:700;letter-spacing:-.015em}.arch-detail-tech{margin-top:4px;color:var(--text-3);font-size:11px}.arch-detail-human{margin:14px 0 0;line-height:1.75}.arch-detail-grid{display:grid;grid-template-columns:92px minmax(0,1fr);gap:9px 12px;margin-top:16px;padding-top:15px;border-top:1px solid var(--line)}.arch-detail-grid dt{color:var(--text-3);font-size:11.5px}.arch-detail-grid dd{margin:0;color:var(--text-2);font-size:11.5px;overflow-wrap:anywhere}.arch-code-list{display:flex;flex-direction:column;gap:4px}.arch-reference{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,.8fr);gap:28px;padding:20px 0;border-bottom:1px solid var(--line)}.arch-mechanisms{margin:10px 0 0;padding-left:20px;line-height:1.9}.arch-protocols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px}.arch-protocol{padding:9px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:2px}.arch-protocol b{font-size:11.5px}.arch-protocol span{color:var(--text-3);font-size:10.5px;line-height:1.5}.arch-foot{padding:11px 0;color:var(--text-3);overflow-wrap:anywhere}@media(max-width:1120px){.statbar.arch-statbar{grid-template-columns:repeat(3,minmax(0,1fr))}.statbar.arch-statbar>div:nth-child(n+4){border-top:1px solid var(--line)}.statbar.arch-statbar .sep:nth-child(4){border-left:0;padding-left:18px}.arch-reference{grid-template-columns:1fr}.arch-viewport{height:600px}}@media(max-width:760px){.arch-toolbar{align-items:flex-start;flex-direction:column}.arch-tools{width:100%;justify-content:flex-end}.arch-viewport{height:540px}.statbar.arch-statbar{grid-template-columns:repeat(2,minmax(0,1fr))}.statbar.arch-statbar>div:nth-child(n+3){border-top:1px solid var(--line)}.statbar.arch-statbar>div:nth-child(odd){border-left:0}.arch-protocols{grid-template-columns:1fr}.arch-board-hint{display:none}}
 .arch-relation-summary{display:inline-flex;align-items:center;min-height:28px;padding:0 9px;margin-right:4px;border:1px solid var(--line);border-radius:7px;background:color-mix(in srgb,var(--surface) 90%,var(--bg));color:var(--text-3);font-size:10.5px;white-space:nowrap}
@@ -2208,6 +2240,23 @@ function archBind(){
     const name=action.dataset.archAction;if(name==='zoom-in')archZoom(1.12);else if(name==='zoom-out')archZoom(.89);else if(name==='fit')archFit();else if(name==='reset'||name==='scale')archReset();else if(name==='close-detail')archCloseDetail()
   })
 }
+function archGovernanceItem(item,label,klass){
+  return'<div class="arch-governance-item"><span class="badge '+klass+'">'+archEsc(label)+'</span><span><b>'+archEsc(item.title||item.label||item.id||'变化')+'</b><small>'+archEsc(item.detail||item.description||'')+'</small></span></div>'
+}
+function archRenderGovernance(view){
+  const drift=view.drift||{status:'unknown',summary:{},items:[]},summary=drift.summary||{},badge=document.getElementById('archDriftBadge')
+  archSetStatus(badge,drift.status||'unknown')
+  const counts=document.getElementById('archDriftCounts');if(counts)counts.textContent='异常 '+Number(summary.critical||0)+' · 注意 '+Number(summary.attention||0)+' · 信息 '+Number(summary.info||0)
+  const driftList=document.getElementById('archDriftList');if(driftList){const items=(drift.items||[]).slice(0,12);driftList.innerHTML=items.length?items.map(function(item){return archGovernanceItem(item,item.severity==='critical'?'异常':item.severity==='attention'?'注意':'说明',item.severity==='critical'?'b-warn':item.severity==='attention'?'b-pend':'b-info')}).join(''):'<div class="tiny">未发现架构漂移。</div>'}
+  const alerts=view.alerts||{current:[],recent:[]},alertCounts=document.getElementById('archAlertCounts');if(alertCounts)alertCounts.textContent='当前 '+Number((alerts.current||[]).length)+' · 审计 '+Number((alerts.recent||[]).length)
+  const alertList=document.getElementById('archAlertList');if(alertList){const active=(alerts.current||[]).slice(0,6).map(function(item){return archGovernanceItem(item,'进行中',item.severity==='critical'?'b-warn':'b-pend')});const eventLabels={opened:'首次出现',reopened:'再次出现',reopened_suppressed:'冷却去重',resolved:'已恢复'},recent=(alerts.recent||[]).slice(0,4).map(function(item){return archGovernanceItem(item,eventLabels[item.type]||'审计',item.type==='resolved'?'b-ok':item.type==='reopened_suppressed'?'b-mute':'b-info')});alertList.innerHTML=active.concat(recent).join('')||'<div class="tiny">没有进行中的架构告警。</div>'}
+  const diff=view.diff||{},diffRevision=document.getElementById('archDiffRevision');if(diffRevision)diffRevision.textContent=diff.fromRevision?String(diff.fromRevision).slice(0,8)+' → '+String(diff.toRevision||'').slice(0,8):'基线'
+  const diffList=document.getElementById('archDiffList');if(diffList){const rows=[];const add=function(label,items,read){if(!items||!items.length)return;rows.push('<div class="arch-governance-item"><span class="badge b-info">'+archEsc(label)+'</span><span><b>'+Number(items.length)+' 项</b><small>'+archEsc(items.slice(0,5).map(read).join('；'))+'</small></span></div>')};add('新增组件',diff.componentAdded,function(item){return item.label||item.id});add('删除组件',diff.componentRemoved,function(item){return item.label||item.id});add('状态变化',diff.statusChanged,function(item){return (item.label||item.id)+' '+item.from+'→'+item.to});add('协议变化',diff.protocolChanged,function(item){return (item.label||item.id)+' '+item.change});add('代码路径',diff.codePathChanged,function(item){return item.label||item.id});add('新增漂移',diff.driftOpened,function(item){return item.title||item.id});add('恢复漂移',diff.driftResolved,function(item){return item.title||item.id});diffList.innerHTML=rows.join('')||'<div class="tiny">'+(diff.fromRevision?'当前与上一版本没有结构或状态差异。':'已建立首个脱敏架构基线。')+'</div>'}
+  const history=view.history||{entries:[],retained:0,maxEntries:0},historyCounts=document.getElementById('archHistoryCounts');if(historyCounts)historyCounts.textContent='保留 '+Number(history.retained||0)+'/'+Number(history.maxEntries||0)
+  const historyList=document.getElementById('archHistoryList');if(historyList){historyList.innerHTML=(history.entries||[]).slice(0,5).map(function(item){const when=item.generatedAt?new Date(item.generatedAt).toLocaleString('zh-CN',{hour12:false}):'未知';return'<div><span class="mono">'+archEsc(String(item.revision||'').slice(0,8))+' · '+archEsc(item.controlVersion||'')+'</span><span>'+archEsc(when)+'</span></div>'}).join('')||'<div class="tiny">尚未形成历史基线。</div>'}
+  const inventory=view.inventory||{},inventoryEl=document.getElementById('archInventory');if(inventoryEl)inventoryEl.textContent='组件 '+Number(inventory.components||0)+' · 连线 '+Number(inventory.edges||0)+' · 协议 '+Number(inventory.protocols||0)+' · 路由 '+Number(inventory.routes||0)+' · 关键代码 '+Number(inventory.codeWatch||0)
+  const schema=document.getElementById('archSchema');if(schema)schema.textContent='v'+Number(view.schemaVersion||0)
+}
 function renderArchitecture(view){
   if(!view)return
   ARCH_VIEW=view;const summary=view.summary||{}
@@ -2215,6 +2264,7 @@ function renderArchitecture(view){
   setSummary('users',String(summary.users||0));setSummary('bots',String(summary.activeBots||0));setSummary('leases',String(summary.activeLeases||0));setSummary('sites',(summary.sitesReporting||0)+'/'+(summary.sitesExpected||0));setSummary('tasks',(summary.activeTasks||0)+' / '+(summary.waitingTasks||0));setSummary('durable',(summary.outboxPending||0)+' / '+(summary.orphanTotal||0))
   const tenant=view.tenantManagement&&view.tenantManagement.metrics||{},setTenant=(name,value)=>{const el=document.querySelector('[data-arch-tenant="'+name+'"]');if(el)el.textContent=value}
   setTenant('identity',(tenant.people||0)+' / '+(tenant.botAccounts||0));setTenant('activity',(tenant.activeBots||0)+' / '+(tenant.inactiveBots||0));setTenant('subscriptions',(tenant.boundSubscriptions||0)+' / '+(tenant.subscriptionsNeedRebind||0));setTenant('placement',(tenant.assignedSites||0)+' / '+(tenant.activeLeases||0));setTenant('identity-pending',String(tenant.identityPending||0));setTenant('contracts',(tenant.contractVersions||[]).join(' / ')||'等待上报')
+  archRenderGovernance(view)
   const structure=archStructure(view)
   if(structure!==ARCH_STRUCTURE){ARCH_STRUCTURE=structure;ARCH_FITTED=false;archBuildBoard(view)}else archUpdateBoard(view)
   archBind()
@@ -2390,7 +2440,8 @@ function memoryPaneBody() {
   <span id="memHealth"></span>
   <span id="memFresh"></span>
   <span id="memPend" style="display:flex;gap:6px;flex-wrap:wrap"></span>
-  <button class="btn ghost sm" style="margin-left:auto" onclick="memLoad()">刷新</button>
+  <button class="btn sm" id="memNewBtn" style="margin-left:auto" onclick="memNew()">＋ 新建记忆</button>
+  <button class="btn ghost sm" onclick="memLoad()">刷新</button>
 </div>
 <div class="memmeters" id="memMeters"></div>
 <div id="memConflicts"></div>
@@ -2399,7 +2450,7 @@ function memoryPaneBody() {
   <div class="memdwrap" id="memDwrap">
     <div class="memdetail">
       <div class="memgrip"></div>
-      <div class="mdh"><span class="mdt" id="memDT">先选一条</span><span id="memDTbadges" style="display:flex;gap:5px"></span></div>
+      <div class="mdh"><span class="mdt" id="memDT">先选一条</span><input id="memTitle" class="mdtitle" maxlength="80" placeholder="给这条记忆起个标题" hidden><span id="memDTbadges" style="display:flex;gap:5px"></span></div>
       <div class="mdsub" id="memPath">从左侧选择任一条目查看与编辑</div>
       <textarea id="memBody" class="mdta" spellcheck="false" disabled></textarea>
       <div class="mopts" id="memMetaOpts"></div>
@@ -2529,6 +2580,8 @@ const MEMORY_CSS = `
 .memgrip{display:none}
 .mdh{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .mdt{font-size:15.5px;font-weight:750;letter-spacing:-.01em}
+.mdtitle{min-width:0;flex:1;font:750 15.5px/1.4 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;border:0;border-bottom:1px solid var(--line-2);padding:3px 1px;background:transparent;color:var(--text)}
+.mdtitle:focus{outline:0;border-bottom-color:var(--ink)}
 .mdsub{font-size:11.5px;color:var(--text-3);margin:2px 0 10px;word-break:break-all}
 .mdta{width:100%;font:13px/1.8 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;
  border:1px solid var(--line-2);border-radius:12px;padding:11px 13px;min-height:170px;
@@ -2729,7 +2782,7 @@ async function rtLoad(){
   box.append(row('版本', (c.engine&&c.engine.version)||'读不到', false, '出问题时报给管理员用得上。'))
 }
 
-let MEM = null, MEM_SEL = -1, MEM_PENDING = null, MEM_ARCH_OPEN = false
+let MEM = null, MEM_SEL = -1, MEM_DRAFT = false, MEM_PENDING = null, MEM_ARCH_OPEN = false
 // 冲突判决的界面在途/完成态（v1.37.1）：判决执行要过 10s 队列轮询 + mirror 回推，
 // 二三十秒很正常。没有这两个态时，点完按钮到卡片消失之间整卡纹丝不动，
 // 用户以为没点上（川哥真机反馈）。busy 从点击瞬间到 op 结算；done 是 5 秒确认横幅。
@@ -2784,10 +2837,12 @@ function memTextEqual(actual, expected){
 function memBusy(on, text){
   const memSave = document.getElementById('memSaveBtn')
   const memDel = document.getElementById('memDelBtn')
+  const memNew = document.getElementById('memNewBtn')
   const profSave = document.getElementById('profSaveBtn')
   const profReset = document.getElementById('profResetBtn')
-  if(memSave) memSave.disabled = on || MEM_SEL < 0
-  if(memDel) memDel.disabled = on || MEM_SEL < 0
+  if(memSave) memSave.disabled = on || (MEM_SEL < 0 && !MEM_DRAFT)
+  if(memDel) memDel.disabled = on || MEM_SEL < 0 || MEM_DRAFT
+  if(memNew) memNew.disabled = on
   if(profSave) profSave.disabled = on
   if(profReset) profReset.disabled = on
   const status = document.getElementById('profStatus')
@@ -2933,7 +2988,7 @@ async function memLoad(){
   }
   memConflictsRender()
   memSyncRender()
-  if(MEM_SEL>=0 && MEM_SEL<pages.length) memPick(MEM_SEL)
+  if(!MEM_DRAFT && MEM_SEL>=0 && MEM_SEL<pages.length) memPick(MEM_SEL)
 }
 // ── 记忆校准（H-D3）：SOUL.md 与长期记忆对同一件事说法不一致时，请用户仲裁。
 // 判决下发执行机：赢家版本写进输家载体（两处改一致），输家原文留档可查。
@@ -3080,7 +3135,7 @@ function memSyncRender(){
 function memMetaRender(){
   const box = document.getElementById('memMetaOpts'); if(!box) return
   box.replaceChildren()
-  const disabled = MEM_SEL < 0
+  const disabled = MEM_SEL < 0 && !MEM_DRAFT
   box.className = 'mopts' + (disabled ? ' dis' : '')
   const opt = (label, on, fn, title)=>{
     const o = memEl('span','mopt'+(on?' on':''), label)
@@ -3110,9 +3165,11 @@ function memMetaRender(){
   box.append(g)
 }
 function memPick(i){
+  MEM_DRAFT = false
   MEM_SEL = i
   const p = MEM.pages[i]; if(!p) return
-  document.getElementById('memDT').textContent = p.title || p.path
+  const title=document.getElementById('memTitle'); title.hidden=true; title.value=''
+  const label=document.getElementById('memDT'); label.hidden=false; label.textContent = p.title || p.path
   const db = document.getElementById('memDTbadges'); db.replaceChildren()
   if(p.pinned) db.append(memEl('span','badge b-pend','固定'))
   if(p.expired) db.append(memEl('span','badge b-warn','已到期'))
@@ -3139,10 +3196,33 @@ function memPick(i){
   document.getElementById('memSrc').textContent = p.workspace+'/'+p.project+' · '+p.path
     + (p.updatedAt ? (' · '+String(p.updatedAt).slice(0,16).replace('T',' ')+' 同步') : '')
   document.getElementById('memSaveBtn').disabled = Boolean(MEM_PENDING)
+  document.getElementById('memSaveBtn').textContent = '保存修改'
+  document.getElementById('memDelBtn').hidden = false
   document.getElementById('memDelBtn').disabled = Boolean(MEM_PENDING)
   document.querySelectorAll('#memList .memitem').forEach((e)=>{ e.classList.toggle('on', Number(e.dataset.idx)===i) })
   // 手机端：编辑窗以底部弹层弹出——旧版点了条目页面纹丝不动（编辑器在首屏外），
   // 用户以为没反应。桌面端 .open 无副作用（媒体查询外 memdwrap 恒为 sticky 常驻）。
+  if(memIsMobile()) document.getElementById('memDwrap').classList.add('open')
+}
+function memNew(){
+  if(MEM_PENDING) return
+  MEM_DRAFT = true; MEM_SEL = -1
+  document.querySelectorAll('#memList .memitem').forEach((e)=>e.classList.remove('on'))
+  const label=document.getElementById('memDT'); label.hidden=true
+  const title=document.getElementById('memTitle'); title.hidden=false; title.value=''; title.focus()
+  document.getElementById('memDTbadges').replaceChildren()
+  document.getElementById('memPath').textContent='新建一条由你主动维护的长期记忆；保存后会写入当前 Bot 的隔离记忆库。'
+  const ta=document.getElementById('memBody'); ta.value=''; ta.disabled=false
+  MEM_META={lifecycle:'long',cognitiveType:'semantic',kind:'fact',pinned:false,expOpen:false}
+  document.getElementById('memAutoExpire').checked=false
+  document.getElementById('memExpires').value=''
+  document.getElementById('memExpRow').style.display='none'
+  document.getElementById('memRuntimeMeta').textContent='创建后，助手会在后续任务中按语义召回这条内容。'
+  document.getElementById('memSrc').textContent='default/main · 安全路径由平台生成'
+  document.getElementById('memSaveBtn').textContent='创建记忆'
+  document.getElementById('memSaveBtn').disabled=false
+  document.getElementById('memDelBtn').hidden=true
+  memMetaRender()
   if(memIsMobile()) document.getElementById('memDwrap').classList.add('open')
 }
 async function memOp(body, options){
@@ -3150,6 +3230,7 @@ async function memOp(body, options){
   const r = await fetch('/api/memory-op',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   const d = await r.json().catch(()=>({}))
   if(!d.ok){ alert(d.error||'操作失败'); return false }
+  if(options && options.onQueued) options.onQueued(d)
   if(options && options.applyLocal) options.applyLocal()
   MEM_PENDING = {
     id:d.id,
@@ -3166,8 +3247,9 @@ async function memOp(body, options){
   if(MEM_PENDING) memBusy(true, '仍在排队，页面会继续自动核对；请勿重复提交')
   return !MEM_PENDING
 }
-function memSave(){
-  const p = MEM && MEM.pages[MEM_SEL]; if(!p) return
+async function memSave(){
+  const p = MEM && MEM.pages[MEM_SEL]
+  if(!p && !MEM_DRAFT) return
   const content = document.getElementById('memBody').value
   const lifecycle=MEM_META.lifecycle
   const cognitiveType=MEM_META.cognitiveType
@@ -3177,14 +3259,32 @@ function memSave(){
   const rawExpires=MEM_META.expOpen ? document.getElementById('memExpires').value : ''
   const expiresAt=rawExpires ? new Date(rawExpires).toISOString() : null
   const tier={short:'working',mid:'episodic',long:'semantic'}[lifecycle]||'semantic'
-  memOp({action:'edit',path:p.path,workspace:p.workspace,project:p.project,content,pinned,tier,lifecycle,cognitiveType,memoryKind,expiresAt,autoExpire},{
+  if(MEM_DRAFT){
+    const title=document.getElementById('memTitle').value.trim()
+    if(!title){ alert('请先填写记忆标题'); return }
+    if(!content.trim()){ alert('请填写要记住的内容'); return }
+    let createdPath=''
+    const expected='# '+title+'\\n\\n'+content.trim()+'\\n'
+    const ok=await memOp({action:'create',title,content,pinned,tier,lifecycle,cognitiveType,memoryKind,expiresAt,autoExpire},{
+      label:'创建记忆',
+      onQueued:(d)=>{ createdPath=d.path||'' },
+      verify:(mirror)=>Boolean(createdPath&&(mirror&&mirror.pages||[]).some(x=>x.path===createdPath&&memTextEqual(x.content,expected))),
+    })
+    if(ok){
+      MEM_DRAFT=false
+      const i=((MEM&&MEM.pages)||[]).findIndex(x=>x.path===createdPath)
+      if(i>=0) memPick(i)
+    }
+    return
+  }
+  await memOp({action:'edit',path:p.path,workspace:p.workspace,project:p.project,content,pinned,tier,lifecycle,cognitiveType,memoryKind,expiresAt,autoExpire},{
     label:'保存记忆',
     applyLocal:()=>{ Object.assign(p,{content,pinned,tier,lifecycle,cognitiveType,kind:memoryKind,expiresAt,autoExpire}) },
     verify:(mirror)=>Boolean((mirror&&mirror.pages||[]).some(x=>x.path===p.path&&x.workspace===p.workspace&&x.project===p.project&&memTextEqual(x.content,content)&&x.lifecycle===lifecycle&&x.cognitiveType===cognitiveType&&x.kind===memoryKind&&Boolean(x.pinned)===pinned)),
   })
 }
 function memDel(){
-  const p = MEM && MEM.pages[MEM_SEL]; if(!p) return
+  const p = MEM && MEM.pages[MEM_SEL]; if(!p || MEM_DRAFT) return
   if(!confirm('确认删除「'+p.title+'」？执行机侧有 git 快照可由管理员找回。')) return
   memOp({action:'delete',path:p.path,workspace:p.workspace,project:p.project},{
     label:'删除记忆',

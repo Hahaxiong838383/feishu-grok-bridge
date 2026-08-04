@@ -110,6 +110,17 @@ test('所有 Bot 私聊共用 120 秒后台移交，不再按 owner/user 分叉'
   assert.doesNotMatch(helper, /ctx\.kind|H_BG_YIELD_OWNER/)
 })
 
+test('所有租户共享自进化卡片协议，但状态、摩擦和提案按租户隔离', async () => {
+  const source = await fs.readFile(bridgeUrl, 'utf8')
+  assert.match(source, /scoreTenantEvolveReadiness/)
+  assert.match(source, /applyTenantEvolveProposal/)
+  assert.match(source, /loadTenantEvolveState/)
+  assert.match(source, /ctx\.kind === 'owner' \|\| ctx\.kind === 'user'/)
+  assert.match(source, /不读取对话正文/)
+  assert.match(source, /tenant_context_unavailable/)
+  assert.ok(SHARED_BOT_MECHANISMS.includes('evolve_card_actions'))
+})
+
 test('新会话按钮和纯文本命令共用真实 CLI 初始化链', async () => {
   const source = await fs.readFile(bridgeUrl, 'utf8')
   const start = source.indexOf('function queueNewSessionCommand(')

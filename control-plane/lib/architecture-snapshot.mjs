@@ -69,6 +69,28 @@ function aggregateStatus(values, { empty = 'unknown', unknown = 'attention' } = 
   return 'healthy'
 }
 
+function normalizeDrift(drift = {}) {
+  const items = (Array.isArray(drift.items) ? drift.items : []).map((item) => ({
+    id: String(item?.id || '').slice(0, 160),
+    category: String(item?.category || 'unknown').slice(0, 40),
+    severity: String(item?.severity || 'attention').slice(0, 24),
+    title: String(item?.title || '').slice(0, 120),
+    detail: String(item?.detail || '').slice(0, 280),
+    source: String(item?.source || '').slice(0, 120),
+  })).sort((a, b) => a.id.localeCompare(b.id))
+  const summary = {
+    total: items.length,
+    critical: items.filter((item) => item.severity === 'critical').length,
+    attention: items.filter((item) => item.severity === 'attention').length,
+    info: items.filter((item) => item.severity === 'info').length,
+  }
+  return {
+    status: summary.critical ? 'critical' : summary.attention ? 'attention' : 'healthy',
+    summary,
+    items,
+  }
+}
+
 function componentOverrides({
   sites,
   connected,
@@ -169,10 +191,12 @@ export function buildArchitectureSnapshot({
   leases = [],
   orphanRecovery = {},
   controlVersion = '',
+  drift = {},
   generatedAt = new Date().toISOString(),
   reason = 'poll',
 } = {}) {
   const registry = architectureRegistry()
+  const stableDrift = normalizeDrift(drift)
   const assignments = siteAssignments(users)
   const activeLeaseCounts = leaseCounts(leases)
   const sourceSites = runtime.sites && typeof runtime.sites === 'object' ? runtime.sites : {}
@@ -251,12 +275,13 @@ export function buildArchitectureSnapshot({
   })
 
   const stable = {
-    schemaVersion: 4,
+    schemaVersion: 5,
     canvas: registry.canvas,
     layers: registry.layers,
     components: allComponents,
     edges: allEdges,
     protocols: registry.protocols,
+    routes: registry.routes,
     flows: registry.flows,
     tenantManagement: {
       ...registry.tenantManagement,
@@ -275,6 +300,14 @@ export function buildArchitectureSnapshot({
       },
     },
     sites,
+    drift: stableDrift,
+    inventory: {
+      components: allComponents.length,
+      edges: allEdges.length,
+      protocols: registry.protocols.length,
+      routes: registry.routes.length,
+      codeWatch: registry.codeWatch.length,
+    },
     summary: {
       users: users.length,
       people,
@@ -317,6 +350,10 @@ export function buildArchitectureSnapshot({
 
   return {
     ...stable,
+    drift: {
+      ...stableDrift,
+      checkedAt: String(drift.checkedAt || generatedAt),
+    },
     generatedAt,
     reason: String(reason || 'poll').slice(0, 48),
     revision: digest(stable),

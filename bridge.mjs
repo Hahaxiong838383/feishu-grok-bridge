@@ -166,6 +166,16 @@ import {
 } from './lib/evolve-advisor.mjs'
 import { resolveEvolveCardAction } from './lib/evolve-card-action.mjs'
 import { createEvolveCardAcceptanceRunner } from './lib/evolve-card-acceptance.mjs'
+import {
+  applyTenantEvolveProposal,
+  buildTenantDecisionPackage,
+  createTenantEvolveProposal,
+  formatTenantDecisionCard,
+  loadTenantEvolveState,
+  readTenantEvolveProposal,
+  saveTenantEvolveState,
+  scoreTenantEvolveReadiness,
+} from './lib/tenant-evolve.mjs'
 import { spawn } from 'node:child_process'
 import { matchCommand } from './lib/command-probe.mjs'
 import { GreetingState } from './lib/greeting-state.mjs'
@@ -1689,38 +1699,104 @@ async function startApp(cred, ctx, shared) {
   ) {
     try {
       if (process.env.EVOLVE_ADVISOR_ENABLE === '0') return { ok: false, skipped: 'disabled' }
-      const score = await scoreEvolveReadiness(ROOT, { days: 7 })
-      const state = await loadAdvisorState(ROOT)
+      if (ctx.kind === 'user' && (!ctx.uid || !sandbox?.userRootHost)) {
+        log('evolve advisor skip', 'tenant_context_unavailable')
+        return { ok: false, skipped: 'tenant_context_unavailable' }
+      }
+      const tenant = ctx.kind === 'user' && ctx.uid && sandbox?.userRootHost
+      const score = tenant
+        ? await scoreTenantEvolveReadiness(ROOT, ctx.uid, { days: 7 })
+        : await scoreEvolveReadiness(ROOT, { days: 7 })
+      const state = tenant
+        ? await loadTenantEvolveState(sandbox.userRootHost)
+        : await loadAdvisorState(ROOT)
       const gate = await shouldNotify(ROOT, score, state, { force })
       if (!gate.yes) {
         log('evolve advisor skip', gate.why, `score=${score.score}`)
         return { ok: false, skipped: gate.why }
       }
-      const pkg = buildDecisionPackage(score)
-      const body = formatDecisionCard(pkg)
+      const pkg = tenant ? buildTenantDecisionPackage(score) : buildDecisionPackage(score)
+      const body = tenant ? formatTenantDecisionCard(pkg) : formatDecisionCard(pkg)
       const decisionId = randomUUID().slice(0, 12)
+      const scopedRole = tenant ? 'all' : (role || 'all')
       state.lastNotifyAt = new Date().toISOString()
       state.lastScore = score.score
-      state.pending = { id: decisionId, at: state.lastNotifyAt, score: score.score, role: role || 'all' }
+      state.pending = { id: decisionId, at: state.lastNotifyAt, score: score.score, role: scopedRole }
       state.cooldownUntil = new Date(
         Date.now() + Number(process.env.EVOLVE_ADVISOR_COOLDOWN_MS || 86400000),
       ).toISOString()
-      await saveAdvisorState(ROOT, state)
+      if (tenant) await saveTenantEvolveState(sandbox.userRootHost, state)
+      else await saveAdvisorState(ROOT, state)
       const messageId = await sendActionCard(client, receiveId, {
         title: pkg.title,
         template: 'purple',
         body,
-        buttons: evolveDecisionButtons({ decisionId, role: role || 'all' }),
+        buttons: evolveDecisionButtons({ decisionId, role: scopedRole }),
       }, receiveIdType).catch(() => sendText(client, receiveId, body.slice(0, 3500), receiveIdType))
       log('evolve advisor notified', `score=${score.score}`, `message_id=${messageId || '(missing)'}`)
-      return { ok: Boolean(messageId), decisionId, messageId, role: role || 'all', score: score.score }
+      return { ok: Boolean(messageId), decisionId, messageId, role: scopedRole, score: score.score }
     } catch (e) {
       log('evolve advisor err', String(e.message || e).slice(0, 160))
       return { ok: false, error: String(e.message || e).slice(0, 200) }
     }
   }
 
+  async function handleTenantEvolveDecision(client, chatId, dec) {
+    const userRoot = sandbox?.userRootHost
+    if (!ctx.uid || !userRoot) throw new Error('tenant evolve root unavailable')
+    const state = await loadTenantEvolveState(userRoot)
+    if (dec.kind === 'skip') {
+      state.lastUserDecision = 'skip'
+      state.cooldownUntil = new Date(Date.now() + Number(process.env.EVOLVE_ADVISOR_COOLDOWN_MS || 86400000) * 2).toISOString()
+      state.pending = null
+      await saveTenantEvolveState(userRoot, state)
+      await sendCard(client, chatId, {
+        title: '暂不进化', template: 'grey',
+        body: '已记录。冷却期内不再主动打扰；下一次达到门槛时会重新给出可点击的建议卡。',
+      })
+      return
+    }
+    if (dec.kind === 'agree') {
+      const decisionId = dec.decisionId || state.pending?.id || randomUUID().slice(0, 12)
+      await sendCard(client, chatId, {
+        title: '🧬 正在生成你的助手进化提案', template: 'wathet',
+        body: '只分析当前 Bot 的任务成败、耗时与失败类型，不读取对话正文；生成后仍需你再次点击“应用提案”。',
+      }).catch(() => {})
+      const made = await createTenantEvolveProposal({ bridgeRoot: ROOT, uid: ctx.uid, userRoot, decisionId })
+      state.lastUserDecision = 'agree'
+      state.pending = { id: decisionId, at: new Date().toISOString(), role: 'all', proposeOk: true }
+      await saveTenantEvolveState(userRoot, state)
+      await sendActionCard(client, chatId, {
+        title: '提案已生成 · 等待你拍板', template: 'green',
+        body: [
+          '建议只会追加到你自己的“行为规则”中；应用前自动建立快照，写后回读验证，失败会尝试回滚。',
+          '',
+          ...made.proposal.additions.map((line) => `- ${line}`),
+        ].join('\n'),
+        buttons: evolveProposalButtons({ decisionId, role: 'all' }),
+      })
+      return
+    }
+    if (dec.kind === 'apply') {
+      const decisionId = dec.decisionId || state.pending?.id || ''
+      const result = await applyTenantEvolveProposal({ uid: ctx.uid, userRoot, decisionId, log })
+      state.lastUserDecision = 'apply'
+      if (result.ok) state.pending = null
+      await saveTenantEvolveState(userRoot, state)
+      await sendCard(client, chatId, {
+        title: result.ok ? '进化应用完成' : '进化应用未完成',
+        template: result.ok ? 'green' : 'orange',
+        body: result.ok
+          ? result.changed
+            ? `已把 ${result.additions} 条改进写入你的行为规则，并完成读回验证。快照版本：${result.snapshotVersion || '已建立'}。`
+            : '这些规则已经存在，没有重复叠加。'
+          : `未应用：${result.error || '未知错误'}${result.rolledBack ? '；已尝试恢复到应用前快照。' : ''}`,
+      })
+    }
+  }
+
   async function handleEvolveDecision(client, chatId, dec) {
+    if (ctx.kind === 'user') return handleTenantEvolveDecision(client, chatId, dec)
     const state = await loadAdvisorState(ROOT)
     if (dec.kind === 'skip') {
       state.lastUserDecision = 'skip'
@@ -1872,11 +1948,18 @@ async function startApp(cred, ctx, shared) {
     cmd,
     { receiveIdType = 'chat_id', captureResult = false } = {},
   ) {
+    if (ctx.kind === 'user' && (!ctx.uid || !sandbox?.userRootHost)) {
+      log('evolve card action deny', cmd, 'tenant_context_unavailable')
+      return { toast: { type: 'error', content: '当前租户上下文不可用，请稍后重试' } }
+    }
     const operatorOpenId = String(
       data?.operator?.open_id || data?.operator_id?.open_id || '',
     )
     const value = data?.action?.value || data?.action?.form_value || {}
-    const state = await loadAdvisorState(ROOT)
+    const tenant = ctx.kind === 'user' && ctx.uid && sandbox?.userRootHost
+    const state = tenant
+      ? await loadTenantEvolveState(sandbox.userRootHost)
+      : await loadAdvisorState(ROOT)
     const resolved = resolveEvolveCardAction({
       kind: ctx.kind,
       allow,
@@ -1890,12 +1973,20 @@ async function startApp(cred, ctx, shared) {
     }
     if (cmd === 'evolve_detail') {
       const sendDetail = async () => {
-        const score = await scoreEvolveReadiness(ROOT, { days: 7 })
-        const pkg = buildDecisionPackage(score)
+        const score = tenant
+          ? await scoreTenantEvolveReadiness(ROOT, ctx.uid, { days: 7 })
+          : await scoreEvolveReadiness(ROOT, { days: 7 })
+        const pkg = tenant ? buildTenantDecisionPackage(score) : buildDecisionPackage(score)
+        const proposal = tenant && state.pending?.id
+          ? await readTenantEvolveProposal(sandbox.userRootHost, state.pending.id)
+          : null
+        const body = tenant
+          ? [formatTenantDecisionCard(pkg), ...(proposal?.additions?.length ? ['', '**当前待应用提案**', ...proposal.additions.map((line) => `- ${line}`)] : [])].join('\n')
+          : formatDecisionCard(pkg)
         return sendActionCard(client, receiveId, {
           title: '进化建议详情',
           template: 'purple',
-          body: formatDecisionCard(pkg),
+          body,
           buttons: state.pending?.proposeOk
             ? evolveProposalButtons({
                 decisionId: resolved.decisionId,
@@ -1921,13 +2012,17 @@ async function startApp(cred, ctx, shared) {
       inFlight: cmd,
       inFlightAt: new Date().toISOString(),
     }
-    await saveAdvisorState(ROOT, state)
+    if (tenant) await saveTenantEvolveState(sandbox.userRootHost, state)
+    else await saveAdvisorState(ROOT, state)
     void handleEvolveDecision(client, receiveId, resolved.decision).catch(async (err) => {
       log('evolve card action fail', cmd, String(err.message || err).slice(0, 140))
-      const latest = await loadAdvisorState(ROOT).catch(() => state)
+      const latest = tenant
+        ? await loadTenantEvolveState(sandbox.userRootHost).catch(() => state)
+        : await loadAdvisorState(ROOT).catch(() => state)
       if (latest.pending?.id === resolved.decisionId) {
         latest.pending = { ...latest.pending, inFlight: null, inFlightAt: null }
-        await saveAdvisorState(ROOT, latest).catch(() => {})
+        if (tenant) await saveTenantEvolveState(sandbox.userRootHost, latest).catch(() => {})
+        else await saveAdvisorState(ROOT, latest).catch(() => {})
       }
     })
     return {
@@ -3081,12 +3176,12 @@ async function startApp(cred, ctx, shared) {
           ? roleBadge(role, { fromSticky, stickyRemainingMs })
           : ''
 
-        // ─── 进化决策口语（同意/应用/跳过/评估）── owner app 专属 ──
-        if (ctx.kind === 'owner') {
+        // ─── 进化决策口语（同意/应用/跳过/评估）── owner 与租户共用按钮协议 ──
+        if (ctx.kind === 'owner' || ctx.kind === 'user') {
           const rawDec = (resolved.body || roleSource || cleaned || '').trim()
           if (/^(评估进化|检查进化|要不要进化|进化评估)([\s!！.。]*)$/i.test(rawDec)) {
             await maybeProactiveEvolveAdvise(client, chatId, {
-              role,
+              role: ctx.kind === 'user' ? 'all' : role,
               force: true,
             })
             // force path inside maybe still respects ready unless we pass force to shouldNotify - already force:true
@@ -4092,9 +4187,10 @@ async function startApp(cred, ctx, shared) {
                     replyChars: String(reply || '').length,
                   })
 
-                  // 任务完成后主动评估是否提醒进化（冷却内静默；owner 专属）
-                  if (ctx.kind === 'owner') void maybeProactiveEvolveAdvise(client, taskChatId, {
-                    role: taskRole,
+                  // 任务完成后主动评估是否提醒进化（冷却内静默）。租户只读本人
+                  // 的无正文摩擦统计，状态/提案落在本人目录，绝不复用 owner 全局数据。
+                  if (ctx.kind === 'owner' || ctx.kind === 'user') void maybeProactiveEvolveAdvise(client, taskChatId, {
+                    role: ctx.kind === 'user' ? 'all' : taskRole,
                   })
                   await appendHistory(
                     historyRoot(taskCwd),

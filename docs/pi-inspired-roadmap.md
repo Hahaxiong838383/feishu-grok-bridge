@@ -99,12 +99,19 @@
 
 ## 推荐顺序
 
+川哥于 2026-08-03 拍板的当前施工顺序：
+
 1. 系统架构 Tab 二阶段：代码/路由/服务未登记漂移门、架构历史 Diff 和异常主动告警。
-2. Mini B2 物理隔离和 A/B 对等验收。
-3. 签名 tenantContext 与 Mandatory Action Gateway 真实工具链接线。
-4. 跨主机事务层。
-5. AI 语义 compaction/fork UI。
-6. Native Kimi 影子看板与灰度闸门。
+2. H-0069：用户后台新建记忆入口。
+3. H-0050：Owner 自进化能力全租户化，继续保留人在回路确认边界。
+4. Mini B2：Linux 物理隔离和 dev198 A/B 对等验收。
+5. 签名 tenantContext 与 Mandatory Action Gateway 真实工具链接线。
+6. 跨主机事务层。
+7. AI 语义 compaction/fork UI。
+8. Native Kimi 影子看板与灰度闸门；Kimi 无可用订阅时继续挂起，不借用其他用户订阅。
+
+并行评估项：租户 HTTP 型 ai-memory hooks 基建。顺序为 hooks 配置下发 → observations
+修复 → 全租户真机验证 → `SCOPE_BLOCK` 退役；评估阶段不改变生产默认路径。
 
 多 App 公平验收已经证明单站容量竞争下双方都能获批、完成并主动送达。下一阶段先让架构真值
 可持续自校验，再完成物理隔离与强制动作门，随后补跨主机事务和长期上下文能力。

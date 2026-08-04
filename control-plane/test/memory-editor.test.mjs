@@ -23,11 +23,21 @@ test('保存后等待执行结果和新镜像，不立即用旧快照覆盖编�
 })
 
 test('记忆与配置保存按钮都有忙碌态控制', () => {
-  for (const id of ['memSaveBtn', 'memDelBtn', 'profSaveBtn', 'profResetBtn']) {
+  for (const id of ['memNewBtn', 'memSaveBtn', 'memDelBtn', 'profSaveBtn', 'profResetBtn']) {
     assert.ok(dashboard.includes(`id="${id}"`), `缺少 ${id}`)
   }
   assert.ok(dashboard.includes('id="memStatus"'), '记忆页缺少保存状态回显')
   assert.ok(dashboard.includes('id="profStatus"'), '人格页缺少保存状态回显')
+})
+
+test('用户后台可新建记忆，路径由服务端生成并沿用执行机队列确认', () => {
+  assert.ok(dashboard.includes('＋ 新建记忆'))
+  assert.ok(dashboard.includes('function memNew()'))
+  assert.ok(dashboard.includes("action:'create'"))
+  assert.ok(dashboard.includes("onQueued:(d)=>{ createdPath=d.path||'' }"))
+  assert.match(serverSource, /\['create', 'edit', 'delete'/)
+  assert.match(serverSource, /grok\/manual\/\$\{new Date\(\)\.toISOString\(\)\.slice\(0, 10\)\}\/\$\{crypto\.randomUUID\(\)\.slice\(0, 8\)\}\.md/)
+  assert.match(serverSource, /kind === 'create' && r\.ok \? \{ path: op\.path \}/)
 })
 
 test('人格配置索引只读展示，不混入可编辑正文', () => {

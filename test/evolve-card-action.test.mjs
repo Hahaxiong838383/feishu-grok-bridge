@@ -23,7 +23,16 @@ test('Owner 允许名单可使用四种进化按钮', () => {
   }
 })
 
-test('非 Owner、未授权操作者和过期卡均 fail-closed', () => {
+test('租户本人也可使用按钮，但角色强制收口为 all', () => {
+  const result = resolveEvolveCardAction({
+    kind: 'user', allow, operatorOpenId: 'ou_owner',
+    value: { decisionId: 'decision-1', role: 'ai' }, pending, cmd: 'evolve_accept',
+  })
+  assert.equal(result.ok, true)
+  assert.equal(result.role, 'all')
+})
+
+test('未知身份、未授权操作者和过期卡均 fail-closed', () => {
   const common = {
     allow,
     operatorOpenId: 'ou_owner',
@@ -31,7 +40,7 @@ test('非 Owner、未授权操作者和过期卡均 fail-closed', () => {
     pending,
     cmd: 'evolve_accept',
   }
-  assert.equal(resolveEvolveCardAction({ ...common, kind: 'user' }).ok, false)
+  assert.equal(resolveEvolveCardAction({ ...common, kind: 'system' }).ok, false)
   assert.equal(resolveEvolveCardAction({ ...common, kind: 'owner', operatorOpenId: 'ou_other' }).ok, false)
   const stale = resolveEvolveCardAction({
     ...common,

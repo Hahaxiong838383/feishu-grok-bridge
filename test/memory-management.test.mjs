@@ -12,6 +12,7 @@ process.env.H_USERS_ROOT = usersRoot
 process.env.H_MEMORY_ROOT = memoryRoot
 
 const { applyGrokSourceDelete, applyGrokSourceEdit, stripAiMemoryFrontmatter } = await import('../lib/memory-sync.mjs')
+const { applyMemoryOps } = await import('../lib/memory-mirror.mjs')
 const {
   DEFAULT_BEHAVIORAL_RULES,
   PROFILE_FILES,
@@ -192,4 +193,41 @@ test('Kimi/OMP 没有 Grok 源树时只执行 ai-memory 写入', async () => {
   })
   assert.equal(called, 1)
   await assert.rejects(fs.access(path.join(usersRoot, uid, '.grok', 'memory', 'MEMORY.md')))
+})
+
+test('新建记忆操作复用租户执行面写入链，并同步 Grok 原生源', async () => {
+  const uid = 'create-memory-user'
+  const sourceRoot = path.join(usersRoot, uid, '.grok', 'memory')
+  await fs.mkdir(sourceRoot, { recursive: true })
+  const calls = []
+  const mem = { port: 49399, token: 'test-token' }
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (_url, options) => {
+    const payload = JSON.parse(options.body)
+    calls.push({ name: payload.params.name, args: payload.params.arguments })
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ text: JSON.stringify({ ok: true }) }] } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }
+  const pathName = 'grok/manual/2026-08-04/abcd1234.md'
+  try {
+    const results = await applyMemoryOps(uid, [{
+      id: 'new-1',
+      kind: 'create',
+      path: pathName,
+      workspace: 'default',
+      project: 'main',
+      content: '# 验收记忆\n\n这是新建内容。\n',
+      lifecycle: 'long',
+      cognitiveType: 'semantic',
+      memoryKind: 'fact',
+      pinned: false,
+    }], mem)
+    assert.deepEqual(results, [{ id: 'new-1', ok: true }])
+    assert.equal(await fs.readFile(path.join(sourceRoot, 'manual', '2026-08-04', 'abcd1234.md'), 'utf8'), '# 验收记忆\n\n这是新建内容。\n')
+    assert.ok(calls.some((call) => call.name === 'memory_write_page' && call.args.path === pathName))
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })

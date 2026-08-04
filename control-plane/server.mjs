@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url'
 
 import QRCode from 'qrcode'
 import { createAppPlacementStore } from './lib/app-placement-store.mjs'
+import { inspectArchitectureDrift } from './lib/architecture-drift.mjs'
+import { createArchitectureHistoryStore } from './lib/architecture-history-store.mjs'
 import { buildArchitectureSnapshot } from './lib/architecture-snapshot.mjs'
 import { createBotStore } from './lib/bot-store.mjs'
 import { createDigestStore } from './lib/digest-store.mjs'
@@ -633,18 +635,62 @@ async function main() {
     expectedSites: String(process.env.H_RUNTIME_SITES || 'dev198,mini').split(',').map((site) => site.trim()).filter(Boolean),
   })
   await runtimeMetrics.load()
+  const architectureHistory = createArchitectureHistoryStore(path.join(DATA_DIR, 'architecture-history.v1.json'), { log })
+  await architectureHistory.load()
+  const architectureServerSource = await fs.readFile(path.join(__dirname, 'server.mjs'), 'utf8').catch(() => '')
   const architectureClients = new Set()
   let architectureRevision = ''
   async function architectureSnapshot(reason = 'poll', recoveryView = null) {
-    return buildArchitectureSnapshot({
+    const generatedAt = new Date().toISOString()
+    const input = {
       runtime: runtimeMetrics.view(),
       users: store.list(),
       persons: store.listPersons(),
       leases: appPlacements.snapshot().leases,
       orphanRecovery: recoveryView || await orphanRecovery.view(),
       controlVersion: H_VERSION,
+      generatedAt,
       reason,
+    }
+    const preliminary = buildArchitectureSnapshot(input)
+    const drift = await inspectArchitectureDrift({
+      snapshot: preliminary,
+      repoRoot: path.resolve(__dirname, '..'),
+      planeRoot: __dirname,
+      serverSource: architectureServerSource,
+      checkedAt: generatedAt,
+    }).catch((error) => {
+      log('architecture drift inspect error', String(error?.message || error).slice(0, 120))
+      return {
+        checkedAt: generatedAt,
+        status: 'critical',
+        summary: { total: 1, critical: 1, attention: 0, info: 0 },
+        items: [{
+          id: 'governance:drift-check-failed', category: 'governance', severity: 'critical',
+          title: '架构漂移检查器运行失败', detail: '控制面已保持服务，但本次不能证明架构登记与运行真值一致。', source: 'architecture-drift',
+        }],
+      }
     })
+    let snapshot = buildArchitectureSnapshot({ ...input, drift })
+    try {
+      const governance = await architectureHistory.record(snapshot)
+      for (const event of governance.alerts.events || []) {
+        if (event.notify) log('architecture alert', event.type, event.severity, event.title)
+      }
+      return { ...snapshot, history: governance.history, diff: governance.diff, alerts: governance.alerts }
+    } catch (error) {
+      log('architecture history persist error', String(error?.message || error).slice(0, 120))
+      const persistenceDrift = {
+        ...drift,
+        items: [...(drift.items || []), {
+          id: 'governance:history-persist-failed', category: 'governance', severity: 'critical',
+          title: '架构历史持久化失败', detail: '实时画板仍可用，但本次历史、Diff 与告警审计不能可靠落盘。', source: 'architecture-history',
+        }],
+      }
+      snapshot = buildArchitectureSnapshot({ ...input, drift: persistenceDrift })
+      const fallback = architectureHistory.view()
+      return { ...snapshot, history: fallback.history, diff: fallback.diff, alerts: fallback.alerts }
+    }
   }
   function writeArchitectureEvent(res, snapshot) {
     res.write(`id: ${snapshot.revision}\n`)
@@ -2397,7 +2443,7 @@ async function main() {
           // 用户操作只入队；执行面轮询后在**该用户自己的实例**上执行。
           const body = await readBody(req, 128 * 1024)
           const kind = String(body.action || '')
-          if (!['edit', 'delete', 'soul', 'profile', 'profile-reset', 'resolve-conflict'].includes(kind)) {
+          if (!['create', 'edit', 'delete', 'soul', 'profile', 'profile-reset', 'resolve-conflict'].includes(kind)) {
             return json(res, 400, { ok: false, error: 'bad action' })
           }
           const PROFILE_KEYS = ['soul', 'agents-global', 'agents-workspace', 'rules']
@@ -2428,15 +2474,20 @@ async function main() {
             op.profileKey = pk
             if (kind === 'profile') op.content = String(body.content || '').slice(0, 16_000)
           } else {
-            const pth = String(body.path || '').trim()
+            const pth = kind === 'create'
+              ? `grok/manual/${new Date().toISOString().slice(0, 10)}/${crypto.randomUUID().slice(0, 8)}.md`
+              : String(body.path || '').trim()
             if (!pth || pth.includes('..') || pth.startsWith('/') || pth.length > 200) {
               return json(res, 400, { ok: false, error: 'bad path' })
             }
             op.path = pth
             op.workspace = String(body.workspace || 'default').slice(0, 64)
             op.project = String(body.project || 'main').slice(0, 64)
-            if (kind === 'edit') {
-              const content = String(body.content || '')
+            if (kind === 'edit' || kind === 'create') {
+              const title = kind === 'create' ? String(body.title || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 80) : ''
+              const rawContent = String(body.content || '')
+              if (kind === 'create' && !title) return json(res, 400, { ok: false, error: 'empty title' })
+              const content = kind === 'create' ? `# ${title}\n\n${rawContent.trim()}\n` : rawContent
               if (!content.trim()) return json(res, 400, { ok: false, error: 'empty content' })
               op.content = content.slice(0, 64_000)
               if (body.pinned != null) op.pinned = Boolean(body.pinned)
@@ -2469,7 +2520,7 @@ async function main() {
             }
           }
           const r = await memoryManage.enqueueOp(uid, op)
-          return json(res, r.ok ? 200 : 429, r)
+          return json(res, r.ok ? 200 : 429, { ...r, ...(kind === 'create' && r.ok ? { path: op.path } : {}) })
         }
         if (req.method === 'POST' && p === '/api/skill') {
           // 用户装卸自己的 L2：layer 强制 user:<uid>，approve 拒绝，remove 限本人

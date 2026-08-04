@@ -52,11 +52,13 @@ test('架构快照聚合双站、Bot 分配与唯一租约，不暴露用户和 
   assert.equal(snapshot.refresh.visibleMs, 30_000)
   assert.equal(snapshot.refresh.hiddenMs, 120_000)
   assert.equal(snapshot.refresh.passive, 'sse')
-  assert.equal(snapshot.schemaVersion, 4)
+  assert.equal(snapshot.schemaVersion, 5)
   assert.ok(snapshot.components.length >= 26)
   assert.ok(snapshot.edges.length >= 30)
   assert.ok(snapshot.edges.every((edge) => edge.path && edge.points?.length >= 2))
   assert.ok(snapshot.protocols.length >= 18)
+  assert.ok(snapshot.routes.length >= 30)
+  assert.ok(snapshot.inventory.codeWatch >= 16)
   assert.ok(snapshot.flows.some((flow) => flow.id === 'long-task'))
   assert.ok(snapshot.flows.some((flow) => flow.id === 'multi-tenant'))
   assert.equal(snapshot.components.find((item) => item.id === 'site:mini').status, 'healthy')
@@ -127,4 +129,22 @@ test('revision 只随架构真值变化，不随生成时间和推送原因抖�
   const changed = buildArchitectureSnapshot({ users: [], generatedAt: '2026-08-02T08:00:10Z' })
   assert.equal(first.revision, second.revision)
   assert.notEqual(first.revision, changed.revision)
+})
+
+test('漂移检查时间不改变 revision，漂移内容变化会改变 revision', () => {
+  const first = buildArchitectureSnapshot({
+    generatedAt: '2026-08-04T08:00:00Z',
+    drift: { checkedAt: '2026-08-04T08:00:00Z', items: [] },
+  })
+  const second = buildArchitectureSnapshot({
+    generatedAt: '2026-08-04T08:00:10Z',
+    drift: { checkedAt: '2026-08-04T08:00:10Z', items: [] },
+  })
+  const changed = buildArchitectureSnapshot({
+    generatedAt: '2026-08-04T08:00:10Z',
+    drift: { checkedAt: '2026-08-04T08:00:10Z', items: [{ id: 'route:missing', severity: 'critical', category: 'route', title: '路由缺失' }] },
+  })
+  assert.equal(first.revision, second.revision)
+  assert.notEqual(first.revision, changed.revision)
+  assert.equal(changed.drift.status, 'critical')
 })
