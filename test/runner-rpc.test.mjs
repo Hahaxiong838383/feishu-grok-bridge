@@ -136,20 +136,24 @@ test('Runner RPC durable args 不保存运行时对象、回调或凭据', async
 test('Runner RPC 提供超时、背压和取消语义', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-control-'))
   let release
+  let markStarted
+  const started = new Promise((resolve) => { markStarted = resolve })
   const worker = {
     execute: async (method) => {
       if (method === 'cancel') return { ok: true }
+      markStarted()
       return new Promise((resolve) => { release = resolve })
     },
   }
   const rpc = createRunnerRpc({ root, worker, maxPending: 1, timeoutMs: 20 })
   const first = rpc.call('scope', { requestId: 'r1', taskId: 't1', method: 'runText', args: { prompt: '慢任务' } })
-  await new Promise((resolve) => setTimeout(resolve, 2))
+  const firstTimedOut = assert.rejects(first, (error) => error.code === 'RUNNER_RPC_TIMEOUT')
+  await started
   await assert.rejects(
     () => rpc.call('scope', { requestId: 'r2', taskId: 't2', method: 'runText', args: { prompt: '超额' } }),
     (error) => error.code === 'RUNNER_RPC_BACKPRESSURE',
   )
-  await assert.rejects(first, (error) => error.code === 'RUNNER_RPC_TIMEOUT')
+  await firstTimedOut
   release?.('late')
   const state = await rpc.cancel('scope', 'missing')
   assert.equal(state, null)

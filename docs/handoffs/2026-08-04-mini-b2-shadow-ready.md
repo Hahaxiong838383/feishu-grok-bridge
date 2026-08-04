@@ -80,3 +80,16 @@ connected，queue、active、Runner children 与 Outbox 均为 0，确认没有�
 
 **禁止再使用提交 `5e1df249` 的旧割接脚本正式切换。** 必须先由 CC 提交上述修复、用新提交
 重新部署影子代码，再重跑 shadow/Grok 探针后才能再次割接。
+
+CC 在 `aba43b7e` 影子部署复核时进一步发现：回滚器若漏传 `PROJECT_ROOT`，仍会缺省回到
+原生部署根并调用旧脚本。最终要求改为 fail-fast：`PROJECT_ROOT` 必填，缺失或缺恢复脚本时
+必须在执行任何 launchctl/systemd 动作前退出。同时修复 `runner-worker-ipc` 的真实重连竞态：
+客户端的 `connected=true` 只能在 socket 建立且全部 App 重新注册完成后出现；测试不再依赖
+固定 `sleep 350ms`。
+
+收口复验时又暴露两条仅在全量并发负载下出现的测试竞态，均未修改生产语义：
+`runner-rpc` 的超时拒绝断言改为在请求发出后立即挂载，并等待 worker 真正开始后再测背压；
+Runner worker 的任务级超时覆盖用例把 90ms fixture 的测试预算从 300ms 放宽到 3000ms，
+避免全量并发调度延迟把“覆盖生效”误判成失败。最终全量 `npm test` 为 exit 0、
+`not ok` 0、非零 `# fail` 0；`runner-rpc` 隔离 30/30、Runner worker 隔离 20/20、
+Mini A/B 37/37。

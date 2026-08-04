@@ -106,7 +106,7 @@ test('独立 worker 接受任务级超时覆盖，长任务不受客户端默认
   assert.equal(await client.forApp('app').execute('runText', {
     prompt: 'sleep:90',
     options: { runnerTaskId: 'dynamic-timeout-task', sessionKey: 'session' },
-  }, { timeoutMs: 300 }), 'slept:90')
+  }, { timeoutMs: 3_000 }), 'slept:90')
 })
 
 test('kill worker 后调用标 orphan，Bridge 侧客户端存活并可在 worker 重启后复用', async (t) => {
@@ -143,7 +143,7 @@ test('kill worker 后调用标 orphan，Bridge 侧客户端存活并可在 worke
   assert.equal(remote.active('session'), null)
   assert.equal(remote.snapshot().counts.orphaned, 1)
 
-  await new Promise((resolve) => setTimeout(resolve, 350))
+  assert.equal(await waitFor(() => client.snapshot().connected === false), true)
   worker = startFixture(socketPath)
   assert.equal(await waitFor(() => client.snapshot().connected, 5_000), true)
   assert.equal(await remote.execute('runText', {

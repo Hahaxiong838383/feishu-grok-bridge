@@ -4,11 +4,17 @@ set -euo pipefail
 [ "${1:-}" = "--confirm-rollback" ] || { echo "usage: $0 --confirm-rollback" >&2; exit 2; }
 INSTANCE=${H_B2_LIMA_INSTANCE:-h-b2}
 LIMACTL=${LIMACTL:-/opt/homebrew/bin/limactl}
-SOURCE_ROOT=${PROJECT_ROOT:-"$HOME/local/h-platform-mini-bot"}
+SOURCE_ROOT=${PROJECT_ROOT:-}
 NATIVE_ROOT=${H_B2_NATIVE_ROOT:-"$HOME/local/h-platform-mini-bot"}
 STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
 UID_VALUE=$(id -u)
 HEALTH_LABEL=com.hplatform.mini-b2-health
+
+[ -n "$SOURCE_ROOT" ] || { echo "Mini B2 rollback failed: PROJECT_ROOT is required" >&2; exit 1; }
+[ -x "$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh" ] \
+  || { echo "Mini B2 rollback failed: recovery installer missing" >&2; exit 1; }
+[ -x "$SOURCE_ROOT/scripts/ai-memory-provision-macos.sh" ] \
+  || { echo "Mini B2 rollback failed: memory provisioner missing" >&2; exit 1; }
 
 launchctl bootout "gui/$UID_VALUE/$HEALTH_LABEL" >/dev/null 2>&1 || true
 launchctl disable "gui/$UID_VALUE/$HEALTH_LABEL"

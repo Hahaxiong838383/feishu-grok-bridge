@@ -80,3 +80,10 @@
 新回滚包：
 `/Users/rayman.chen/local/h-mini-b2-rollback-20260804-211127-pre-cutover`。目录位于部署根外，
 权限 700，secret 配置和校验文件 600；包含 53MB / 2087 个状态文件及完整校验和。
+
+### 回滚入口最终加固
+
+- `PROJECT_ROOT` 不再回退到原生部署根，调用方必须显式传入当前已验证的新影子源。
+- 缺 `PROJECT_ROOT`、恢复安装器或 ai-memory provisioner 时，在停止任何服务前 fail-fast。
+- Runner IPC 的健康语义同步收紧：socket 已连接但 App 尚未完成重注册时不得报告
+  `connected=true`，避免回滚/重启后第一条任务撞上 `app not registered`。
