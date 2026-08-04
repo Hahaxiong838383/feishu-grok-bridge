@@ -69,7 +69,11 @@ test('kimi：按 kimi 装配面出报告（② 后：SOUL 经托管块、记忆�
   assert.ok(r.memory.nativeNa, 'kimi 无引擎原生记忆概念，要标不适用')
   // 托管块落在 workspace/AGENTS.md → splitManaged 形状
   assert.equal(typeof r.conversationHead.agentsWorkspace.managedChars, 'number')
+  assert.equal(r.conversationHead.agentsWorkspace.blocks['h-soul'], false)
+  assert.ok(!('h-identity' in r.conversationHead.agentsWorkspace.blocks), 'Kimi 不得被 Grok 专属块误判')
   assert.ok(r.conversationHead.agentsGlobalNa, '托管全局块要标不适用，不是「不存在」')
+  assert.match(r.conversationHead.managedBlockNote, /Kimi workspace/)
+  assert.match(r.conversationHead.profileSources.global.via, /workspace\/AGENTS\.md/)
   assert.match(r.skills.via, /--skills-dir/)
   assert.match(r.scopeNote, /kimi/, 'scopeNote 不能再写死 grok')
 
@@ -138,6 +142,15 @@ test('grok 缺省：老调用方不传 engine，形状不回归', async () => {
     path.join(root, '.grok', 'config.toml'),
     '[mcp_servers.ai-memory]\nurl = "http://127.0.0.1:1"\n[memory]\nenabled = true\n',
   )
+  await fs.writeFile(
+    path.join(root, '.grok', 'AGENTS.md'),
+    [
+      '# 全局约定',
+      '<!-- h-mem-scope:start -->',
+      'scope contract',
+      '<!-- h-mem-scope:end -->',
+    ].join('\n'),
+  )
   const r = await buildContextReport(uid) // 不传 engine
   assert.equal(r.engine.name, 'grok')
   assert.match(r.systemPrompt.via, /--rules 四源配置/)
@@ -145,6 +158,17 @@ test('grok 缺省：老调用方不传 engine，形状不回归', async () => {
   assert.equal(r.memory.wired, true)
   assert.equal(r.memory.mcpConfigured, true, 'grok 记忆探针必须还在探 .grok/config.toml')
   assert.equal(r.memory.memoryEnabled, true)
+  assert.deepEqual(
+    Object.keys(r.conversationHead.agentsGlobal.blocks).sort(),
+    ['ai-memory', 'h-identity', 'h-mem-scope', 'h-method', 'h-profile-index'].sort(),
+    'Grok 只检查自己真正要求的托管块',
+  )
+  assert.equal(r.conversationHead.agentsGlobal.blocks['h-mem-scope'], true)
+  assert.equal(r.conversationHead.agentsGlobal.blocks['h-method'], false, 'Grok 真缺的必备块仍必须报缺')
+  assert.ok(!('h-soul' in r.conversationHead.agentsGlobal.blocks), 'h-soul 走 --rules，不得误报成 Grok 缺块')
+  assert.match(r.conversationHead.managedBlockNote, /--rules 四源配置/)
+  assert.equal(r.conversationHead.profileSources.global.exists, true)
+  assert.ok(r.conversationHead.profileSources.global.chars > 0)
   // grok 的最近任务仍走引擎日志（细粒度），不是 trace-layer
   assert.notEqual(r.trace?.source, 'trace-layer')
 })
@@ -159,6 +183,8 @@ test('omp(minimax)：SOUL 经 AGENTS.md 托管块，记忆探 .omp/agent/mcp.jso
   assert.ok(r.memory.nativeNa)
   // omp 的托管块落在 workspace/AGENTS.md → 必须给 splitManaged 拆分形状
   assert.equal(typeof r.conversationHead.agentsWorkspace.managedChars, 'number')
+  assert.equal(r.conversationHead.agentsWorkspace.blocks['h-soul'], false)
+  assert.ok(!('h-identity' in r.conversationHead.agentsWorkspace.blocks), 'OMP 不得被 Grok 专属块误判')
   assert.match(r.skills.via, /overlay/)
   assert.equal(r.trace.source, 'trace-layer')
 

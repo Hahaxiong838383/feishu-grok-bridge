@@ -1125,6 +1125,15 @@ async function main() {
               ? null
               : entry
           }
+          const profileSource = (value) =>
+            value && typeof value === 'object'
+              ? {
+                  label: cap(value.label, 48),
+                  exists: Boolean(value.exists),
+                  chars: Math.max(0, Math.min(100_000, Number(value.chars) || 0)),
+                  via: cap(value.via, 100),
+                }
+              : null
           // P0b：模型现状随报告落到 user store（用户后台「模型」选择器的数据源；
           // 白名单抽取，列表上限 20 项防灌爆）。与下面 saveContext 的管理台档分开：
           // 模型列表不是 prompt 装配信息，进用户面无注入风险。
@@ -1173,6 +1182,13 @@ async function main() {
               agentsWorkspace: r.conversationHead?.agentsWorkspace || null,
               behavioralRules: r.conversationHead?.behavioralRules || null,
               behavioralRulesNa: cap(r.conversationHead?.behavioralRulesNa, 120),
+              managedBlockNote: cap(r.conversationHead?.managedBlockNote, 300),
+              profileSources: {
+                soul: profileSource(r.conversationHead?.profileSources?.soul),
+                global: profileSource(r.conversationHead?.profileSources?.global),
+                workspace: profileSource(r.conversationHead?.profileSources?.workspace),
+                rules: profileSource(r.conversationHead?.profileSources?.rules),
+              },
             },
             skills: {
               via: cap(r.skills?.via, 80),

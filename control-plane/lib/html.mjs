@@ -1827,24 +1827,38 @@ async function ctxView(uid){
     L.push('')
     const ch=c.conversationHead||{}
     L.push('── 注入通道（'+(ch.via||'')+'）──')
+    if(ch.managedBlockNote) L.push('  判定口径：'+ch.managedBlockNote)
     const ag=ch.agentsGlobal
     if(ch.agentsGlobalNa){ L.push('  托管全局块        '+ch.agentsGlobalNa) }
     else if(!ag) L.push('  ~/.grok/AGENTS.md   不存在  <- 托管块没装上，记忆路由/身份声明都不会生效')
     else{
       L.push('  ~/.grok/AGENTS.md   共 '+ag.total+' 字符（平台托管 '+ag.managedChars+' / 用户自写 '+ag.userChars+'）')
       const bl=ag.blocks||{}
-      Object.keys(bl).forEach(k=>{ L.push('      '+(bl[k]?'[有]':'[缺]')+' '+k+(bl[k]?'':'   <- 缺，这块的功能不会生效')) })
+      Object.keys(bl).forEach(k=>{ L.push('      '+(bl[k]?'[有]':'[缺]')+' '+k+(bl[k]?'':'   <- 当前引擎要求此块，缺失会导致对应功能不会生效')) })
+      if((ag.unexpectedBlocks||[]).length) L.push('      [不适用但检测到] '+ag.unexpectedBlocks.join(' ')+'（不作为故障）')
     }
     const aw=ch.agentsWorkspace
     if(aw&&aw.blocks){ // omp：托管块落在 workspace/AGENTS.md，展示拆分
       L.push('  workspace/AGENTS.md 共 '+aw.total+' 字符（平台托管 '+aw.managedChars+' / 用户自写 '+aw.userChars+'）')
       const bl2=aw.blocks||{}
-      Object.keys(bl2).forEach(k=>{ L.push('      '+(bl2[k]?'[有]':'[缺]')+' '+k+(bl2[k]?'':'   <- 缺，这块的功能不会生效')) })
+      Object.keys(bl2).forEach(k=>{ L.push('      '+(bl2[k]?'[有]':'[缺]')+' '+k+(bl2[k]?'':'   <- 当前引擎要求此块，缺失会导致对应功能不会生效')) })
+      if((aw.unexpectedBlocks||[]).length) L.push('      [不适用但检测到] '+aw.unexpectedBlocks.join(' ')+'（不作为故障）')
     }else{
       L.push('  workspace/AGENTS.md '+(aw?(aw.total+' 字符'):'不存在'))
     }
     if(ch.behavioralRulesNa){ L.push('  BEHAVIORAL_RULES    '+ch.behavioralRulesNa) }
     else L.push('  BEHAVIORAL_RULES    '+(ch.behavioralRules?(ch.behavioralRules.total+' 字符'):'不存在'))
+    const ps=ch.profileSources||{}
+    const pks=['soul','global','workspace','rules']
+    if(pks.some(k=>ps[k])){
+      L.push('  四源配置实际覆盖：')
+      pks.forEach(k=>{
+        const p=ps[k]; if(!p)return
+        const state=!p.exists?'[文件缺失]':p.chars?'[有内容]':'[空]'
+        L.push('      '+state+' '+(p.label||k)+' '+p.chars+' 字符 -> '+(p.via||'未上报'))
+      })
+      L.push('      说明：四源文件没有内容代表用户未配置，不等于平台功能故障。')
+    }
     L.push('')
     L.push('── Skills（真读目录，不看配置声明）──')
     const sk=c.skills||{}
@@ -2691,22 +2705,24 @@ async function rtLoad(){
   box.append(fresh)
 
   box.append(sect('每次干活前它会读到什么'))
-  const ch=c.conversationHead||{}, sp=c.systemPrompt||{}
+  const ch=c.conversationHead||{}, sp=c.systemPrompt||{}, ps=ch.profileSources||{}
+  const profileState=(p,emptyText)=>!p||!p.exists?'没有这份文件':(p.chars?('已生效（'+p.chars+' 字）'):emptyText)
   box.append(row('人格设定 SOUL.md',
     sp.soulExists?('已生效（'+sp.soulChars+' 字）'):'没有这份文件',
     !sp.soulExists, sp.soulExists?'决定它怎么称呼你、说话风格、做事偏好。':'助手会用中性默认人格。'))
   const ag=ch.agentsGlobal
+  const managed=ch.agentsGlobal||ch.agentsWorkspace
   box.append(row('通用约定 AGENTS.md',
-    ag?('已生效，其中你自己写的 '+ag.userChars+' 字'):'没有这份文件',
-    !ag, ag?'不论做什么任务都会读到。':'平台托管的记忆路由与身份声明也在这份文件里，缺了会影响助手正常工作。'))
-  if(ag&&ag.blocks){
-    const miss=Object.keys(ag.blocks).filter(k=>!ag.blocks[k])
+    profileState(ps.global,'文件存在，但你还没有填写约定'),
+    Boolean(ps.global&&!ps.global.exists), '不论使用哪种引擎，平台都会按该引擎的真实通道注入。'))
+  if(managed&&managed.blocks){
+    const miss=Object.keys(managed.blocks).filter(k=>!managed.blocks[k])
     if(miss.length) box.append(row('平台托管段落','有 '+miss.length+' 段缺失',true,'通常下一轮对话会自动补回来；一直不恢复请联系管理员。'))
     else box.append(row('平台托管段落','完整',false,'记忆读写、身份声明、默认工作方法都装好了。'))
   }
-  box.append(row('工作区约定', ch.agentsWorkspace?('已生效（'+ch.agentsWorkspace.total+' 字）'):'没有', false,
+  box.append(row('工作区约定', profileState(ps.workspace,'文件存在，但你还没有填写约定'), false,
     '只在当前工作目录生效的规矩。'))
-  box.append(row('它自己积累的规则', ch.behavioralRules?('已生效（'+ch.behavioralRules.total+' 字）'):'还没有', false,
+  box.append(row('它自己积累的规则', profileState(ps.rules,'还没有积累规则'), false,
     '你纠正它之后，它会把教训写成规则存在这里。'))
 
   box.append(sect('技能'))

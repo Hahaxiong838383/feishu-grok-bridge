@@ -468,6 +468,28 @@ test('必须如实声明边界：拿不到模型真正收到的 prompt', () => {
   assert.ok(block.includes('不会生效'), '缺件没有说明后果')
 })
 
+test('上下文托管块按引擎判定，并展示四源配置的真实注入通道', async () => {
+  const block = ADMIN.match(/async function ctxView[\s\S]*?\n\}/)[0]
+  assert.ok(block.includes('managedBlockNote'), '没有展示当前引擎的托管块判定口径')
+  assert.ok(block.includes('profileSources'), '没有展示 SOUL/全局/工作区/积累规则四源覆盖')
+  assert.ok(block.includes('当前引擎要求此块'), '真缺失没有限定为当前引擎必备块')
+  assert.ok(block.includes('不适用但检测到'), '不适用块没有与真故障分开')
+  assert.ok(block.includes('不等于平台功能故障'), '空配置仍可能被管理员误读为平台故障')
+
+  const runtime = DASH.match(/async function rtLoad[\s\S]*?\n\}/)[0]
+  assert.match(runtime, /managed=ch\.agentsGlobal\|\|ch\.agentsWorkspace/, '用户页仍只认 Grok 全局 AGENTS')
+  assert.ok(runtime.includes('profileSources'), '用户页未按引擎无关的四源实况展示')
+
+  const { readFile } = await import('node:fs/promises')
+  const server = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
+  const endpoint = server.match(/p === '\/internal\/context-report'[\s\S]*?log\('context report'/)[0]
+  assert.ok(endpoint.includes('managedBlockNote:'), '控制面白名单漏了判定口径')
+  assert.ok(endpoint.includes('profileSources:'), '控制面白名单漏了四源实况')
+  for (const key of ['soul:', 'global:', 'workspace:', 'rules:']) {
+    assert.ok(endpoint.includes(key), `四源白名单缺 ${key}`)
+  }
+})
+
 test('查看器用 textContent 渲染（内容含文件名与 skill 名，都是外部可控数据）', () => {
   const block = ADMIN.match(/async function ctxView[\s\S]*?\n\}/)[0]
   assert.ok(block.includes('.textContent'), '正文必须走 textContent')
