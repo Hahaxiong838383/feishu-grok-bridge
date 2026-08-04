@@ -34,6 +34,7 @@ async function mkTree(name) {
   await fs.mkdir(path.join(root, 'workspace'), { recursive: true })
   await fs.writeFile(path.join(root, 'SOUL.md'), '# soul v1\n')
   await fs.writeFile(path.join(root, 'workspace/AGENTS.md'), '# omp managed v1\n')
+  await fs.writeFile(path.join(root, 'workspace/BEHAVIORAL_RULES.md'), '# rules v1\n')
   await fs.writeFile(path.join(root, '.grok/AGENTS.md'), '# agents v1\n')
   await fs.writeFile(path.join(root, '.grok/config.toml'), 'model = "grok"\n')
   await fs.writeFile(path.join(root, '.grok/skills/demo/SKILL.md'), '# demo skill\n')
@@ -56,6 +57,7 @@ test('collect：只收白名单；凭据/杂物/symlink 全部不进候选集', 
     '.omp/h-skills.yml',
     'SOUL.md',
     'workspace/AGENTS.md',
+    'workspace/BEHAVIORAL_RULES.md',
   ])
   assert.ok(!rels.some((r) => r.includes('auth.json')), '凭据进了候选集')
   assert.ok(!rels.some((r) => r.includes('kimi-code/config.toml')), 'kimi token 进了候选集')
@@ -346,4 +348,34 @@ test('回归锁·major：白名单覆盖 omp 托管块 workspace/AGENTS.md（F4 
   await fs.writeFile(path.join(root, 'workspace/AGENTS.md'), 'BROKEN\n')
   await restoreSnapshot(root, s.version)
   assert.equal(await fs.readFile(path.join(root, 'workspace/AGENTS.md'), 'utf8'), '# omp managed v1\n')
+})
+
+test('回归锁·critical：白名单覆盖 workspace/BEHAVIORAL_RULES.md（H-0050 应用后唯一的撤回路径）', async () => {
+  const root = await mkTree('t-rules')
+  const s = await maybeSnapshot(root, {})
+  const { stdout } = await execFile('tar', ['-tzf', path.join(root, `snapshots/v${s.version}.tar.gz`)])
+  assert.ok(stdout.includes('workspace/BEHAVIORAL_RULES.md'), '行为规则没进快照——H-0050 的回滚会是空操作')
+  await fs.writeFile(path.join(root, 'workspace/BEHAVIORAL_RULES.md'), '# rules v1\n\n## 助手自进化（2026-08-04）\n- 误加的规则\n')
+  await restoreSnapshot(root, s.version)
+  assert.equal(await fs.readFile(path.join(root, 'workspace/BEHAVIORAL_RULES.md'), 'utf8'), '# rules v1\n')
+})
+
+test('回归锁·critical：凡「写完可能要 restore 撤回」的文件都必须在白名单里', () => {
+  // 每新增一处「先 maybeSnapshot、再改文件、失败或用户反悔时 restoreSnapshot」
+  // 的调用，就往这里加一行。漏一行的代价见 2026-08-04：H-0050 的成功卡对用户
+  // 宣称「快照版本 N」，而那个包里根本没有它刚改的 BEHAVIORAL_RULES.md——
+  // 「打了快照」和「快照里有你要撤回的东西」是两件事，缺口只在真要撤回时暴露。
+  const RESTORE_BACKED = [
+    // 唯一一处已核实「自己打快照、失败/反悔时自己 restore」的调用点
+    ['workspace/BEHAVIORAL_RULES.md', 'H-0050 自进化应用（lib/tenant-evolve.mjs applyTenantEvolveProposal）'],
+    // 以下三个是 F4 既有保护对象：平台会重写它们，用户反悔只能靠快照
+    ['workspace/AGENTS.md', 'omp/kimi 工作区托管块'],
+    ['.grok/AGENTS.md', 'grok 全局托管块'],
+    ['SOUL.md', '人格真源'],
+  ]
+  for (const [rel, who] of RESTORE_BACKED) {
+    assert.ok(isAllowedRel(rel), `${rel} 由「${who}」写入并依赖快照撤回，但不在白名单里——回滚将是空操作`)
+  }
+  // 判别器：这条断言必须真的会红，否则它只是在复述 isAllowedRel 恒真
+  assert.equal(isAllowedRel('workspace/NOT_A_CONFIG.md'), false, '判据失效：任意路径都被判为白名单内')
 })

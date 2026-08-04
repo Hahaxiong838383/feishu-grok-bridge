@@ -175,6 +175,7 @@ import {
   readTenantEvolveProposal,
   saveTenantEvolveState,
   scoreTenantEvolveReadiness,
+  supersedeTenantProposal,
 } from './lib/tenant-evolve.mjs'
 import { spawn } from 'node:child_process'
 import { matchCommand } from './lib/command-probe.mjs'
@@ -1715,9 +1716,16 @@ async function startApp(cred, ctx, shared) {
         log('evolve advisor skip', gate.why, `score=${score.score}`)
         return { ok: false, skipped: gate.why }
       }
-      const pkg = tenant ? buildTenantDecisionPackage(score) : buildDecisionPackage(score)
-      const body = tenant ? formatTenantDecisionCard(pkg) : formatDecisionCard(pkg)
       const decisionId = randomUUID().slice(0, 12)
+      // 覆盖 state.pending 之前先把旧提案记平账：新 decisionId 一写，旧卡片按钮
+      // 就再也点不动了（decisionId 不匹配=已过期），此前旧提案文件却一直停在
+      // pending，用户那次「接受」被静默作废。作废掉并在新卡上明说。
+      const supersededAt = tenant && state.pending?.proposeOk && state.pending?.id
+        ? await supersedeTenantProposal(sandbox.userRootHost, state.pending.id, { by: decisionId }).catch(() => '')
+        : ''
+      if (supersededAt) log('evolve proposal superseded', `old=${state.pending.id}`, `new=${decisionId}`)
+      const pkg = tenant ? buildTenantDecisionPackage(score, { supersededAt }) : buildDecisionPackage(score)
+      const body = tenant ? formatTenantDecisionCard(pkg) : formatDecisionCard(pkg)
       const scopedRole = tenant ? 'all' : (role || 'all')
       state.lastNotifyAt = new Date().toISOString()
       state.lastScore = score.score
@@ -1767,12 +1775,17 @@ async function startApp(cred, ctx, shared) {
       state.pending = { id: decisionId, at: new Date().toISOString(), role: 'all', proposeOk: true }
       await saveTenantEvolveState(userRoot, state)
       await sendActionCard(client, chatId, {
-        title: '提案已生成 · 等待你拍板', template: 'green',
+        title: '提案已生成 · 等待你拍板',
+        // 证据弱的提案不要用绿色卡冒充「已验证」——颜色本身就是一种断言
+        template: made.proposal.evidence?.weak ? 'orange' : 'green',
         body: [
           '建议只会追加到你自己的“行为规则”中；应用前自动建立快照，写后回读验证，失败会尝试回滚。',
           '',
+          // 证据强度在应用这一步再说一次：建议卡可能是几分钟前看的
+          made.proposal.evidence?.note || '',
+          '',
           ...made.proposal.additions.map((line) => `- ${line}`),
-        ].join('\n'),
+        ].filter((line, i, all) => !(line === '' && all[i - 1] === '')).join('\n'),
         buttons: evolveProposalButtons({ decisionId, role: 'all' }),
       })
       return

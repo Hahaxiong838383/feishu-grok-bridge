@@ -66,3 +66,38 @@ cc 收口后应以实际提交 SHA 替换“基线回退”口径；生产发布
 - `git diff --check`：通过。
 
 这些仅是本地证据；部署后必须重新跑线上接口、页面和真实 Bot 人在回路验收。
+
+## 5. v1.40.1 补丁（2026-08-04 真机验收后追加）
+
+线上真实跑通一次 H-0050 全链后暴露三件事，就地修掉：
+
+1. **`workspace/BEHAVIORAL_RULES.md` 补进 `SNAPSHOT_FILES`。** 此前它不在任何白名单里，
+   而 `applyTenantEvolveProposal` 正是改它，还在成功卡上对用户宣称「快照版本 N」、
+   失败时走 `restoreSnapshot` 回滚——那个包里根本没有这个文件，回滚是空操作。
+   生产实证：`isAllowedRel('workspace/BEHAVIORAL_RULES.md') === false`，用真实
+   apply 产生的 v23 快照 restore 后规则文件原样不动。
+2. **建议卡与提案卡必须标注证据强度。** 零摩擦样本时 `recommendations()` 走兜底分支
+   给一条通用套话，它和「近 7 天 4 次任务未完成」推出来的建议在卡上长得一样。
+   现在两处都带 `evidenceNote()`，提案带 `evidence.weak`，弱证据提案改用橙色卡。
+3. **新一轮评估会把旧 pending 提案标 `superseded` 并在新卡上告知。** 覆盖
+   `state.pending` 后旧卡按钮就永远点不动（decisionId 不匹配），此前旧提案文件
+   一直停在 `pending`，用户那次「接受」被静默作废。
+
+行为契约升到 `2026-08-04.2`，控制面版本升到 `v1.40.1`。
+
+### 回滚方法
+
+优先 `git revert <本次提交>`，然后按「整体回滚」顺序重启。单独回滚某一项时注意：
+
+- 撤 1 会让规则文件重新失去快照保护——**已经靠它撤回过规则的用户不要再撤**。
+- 撤 3 之后，历史上被标 `superseded` 的提案不会自动回到 `pending`；这是正确的，
+  它们对应的卡片按钮本来就已失效。
+
+### 回归证据（负向验证过）
+
+- 完整 `npm test`：exit 0，901 项，`not ok` 计数 0。
+- 新增 5 条测试；**把 `SNAPSHOT_FILES` 里那一行删掉后，恰好 4 条变红**
+  （含真快照端到端回归），放回去全绿——判据有鉴别力，不是恒真断言。
+- 新增的端到端测试**不允许 mock `maybeSnapshot`/`restoreSnapshot`**：本次缺口能
+  存活到生产，正是因为既有四条测试全把这两个 dep mock 掉了，`rolledBack: true`
+  年年绿而安全网从未被真正执行过。
