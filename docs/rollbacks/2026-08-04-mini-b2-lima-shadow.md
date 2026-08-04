@@ -53,3 +53,30 @@
 - ai-memory 影子实例启动成功，写入/查询/删除探针通过。
 - 真实 `createGrokRunner + bwrap + FD secret` 探针通过，钉定模型为 `grok-4.5`。
 - macOS 原生 Bot 全程 1/1 connected，queue、active 与 Outbox 均为 0。
+
+## 首次正式割接尝试与恢复记录（2026-08-04 21:12 CST）
+
+结果：**没有完成割接，已恢复原生生产。**
+
+1. `cutover-mini-b2.sh` 停止原生任务后立即进入 `quiesced` 同步。
+2. launchd 的 bootout 尚未在 domain 中完全收口，静止态同步检查发现
+   `com.hplatform.mini-bot.bridge` 仍可被 `launchctl print` 查询，因此拒绝继续。
+3. 此时 VM Bridge/Runner 均为 inactive，marker absent，不存在双长连接。
+4. 自动回滚调用原生安装器时，由于任务已经 disabled，旧逻辑“bootstrap → enable”返回
+   `Bootstrap failed: 5: Input/output error`。
+5. 手工按“enable → bootstrap → kickstart”恢复 Runner、Bridge 和 ai-memory。
+6. 恢复验收：原生 healthz `ok/connected=true`，版本仍为 `04b69429741e`，queue/active/children
+   均为 0，Outbox pending/retrying 均为 0；VM Bridge/Runner inactive、marker absent。
+
+对应修复要求：
+
+- bootout 后必须轮询 `launchctl print`，确认任务完全卸载再同步。
+- 所有被 disable 的 LaunchAgent 恢复时必须先 enable 再 bootstrap，包括原生 Runner、Bridge
+  和 macOS ai-memory。
+- 回滚入口必须使用当前新提交的 `PROJECT_ROOT` 提供修复后的恢复脚本；`NATIVE_ROOT` 仅作为
+  原生 `.env`、代码运行目录和状态数据来源，禁止再次调用旧部署根内的旧版安装器。
+- 未包含这些修复的新提交部署前，禁止再次执行正式割接。
+
+新回滚包：
+`/Users/rayman.chen/local/h-mini-b2-rollback-20260804-211127-pre-cutover`。目录位于部署根外，
+权限 700，secret 配置和校验文件 600；包含 53MB / 2087 个状态文件及完整校验和。

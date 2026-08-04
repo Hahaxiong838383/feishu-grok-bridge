@@ -17,6 +17,14 @@ test('Mini Bot LaunchAgent installer enforces owner/dev198 and user/native bound
   assert.match(install, /missing deploy metadata/)
   assert.match(install, /wait_unloaded/)
   assert.match(install, /bootstrap_job/)
+  assert.ok(
+    install.indexOf('launchctl enable "gui/$UID_VALUE/$RUNNER_LABEL"')
+      < install.indexOf('bootstrap_job "$RUNNER_LABEL"'),
+  )
+  assert.ok(
+    install.indexOf('launchctl enable "gui/$UID_VALUE/$BRIDGE_LABEL"')
+      < install.indexOf('bootstrap_job "$BRIDGE_LABEL"'),
+  )
   assert.ok(install.indexOf('runner worker socket not ready') < install.indexOf('BRIDGE_LABEL.plist'))
 })
 

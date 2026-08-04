@@ -205,8 +205,8 @@ if launchctl print "$TARGET" >/dev/null 2>&1; then
     launchctl kickstart -k "$TARGET"
   fi
 else
-  launchctl bootstrap "gui/$(id -u)" "$PLIST"
   launchctl enable "$TARGET"
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
   launchctl kickstart -k "$TARGET"
 fi
 

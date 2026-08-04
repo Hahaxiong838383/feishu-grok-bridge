@@ -12,6 +12,16 @@ UID_VALUE=$(id -u)
 HEALTH_LABEL=com.hplatform.mini-b2-health
 
 fail() { echo "Mini B2 cutover failed: $*" >&2; exit 1; }
+wait_launchd_unloaded() {
+  label=$1
+  for attempt in $(seq 1 40); do
+    if ! launchctl print "gui/$UID_VALUE/$label" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 0.25
+  done
+  fail "launchd job did not unload: $label"
+}
 [ "$(uname -s)" = Darwin ] || fail "run on Mini macOS"
 [ -n "$ROLLBACK_DIR" ] || fail "H_B2_ROLLBACK_DIR is required"
 case "$ROLLBACK_DIR" in "$NATIVE_ROOT"/*) fail "rollback dir must stay outside native deploy root" ;; esac
@@ -33,12 +43,14 @@ date -u +%FT%TZ > "$ROLLBACK_DIR/evidence/cutover-started-at.txt"
 for label in com.hplatform.mini-bot.bridge com.hplatform.mini-bot.runner; do
   launchctl disable "gui/$UID_VALUE/$label"
   launchctl bootout "gui/$UID_VALUE/$label" >/dev/null 2>&1 || true
+  wait_launchd_unloaded "$label"
 done
 for plist in "$HOME"/Library/LaunchAgents/com.hplatform.memory.*.plist; do
   [ -f "$plist" ] || continue
   label=$(basename "$plist" .plist)
   launchctl disable "gui/$UID_VALUE/$label"
   launchctl bootout "gui/$UID_VALUE/$label" >/dev/null 2>&1 || true
+  wait_launchd_unloaded "$label"
 done
 
 for attempt in $(seq 1 20); do

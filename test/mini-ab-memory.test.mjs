@@ -16,6 +16,7 @@ test('Mini 使用 macOS 原生独立 ai-memory provisioner', async () => {
   assert.match(script, /qwen3:4b/)
   assert.match(script, /AI_MEMORY_AUTH_TOKEN="\$\(cat/)
   assert.doesNotMatch(script, /Authorization = "Bearer \$\{?TOKEN/)
+  assert.ok(script.indexOf('launchctl enable "$TARGET"') < script.indexOf('launchctl bootstrap "gui/$(id -u)" "$PLIST"'))
 })
 
 test('Mini 安装器要求先安装 ai-memory，卸载保留记忆数据', async () => {

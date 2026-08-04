@@ -52,3 +52,31 @@
 6. 服务端同时核对唯一租约、TaskSessionLog、完成卡 messageId、记忆写查与 bwrap 越界负例。
 
 正式割接前禁止清理当前 shadow 源目录和 VM `/srv/h-platform/rollback` 证据。
+
+## 2026-08-04 21:12 首次割接门禁与修复
+
+首次执行正式割接时，脚本已先停原生 Bridge/Runner，但 `launchctl bootout` 返回后任务仍短暂
+存在于 launchd domain。随后 `sync-mini-b2-state.sh quiesced` 按设计 fail-closed，拒绝在
+非静止态继续同步，VM Bridge/Runner 没有启动、`mini-b2-enabled` 没有创建。
+
+自动回滚又暴露第二个顺序问题：原生任务已被 disable，旧安装器却先 `bootstrap`、后
+`enable`，macOS 返回 `Bootstrap failed: 5: Input/output error`。现场使用“先 enable、再
+bootstrap、最后 kickstart”的顺序恢复了原生 Runner、Bridge 和 ai-memory；恢复后 1/1
+connected，queue、active、Runner children 与 Outbox 均为 0，确认没有双实例。
+
+本轮根因修复：
+
+- `cutover-mini-b2.sh`：每个 launchd job 在 bootout 后必须等到 `launchctl print` 确认消失，
+  才允许进入 `quiesced` 同步。
+- `install-mini-bot.sh`：原生 Runner/Bridge 必须先 enable 再 bootstrap。
+- `ai-memory-provision-macos.sh`：ai-memory LaunchAgent 同样先 enable 再 bootstrap。
+- `rollback-mini-b2.sh`：恢复时由新提交的影子源提供已修复脚本，原生部署根只提供旧数据与
+  `.env`，避免回滚再次调用旧版安装器。
+- 三条顺序均增加源码回归断言。
+
+新的站外回滚点：
+`/Users/rayman.chen/local/h-mini-b2-rollback-20260804-211127-pre-cutover`，53MB、2087 个状态文件，
+含配置、LaunchAgent、用户状态、记忆、工作区、SHA256SUMS、影子验证和真实 Grok Runner 探针。
+
+**禁止再使用提交 `5e1df249` 的旧割接脚本正式切换。** 必须先由 CC 提交上述修复、用新提交
+重新部署影子代码，再重跑 shadow/Grok 探针后才能再次割接。

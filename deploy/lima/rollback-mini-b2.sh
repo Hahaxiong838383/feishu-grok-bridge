@@ -4,6 +4,7 @@ set -euo pipefail
 [ "${1:-}" = "--confirm-rollback" ] || { echo "usage: $0 --confirm-rollback" >&2; exit 2; }
 INSTANCE=${H_B2_LIMA_INSTANCE:-h-b2}
 LIMACTL=${LIMACTL:-/opt/homebrew/bin/limactl}
+SOURCE_ROOT=${PROJECT_ROOT:-"$HOME/local/h-platform-mini-bot"}
 NATIVE_ROOT=${H_B2_NATIVE_ROOT:-"$HOME/local/h-platform-mini-bot"}
 STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
 UID_VALUE=$(id -u)
@@ -18,7 +19,7 @@ launchctl disable "gui/$UID_VALUE/$HEALTH_LABEL"
   rm -f '$STATE_ROOT/config/mini-b2-enabled'
 "
 
-PROJECT_ROOT="$NATIVE_ROOT" "$NATIVE_ROOT/deploy/launchd/install-mini-bot.sh"
+PROJECT_ROOT="$NATIVE_ROOT" "$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh"
 if [ -f "$NATIVE_ROOT/data/users.json" ]; then
   python3 - "$NATIVE_ROOT/data/users.json" <<'PY' | while IFS= read -r uid; do
 import json,sys
@@ -27,7 +28,7 @@ for user in json.load(open(sys.argv[1])).get('users',[]):
     if uid: print(uid)
 PY
     H_MEMORY_ROOT="$NATIVE_ROOT/memory" H_AI_MEMORY_BIN="$HOME/.local/bin/ai-memory" \
-      "$NATIVE_ROOT/scripts/ai-memory-provision-macos.sh" "$uid"
+      "$SOURCE_ROOT/scripts/ai-memory-provision-macos.sh" "$uid"
   done
 fi
 

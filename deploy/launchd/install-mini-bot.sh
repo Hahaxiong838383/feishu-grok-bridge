@@ -142,8 +142,8 @@ for label in "$BRIDGE_LABEL" "$RUNNER_LABEL"; do
   launchctl bootout "gui/$UID_VALUE/$label" >/dev/null 2>&1 || true
   wait_unloaded "$label"
 done
-bootstrap_job "$RUNNER_LABEL" "$LAUNCH_DIR/$RUNNER_LABEL.plist"
 launchctl enable "gui/$UID_VALUE/$RUNNER_LABEL"
+bootstrap_job "$RUNNER_LABEL" "$LAUNCH_DIR/$RUNNER_LABEL.plist"
 launchctl kickstart -k "gui/$UID_VALUE/$RUNNER_LABEL"
 
 for attempt in $(seq 1 40); do
@@ -152,8 +152,8 @@ for attempt in $(seq 1 40); do
 done
 [ -S "$RUNNER_SOCKET" ] || fail "runner worker socket not ready"
 
-bootstrap_job "$BRIDGE_LABEL" "$LAUNCH_DIR/$BRIDGE_LABEL.plist"
 launchctl enable "gui/$UID_VALUE/$BRIDGE_LABEL"
+bootstrap_job "$BRIDGE_LABEL" "$LAUNCH_DIR/$BRIDGE_LABEL.plist"
 launchctl kickstart -k "gui/$UID_VALUE/$BRIDGE_LABEL"
 
 for attempt in $(seq 1 80); do
