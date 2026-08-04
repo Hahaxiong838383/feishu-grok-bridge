@@ -87,3 +87,17 @@
 - 缺 `PROJECT_ROOT`、恢复安装器或 ai-memory provisioner 时，在停止任何服务前 fail-fast。
 - Runner IPC 的健康语义同步收紧：socket 已连接但 App 尚未完成重注册时不得报告
   `connected=true`，避免回滚/重启后第一条任务撞上 `app not registered`。
+
+## 正式割接完成与新回滚基线（2026-08-05 CST）
+
+- 正式割接使用提交 `3ba27a555478` 的影子源完成，VM Bridge/Runner 已接管 AI 专家测试 Bot；
+  owner Bot 仍固定在 dev198，未发生双长连接。
+- 新建站外 pre-cutover 回滚包并保留首次事故包；两者均不在部署根内，禁止清理或覆盖。
+- VM 首次启动发现 STATE_ROOT 根目录和 `audit` 父目录属主不正确，已修正并在 bootstrap 中固化。
+- VM 记忆 LLM/embedding 地址统一渲染为 `host.lima.internal:11434/v1`，避免把 Host loopback
+  误解释为 Guest loopback。
+- `cutover-mini-b2.sh` 与 rollback 均要求显式 `PROJECT_ROOT`；事故处理中遗漏时必须在任何
+  服务动作前 fail-fast。
+- 影子重装的 rsync 必须排除 `.deploy-meta.json`，避免 `--delete` 删除当前部署版本证据。
+- 真机长任务在 120 秒转后台、255 秒完成，并取得新的飞书完成消息 ID；TaskSessionLog 和
+  Outbox ACK 对账通过，当前生产基线可据此回滚和复验。

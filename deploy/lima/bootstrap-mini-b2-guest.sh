@@ -46,7 +46,8 @@ node -e "const p=require(process.env.HOME+'/.local/node/lib/node_modules/@larksu
 
 sudo install -d -o "$USER" -g "$USER" -m 0755 /opt/h-platform
 sudo install -d -o "$USER" -g "$USER" -m 0755 "$APP_ROOT"
-for directory in config users memory shared orgs workspace runtime audit/lark-cli rollback; do
+sudo install -d -o "$USER" -g "$USER" -m 0755 "$STATE_ROOT"
+for directory in config users memory shared orgs workspace runtime audit audit/lark-cli rollback; do
   sudo install -d -o "$USER" -g "$USER" -m 0700 "$STATE_ROOT/$directory"
 done
 sudo loginctl enable-linger "$USER" >/dev/null

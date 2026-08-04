@@ -74,6 +74,8 @@ const overrides = new Map([
   ['FEISHU_ACCOUNTS_FILE', path.join(stateRoot, 'config', 'accounts.json')],
   ['H_USERS_ROOT', path.join(stateRoot, 'users')],
   ['H_MEMORY_ROOT', path.join(stateRoot, 'memory')],
+  ['H_MEMORY_LLM_URL', 'http://host.lima.internal:11434/v1'],
+  ['H_MEMORY_EMBED_BASE_URL', 'http://host.lima.internal:11434/v1'],
   ['H_SHARED_ROOT', path.join(stateRoot, 'shared')],
   ['H_ORGS_ROOT', path.join(stateRoot, 'orgs')],
   ['H_OWNER_ROOT', path.join(stateRoot, 'owner-disabled')],

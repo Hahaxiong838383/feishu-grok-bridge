@@ -4,7 +4,7 @@ set -euo pipefail
 [ "${1:-}" = "--confirm-cutover" ] || { echo "usage: $0 --confirm-cutover" >&2; exit 2; }
 INSTANCE=${H_B2_LIMA_INSTANCE:-h-b2}
 LIMACTL=${LIMACTL:-/opt/homebrew/bin/limactl}
-SOURCE_ROOT=${PROJECT_ROOT:-"$HOME/local/h-platform-mini-bot"}
+SOURCE_ROOT=${PROJECT_ROOT:-}
 NATIVE_ROOT=${H_B2_NATIVE_ROOT:-"$HOME/local/h-platform-mini-bot"}
 STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
 ROLLBACK_DIR=${H_B2_ROLLBACK_DIR:-}
@@ -22,6 +22,9 @@ wait_launchd_unloaded() {
   done
   fail "launchd job did not unload: $label"
 }
+[ -n "$SOURCE_ROOT" ] || fail "PROJECT_ROOT is required"
+[ -x "$SOURCE_ROOT/deploy/lima/verify-mini-b2-shadow.sh" ] || fail "verified shadow source missing"
+[ -x "$SOURCE_ROOT/deploy/lima/sync-mini-b2-state.sh" ] || fail "state sync script missing"
 [ "$(uname -s)" = Darwin ] || fail "run on Mini macOS"
 [ -n "$ROLLBACK_DIR" ] || fail "H_B2_ROLLBACK_DIR is required"
 case "$ROLLBACK_DIR" in "$NATIVE_ROOT"/*) fail "rollback dir must stay outside native deploy root" ;; esac

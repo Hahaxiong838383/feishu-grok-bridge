@@ -93,3 +93,21 @@ Runner worker 的任务级超时覆盖用例把 90ms fixture 的测试预算从 
 避免全量并发调度延迟把“覆盖生效”误判成失败。最终全量 `npm test` 为 exit 0、
 `not ok` 0、非零 `# fail` 0；`runner-rpc` 隔离 30/30、Runner worker 隔离 20/20、
 Mini A/B 37/37。
+
+## 2026-08-05 正式割接与真机验收
+
+提交 `3ba27a555478` 的影子环境完成正式割接。macOS 原生 Bridge/Runner 已停用，Lima VM
+内 Bridge/Runner 接管 AI 专家测试 Bot；owner Bot 仍只在 dev198。割接后唯一租约、行为契约、
+Outbox、TaskSessionLog、ai-memory 和 bwrap 越界负例均通过。
+
+主链路第一次启动暴露两条只在 VM 真跑时出现的问题：`/srv/h-platform` 根目录及 `audit`
+父目录由 root 创建，Bridge 无法原子写 skill manifest；原生环境中的记忆 LLM loopback 地址被
+原样带进 VM，导致 `127.0.0.1:11434` 指向 Guest 自身。现场修正目录属主与记忆地址后，服务
+稳定且记忆请求返回 200。本次已把两项修复固化到 bootstrap 与 env renderer，并增加回归断言。
+
+同时加固割接与重装：`cutover-mini-b2.sh` 现在和 rollback 一样强制显式 `PROJECT_ROOT`，影子
+重装的 `rsync --delete` 会保留 `.deploy-meta.json`，避免版本证据被静默删除。
+
+用户从飞书发送的长任务在 120 秒后转后台，最终于 255 秒完成；会话底部出现新的完成卡，
+TaskSessionLog 完整记录 accepted、background_yielded、delivery_started、delivery_acked 和
+task_completed，飞书返回独立完成消息 ID。Mini B2 的正式割接与 B3 长任务链路据此验收通过。

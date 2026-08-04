@@ -21,6 +21,8 @@ test('Lima 环境渲染保留 secret 且切换到 Linux 路径、bwrap 和 Host 
     `H_MEMORY_ROOT=${source}/memory`,
     `H_RUNNER_WORKER_SOCKET=${source}/workspace/.runner-worker/worker.sock`,
     'ALL_PROXY=socks5h://127.0.0.1:10808',
+    'H_MEMORY_LLM_URL=http://127.0.0.1:11434/v1',
+    'H_MEMORY_EMBED_BASE_URL=http://192.168.61.66:11434/v1',
     'H_USER_SANDBOX_MODE=native',
     'H_OWNER_EXECUTION_SITE=dev198',
   ].join('\n'))
@@ -41,6 +43,8 @@ test('Lima 环境渲染保留 secret 且切换到 Linux 路径、bwrap 和 Host 
   assert.match(rendered, /^H_MEMORY_ROOT=\/srv\/h-platform\/memory$/m)
   assert.match(rendered, /^H_RUNNER_WORKER_SOCKET=\/srv\/h-platform\/runtime\/runner-worker\.sock$/m)
   assert.match(rendered, /^ALL_PROXY=socks5h:\/\/host\.lima\.internal:10808$/m)
+  assert.match(rendered, /^H_MEMORY_LLM_URL=http:\/\/host\.lima\.internal:11434\/v1$/m)
+  assert.match(rendered, /^H_MEMORY_EMBED_BASE_URL=http:\/\/host\.lima\.internal:11434\/v1$/m)
   assert.match(rendered, /^H_USER_SANDBOX_MODE=bwrap$/m)
   assert.match(rendered, /^H_OWNER_EXECUTION_SITE=dev198$/m)
   assert.doesNotMatch(rendered, /\/Users\/test/)
@@ -52,10 +56,16 @@ test('Lima 服务由显式标记门控，影子安装不会抢生产长连接', 
   assert.match(bootstrap, /ConditionPathExists=\$STATE_ROOT\/config\/mini-b2-enabled/)
   assert.match(bootstrap, /rm -f "\$STATE_ROOT\/config\/mini-b2-enabled"/)
   assert.match(bootstrap, /systemctl --user stop h-mini-b2-bridge\.service h-mini-b2-runner\.service/)
+  assert.match(bootstrap, /install -d -o "\$USER" -g "\$USER" -m 0755 "\$STATE_ROOT"/)
+  assert.match(bootstrap, /runtime audit audit\/lark-cli rollback/)
   assert.match(install, /native Mini must stay healthy during shadow install/)
   assert.match(install, /NATIVE_ROOT=\$\{H_B2_NATIVE_ROOT/)
   assert.match(install, /--source-root '\$NATIVE_ROOT'/)
   assert.match(install, /rsync -a --delete/)
+  assert.match(install, /rsync -a --delete --exclude '\/\.deploy-meta\.json'/)
+  assert.match(install, /set H_DEPLOY_COMMIT to the verified source commit/)
+  assert.match(install, /node scripts\/write-deploy-meta\.mjs/)
+  assert.match(install, /--commit '\$DEPLOY_COMMIT'/)
   assert.match(install, /--exclude '\/data\/'/)
   assert.doesNotMatch(install, /tar .*--exclude=.*data/)
   assert.doesNotMatch(install, /launchctl (bootout|disable)/)
@@ -85,6 +95,9 @@ test('正式割接先停原生再静止同步，回滚先停 VM 再恢复原生'
   assert.ok(stopNative >= 0 && waitNative > stopNative && syncState > waitNative && startGuest > syncState)
   assert.match(cutover, /--confirm-cutover/)
   assert.match(cutover, /H_B2_ROLLBACK_DIR is required/)
+  assert.match(cutover, /SOURCE_ROOT=\$\{PROJECT_ROOT:-\}/)
+  assert.match(cutover, /PROJECT_ROOT is required/)
+  assert.doesNotMatch(cutover, /SOURCE_ROOT=\$\{PROJECT_ROOT:-"\$HOME\/local\/h-platform-mini-bot"\}/)
   const stopGuest = rollback.indexOf('systemctl --user stop h-mini-b2-bridge.service')
   const restoreNative = rollback.indexOf('PROJECT_ROOT="$NATIVE_ROOT" "$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh"')
   assert.ok(stopGuest >= 0 && restoreNative > stopGuest)

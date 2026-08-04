@@ -30,7 +30,10 @@ limactl start h-b2
 ## 影子准备
 
 ```bash
-PROJECT_ROOT="$HOME/local/h-platform-mini-bot" deploy/lima/install-mini-b2-shadow.sh
+PROJECT_ROOT="$HOME/local/h-platform-mini-bot" \
+  H_DEPLOY_COMMIT="$(git rev-parse HEAD)" \
+  H_DEPLOY_BRANCH="$(git branch --show-current)" \
+  deploy/lima/install-mini-b2-shadow.sh
 PROJECT_ROOT="$HOME/local/h-platform-mini-bot" deploy/lima/install-mini-b2-host.sh
 deploy/lima/sync-mini-b2-state.sh shadow
 deploy/lima/verify-mini-b2-shadow.sh
@@ -48,8 +51,9 @@ Host 出站、Ollama、Grok 0.2.118 和 ai-memory 1.14.0 全部通过。
 只有在 CC 已提交并把同一提交部署到 Mini 影子目录后执行：
 
 ```bash
+export PROJECT_ROOT="$HOME/local/h-mini-b2-source-<commit>"
 export H_B2_ROLLBACK_DIR="$HOME/local/h-mini-b2-rollback-<timestamp>-pre-cutover"
-deploy/lima/cutover-mini-b2.sh --confirm-cutover
+"$PROJECT_ROOT/deploy/lima/cutover-mini-b2.sh" --confirm-cutover
 ```
 
 脚本会先验证原生 queue、active session、Runner child 与 Outbox 全为 0，再停止原生服务，
@@ -58,7 +62,8 @@ deploy/lima/cutover-mini-b2.sh --confirm-cutover
 ## 回滚
 
 ```bash
-deploy/lima/rollback-mini-b2.sh --confirm-rollback
+export PROJECT_ROOT="$HOME/local/h-mini-b2-source-<commit>"
+"$PROJECT_ROOT/deploy/lima/rollback-mini-b2.sh" --confirm-rollback
 ```
 
 回滚先停 VM Bridge/Runner 和 health tunnel，再恢复 macOS launchd。若 VM 已处理过真实消息，
