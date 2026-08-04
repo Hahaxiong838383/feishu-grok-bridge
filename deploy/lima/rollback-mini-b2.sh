@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[ "${1:-}" = "--confirm-rollback" ] || { echo "usage: $0 --confirm-rollback" >&2; exit 2; }
+INSTANCE=${H_B2_LIMA_INSTANCE:-h-b2}
+LIMACTL=${LIMACTL:-/opt/homebrew/bin/limactl}
+NATIVE_ROOT=${H_B2_NATIVE_ROOT:-"$HOME/local/h-platform-mini-bot"}
+STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
+UID_VALUE=$(id -u)
+HEALTH_LABEL=com.hplatform.mini-b2-health
+
+launchctl bootout "gui/$UID_VALUE/$HEALTH_LABEL" >/dev/null 2>&1 || true
+launchctl disable "gui/$UID_VALUE/$HEALTH_LABEL"
+"$LIMACTL" shell "$INSTANCE" -- bash -lc "
+  set -euo pipefail
+  systemctl --user stop h-mini-b2-bridge.service h-mini-b2-runner.service || true
+  systemctl --user stop 'h-memory@*' || true
+  rm -f '$STATE_ROOT/config/mini-b2-enabled'
+"
+
+PROJECT_ROOT="$NATIVE_ROOT" "$NATIVE_ROOT/deploy/launchd/install-mini-bot.sh"
+if [ -f "$NATIVE_ROOT/data/users.json" ]; then
+  python3 - "$NATIVE_ROOT/data/users.json" <<'PY' | while IFS= read -r uid; do
+import json,sys
+for user in json.load(open(sys.argv[1])).get('users',[]):
+    uid=str(user.get('uid',''))
+    if uid: print(uid)
+PY
+    H_MEMORY_ROOT="$NATIVE_ROOT/memory" H_AI_MEMORY_BIN="$HOME/.local/bin/ai-memory" \
+      "$NATIVE_ROOT/scripts/ai-memory-provision-macos.sh" "$uid"
+  done
+fi
+
+curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:18775/healthz | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert d.get("ok") and d.get("connected") and d.get("executionSite")=="mini"
+' >/dev/null
+echo "Mini native runtime restored"

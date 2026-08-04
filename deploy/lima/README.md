@@ -1,0 +1,65 @@
+# Mini B2 · Lima + bwrap 执行面
+
+这套脚本把 Mini 站点从 macOS 原生 Runner 升级为 Linux VM 内的 Bridge + Runner Worker，
+并继续复用已经在线验证的 bwrap 沙箱。owner Bot 不迁移，仍固定在 dev198。
+
+## 设计边界
+
+- Lima VM 不挂载 macOS HOME；Host 文件不会自动出现在 Guest。
+- VM 内代码位于 `/opt/h-platform/app`，租户数据位于 `/srv/h-platform`。
+- Bridge、Runner 和 ai-memory 全部在 VM 内运行；macOS 只负责启动 Lima 和转发本机 healthz。
+- 影子阶段没有 `mini-b2-enabled` 标记，systemd 即使 enabled 也不会启动 Bridge/Runner。
+- GitHub 资产只能由 macOS 的 `scripts/mini-github-fetch.sh` 下载后通过 `limactl copy` 进入 VM。
+- xAI/npm 通过 Host 出站入口访问；飞书保持直连。
+
+## 首次建立 VM
+
+```bash
+limactl create --name h-b2 --containerd=none deploy/lima/h-b2.yaml
+limactl start h-b2
+```
+
+已有 POC VM 升级正式资源与边界：
+
+```bash
+limactl stop h-b2
+limactl edit --tty=false --cpus 4 --memory 8 --mount-none h-b2
+limactl start h-b2
+```
+
+## 影子准备
+
+```bash
+PROJECT_ROOT="$HOME/local/h-platform-mini-bot" deploy/lima/install-mini-b2-shadow.sh
+PROJECT_ROOT="$HOME/local/h-platform-mini-bot" deploy/lima/install-mini-b2-host.sh
+deploy/lima/sync-mini-b2-state.sh shadow
+deploy/lima/verify-mini-b2-shadow.sh
+limactl shell h-b2 -- node --env-file=/srv/h-platform/config/mini-b2.env \
+  /opt/h-platform/app/deploy/lima/verify-mini-b2-grok.mjs --uid u-aca292be3f
+```
+
+预期：原生 healthz 仍为 1/1 connected；VM Bridge/Runner 均 inactive；真实 bwrap 越界负例、
+Host 出站、Ollama、Grok 0.2.118 和 ai-memory 1.14.0 全部通过。
+最后一条使用真实租户 access 经过正式 `createGrokRunner + bwrap + FD secret` 链路，
+但只输出验收摘要，不输出 prompt、回复或 access token。
+
+## 正式割接
+
+只有在 CC 已提交并把同一提交部署到 Mini 影子目录后执行：
+
+```bash
+export H_B2_ROLLBACK_DIR="$HOME/local/h-mini-b2-rollback-<timestamp>-pre-cutover"
+deploy/lima/cutover-mini-b2.sh --confirm-cutover
+```
+
+脚本会先验证原生 queue、active session、Runner child 与 Outbox 全为 0，再停止原生服务，
+做静止态同步，最后启动 VM 服务和 health tunnel。任何一步失败都不得手工双开两套实例。
+
+## 回滚
+
+```bash
+deploy/lima/rollback-mini-b2.sh --confirm-rollback
+```
+
+回滚先停 VM Bridge/Runner 和 health tunnel，再恢复 macOS launchd。若 VM 已处理过真实消息，
+必须先导出 TaskSessionLog/Outbox 对账，不能直接用旧备份覆盖新状态。

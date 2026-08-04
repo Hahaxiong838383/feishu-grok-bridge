@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[ "${1:-}" = "--confirm-cutover" ] || { echo "usage: $0 --confirm-cutover" >&2; exit 2; }
+INSTANCE=${H_B2_LIMA_INSTANCE:-h-b2}
+LIMACTL=${LIMACTL:-/opt/homebrew/bin/limactl}
+SOURCE_ROOT=${PROJECT_ROOT:-"$HOME/local/h-platform-mini-bot"}
+NATIVE_ROOT=${H_B2_NATIVE_ROOT:-"$HOME/local/h-platform-mini-bot"}
+STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
+ROLLBACK_DIR=${H_B2_ROLLBACK_DIR:-}
+UID_VALUE=$(id -u)
+HEALTH_LABEL=com.hplatform.mini-b2-health
+
+fail() { echo "Mini B2 cutover failed: $*" >&2; exit 1; }
+[ "$(uname -s)" = Darwin ] || fail "run on Mini macOS"
+[ -n "$ROLLBACK_DIR" ] || fail "H_B2_ROLLBACK_DIR is required"
+case "$ROLLBACK_DIR" in "$NATIVE_ROOT"/*) fail "rollback dir must stay outside native deploy root" ;; esac
+[ -d "$ROLLBACK_DIR" ] || fail "rollback dir missing"
+
+"$SOURCE_ROOT/deploy/lima/verify-mini-b2-shadow.sh" >/dev/null
+curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:18775/healthz | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+o=d.get("deliveryOutbox") or {}
+r=d.get("runnerWorker") or {}
+assert d.get("ok") and d.get("connected")
+assert d.get("queueDepthTotal",0)==0 and d.get("activeSessions",0)==0
+assert o.get("pending",0)==0 and o.get("retrying",0)==0
+assert r.get("pending",0)==0 and r.get("active",0)==0 and r.get("children",0)==0
+' || fail "native runtime is not idle"
+
+date -u +%FT%TZ > "$ROLLBACK_DIR/evidence/cutover-started-at.txt"
+for label in com.hplatform.mini-bot.bridge com.hplatform.mini-bot.runner; do
+  launchctl disable "gui/$UID_VALUE/$label"
+  launchctl bootout "gui/$UID_VALUE/$label" >/dev/null 2>&1 || true
+done
+for plist in "$HOME"/Library/LaunchAgents/com.hplatform.memory.*.plist; do
+  [ -f "$plist" ] || continue
+  label=$(basename "$plist" .plist)
+  launchctl disable "gui/$UID_VALUE/$label"
+  launchctl bootout "gui/$UID_VALUE/$label" >/dev/null 2>&1 || true
+done
+
+for attempt in $(seq 1 20); do
+  ! curl -fsS --max-time 1 --noproxy 127.0.0.1 http://127.0.0.1:18775/healthz >/dev/null 2>&1 && break
+  sleep 0.5
+done
+! curl -fsS --max-time 1 --noproxy 127.0.0.1 http://127.0.0.1:18775/healthz >/dev/null 2>&1 \
+  || fail "native health port did not stop"
+
+"$SOURCE_ROOT/deploy/lima/sync-mini-b2-state.sh" quiesced
+"$LIMACTL" shell "$INSTANCE" -- bash -lc "
+  set -euo pipefail
+  cd /opt/h-platform/app
+  mapfile -t uids < <(python3 - <<'PY'
+import json
+d=json.load(open('$STATE_ROOT/config/users.json'))
+for u in d.get('users',[]):
+  uid=str(u.get('uid',''))
+  if uid: print(uid)
+PY
+  )
+  for uid in \"\${uids[@]}\"; do scripts/ai-memory-provision.sh \"\$uid\"; done
+  touch '$STATE_ROOT/config/mini-b2-enabled'
+  systemctl --user start h-mini-b2-runner.service
+  for i in \$(seq 1 40); do test -S '$STATE_ROOT/runtime/runner-worker.sock' && break; sleep 0.25; done
+  test -S '$STATE_ROOT/runtime/runner-worker.sock'
+  systemctl --user start h-mini-b2-bridge.service
+"
+
+launchctl enable "gui/$UID_VALUE/$HEALTH_LABEL"
+launchctl bootstrap "gui/$UID_VALUE" "$HOME/Library/LaunchAgents/$HEALTH_LABEL.plist"
+for attempt in $(seq 1 40); do
+  sleep 3
+  if curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:18775/healthz | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+assert d.get("ok") and d.get("connected") and d.get("executionSite")=="mini"
+assert d.get("behaviorContractVersion")=="2026-08-04.2"
+' >/dev/null 2>&1; then
+    echo "Mini B2 cutover ready"
+    exit 0
+  fi
+done
+fail "Lima health did not become ready; run rollback-mini-b2.sh immediately"

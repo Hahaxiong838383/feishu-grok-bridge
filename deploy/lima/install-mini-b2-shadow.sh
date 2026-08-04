@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+INSTANCE=${H_B2_LIMA_INSTANCE:-h-b2}
+LIMACTL=${LIMACTL:-/opt/homebrew/bin/limactl}
+SOURCE_ROOT=${PROJECT_ROOT:-"$HOME/local/h-platform-mini-bot"}
+NATIVE_ROOT=${H_B2_NATIVE_ROOT:-"$HOME/local/h-platform-mini-bot"}
+APP_ROOT=${H_B2_APP_ROOT:-/opt/h-platform/app}
+STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
+HEALTH_URL=${H_B2_NATIVE_HEALTH_URL:-http://127.0.0.1:18775/healthz}
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/h-mini-b2-shadow.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+fail() { echo "Mini B2 shadow install failed: $*" >&2; exit 1; }
+[ "$(uname -s)" = Darwin ] || fail "run on Mini macOS"
+[ -x "$LIMACTL" ] || fail "limactl missing"
+[ -f "$NATIVE_ROOT/.env" ] || fail "native .env missing"
+[ "$(stat -f '%Lp' "$NATIVE_ROOT/.env")" = 600 ] || fail "native .env must be 0600"
+curl -fsS --noproxy 127.0.0.1 "$HEALTH_URL" >/dev/null || fail "native Mini must stay healthy during shadow install"
+
+"$LIMACTL" start "$INSTANCE" >/dev/null
+"$LIMACTL" shell "$INSTANCE" -- bash -s < "$SOURCE_ROOT/deploy/lima/bootstrap-mini-b2-guest.sh"
+PROJECT_ROOT="$SOURCE_ROOT" "$SOURCE_ROOT/deploy/lima/install-ai-memory-linux.sh"
+
+mkdir -p "$TMP/app"
+rsync -a --delete \
+  --exclude '/.git/' --exclude '/.env' --exclude '/.deploy-meta.json' \
+  --exclude '/node_modules/' --exclude '/data/' --exclude '/memory/' \
+  --exclude '/workspace/' --exclude '/output/' \
+  "$SOURCE_ROOT/" "$TMP/app/"
+COPYFILE_DISABLE=1 tar -C "$TMP/app" -czf "$TMP/app.tar.gz" .
+"$LIMACTL" copy "$TMP/app.tar.gz" "$INSTANCE:/tmp/h-mini-b2-app.tar.gz"
+"$LIMACTL" copy "$NATIVE_ROOT/.env" "$INSTANCE:/tmp/h-mini-b2-native.env"
+
+"$LIMACTL" shell "$INSTANCE" -- bash -lc "
+  set -euo pipefail
+  rm -rf '$APP_ROOT.stage'
+  mkdir -p '$APP_ROOT.stage'
+  tar -xzf /tmp/h-mini-b2-app.tar.gz -C '$APP_ROOT.stage'
+  rsync -a --delete '$APP_ROOT.stage/' '$APP_ROOT/'
+  rm -rf '$APP_ROOT.stage' /tmp/h-mini-b2-app.tar.gz
+  cd '$APP_ROOT'
+  HTTPS_PROXY=http://host.lima.internal:10808 HTTP_PROXY=http://host.lima.internal:10808 npm ci --omit=dev
+  node deploy/lima/render-mini-b2-env.mjs \
+    --input /tmp/h-mini-b2-native.env \
+    --output '$STATE_ROOT/config/mini-b2.env' \
+    --source-root '$NATIVE_ROOT' \
+    --app-root '$APP_ROOT' \
+    --state-root '$STATE_ROOT' \
+    --guest-home \"\$HOME\" >/dev/null
+  shred -u /tmp/h-mini-b2-native.env 2>/dev/null || rm -f /tmp/h-mini-b2-native.env
+  chmod 600 '$STATE_ROOT/config/mini-b2.env'
+  node --check bridge.mjs
+  node --check runner-worker.mjs
+  systemctl --user is-enabled h-mini-b2-runner.service >/dev/null
+  systemctl --user is-enabled h-mini-b2-bridge.service >/dev/null
+  test ! -e '$STATE_ROOT/config/mini-b2-enabled'
+  ! systemctl --user is-active --quiet h-mini-b2-runner.service
+  ! systemctl --user is-active --quiet h-mini-b2-bridge.service
+"
+
+echo "Mini B2 shadow runtime prepared; production launchd remains active"
