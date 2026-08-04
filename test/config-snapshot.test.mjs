@@ -360,6 +360,41 @@ test('回归锁·critical：白名单覆盖 workspace/BEHAVIORAL_RULES.md（H-00
   assert.equal(await fs.readFile(path.join(root, 'workspace/BEHAVIORAL_RULES.md'), 'utf8'), '# rules v1\n')
 })
 
+test('回归锁·critical：从「加入白名单之前」的旧快照恢复，不得删掉用户现有的该文件', async () => {
+  // 把文件加进白名单会顺带打开一条数据丢失路径：恢复语义是「包里没有=当时不存在=删掉」，
+  // 而存量快照里必然没有新加的条目。用户点一次「恢复到 v1」就会丢掉自己的行为规则。
+  // 2026-08-04 加 BEHAVIORAL_RULES.md 时就差点这样上线。
+  const root = await mkTree('t-since')
+  await fs.rm(path.join(root, 'workspace/BEHAVIORAL_RULES.md'))   // 模拟「那时还没有这个文件」
+  const s = await maybeSnapshot(root, {})
+  const { stdout } = await execFile('tar', ['-tzf', path.join(root, `snapshots/v${s.version}.tar.gz`)])
+  assert.ok(!stdout.includes('BEHAVIORAL_RULES.md'), '前提：这一版包里确实没有它')
+
+  // 把这一版的打包时间改到白名单加入之前（模拟存量快照）
+  const metaFile = path.join(root, 'snapshots/meta.json')
+  const meta = JSON.parse(await fs.readFile(metaFile, 'utf8'))
+  meta.snapshots.find((x) => x.v === s.version).at = '2026-08-01T00:00:00.000Z'
+  await fs.writeFile(metaFile, JSON.stringify(meta, null, 2))
+
+  await fs.writeFile(path.join(root, 'workspace/BEHAVIORAL_RULES.md'), '# 用户自己写的规则\n')
+  await restoreSnapshot(root, s.version)
+  assert.equal(
+    await fs.readFile(path.join(root, 'workspace/BEHAVIORAL_RULES.md'), 'utf8'),
+    '# 用户自己写的规则\n',
+    '旧快照缺席该文件只是因为当时没收，恢复不得据此删掉用户现有内容',
+  )
+
+  // 判别器：同样缺席，但快照时间在白名单加入之后 → 语义正常，该删就删
+  const meta2 = JSON.parse(await fs.readFile(metaFile, 'utf8'))
+  meta2.snapshots.find((x) => x.v === s.version).at = '2026-08-05T00:00:00.000Z'
+  await fs.writeFile(metaFile, JSON.stringify(meta2, null, 2))
+  await restoreSnapshot(root, s.version)
+  await assert.rejects(
+    fs.access(path.join(root, 'workspace/BEHAVIORAL_RULES.md')),
+    '判据失效：新快照缺席也不删，说明特例被无差别套用了',
+  )
+})
+
 test('回归锁·critical：凡「写完可能要 restore 撤回」的文件都必须在白名单里', () => {
   // 每新增一处「先 maybeSnapshot、再改文件、失败或用户反悔时 restoreSnapshot」
   // 的调用，就往这里加一行。漏一行的代价见 2026-08-04：H-0050 的成功卡对用户
