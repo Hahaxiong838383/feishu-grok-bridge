@@ -24,7 +24,12 @@
 - Runner RPC 已 ACK 但中断时，恢复控制面必须使用执行面私有重放胶囊主动恢复；公开报告只保留脱敏摘要
 - 多个独立恢复任务必须并发进入共享容量控制，禁止恢复控制面把它们额外串行化
 - TaskSessionLog 事件顺序、记忆捕获/镜像触发、错误脱敏
-- 定时任务、Base Intake、运维验收等主动任务共用公平容量、TaskSessionLog、Delivery Outbox 与飞书 ACK 门
+- 每日执行型任务、Base Intake、运维验收等主动任务共用公平容量、TaskSessionLog、Delivery Outbox 与飞书 ACK 门
+- 一次性固定正文提醒必须通过租户专属 Schedule Tool Gateway 持久化；默认提醒本人，
+  跨用户须由控制面显式授权，并由创建者的 Bot 使用目标 union_id 送达。到点不唤起
+  LLM，使用稳定请求 UUID、最多三次发送尝试、30 分钟迟到窗口和飞书 `message_id`
+  闭环；飞书 230013 直接标记为可用范围阻断。禁止 `sleep/nohup/at/crontab` 模拟，
+  也禁止没有 `once-...` 回执却宣称“已设置”
 - Base Intake 成功卡必须先经过平台验收门：验收码、可信运行事实、敏感标识、绝对路径和
   lark-cli 真实调用审计任一不合格，只能发送失败卡并回填阻塞；禁止“先发成功再补校验”
 - 管理台上下文只展示租户实际可见的引擎入口、执行站点与隔离模式；禁止把执行站宿主机

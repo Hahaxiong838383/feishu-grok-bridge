@@ -224,7 +224,7 @@ export function createStore(file, { log = () => {} } = {}) {
     return Boolean(a?.personId && b?.personId && a.personId === b.personId)
   }
 
-  // ── F3 · 用户定时任务（挂 user.schedules 数组，name 唯一；校验在 server 层）──
+  // ── F3 · 用户定时任务（每日任务 name 唯一；一次性任务 id 唯一）──
 
   function listSchedules(uid) {
     assertLoaded()
@@ -237,11 +237,37 @@ export function createStore(file, { log = () => {} } = {}) {
     const u = state.users[uid]
     if (!u) throw new Error(`unknown uid: ${uid}`)
     const list = u.schedules || []
-    const cur = list.find((s) => s.name === def.name)
-    const merged = { createdAt: new Date().toISOString(), ...cur, ...def }
-    u.schedules = [...list.filter((s) => s.name !== def.name), merged]
+    const cur = list.find((s) => s.kind !== 'once' && s.name === def.name)
+    const now = new Date().toISOString()
+    const merged = { kind: 'daily', createdAt: now, ...cur, ...def, updatedAt: now }
+    u.schedules = [...list.filter((s) => s.kind === 'once' || s.name !== def.name), merged]
     await save()
     return merged
+  }
+
+  async function createOnceSchedule(uid, def) {
+    assertLoaded()
+    const u = state.users[uid]
+    if (!u) throw new Error(`unknown uid: ${uid}`)
+    if (!def?.id) throw new Error('once schedule requires id')
+    const list = u.schedules || []
+    if (list.some((schedule) => schedule.id === def.id)) throw new Error(`duplicate schedule id: ${def.id}`)
+    u.schedules = [...list, def]
+    await save()
+    return def
+  }
+
+  async function updateScheduleById(uid, id, fields) {
+    assertLoaded()
+    const u = state.users[uid]
+    if (!u) return null
+    const list = u.schedules || []
+    const index = list.findIndex((schedule) => schedule.id === id)
+    if (index < 0) return null
+    const updated = { ...list[index], ...fields, updatedAt: new Date().toISOString() }
+    u.schedules = list.map((schedule, itemIndex) => itemIndex === index ? updated : schedule)
+    await save()
+    return updated
   }
 
   async function deleteSchedule(uid, name) {
@@ -249,7 +275,7 @@ export function createStore(file, { log = () => {} } = {}) {
     const u = state.users[uid]
     if (!u) return false
     const before = (u.schedules || []).length
-    u.schedules = (u.schedules || []).filter((s) => s.name !== name)
+    u.schedules = (u.schedules || []).filter((s) => s.kind === 'once' || s.name !== name)
     if (u.schedules.length === before) return false
     await save()
     return true
@@ -270,6 +296,8 @@ export function createStore(file, { log = () => {} } = {}) {
     samePerson,
     listSchedules,
     saveSchedule,
+    createOnceSchedule,
+    updateScheduleById,
     deleteSchedule,
   }
 }

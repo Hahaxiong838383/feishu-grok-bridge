@@ -110,3 +110,40 @@ test('纠偏提示要求接管同一任务，避免重复副作用', () => {
   assert.match(prompt, /执行一次迁移/)
   assert.match(prompt, /pid=42/)
 })
+
+test('未来提醒使用 sleep/nohup 必须纠偏为平台提醒工具', () => {
+  const detected = detectSelfBackgroundEscape({
+    prompt: '今晚八点提醒我检查合同',
+    reply: '已经用 nohup 启动脚本，sleep 到 20:00 后提醒你。',
+  })
+  assert.equal(detected.escaped, true)
+  assert.equal(detected.reason, 'reminder_shell_timer')
+  const correction = buildSelfBackgroundCorrection('今晚八点提醒我检查合同', 1, '已启动', detected.reason)
+  assert.match(correction, /H_SCHEDULE_CLI/)
+  assert.match(correction, /recipient=self/)
+  assert.match(correction, /平台已授权的收件人/)
+})
+
+test('未来提醒没有 once 回执不得声称已设置；有回执才放行', () => {
+  assert.equal(detectSelfBackgroundEscape({
+    prompt: '明早九点提醒我开会',
+    reply: '已设置定时提醒，明早九点会通知你。',
+  }).reason, 'reminder_without_platform_receipt')
+  assert.equal(detectSelfBackgroundEscape({
+    prompt: '明早九点提醒我开会',
+    reply: '已创建提醒，提醒编号 once-11111111-2222-4333-8444-555555555555，状态 pending。',
+  }).escaped, false)
+})
+
+test('用户点名 nohup 或第三方提醒也不能绕过持久化提醒门', () => {
+  const explicit = detectSelfBackgroundEscape({
+    prompt: '用 nohup 今晚八点提醒我检查合同',
+    reply: 'nohup 已启动，sleep 到晚上八点。',
+  })
+  assert.equal(explicit.reason, 'reminder_shell_timer')
+  const thirdParty = detectSelfBackgroundEscape({
+    prompt: '今晚八点提醒 Alex 检查 NDA',
+    reply: '已设置定时提醒，晚上八点会通知 Alex。',
+  })
+  assert.equal(thirdParty.reason, 'reminder_without_platform_receipt')
+})

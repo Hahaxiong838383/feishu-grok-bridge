@@ -32,6 +32,10 @@ journalctl --user -u feishu-grok-bridge -f
 | `GROK_QUEUE_INTAKE_PARALLEL` | `max(16, parallel×8)` | 进入公平调度器前的接单容量，避免 FIFO 遮住其他 App |
 | `H_SCHEDULER_APP_WEIGHTS` | — | 可选 App 权重，格式 `appId:weight,...` |
 | `H_SCHEDULER_ENGINE_WEIGHTS` | — | 可选引擎权重，格式 `grok:1,kimi:1,...` |
+| `H_SCHEDULES` | `1` | 用户每日任务与一次性本人提醒总开关；设为 `0` 关闭 |
+| `H_ONCE_REMINDERS` | `1` | 一次性本人提醒独立熔断；设为 `0` 时保留每日任务 |
+| `H_ONCE_REMINDER_UIDS` | — | 可选租户 UID 灰度名单；空值表示全部登记租户 |
+| `H_SCHEDULE_TICK_MS` | `60000` | 调度器拉取与触发周期；一次性提醒支持 30 分钟迟到窗口 |
 | `GROUP_SESSIONS_PER_USER` | `true` | 群内按发送者隔离会话 |
 | `CHAT_HISTORY_LIMIT` | `12` | 注入 prompt 的近期对话条数 |
 | `HEALTH_PORT` | `18765` | 本机 health 探针端口（`0` 关闭） |
@@ -78,7 +82,8 @@ curl -fsS http://127.0.0.1:18765/health | jq '.apps'
 - 同一私聊的新任务会在容量允许时把当前任务立即转后台并并发执行；达到
   `GROK_MAX_PARALLEL` 后才进入队列。
 - `/health` 顶层和每个 App 都暴露 `behaviorContractVersion`；全量一致才算发布完成。
-- 定时任务、Base Intake、运维验收等主动任务统一经过公平容量、TaskSessionLog、Delivery Outbox 与飞书 ACK。
+- 每日执行型任务、Base Intake、运维验收等主动任务统一经过公平容量、TaskSessionLog、Delivery Outbox 与飞书 ACK；固定正文的一次性本人提醒不唤起 LLM，使用持久状态、稳定请求 UUID、重试和飞书 `message_id` 闭环。
+- 用户对话中的一次性提醒通过租户专属 Unix Socket Tool Gateway 持久化；默认提醒本人，跨用户只允许控制面显式授权的收件人，禁止用 `sleep/nohup` 模拟。
 - Base Intake 在成功送达前还会校验验收码、控制面可信运行状态、敏感信息与 lark-cli 调用审计；不合格结果只发失败卡，不回填成功。
 - 记忆的生命周期与认知类型是两个独立维度；生命周期映射 ai-memory 原生 tier，扩展元数据按用户私有 sidecar 保存。
 - 详细规则与验收门禁见 `docs/all-bot-behavior-contract.md`。

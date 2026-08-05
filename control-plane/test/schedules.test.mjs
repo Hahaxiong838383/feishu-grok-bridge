@@ -10,7 +10,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { readFile } from 'node:fs/promises'
@@ -49,8 +51,8 @@ test('server：schedule 端点与校验齐全（源码断言）', async () => {
   assert.ok(save.includes('>= 5') || save.includes('length >= 5'), '缺每人 5 条上限')
   assert.ok(src.includes("p === '/api/schedule-delete'"), '缺删除端点')
   const internal = src.match(/p === '\/internal\/schedules'[\s\S]*?\n        \}/)[0]
-  // defHash 必须覆盖 name/hhmm/prompt/enabled 四个行为字段
-  assert.ok(/sch\.name\}\|\$\{sch\.hhmm\}\|\$\{sch\.prompt\}\|\$\{enabled\}/.test(internal.replace(/\s+/g, '')) || internal.includes('${sch.name}|${sch.hhmm}|${sch.prompt}|${enabled}'), 'defHash 没覆盖全部行为字段')
+  // defHash 统一走共享契约：每日与一次性提醒的行为字段不能在控制面另抄一份。
+  assert.ok(internal.includes('scheduleDefinitionHashInput(sch)'), 'defHash 没走共享 schedule 契约')
   assert.ok(internal.includes('if (!u.appId) continue'), '未激活用户不该下发')
 })
 
@@ -89,4 +91,159 @@ test('回归锁：rail 每个导航项都必须在 H_TABS 白名单里（缺了=
     assert.ok(tabs.includes(m[1]), `rail 项 ${m[1]} 不在 H_TABS 白名单，点击会被回落`)
   }
   assert.ok(tabs.includes('schedule'), 'schedule 必须在白名单')
+})
+
+test('一次性提醒内部端点真跑：本人 + 显式授权收件人，未授权拒绝且结果持久化', async (t) => {
+  const repoRoot = new URL('../..', import.meta.url).pathname
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'h-once-schedule-route-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const dataDir = path.join(dir, 'data')
+  await fs.mkdir(dataDir, { recursive: true })
+  await fs.writeFile(path.join(dataDir, 'users.json'), JSON.stringify({
+    users: {
+      'u-reminder': {
+        uid: 'u-reminder', name: '提醒用户', engine: 'xai', status: 'active', active: true,
+        appId: 'cli_reminder', openId: 'ou_reminder', unionId: 'on_sender', schedules: [],
+      },
+      'u-owner': {
+        uid: 'u-owner', name: '川哥', engine: 'xai', status: 'active', active: true,
+        appId: 'cli_owner', openId: 'ou_owner', unionId: 'on_owner', schedules: [],
+      },
+    },
+    persons: {},
+  }))
+  await fs.writeFile(path.join(dataDir, 'reminder-recipient-grants.json'), JSON.stringify({
+    version: 1,
+    grants: [{
+      senderUid: 'u-reminder', recipientUid: 'u-owner', aliases: ['川哥', '陈川'], active: true,
+    }],
+  }))
+
+  const stub = path.join(dir, 'stub-qrcode.mjs')
+  await fs.writeFile(stub, "export default { toDataURL: async () => 'data:,' }\n")
+  const hook = path.join(dir, 'loader.mjs')
+  await fs.writeFile(hook, `
+import { register } from 'node:module'
+import { pathToFileURL } from 'node:url'
+register(pathToFileURL(${JSON.stringify(path.join(dir, 'resolve-hook.mjs'))}))
+`)
+  await fs.writeFile(path.join(dir, 'resolve-hook.mjs'), `
+export async function resolve(specifier, context, next) {
+  if (specifier === 'qrcode') return { url: ${JSON.stringify(new URL(`file://${dir}/stub-qrcode.mjs`).href)}, shortCircuit: true }
+  return next(specifier, context)
+}
+`)
+
+  const port = await new Promise((resolve) => {
+    const probe = net.createServer()
+    probe.listen(0, '127.0.0.1', () => {
+      const { port: selected } = probe.address()
+      probe.close(() => resolve(selected))
+    })
+  })
+  const token = 'test-service-token-0123456789abcdefgh'
+  const base = `http://127.0.0.1:${port}`
+  const child = spawn(process.execPath, ['--import', hook, path.join(repoRoot, 'control-plane/server.mjs')], {
+    env: {
+      ...process.env,
+      PORT: String(port), HOST: '127.0.0.1', BASE_URL: base, DATA_DIR: dataDir,
+      SERVICE_TOKEN: token,
+      SESSION_SECRET: 'test-session-secret-0123456789abcdefgh',
+      VAULT_KEY_FILE: path.join(dataDir, '.vault-key'),
+      ADMIN_PASSWORD: 'test-admin',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let logs = ''
+  child.stdout.on('data', (chunk) => { logs += chunk })
+  child.stderr.on('data', (chunk) => { logs += chunk })
+  t.after(() => child.kill('SIGKILL'))
+
+  let up = false
+  for (let index = 0; index < 120 && !up; index += 1) {
+    if (child.exitCode !== null) break
+    try {
+      await fetch(base, { signal: AbortSignal.timeout(500) })
+      up = true
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+  }
+  assert.ok(up, `控制面没起来：${logs.slice(-800)}`)
+  const call = async (pathname, body) => {
+    const response = await fetch(`${base}${pathname}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+    return { status: response.status, body: await response.json() }
+  }
+  const runAt = new Date(Date.now() + 60 * 60_000).toISOString()
+
+  const thirdParty = await call('/internal/schedule-action', {
+    uid: 'u-reminder', action: 'create', name: 'NDA提醒', runAt,
+    timezone: 'Asia/Shanghai', recipient: 'alex', content: '提醒 Alex',
+  })
+  assert.equal(thirdParty.status, 400)
+  assert.match(thirdParty.body.error, /尚未授权/)
+
+  const created = await call('/internal/schedule-action', {
+    uid: 'u-reminder', action: 'create', name: '本人提醒', runAt,
+    timezone: 'Asia/Shanghai', recipient: 'self', content: '提醒我检查合同',
+  })
+  assert.equal(created.status, 200, JSON.stringify(created.body))
+  assert.match(created.body.schedule.id, /^once-/)
+  assert.equal(created.body.schedule.status, 'pending')
+  assert.equal(created.body.schedule.recipient, 'self')
+  assert.equal(created.body.schedule.recipientUid, 'u-reminder')
+  assert.equal(created.body.schedule.receiveIdType, 'open_id')
+
+  const createdForOwner = await call('/internal/schedule-action', {
+    uid: 'u-reminder', action: 'create', name: '跨用户提醒', runAt,
+    timezone: 'Asia/Shanghai', recipient: '川哥', content: '提醒川哥验收',
+  })
+  assert.equal(createdForOwner.status, 200, JSON.stringify(createdForOwner.body))
+  assert.equal(createdForOwner.body.schedule.recipient, 'user:u-owner')
+  assert.equal(createdForOwner.body.schedule.recipientUid, 'u-owner')
+  assert.equal(createdForOwner.body.schedule.recipientName, '川哥')
+  assert.equal(createdForOwner.body.schedule.receiveIdType, 'union_id')
+
+  const listed = await call('/internal/schedule-action', { uid: 'u-reminder', action: 'list' })
+  assert.equal(listed.status, 200)
+  assert.equal(listed.body.schedules.length, 2)
+  assert.equal(listed.body.schedules.some((schedule) => schedule.receiveId), false, '公开列表不得暴露收件人 ID')
+
+  const definitions = await call('/internal/schedules')
+  const crossDefinition = definitions.body.schedules.find((schedule) => schedule.id === createdForOwner.body.schedule.id)
+  assert.equal(crossDefinition.receiveId, 'on_owner')
+  assert.equal(crossDefinition.receiveIdType, 'union_id')
+
+  const cancelled = await call('/internal/schedule-action', {
+    uid: 'u-reminder', action: 'cancel', id: created.body.schedule.id,
+  })
+  assert.equal(cancelled.status, 200)
+  assert.equal(cancelled.body.schedule.status, 'cancelled')
+  const lateResult = await call('/internal/schedule-result', {
+    uid: 'u-reminder', id: created.body.schedule.id, status: 'delivered', messageId: 'om_late',
+  })
+  assert.equal(lateResult.status, 409, '取消后迟到的送达结果不得覆盖 cancelled')
+
+  const created2 = await call('/internal/schedule-action', {
+    uid: 'u-reminder', action: 'create', name: '送达提醒',
+    runAt: new Date(Date.now() + 2 * 60 * 60_000).toISOString(),
+    timezone: 'Asia/Shanghai', recipient: 'self', content: '提醒我验收',
+  })
+  const delivered = await call('/internal/schedule-result', {
+    uid: 'u-reminder', id: created2.body.schedule.id, status: 'delivered', messageId: 'om_delivered',
+  })
+  assert.equal(delivered.status, 200)
+  assert.equal(delivered.body.schedule.messageId, 'om_delivered')
+  const duplicate = await call('/internal/schedule-result', {
+    uid: 'u-reminder', id: created2.body.schedule.id, status: 'delivered', messageId: 'om_delivered',
+  })
+  assert.equal(duplicate.status, 200)
+  assert.equal(duplicate.body.idempotent, true)
 })

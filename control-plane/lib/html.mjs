@@ -3630,22 +3630,41 @@ ${shellPane('schedule', {
     title: '定时任务',
     desc: '到点让助手自动干活，结果直接发到你的飞书。适合每日晨报、定时提醒、例行检查。',
     body: `<div class="card" style="padding:15px 20px 18px">
-<div class="sect-t">${I.bolt} 我的定时任务 · ${schedules.length}/5</div>
+<div class="sect-t">${I.bolt} 我的定时任务 · ${schedules.filter((x) => x.enabled !== false && !['delivered', 'failed', 'missed', 'cancelled'].includes(x.status)).length}/5 启用中</div>
 ${
   schedules.length
     ? schedules
         .map((x) => {
           const on = x.enabled !== false
           const nj = escapeHtml(x.name)
+          const once = x.kind === 'once'
+          const status = String(x.status || (on ? 'active' : 'cancelled'))
+          const when = once
+            ? `一次 ${escapeHtml(String(x.runAt || '').replace('T', ' ').replace('.000Z', 'Z'))}`
+            : `每天 ${escapeHtml(x.hhmm || '')}`
+          const recipientLabel = once
+            ? ` · 收件人：${escapeHtml(x.recipientName || (x.recipient === 'self' ? '本人' : x.recipient || '未知'))}`
+            : ''
+          const statusLabel = {
+            pending: '待执行', delivered: '已送达', failed: '失败', missed: '已错过',
+            cancelled: '已取消', active: on ? '启用' : '已停',
+          }[status] || status
+          const statusClass = status === 'delivered' || status === 'active' || status === 'pending'
+            ? 'b-ok'
+            : status === 'failed' || status === 'missed'
+              ? 'b-warn'
+              : 'b-mute'
           return `<div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)">
   <div style="min-width:0;flex:1">
-    <div><b>${nj}</b> <span class="tiny mono" style="color:var(--text-3)">每天 ${escapeHtml(x.hhmm || '')}</span>
-      ${on ? '<span class="badge b-ok" style="font-size:10.5px">启用</span>' : '<span class="badge b-mute" style="font-size:10.5px">已停</span>'}</div>
+    <div><b>${nj}</b> <span class="tiny mono" style="color:var(--text-3)">${when}${recipientLabel}</span>
+      <span class="badge ${statusClass}" style="font-size:10.5px">${escapeHtml(statusLabel)}</span></div>
     <div class="tiny" style="margin-top:3px;color:var(--text-2);word-break:break-all">${escapeHtml(String(x.prompt || '').slice(0, 120))}${String(x.prompt || '').length > 120 ? '…' : ''}</div>
   </div>
   <div style="display:flex;gap:6px;flex:none">
-    <button class="btn ghost sm" onclick="schedToggle('${nj}',${on ? 'false' : 'true'})">${on ? '停用' : '启用'}</button>
-    <button class="btn danger sm" onclick="schedDel('${nj}')">删除</button>
+    ${once
+      ? (status === 'pending' ? `<button class="btn danger sm" onclick="schedCancel('${escapeHtml(x.id || '')}')">取消</button>` : '')
+      : `<button class="btn ghost sm" onclick="schedToggle('${nj}',${on ? 'false' : 'true'})">${on ? '停用' : '启用'}</button>
+    <button class="btn danger sm" onclick="schedDel('${nj}')">删除</button>`}
   </div>
 </div>`
         })
@@ -3830,6 +3849,14 @@ async function schedToggle(name, enabled) {
 async function schedDel(name) {
   if (!confirm('删除定时任务「' + name + '」？')) return
   try { const r = await api('/api/schedule-delete', { name }); if (r.ok) location.reload() } catch (e) {}
+}
+async function schedCancel(id) {
+  if (!confirm('取消这条一次性提醒？')) return
+  try {
+    const r = await api('/api/schedule-cancel', { id })
+    if (r.ok) location.reload()
+    else alert(r.error || '取消失败')
+  } catch (e) { alert('网络错误：' + e.message) }
 }
 function keyOpen(p) {
   const box = document.getElementById('keybox_' + p)

@@ -45,8 +45,8 @@ function mkDeps({ defs, nowRef, fired, delivered, handleOk = true }) {
             },
           }
         : undefined,
-    sendCard: async (_c, openId, card) => {
-      delivered.push({ openId, card })
+    sendCard: async (_c, receiveId, card, _requestUuid, receiveIdType = 'open_id') => {
+      delivered.push({ openId: receiveId, receiveIdType, card })
     },
     stateFile: path.join(tmp, `state-${Math.random().toString(36).slice(2)}.json`),
     now: () => nowRef.t,
@@ -63,6 +63,25 @@ const DEF = (over = {}) => ({
   prompt: '汇总今天要做的事',
   enabled: true,
   defHash: 'h1',
+  ...over,
+})
+
+const ONCE = (over = {}) => ({
+  uid: 'u1',
+  appId: 'app1',
+  openId: 'ou_x',
+  id: 'once-11111111-2222-4333-8444-555555555555',
+  kind: 'once',
+  name: '合同提醒',
+  runAt: '2026-08-06T12:00:00.000Z',
+  timezone: 'Asia/Shanghai',
+  prompt: '提醒我检查合同进度',
+  recipient: 'self',
+  sendAs: 'bot',
+  actionType: 'reminder',
+  status: 'pending',
+  enabled: true,
+  defHash: 'once-h1',
   ...over,
 })
 
@@ -219,4 +238,185 @@ test('有统一主动任务入口时，定时任务不再绕过公平容量与�
   assert.equal(calls[0].source, 'schedule')
   assert.equal(calls[0].receiveIdType, 'open_id')
   assert.ok(calls[0].prompt.includes('系统自动发起'))
+})
+
+test('一次性提醒：到点直接发给本人，不唤起 LLM，并回报 messageId', async () => {
+  const nowRef = { t: fixedNow('2026-08-06T11:59:00Z') }
+  const sent = []
+  const reports = []
+  const stateFile = path.join(tmp, 'state-once-direct.json')
+  const scheduler = createScheduler({
+    fetchDefs: async () => ({ ok: true, schedules: [ONCE()] }),
+    getHandle: () => ({
+      client: {},
+      health: { connected: true },
+      runProactiveTask: async () => assert.fail('一次性固定提醒不得烧 LLM'),
+    }),
+    sendCard: async (_client, openId, card, requestUuid, receiveIdType) => {
+      sent.push({ openId, card, requestUuid, receiveIdType })
+      return 'om_once_1'
+    },
+    reportResult: async (uid, id, result) => reports.push({ uid, id, result }),
+    stateFile,
+    now: () => nowRef.t,
+    log: () => {},
+  })
+  await scheduler.tickOnce()
+  assert.equal(sent.length, 0)
+  nowRef.t = fixedNow('2026-08-06T12:00:05Z')
+  await scheduler.tickOnce()
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].openId, 'ou_x')
+  assert.equal(sent[0].receiveIdType, 'open_id')
+  assert.equal(sent[0].card.body, '提醒我检查合同进度')
+  assert.match(sent[0].requestUuid, /^sched-once-/)
+  assert.equal(reports[0].result.status, 'delivered')
+  assert.equal(reports[0].result.messageId, 'om_once_1')
+
+  const restarted = createScheduler({
+    fetchDefs: async () => ({ ok: true, schedules: [ONCE()] }),
+    getHandle: () => ({ client: {}, health: { connected: true } }),
+    sendCard: async () => assert.fail('重启后不得重复发送已送达提醒'),
+    stateFile,
+    now: () => nowRef.t + 60_000,
+    log: () => {},
+  })
+  await restarted.tickOnce()
+})
+
+test('一次性提醒：授权跨用户使用来源 Bot + 目标 union_id，不退回创建者 open_id', async () => {
+  const nowRef = { t: fixedNow('2026-08-05T12:00:05Z') }
+  const sent = []
+  const def = ONCE({
+    runAt: '2026-08-05T12:00:00.000Z',
+    recipient: 'user:u-owner',
+    recipientUid: 'u-owner',
+    recipientName: '川哥',
+    receiveId: 'on_owner',
+    receiveIdType: 'union_id',
+  })
+  const scheduler = createScheduler({
+    fetchDefs: async () => ({ ok: true, schedules: [def] }),
+    getHandle: (appId) => ({ appId, client: { source: appId }, health: { connected: true } }),
+    sendCard: async (client, receiveId, _card, _requestUuid, receiveIdType) => {
+      sent.push({ source: client.source, receiveId, receiveIdType })
+      return 'om_cross_user'
+    },
+    reportResult: async () => {},
+    stateFile: path.join(tmp, 'state-once-cross-user.json'),
+    now: () => nowRef.t,
+    log: () => {},
+  })
+  await scheduler.tickOnce()
+  assert.deepEqual(sent, [{ source: 'app1', receiveId: 'on_owner', receiveIdType: 'union_id' }])
+})
+
+test('一次性提醒：飞书 230013 是永久失败，点名可用范围且不重试', async () => {
+  const reports = []
+  let attempts = 0
+  const error = new Error('Request failed with status code 400')
+  error.response = { data: { code: 230013, msg: 'Bot has NO availability to this user.' } }
+  const scheduler = createScheduler({
+    fetchDefs: async () => ({ ok: true, schedules: [ONCE({ runAt: '2026-08-05T12:00:00.000Z' })] }),
+    getHandle: () => ({ client: {}, health: { connected: true } }),
+    sendCard: async () => { attempts += 1; throw error },
+    reportResult: async (_uid, _id, result) => reports.push(result),
+    stateFile: path.join(tmp, 'state-once-unavailable.json'),
+    now: () => fixedNow('2026-08-05T12:00:05Z'),
+    log: () => {},
+  })
+  await scheduler.tickOnce()
+  await scheduler.tickOnce()
+  assert.equal(attempts, 1)
+  assert.equal(reports[0].status, 'failed')
+  assert.match(reports[0].error, /230013/)
+  assert.match(reports[0].error, /可用范围/)
+})
+
+test('一次性提醒 UID 灰度名单只放行指定租户', async () => {
+  let sent = 0
+  const scheduler = createScheduler({
+    fetchDefs: async () => ({ ok: true, schedules: [ONCE()] }),
+    getHandle: () => ({ client: {}, health: { connected: true } }),
+    sendCard: async () => { sent += 1 },
+    stateFile: path.join(tmp, 'state-once-uid-gate.json'),
+    now: () => fixedNow('2026-08-06T12:00:05Z'),
+    onceAllowedUids: 'u-other',
+    log: () => {},
+  })
+  await scheduler.tickOnce()
+  assert.equal(sent, 0)
+})
+
+test('一次性提醒：发送失败在迟到窗口内重试，幂等键稳定且最多只成功一次', async () => {
+  const nowRef = { t: fixedNow('2026-08-06T12:00:01Z') }
+  const requestUuids = []
+  const reports = []
+  let attempts = 0
+  const scheduler = createScheduler({
+    fetchDefs: async () => ({ ok: true, schedules: [ONCE()] }),
+    getHandle: () => ({ client: {}, health: { connected: true } }),
+    sendCard: async (_client, _openId, _card, requestUuid) => {
+      requestUuids.push(requestUuid)
+      attempts += 1
+      if (attempts === 1) throw new Error('temporary send failure')
+      return 'om_retry_ok'
+    },
+    reportResult: async (_uid, _id, result) => reports.push(result),
+    stateFile: path.join(tmp, 'state-once-retry.json'),
+    now: () => nowRef.t,
+    log: () => {},
+  })
+  await scheduler.tickOnce()
+  assert.equal(attempts, 1)
+  assert.equal(reports.length, 0, '可重试失败不该提前报终态')
+  nowRef.t += 16_000
+  await scheduler.tickOnce()
+  assert.equal(attempts, 2)
+  assert.equal(requestUuids[0], requestUuids[1], '重试必须复用稳定幂等键')
+  assert.equal(reports[0].status, 'delivered')
+  await scheduler.tickOnce()
+  assert.equal(attempts, 2, '送达后不得再次发送')
+})
+
+test('一次性提醒：超过 30 分钟只记 missed，不迟到骚扰用户', async () => {
+  const reports = []
+  const scheduler = createScheduler({
+    fetchDefs: async () => ({ ok: true, schedules: [ONCE()] }),
+    getHandle: () => ({ client: {}, health: { connected: true } }),
+    sendCard: async () => assert.fail('过补发窗口不得发送'),
+    reportResult: async (_uid, _id, result) => reports.push(result),
+    stateFile: path.join(tmp, 'state-once-missed.json'),
+    now: () => fixedNow('2026-08-06T12:31:00Z'),
+    log: () => {},
+  })
+  await scheduler.tickOnce()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(reports[0].status, 'missed')
+  assert.match(reports[0].error, /30 分钟/)
+})
+
+test('一次性提醒熔断关闭时不触发，且不影响每日任务定义', async () => {
+  const nowRef = { t: fixedNow('2026-08-06T12:01:00+08:00') }
+  let defs = [ONCE()]
+  let sent = 0
+  const scheduler = createScheduler({
+    fetchDefs: async () => ({ ok: true, schedules: defs }),
+    getHandle: () => ({
+      client: {}, health: { connected: true },
+      runScheduledTask: async () => 'daily-ok',
+    }),
+    sendCard: async () => { sent += 1 },
+    stateFile: path.join(tmp, 'state-once-disabled.json'),
+    now: () => nowRef.t,
+    onceEnabled: false,
+    log: () => {},
+  })
+  await scheduler.tickOnce()
+  assert.equal(sent, 0)
+  defs = [DEF({ hhmm: '12:02', defHash: 'daily-after-once-off' })]
+  await scheduler.tickOnce()
+  nowRef.t = fixedNow('2026-08-06T12:02:01+08:00')
+  await scheduler.tickOnce()
+  assert.equal(sent, 1, '关闭一次性提醒不应关闭每日任务')
 })

@@ -55,6 +55,7 @@ import {
   readUnionId,
 } from './lib/feishu-identity.mjs'
 import { createRegisterFlows } from './lib/register-flows.mjs'
+import { loadReminderGrants, resolveReminderRecipient } from './lib/reminder-grants.mjs'
 import { createSessions } from './lib/session.mjs'
 import { publishPlatformSkill } from './lib/skills-publish.mjs'
 import { createSkillsStore } from './lib/skills-store.mjs'
@@ -64,6 +65,11 @@ import { createTokenManager } from './lib/token-manager.mjs'
 import { createTunnelProbe } from './lib/tunnel-probe.mjs'
 import { createVault, loadVaultKey } from './lib/vault.mjs'
 import { H_VERSION } from './lib/version.mjs'
+import {
+  newOnceSchedule,
+  publicSchedule,
+  scheduleDefinitionHashInput,
+} from '../lib/schedule-contract.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -454,6 +460,7 @@ async function main() {
   const HOST = process.env.HOST || '127.0.0.1'
   const BASE_URL = (process.env.BASE_URL || 'https://ai.kidshub.cn').replace(/\/$/, '')
   const DATA_DIR = process.env.DATA_DIR || '/srv/h-control/data'
+  const REMINDER_GRANTS_FILE = process.env.REMINDER_GRANTS_FILE || path.join(DATA_DIR, 'reminder-recipient-grants.json')
   const ISSUE_TRACKER_URL = String(process.env.H_ISSUE_TRACKER_URL || '').trim()
   const SERVICE_TOKEN = process.env.SERVICE_TOKEN || ''
   const SESSION_SECRET = process.env.SESSION_SECRET || ''
@@ -1330,18 +1337,111 @@ async function main() {
                 uid: u.uid,
                 appId: u.appId,
                 openId: u.openId || '',
+                id: sch.id || null,
+                kind: sch.kind === 'once' ? 'once' : 'daily',
                 name: sch.name,
                 hhmm: sch.hhmm,
+                runAt: sch.runAt || null,
+                timezone: sch.timezone || 'Asia/Shanghai',
                 prompt: sch.prompt,
+                recipient: sch.recipient || 'self',
+                recipientUid: sch.recipientUid || u.uid,
+                recipientName: sch.recipientName || u.name || u.uid,
+                receiveId: sch.receiveId || u.openId || '',
+                receiveIdType: sch.receiveIdType || 'open_id',
+                sendAs: sch.sendAs || 'bot',
+                actionType: sch.actionType || (sch.kind === 'once' ? 'reminder' : 'proactive_task'),
+                status: sch.status || (enabled ? 'active' : 'cancelled'),
                 enabled,
                 defHash: crypto
                   .createHash('sha1')
-                  .update(`${sch.name}|${sch.hhmm}|${sch.prompt}|${enabled}`, 'utf8')
+                  .update(scheduleDefinitionHashInput(sch), 'utf8')
                   .digest('hex'),
               })
             }
           }
           return json(res, 200, { ok: true, schedules })
+        }
+        if (req.method === 'POST' && p === '/internal/schedule-action') {
+          const body = await readBody(req)
+          const uid = String(body.uid || '').trim()
+          const action = String(body.action || '').trim()
+          const user = store.get(uid)
+          if (!user?.appId || !user?.openId) {
+            return json(res, 404, { ok: false, error: '用户尚未激活 Bot 或缺少私聊身份' })
+          }
+          if (action === 'list') {
+            return json(res, 200, {
+              ok: true,
+              schedules: store.listSchedules(uid).map(publicSchedule),
+            })
+          }
+          if (action === 'create') {
+            const activeCount = store.listSchedules(uid).filter((schedule) =>
+              schedule.enabled !== false && !['delivered', 'failed', 'missed', 'cancelled'].includes(schedule.status),
+            ).length
+            if (activeCount >= 5) return json(res, 400, { ok: false, error: '每人最多 5 个启用中的定时任务' })
+            let schedule
+            try {
+              const grants = await loadReminderGrants(REMINDER_GRANTS_FILE)
+              const resolvedRecipient = resolveReminderRecipient({
+                sender: user,
+                requested: body.recipient,
+                users: store.list(),
+                grants,
+              })
+              schedule = newOnceSchedule(body, { resolvedRecipient })
+            } catch (error) {
+              return json(res, 400, { ok: false, error: String(error?.message || error).slice(0, 160) })
+            }
+            await store.createOnceSchedule(uid, schedule)
+            log('once schedule created', `uid=${uid}`, schedule.id, schedule.runAt, `recipient=${schedule.recipient}`)
+            return json(res, 200, { ok: true, schedule: publicSchedule(schedule) })
+          }
+          if (action === 'cancel') {
+            const id = String(body.id || '').trim()
+            const current = store.listSchedules(uid).find((schedule) => schedule.id === id)
+            if (!current) return json(res, 404, { ok: false, error: '提醒不存在' })
+            if (current.kind !== 'once') return json(res, 400, { ok: false, error: '该接口只取消一次性提醒' })
+            if (['delivered', 'failed', 'missed'].includes(current.status)) {
+              return json(res, 409, { ok: false, error: `提醒已是终态：${current.status}` })
+            }
+            const schedule = await store.updateScheduleById(uid, id, {
+              status: 'cancelled',
+              enabled: false,
+              cancelledAt: new Date().toISOString(),
+            })
+            log('once schedule cancelled', `uid=${uid}`, id)
+            return json(res, 200, { ok: true, schedule: publicSchedule(schedule) })
+          }
+          return json(res, 400, { ok: false, error: '未知 schedule action' })
+        }
+        if (req.method === 'POST' && p === '/internal/schedule-result') {
+          const body = await readBody(req)
+          const uid = String(body.uid || '').trim()
+          const id = String(body.id || '').trim()
+          const status = String(body.status || '').trim()
+          if (!['delivered', 'failed', 'missed'].includes(status)) {
+            return json(res, 400, { ok: false, error: '非法提醒状态' })
+          }
+          const current = store.listSchedules(uid).find((schedule) => schedule.id === id)
+          if (!current) return json(res, 404, { ok: false, error: '提醒不存在' })
+          if (['delivered', 'failed', 'missed', 'cancelled'].includes(current.status)) {
+            if (current.status === status) {
+              return json(res, 200, { ok: true, schedule: publicSchedule(current), idempotent: true })
+            }
+            return json(res, 409, { ok: false, error: `提醒已是终态：${current.status}` })
+          }
+          const fields = {
+            status,
+            enabled: false,
+            messageId: status === 'delivered' ? String(body.messageId || '').slice(0, 128) || null : null,
+            deliveredAt: status === 'delivered' ? new Date().toISOString() : null,
+            lastError: status === 'delivered' ? null : String(body.error || '').slice(0, 240) || null,
+          }
+          const schedule = await store.updateScheduleById(uid, id, fields)
+          log('once schedule result', `uid=${uid}`, id, status)
+          return json(res, 200, { ok: true, schedule: publicSchedule(schedule) })
         }
         if (req.method === 'GET' && p === '/internal/users') {
           // dev198 同步器拉取：返回全部 user + active 标志（同步器据此合并，
@@ -2700,7 +2800,7 @@ async function main() {
           if (!/^[\u4e00-\u9fa5A-Za-z0-9_-]{1,20}$/.test(name)) {
             return json(res, 400, { ok: false, error: '任务名 1-20 字（中英文/数字/-_）' })
           }
-          const cur = store.listSchedules(uid).find((x) => x.name === name)
+          const cur = store.listSchedules(uid).find((x) => x.kind !== 'once' && x.name === name)
           const hhmm = body.hhmm !== undefined ? String(body.hhmm) : cur?.hhmm
           if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(hhmm || '')) {
             return json(res, 400, { ok: false, error: '时间格式须为 HH:MM（24 小时制）' })
@@ -2710,7 +2810,10 @@ async function main() {
             return json(res, 400, { ok: false, error: '任务内容 1-2000 字' })
           }
           const enabled = body.enabled !== undefined ? body.enabled !== false : (cur ? cur.enabled !== false : true)
-          if (!cur && store.listSchedules(uid).length >= 5) {
+          const activeCount = store.listSchedules(uid).filter((schedule) =>
+            schedule.enabled !== false && !['delivered', 'failed', 'missed', 'cancelled'].includes(schedule.status),
+          ).length
+          if (!cur && activeCount >= 5) {
             return json(res, 400, { ok: false, error: '每人最多 5 个定时任务' })
           }
           await store.saveSchedule(uid, { name, hhmm, prompt, enabled })
@@ -2722,6 +2825,21 @@ async function main() {
           const okDel = await store.deleteSchedule(uid, String(body.name || ''))
           if (okDel) log('schedule deleted', `uid=${uid}`, String(body.name || ''))
           return json(res, 200, { ok: okDel })
+        }
+        if (req.method === 'POST' && p === '/api/schedule-cancel') {
+          const body = await readBody(req)
+          const id = String(body.id || '').trim()
+          const current = store.listSchedules(uid).find((schedule) => schedule.id === id)
+          if (!current) return json(res, 404, { ok: false, error: '提醒不存在' })
+          if (current.kind !== 'once') return json(res, 400, { ok: false, error: '该任务不是一次性提醒' })
+          if (['delivered', 'failed', 'missed'].includes(current.status)) {
+            return json(res, 409, { ok: false, error: `提醒已是终态：${current.status}` })
+          }
+          const schedule = await store.updateScheduleById(uid, id, {
+            status: 'cancelled', enabled: false, cancelledAt: new Date().toISOString(),
+          })
+          log('once schedule cancelled by dashboard', `uid=${uid}`, id)
+          return json(res, 200, { ok: true, schedule: publicSchedule(schedule) })
         }
         if (req.method === 'POST' && p === '/api/engine-model') {
           const body = await readBody(req)

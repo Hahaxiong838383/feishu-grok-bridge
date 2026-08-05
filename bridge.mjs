@@ -40,6 +40,10 @@ import {
 } from './lib/chat-history.mjs'
 import { MessageDedupe } from './lib/dedupe.mjs'
 import { createControlClient } from './lib/control-client.mjs'
+import {
+  ensureScheduleCliInstalled,
+  startScheduleActionGateway,
+} from './lib/schedule-action-gateway.mjs'
 import { createSkillsSync } from './lib/skills-sync.mjs'
 import {
   classifyMode,
@@ -180,7 +184,7 @@ import {
 import { spawn } from 'node:child_process'
 import { matchCommand } from './lib/command-probe.mjs'
 import { GreetingState } from './lib/greeting-state.mjs'
-import { createScheduler } from './lib/schedule-runner.mjs'
+import { createScheduler, parseOnceReminderUidAllowlist } from './lib/schedule-runner.mjs'
 import { evolveRoot } from './lib/evolve-log.mjs'
 import { createStreamCard } from './lib/stream-card.mjs'
 import {
@@ -2050,16 +2054,6 @@ async function startApp(cred, ctx, shared) {
     }
   }
 
-  // per-App runner：user app 注入受限 GROK_ALLOWED_ROOTS；owner 不注入 = 零变化
-  const runnerExtraEnv =
-    ctx.kind === 'user' &&
-    Array.isArray(ctx.allowedRoots) &&
-    ctx.allowedRoots.length
-      ? {
-          GROK_ALLOWED_ROOTS: ctx.allowedRoots.join(':'),
-          BRIDGE_ENGINE: ctx.engine,
-        }
-      : {}
   // H-P1.3：user app 的引擎进程跑进 bwrap OS 沙箱（挂载矩阵只含用户树 +
   // 只读平台层，owner 路径物理不可达）。owner sandbox=null = spawn 零变化。
   // D1：user 属于某 org → 挂 L1 组织层 skills（/srv/h-platform/orgs/<org>）。
@@ -2071,6 +2065,52 @@ async function startApp(cred, ctx, shared) {
             : null,
         })
       : null
+  const onceReminderUids = parseOnceReminderUidAllowlist(process.env.H_ONCE_REMINDER_UIDS)
+  const onceRemindersEnabled = process.env.H_ONCE_REMINDERS !== '0' &&
+    (!onceReminderUids || onceReminderUids.has(ctx.uid))
+  const sharedRoot = process.env.H_SHARED_ROOT || '/srv/h-platform/shared'
+  const scheduleCliHost = sandbox && onceRemindersEnabled
+    ? await ensureScheduleCliInstalled({
+        sourceFile: path.join(ROOT, 'scripts', 'h-schedule.mjs'),
+        sharedRoot,
+        log,
+      }).catch((error) => {
+        log('schedule cli install fail', `uid=${ctx.uid}`, String(error?.message || error).slice(0, 140))
+        return ''
+      })
+    : ''
+  const scheduleGateway = sandbox && ctx.uid && onceRemindersEnabled
+    ? await startScheduleActionGateway({
+        uid: ctx.uid,
+        userRoot: sandbox.userRootHost,
+        controlClient,
+        log,
+      }).catch((error) => {
+        log('schedule action gateway disabled', `uid=${ctx.uid}`, String(error?.message || error).slice(0, 140))
+        return null
+      })
+    : null
+  // per-App runner：user app 注入受限 roots + 租户专属提醒 socket。socket 位于
+  // 用户自己的根目录，别的租户在 bwrap 里物理不可见；控制面 token 不进沙箱。
+  const runnerExtraEnv =
+    ctx.kind === 'user' &&
+    Array.isArray(ctx.allowedRoots) &&
+    ctx.allowedRoots.length
+      ? {
+          GROK_ALLOWED_ROOTS: ctx.allowedRoots.join(':'),
+          BRIDGE_ENGINE: ctx.engine,
+          ...(scheduleGateway && scheduleCliHost
+            ? {
+                H_SCHEDULE_SOCKET: sandbox.runtime === 'native'
+                  ? scheduleGateway.socketPath
+                  : path.join(sandbox.home, '.h-s'),
+                H_SCHEDULE_CLI: sandbox.runtime === 'native'
+                  ? scheduleCliHost
+                  : '/shared/bin/h-schedule',
+              }
+            : {}),
+        }
+      : {}
   if (ctx.kind === 'user' && ctx.uid) {
     runtimeByUid.set(ctx.uid, {
       mode: sandbox?.runtime || 'native',
@@ -4629,6 +4669,7 @@ async function startApp(cred, ctx, shared) {
       outboxRetryTimer = null
       await placementLease?.stop?.()
       placementLease = null
+      await scheduleGateway?.close?.()
     },
   }
   return handle
@@ -5658,13 +5699,17 @@ async function main() {
     const scheduler = createScheduler({
       fetchDefs: () => controlClient.fetchSchedules(),
       getHandle: (appId) => handles.find((x) => x.appId === appId),
-      sendCard: (client, openId, card) => sender.sendCard(client, openId, card, 'open_id'),
+      sendCard: (client, receiveId, card, requestUuid = '', receiveIdType = 'open_id') =>
+        sender.sendCard(client, receiveId, card, receiveIdType, requestUuid),
+      reportResult: (uid, id, result) => controlClient.reportScheduleResult(uid, id, result),
+      onceEnabled: process.env.H_ONCE_REMINDERS !== '0',
+      onceAllowedUids: process.env.H_ONCE_REMINDER_UIDS,
       stateFile: path.join(evolveRoot(ROOT), 'schedule-state.json'),
       log,
       tickMs: Number(process.env.H_SCHEDULE_TICK_MS || 60_000),
     })
     scheduler.start()
-    log('scheduler started', 'tick=60s')
+    log('scheduler started', `tick=${Number(process.env.H_SCHEDULE_TICK_MS || 60_000)}ms`)
   }
 
   /**
