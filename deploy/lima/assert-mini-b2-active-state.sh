@@ -35,7 +35,7 @@ if grep -Fq "$NATIVE_ROOT" "$env_file"; then
   fail "native deploy root leaked into active mini-b2.env"
 fi
 
-python3 - "$env_file" "$STATE_ROOT/workspace" <<'PY'
+DURABLE_SUMMARY=$(python3 - "$env_file" "$STATE_ROOT/workspace" <<'PY'
 import sys
 
 env_file, workspace_root = sys.argv[1:]
@@ -64,6 +64,9 @@ if wrong:
 # 否则就是把字面量当校验结果（2026-08-05 我自己的探针刚犯过）。
 print(f'durable_keys={len(keys)}')
 PY
+)
+printf '%s\n' "$DURABLE_SUMMARY"
+DURABLE_COUNT=${DURABLE_SUMMARY#durable_keys=}
 
 meta_file="$APP_ROOT/.deploy-meta.json"
 [ -f "$meta_file" ] || fail "deploy meta missing"
@@ -85,4 +88,4 @@ node "$meta_check" --root "$APP_ROOT" --check >/dev/null \
   || fail "deploy manifest check failed"
 
 [ -S "$STATE_ROOT/runtime/runner-worker.sock" ] || fail "runner worker socket missing"
-printf 'active-state=ready commit=%s durable=17\n' "${EXPECTED_COMMIT:0:12}"
+printf 'active-state=ready commit=%s durable=%s\n' "${EXPECTED_COMMIT:0:12}" "$DURABLE_COUNT"

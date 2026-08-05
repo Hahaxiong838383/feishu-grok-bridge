@@ -61,33 +61,75 @@ import json, sys
 
 health = json.load(open(sys.argv[1], encoding='utf-8'))
 expected_commit, expected_contract, uid = sys.argv[2:]
-deploy = health.get('deploy') or {}
-outbox = health.get('deliveryOutbox') or {}
-runner = health.get('runnerWorker') or {}
-orphan = health.get('orphanRecovery') or {}
-apps = health.get('apps') or {}
-matches = [app for app in apps.values() if app.get('uid') == uid]
+
+missing = []
+sentinel = object()
+
+def required(obj, key, path):
+    if not isinstance(obj, dict) or key not in obj:
+        missing.append(path)
+        return sentinel
+    return obj[key]
+
+ok_value = required(health, 'ok', 'ok')
+connected = required(health, 'connected', 'connected')
+execution_site = required(health, 'executionSite', 'executionSite')
+contract = required(health, 'behaviorContractVersion', 'behaviorContractVersion')
+queue_depth = required(health, 'queueDepthTotal', 'queueDepthTotal')
+active_sessions = required(health, 'activeSessions', 'activeSessions')
+live_sessions = required(health, 'liveGrokSessions', 'liveGrokSessions')
+deploy = required(health, 'deploy', 'deploy')
+outbox = required(health, 'deliveryOutbox', 'deliveryOutbox')
+runner = required(health, 'runnerWorker', 'runnerWorker')
+orphan = required(health, 'orphanRecovery', 'orphanRecovery')
+apps = required(health, 'apps', 'apps')
+
+deploy_commit = required(deploy, 'commit', 'deploy.commit')
+deploy_dirty = required(deploy, 'dirty', 'deploy.dirty')
+outbox_pending = required(outbox, 'pending', 'deliveryOutbox.pending')
+outbox_retrying = required(outbox, 'retrying', 'deliveryOutbox.retrying')
+runner_connected = required(runner, 'connected', 'runnerWorker.connected')
+runner_registered = required(runner, 'registeredApps', 'runnerWorker.registeredApps')
+runner_pending = required(runner, 'pending', 'runnerWorker.pending')
+runner_active = required(runner, 'active', 'runnerWorker.active')
+runner_children = required(runner, 'children', 'runnerWorker.children')
+runner_leases = required(runner, 'leases', 'runnerWorker.leases')
+orphan_total = required(orphan, 'total', 'orphanRecovery.total')
+
+matches = [] if apps is sentinel or not isinstance(apps, dict) else [
+    (app_id, app) for app_id, app in apps.items() if isinstance(app, dict) and app.get('uid') == uid
+]
+target = matches[0][1] if len(matches) == 1 else {}
+target_prefix = f"apps.{matches[0][0]}" if len(matches) == 1 else 'apps.<target>'
+target_connected = required(target, 'connected', f'{target_prefix}.connected') if len(matches) == 1 else sentinel
+target_error = required(target, 'lastError', f'{target_prefix}.lastError') if len(matches) == 1 else sentinel
+target_site = required(target, 'executionSite', f'{target_prefix}.executionSite') if len(matches) == 1 else sentinel
+target_contract = required(target, 'behaviorContractVersion', f'{target_prefix}.behaviorContractVersion') if len(matches) == 1 else sentinel
+
+if missing:
+    raise SystemExit('missing health keys: ' + ','.join(missing))
+
 checks = {
-    'ok': health.get('ok') is True,
-    'connected': health.get('connected') is True,
-    'site': health.get('executionSite') == 'mini',
-    'contract': health.get('behaviorContractVersion') == expected_contract,
-    'deploy_commit': deploy.get('commit') == expected_commit,
-    'deploy_clean': deploy.get('dirty') is False,
-    'queue_idle': health.get('queueDepthTotal', 0) == 0 and health.get('activeSessions', 0) == 0,
-    'outbox_idle': outbox.get('pending', 0) == 0 and outbox.get('retrying', 0) == 0,
-    'runner_connected': runner.get('connected') is True and runner.get('registeredApps', 0) >= 1,
-    'runner_idle': runner.get('pending', 0) == 0 and runner.get('active', 0) == 0 and runner.get('children', 0) == 0,
-    'orphan_empty': orphan.get('total', 0) == 0,
+    'ok': ok_value is True,
+    'connected': connected is True,
+    'site': execution_site == 'mini',
+    'contract': contract == expected_contract,
+    'deploy_commit': deploy_commit == expected_commit,
+    'deploy_clean': deploy_dirty is False,
+    'queue_idle': queue_depth == 0 and active_sessions == 0 and live_sessions == 0,
+    'outbox_idle': outbox_pending == 0 and outbox_retrying == 0,
+    'runner_connected': runner_connected is True and isinstance(runner_registered, (int, float)) and runner_registered >= 1,
+    'runner_idle': runner_pending == 0 and runner_active == 0 and runner_children == 0 and runner_leases == 0,
+    'orphan_empty': orphan_total == 0,
     'target_unique': len(matches) == 1,
-    'target_connected': len(matches) == 1 and matches[0].get('connected') is True,
-    'target_clean': len(matches) == 1 and not matches[0].get('lastError'),
-    'target_site': len(matches) == 1 and matches[0].get('executionSite') == 'mini',
-    'target_contract': len(matches) == 1 and matches[0].get('behaviorContractVersion') == expected_contract,
+    'target_connected': len(matches) == 1 and target_connected is True,
+    'target_clean': len(matches) == 1 and target_error is None,
+    'target_site': len(matches) == 1 and target_site == 'mini',
+    'target_contract': len(matches) == 1 and target_contract == expected_contract,
 }
 failed = [name for name, ok in checks.items() if not ok]
 if failed:
-    raise SystemExit('health checks failed: ' + ','.join(failed))
+    raise SystemExit('health values invalid: ' + ','.join(failed))
 print(json.dumps({'ok': True, 'checks': checks}, ensure_ascii=False))
 PY
 

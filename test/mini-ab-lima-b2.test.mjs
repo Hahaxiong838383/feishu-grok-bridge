@@ -365,17 +365,20 @@ test('已割接态验证器真跑编排：状态、health、长任务三层依�
     behaviorContractVersion: expectedContract,
     queueDepthTotal: 0,
     activeSessions: 0,
+    liveGrokSessions: 0,
     deploy: { commit, dirty: false },
     deliveryOutbox: { pending: 0, retrying: 0 },
-    runnerWorker: { connected: true, registeredApps: 1, pending: 0, active: 0, children: 0 },
+    runnerWorker: { connected: true, registeredApps: 1, pending: 0, active: 0, children: 0, leases: 0 },
     orphanRecovery: { total: 0 },
     apps: {
       cli_test: { uid, connected: true, lastError: null, executionSite: 'mini', behaviorContractVersion: expectedContract },
     },
   })
-  const run = async ({ guardFail = false, b3Fail = false, healthCommit = expectedCommit } = {}) => {
+  const run = async ({ guardFail = false, b3Fail = false, healthCommit = expectedCommit, mutateHealth = null } = {}) => {
     await fs.writeFile(logFile, '')
-    await fs.writeFile(healthFile, JSON.stringify(health(healthCommit)))
+    const snapshot = health(healthCommit)
+    mutateHealth?.(snapshot)
+    await fs.writeFile(healthFile, JSON.stringify(snapshot))
     try {
       const result = await exec('bash', [
         verifier,
@@ -416,6 +419,18 @@ test('已割接态验证器真跑编排：状态、health、长任务三层依�
   assert.match(healthBlocked.stderr, /deploy_commit/)
   assert.doesNotMatch(healthBlocked.log, /verify-b3-long-task/)
 
+  const missingKey = await run({ mutateHealth: (snapshot) => { delete snapshot.queueDepthTotal } })
+  assert.notEqual(missingKey.code, 0)
+  assert.match(missingKey.stderr, /missing health keys: queueDepthTotal/)
+  assert.doesNotMatch(missingKey.stderr, /health values invalid/)
+  assert.doesNotMatch(missingKey.log, /verify-b3-long-task/)
+
+  const invalidValue = await run({ mutateHealth: (snapshot) => { snapshot.queueDepthTotal = 1 } })
+  assert.notEqual(invalidValue.code, 0)
+  assert.match(invalidValue.stderr, /health values invalid: queue_idle/)
+  assert.doesNotMatch(invalidValue.stderr, /missing health keys/)
+  assert.doesNotMatch(invalidValue.log, /verify-b3-long-task/)
+
   const b3Blocked = await run({ b3Fail: true })
   assert.notEqual(b3Blocked.code, 0)
   assert.match(b3Blocked.stderr, /b3 injected failure/)
@@ -437,7 +452,10 @@ test('升级 preflight 整个调用图只读，且回滚包记录两个 B2 Launc
 })
 
 test('已割接态验证器只读，不得包含任何服务启动、停止或割接动作', async () => {
+  const guard = await fs.readFile(path.join(root, 'deploy/lima/assert-mini-b2-active-state.sh'), 'utf8')
   const verifier = await fs.readFile(path.join(root, 'deploy/lima/verify-mini-b2-active.sh'), 'utf8')
+  assert.match(guard, /len\(keys\)/)
+  assert.doesNotMatch(guard, /durable=17/)
   assert.match(verifier, /assert-mini-b2-active-state\.sh/)
   assert.match(verifier, /verify-b3-long-task\.mjs/)
   assert.match(verifier, /--threshold-ms 120000/)
