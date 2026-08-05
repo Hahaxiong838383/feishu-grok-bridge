@@ -651,6 +651,18 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
       assert.match(result.payload.criteria[criterion].errors.join('\n'), message)
       assert.equal(result.sideEffect, false, `${criterion} 失败后仍触达闸门后哨兵`)
       assert.doesNotMatch(result.log, /\b(?:start|stop|restart|launchctl|cutover|rollback)\b/)
+      assert.doesNotMatch(`${result.stdout}\n${result.stderr}\n${result.log}`, new RegExp(controlToken))
+    }
+
+    for (const [label, mutate, message] of [
+      ['guest-env-missing-key', (state) => { state.guest.missingKey = 'GROK_CWD' }, /durable key missing list/],
+      ['guest-env-mode', (state) => { state.guest.envMode = 0o644 }, /mini-b2\.env mode/],
+      ['control-response-not-ok', (state) => { state.controlMode = 'unavailable' }, /control snapshot unavailable: response_not_ok/],
+    ]) {
+      const result = await run(mutate)
+      assert.notEqual(result.code, 0, `${label} 未被 Guest 真执行链路拦截`)
+      assert.match(JSON.stringify(result.payload.criteria), message, `${label} 未精确点名`)
+      assert.doesNotMatch(`${result.stdout}\n${result.stderr}\n${result.log}`, new RegExp(controlToken))
     }
 
     const passed = await run()
@@ -665,6 +677,7 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
       `/internal/app-placement?appId=${targetAppId}`,
       '/internal/users',
     ].sort())
+    assert.doesNotMatch(`${passed.stdout}\n${passed.stderr}\n${passed.log}`, new RegExp(controlToken))
   } finally {
     await new Promise((resolve) => control.close(resolve))
   }
