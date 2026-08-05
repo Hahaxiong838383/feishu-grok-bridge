@@ -468,6 +468,10 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
   await fs.mkdir(bin, { recursive: true })
   await fs.mkdir(path.join(stateRoot, 'config'), { recursive: true })
   await fs.mkdir(path.join(appRoot, 'deploy/lima'), { recursive: true })
+  await fs.copyFile(
+    path.join(root, 'deploy/lima/render-mini-b2-env.mjs'),
+    path.join(appRoot, 'deploy/lima/render-mini-b2-env.mjs'),
+  )
   await fs.writeFile(path.join(bin, 'uname'), '#!/bin/sh\necho Darwin\n', { mode: 0o755 })
   await fs.writeFile(path.join(bin, 'curl'), [
     '#!/bin/sh',
@@ -676,11 +680,28 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
     )
     assert.equal(snapshotUnavailable.payload.snapshotExitCodes.miniHealth, 7)
 
+    const source = await fs.readFile(preflight, 'utf8')
+    const degradedSource = source.replace(
+      "    'GROK_CWD', 'GROK_SESSION_MAP'",
+      "    'GROK_SESSION_MAP'",
+    )
+    assert.notEqual(degradedSource, source, '未能构造 checker 键表退化版本')
+    const degraded = path.join(temp, 'preflight-missing-checker-key.sh')
+    await fs.writeFile(degraded, degradedSource, { mode: 0o755 })
+    const dualSourceBlocked = await run(() => {}, { script: degraded })
+    assert.notEqual(dualSourceBlocked.code, 0, 'criterion09 dual-source mismatch was not detected')
+    assert.match(
+      dualSourceBlocked.payload.criteria.criterion09_durable_state_paths.errors.join('\n'),
+      /durable checker\/renderer key mismatch: checkerOnly= rendererOnly=GROK_CWD/,
+    )
+
     const passed = await run()
     assert.equal(passed.code, 0, passed.stderr)
     assert.equal(passed.payload.ok, true)
     assert.equal(Object.keys(passed.payload.criteria).length, 10)
     assert.equal(Object.values(passed.payload.criteria).every((entry) => entry.ok), true)
+    assert.equal(passed.payload.criteria.criterion09_durable_state_paths.current.checkerCount, 17)
+    assert.equal(passed.payload.criteria.criterion09_durable_state_paths.current.rendererCount, 17)
     assert.deepEqual(passed.payload.snapshotExitCodes, { miniHealth: 0, guestAndControl: 0 })
     assert.equal(passed.sideEffect, true)
     assert.match(passed.log, /curl http:\/\/127\.0\.0\.1:18775\/healthz/)

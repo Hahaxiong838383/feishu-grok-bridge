@@ -93,12 +93,36 @@ print(json.dumps({
     'durableState': {
         'envPresent': os.path.isfile(env_file),
         'envMode': mode,
-        'expectedCount': len(keys),
+        'checkerKeys': keys,
         'presentCount': len(values),
         'missing': missing,
         'outsideWorkspace': sorted(outside),
     },
 }, ensure_ascii=False))
+PY
+
+RENDER_OUTPUT=$(mktemp "${TMPDIR:-/tmp}/h-mini-b2-render.XXXXXX")
+trap 'rm -f "$RENDER_OUTPUT"' EXIT INT TERM
+node "$APP_ROOT/deploy/lima/render-mini-b2-env.mjs" \
+  --input /dev/null \
+  --output "$RENDER_OUTPUT" \
+  --source-root /nonexistent-h-mini-b2-source \
+  --app-root "$APP_ROOT" \
+  --state-root "$STATE_ROOT" \
+  --guest-home "${HOME:-/home/lima}"
+python3 - "$RENDER_OUTPUT" "$STATE_ROOT/workspace" <<'PY'
+import json, sys
+
+env_file, workspace_root = sys.argv[1:]
+keys = []
+for raw in open(env_file, encoding='utf-8'):
+    if '=' not in raw or raw.lstrip().startswith('#'):
+        continue
+    key, value = raw.rstrip('\n').split('=', 1)
+    value = value.strip().strip('"').strip("'")
+    if value.startswith(workspace_root):
+        keys.append(key)
+print(json.dumps({'kind': 'renderer', 'workspaceKeys': sorted(keys)}, ensure_ascii=False))
 PY
 
 node --env-file="$ENV_FILE" --input-type=module - "$TARGET_APP_ID" "$TARGET_UID" <<'NODE'
@@ -201,6 +225,7 @@ def load_guest(path):
 mini = load_json(mini_file)
 guest_parts = load_guest(guest_file)
 guest = guest_parts.get('guest')
+renderer = guest_parts.get('renderer')
 control = guest_parts.get('control')
 
 def read(obj, path, errors, source):
@@ -354,18 +379,31 @@ criteria['criterion08_deploy_meta_truth'] = item({
 errors = []
 env_present = read(guest, 'durableState.envPresent', errors, 'guest state')
 env_mode = read(guest, 'durableState.envMode', errors, 'guest state')
-expected_count = read(guest, 'durableState.expectedCount', errors, 'guest state')
+checker_keys = read(guest, 'durableState.checkerKeys', errors, 'guest state')
+renderer_keys = read(renderer, 'workspaceKeys', errors, 'renderer')
 present_count = read(guest, 'durableState.presentCount', errors, 'guest state')
 missing_keys = read(guest, 'durableState.missing', errors, 'guest state')
 outside_keys = read(guest, 'durableState.outsideWorkspace', errors, 'guest state')
+checker_set = set(checker_keys) if isinstance(checker_keys, list) else set()
+renderer_set = set(renderer_keys) if isinstance(renderer_keys, list) else set()
+checker_only = sorted(checker_set - renderer_set)
+renderer_only = sorted(renderer_set - checker_set)
+if checker_only or renderer_only:
+    errors.append(
+        'durable checker/renderer key mismatch: '
+        + 'checkerOnly=' + ','.join(checker_only)
+        + ' rendererOnly=' + ','.join(renderer_only)
+    )
 mismatch(errors, 'mini-b2.env present', env_present, True)
 mismatch(errors, 'mini-b2.env mode', env_mode, '0600')
-mismatch(errors, 'durable key present count', present_count, expected_count)
+mismatch(errors, 'durable key present count', present_count, len(renderer_set))
 mismatch(errors, 'durable key missing list', missing_keys, [])
 mismatch(errors, 'durable keys outside workspace', outside_keys, [])
 criteria['criterion09_durable_state_paths'] = item({
-    'envPresent': env_present, 'envMode': env_mode, 'expectedCount': expected_count,
+    'envPresent': env_present, 'envMode': env_mode,
+    'checkerCount': len(checker_set), 'rendererCount': len(renderer_set),
     'presentCount': present_count, 'missing': missing_keys, 'outsideWorkspace': outside_keys,
+    'checkerOnly': checker_only, 'rendererOnly': renderer_only,
 }, errors)
 
 errors = []
