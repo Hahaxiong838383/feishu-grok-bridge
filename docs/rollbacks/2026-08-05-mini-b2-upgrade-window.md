@@ -205,14 +205,37 @@ state/
 
 ## 6. 维护窗口执行顺序
 
+> 🔴 **窗口内每一条命令都必须显式 `export NODE_BIN=<绝对路径>`。**
+> 非交互 ssh（`ssh mini-pub "..."`）的 PATH 里**没有 node**，而 `install-mini-bot.sh` 用
+> `NODE_BIN=${NODE_BIN:-$(command -v node)}` 找它、找不到就 fail。**这一步排在
+> 「停 VM 服务 + 删 marker」之后**，所以它失败＝VM 已下线而原生没起来，租户直接无服务。
+> 2026-08-05 真机窗口就是这么造成 **19:12:48–19:14:18、90 秒**的计划外停服。
+> 取值不要猜：读回滚包里备份的 `launchd/com.hplatform.mini-bot.bridge.plist`，
+> 它的 `PATH` 里 `dirname(NODE_BIN)` 就是上一次能跑起来的那个（本机实测
+> `/Users/rayman.chen/.local/bin/node`）。
+> 只有 `install-mini-b2-shadow.sh` / `verify-mini-b2-shadow.sh` 的 node 调用在
+> `limactl shell` 内（Guest 的 PATH 有 node），`sync-mini-b2-state.sh` 与
+> `cutover-mini-b2.sh` 不依赖 node——但统一 export 最省事，别逐个记。
+
 ### 6.1 先从活动 VM 安全回迁到原生
 
-使用目标新源中的回滚器，显式传 `PROJECT_ROOT` 和第一个回滚目录：
+使用目标新源中的回滚器，显式传 `PROJECT_ROOT`、`NODE_BIN` 和第一个回滚目录：
 
 ```bash
 export PROJECT_ROOT="$HOME/local/h-mini-b2-source-2eb827dd8aaa"
 export H_B2_ROLLBACK_DIR="$HOME/local/h-mini-b2-rollback-<timestamp>-pre-upgrade-to-native"
+export NODE_BIN=/Users/rayman.chen/.local/bin/node   # 见上方红框，禁止依赖 PATH
 "$PROJECT_ROOT/deploy/lima/rollback-mini-b2.sh" --confirm-rollback
+```
+
+若仍在 `Mini Bot install failed: node executable not found` 处失败：此时 VM 已停、marker
+已删、reverse sync 已完成，**不要重跑整个回滚器**（会重复 reverse sync）。补跑最后两步即可：
+
+```bash
+export NODE_BIN=/Users/rayman.chen/.local/bin/node
+PROJECT_ROOT="$HOME/local/h-platform-mini-bot" \
+  "$PROJECT_ROOT/deploy/launchd/install-mini-bot.sh"
+curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:18775/healthz   # 原生判据
 ```
 
 回迁成功判据：原生 healthz connected、目标 Bot 可用、VM marker absent、VM Bridge/Runner
@@ -225,6 +248,7 @@ export PROJECT_ROOT="$HOME/local/h-mini-b2-source-2eb827dd8aaa"
 export H_DEPLOY_COMMIT=2eb827dd8aaabee6f5f9e3223d47abe85f6f45a0
 export H_DEPLOY_BRANCH=codex/h-mini-ab-poc
 export H_DEPLOY_SOURCE_HOST=RaymanMacBook-Air
+export NODE_BIN=/Users/rayman.chen/.local/bin/node
 
 "$PROJECT_ROOT/deploy/lima/install-mini-b2-shadow.sh"
 "$PROJECT_ROOT/deploy/lima/sync-mini-b2-state.sh" shadow
@@ -241,6 +265,7 @@ export H_DEPLOY_SOURCE_HOST=RaymanMacBook-Air
 ```bash
 export PROJECT_ROOT="$HOME/local/h-mini-b2-source-2eb827dd8aaa"
 export H_B2_ROLLBACK_DIR="$HOME/local/h-mini-b2-rollback-<timestamp>-pre-recutover-to-vm"
+export NODE_BIN=/Users/rayman.chen/.local/bin/node
 "$PROJECT_ROOT/deploy/lima/cutover-mini-b2.sh" --confirm-cutover
 ```
 
@@ -298,11 +323,30 @@ OPS_ROOT="$HOME/local/h-mini-b2-verifier-<ops-sha12>"
 
 只有该脚本输出顶层 `ok=true`，本次升级才可判定完成。
 
-## 9. 本轮明确未执行
+## 9. 真机执行记录（2026-08-05 窗口，本方案已实际跑完）
 
-- 没有构建或上传新源目录。
-- 没有创建或修改回滚包。
-- 没有执行 `limactl`、`systemctl`、`launchctl`。
-- 没有同步状态、重启服务或进行割接。
-- 没有修改活动 VM `.deploy-meta.json`。
-- 没有触碰 Mini、dev198、owner Bot、用户数据、凭据和历史证据目录。
+> 上面的方案文本此前带着一节「本轮明确未执行」，那是**方案撰写时**的状态。窗口执行后它
+> 逐条变成假话，故整节替换为下面的执行记录。**计划文档一旦被执行，它的「未做」清单就是
+> 待失效资产**——别让它留在原地骗下一个读者。
+
+| 时刻（CST） | 事件 |
+|---|---|
+| 19:08 | 只读 preflight 十项全绿（`c6cd408` 版，含目标源双源对撞修复） |
+| 19:11 | 第一个站外回滚包建成并自校验；launchd 四态留证 |
+| **19:12:48** | 回滚器停 VM 服务、删 marker → **计划外停服开始** |
+| — | `install-mini-bot.sh` 因 `command -v node` 找不到 node 而 fail |
+| **19:14:18** | 显式传 `NODE_BIN` 补跑安装，原生 WS started → **停服结束，共 90 秒** |
+| 19:16:34 | 影子安装完成，deploy meta 真写 `2eb827d`/dirty=false/492 文件 |
+| 19:18 | 第二个站外回滚包建成；原生 23 项静止判据全过 |
+| 19:19:14.9 → 19:19:21.3 | `cutover-mini-b2.sh` 切换，**计划内中断 6.3 秒** |
+| 19:21:38 | 三通道回读一致；短任务真 Runner 验收通过（`grok-4.5`） |
+| 19:23:50 → 19:30:59 | 真实飞书长任务，`elapsedMs=120014`，`durationMs=428160` |
+| 19:31:29 | `verify-mini-b2-active.sh` 顶层 `ok=true`，healthChecks 16/16、longTask 10/10 |
+
+真实 messageId `om_x100b6805a1e2b0acb220a7ae1dd9110`；Outbox `delivery_acked`（11:30:59.420Z）
+与 TaskSessionLog `delivery_acked`（11:30:59.427Z）同一 ID，`task_completed`（.432Z）严格
+晚于送达确认 5ms。
+
+**事故根因与已落的护栏**：见第 6 节顶部红框。一句话——**闸门后置的失败会把「回滚」本身
+变成事故**：`install-mini-bot.sh` 排在「停 VM + 删 marker」之后，它一失败就是两边都没有。
+这类脚本的环境前提（这里是 `NODE_BIN`）必须在**动任何状态之前**校验，而不是等用到时才发现。
