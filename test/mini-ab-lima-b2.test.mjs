@@ -218,6 +218,225 @@ test('影子安装必须在任何覆盖动作前执行真闸门，verify 复用�
   assert.match(verify, /assert-mini-b2-shadow-state\.sh' ready/)
 })
 
+test('已割接态闸门真跑：marker、服务、状态根和 deploy meta 任一不符都阻断', async () => {
+  const guard = path.join(root, 'deploy/lima/assert-mini-b2-active-state.sh')
+  // macOS Unix socket 路径上限很短；走 /var/folders/... 会让测试 socket 路径被截断。
+  const temp = await fs.mkdtemp('/tmp/h-b2-active-guard-')
+  const bin = path.join(temp, 'bin')
+  const stateRoot = path.join(temp, 'state')
+  const appRoot = path.join(temp, 'app')
+  const nativeRoot = '/Users/test/local/h-platform-mini-bot'
+  const expectedCommit = '2eb827dd8aaabee6f5f9e3223d47abe85f6f45a0'
+  const inactiveFile = path.join(temp, 'inactive-unit')
+  const sentinel = path.join(temp, 'side-effect')
+  const socketPath = path.join(stateRoot, 'runtime/runner-worker.sock')
+  const durableKeys = [
+    'GROK_CWD', 'GROK_SESSION_MAP', 'GROK_MSG_DEDUPE', 'H_GREETING_STATE', 'ROLE_STICKY_FILE',
+    'EVOLVE_ROOT', 'H_SQLITE_STATE_FILE', 'H_SQLITE_BACKUP_DIR', 'H_SQLITE_MAINT_STATUS_FILE',
+    'H_DELIVERY_OUTBOX_ROOT', 'H_FOLLOW_UP_ROOT', 'H_RUNNER_RPC_ROOT', 'H_BASE_INTAKE_STATE_FILE',
+    'H_PROACTIVE_ACCEPTANCE_REQUEST_FILE', 'H_PROACTIVE_ACCEPTANCE_RESULT_FILE',
+    'H_EVOLVE_CARD_ACCEPTANCE_REQUEST_FILE', 'H_EVOLVE_CARD_ACCEPTANCE_RESULT_FILE',
+  ]
+  await fs.mkdir(bin, { recursive: true })
+  await fs.mkdir(path.join(stateRoot, 'config'), { recursive: true })
+  await fs.mkdir(path.dirname(socketPath), { recursive: true })
+  await fs.mkdir(appRoot, { recursive: true })
+  await fs.mkdir(path.join(appRoot, 'scripts'), { recursive: true })
+  await fs.writeFile(path.join(appRoot, 'scripts/write-deploy-meta.mjs'), '')
+  await fs.writeFile(path.join(bin, 'systemctl'), [
+    '#!/bin/sh',
+    'inactive=$(cat "$H_TEST_INACTIVE_UNIT" 2>/dev/null || true)',
+    'last=""',
+    'for arg in "$@"; do last=$arg; done',
+    'case "$*" in',
+    '  *is-active*) [ -n "$inactive" ] && [ "$last" = "$inactive" ] && exit 3; exit 0 ;;',
+    'esac',
+    'exit 0',
+  ].join('\n'), { mode: 0o755 })
+  await fs.writeFile(path.join(bin, 'node'), [
+    '#!/bin/sh',
+    '[ "${H_TEST_MANIFEST_FAIL:-0}" = 1 ] && exit 7',
+    'exit 0',
+  ].join('\n'), { mode: 0o755 })
+  const socketServer = net.createServer()
+  await new Promise((resolve, reject) => {
+    socketServer.once('error', reject)
+    socketServer.listen(socketPath, resolve)
+  })
+
+  const writeFixture = async ({ marker = true, leak = false, wrongKey = false, commit = expectedCommit, dirty = false } = {}) => {
+    const markerFile = path.join(stateRoot, 'config/mini-b2-enabled')
+    if (marker) await fs.writeFile(markerFile, 'enabled')
+    else await fs.rm(markerFile, { force: true })
+    const workspace = `${stateRoot}/workspace`
+    const env = durableKeys.map((key, index) => {
+      if (leak && key === 'GROK_CWD') return `${key}=${nativeRoot}/workspace`
+      if (wrongKey && index === 0) return `${key}=/opt/h-platform/app/workspace`
+      return `${key}=${workspace}/${key.toLowerCase()}`
+    }).join('\n')
+    const envFile = path.join(stateRoot, 'config/mini-b2.env')
+    await fs.writeFile(envFile, `${env}\n`, { mode: 0o600 })
+    await fs.chmod(envFile, 0o600)
+    await fs.writeFile(path.join(appRoot, '.deploy-meta.json'), JSON.stringify({ commit, dirty }))
+  }
+  const run = async (fixture = {}, inactiveUnit = '', manifestFail = false) => {
+    await writeFixture(fixture)
+    await fs.writeFile(inactiveFile, inactiveUnit)
+    await fs.rm(sentinel, { force: true })
+    try {
+      await exec('bash', [
+        '-c',
+        'set -e; bash "$1" "$2" "$3" "$4" "$5"; printf reached > "$6"',
+        'active-guard-test', guard, expectedCommit, stateRoot, nativeRoot, appRoot, sentinel,
+      ], {
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          H_TEST_INACTIVE_UNIT: inactiveFile,
+          H_TEST_MANIFEST_FAIL: manifestFail ? '1' : '0',
+        },
+      })
+      return { code: 0, stderr: '', sideEffect: true }
+    } catch (error) {
+      let sideEffect = true
+      try { await fs.access(sentinel) } catch { sideEffect = false }
+      return { code: error.code, stderr: String(error.stderr || ''), sideEffect }
+    }
+  }
+
+  try {
+    for (const unit of ['h-mini-b2-runner.service', 'h-mini-b2-bridge.service']) {
+      const result = await run({}, unit)
+      assert.notEqual(result.code, 0, `${unit} inactive 时已割接态闸门仍放行`)
+      assert.ok(result.stderr.includes(`${unit} must be active after cutover`), result.stderr)
+      assert.equal(result.sideEffect, false)
+    }
+    const cases = [
+      [{ marker: false }, /marker must be present/],
+      [{ leak: true }, /native deploy root leaked/],
+      [{ wrongKey: true }, /durable keys outside workspace root/],
+      [{ commit: '1111111111111111111111111111111111111111' }, /deploy commit mismatch/],
+      [{ dirty: true }, /dirty=false/],
+    ]
+    for (const [fixture, message] of cases) {
+      const result = await run(fixture)
+      assert.notEqual(result.code, 0, `错误状态被放行：${JSON.stringify(fixture)}`)
+      assert.match(result.stderr, message)
+      assert.equal(result.sideEffect, false)
+    }
+    const manifestFailed = await run({}, '', true)
+    assert.notEqual(manifestFailed.code, 0)
+    assert.match(manifestFailed.stderr, /deploy manifest check failed/)
+    assert.equal(manifestFailed.sideEffect, false)
+    const passed = await run()
+    assert.equal(passed.code, 0, `合法已割接态被误拦：${passed.stderr}`)
+    assert.equal(passed.sideEffect, true)
+  } finally {
+    await new Promise((resolve) => socketServer.close(resolve))
+  }
+})
+
+test('已割接态验证器真跑编排：状态、health、长任务三层依次 fail-closed', async () => {
+  const verifier = path.join(root, 'deploy/lima/verify-mini-b2-active.sh')
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-active-verifier-'))
+  const bin = path.join(temp, 'bin')
+  const logFile = path.join(temp, 'limactl.log')
+  const healthFile = path.join(temp, 'health.json')
+  const expectedCommit = '2eb827dd8aaabee6f5f9e3223d47abe85f6f45a0'
+  const expectedContract = '2026-08-04.2'
+  const uid = 'u-active-test'
+  await fs.mkdir(bin, { recursive: true })
+  await fs.writeFile(path.join(bin, 'uname'), '#!/bin/sh\necho Darwin\n', { mode: 0o755 })
+  await fs.writeFile(path.join(bin, 'curl'), '#!/bin/sh\ncat "$H_TEST_HEALTH_FILE"\n', { mode: 0o755 })
+  await fs.writeFile(path.join(bin, 'limactl'), [
+    '#!/bin/sh',
+    'printf "%s\\n" "$*" >> "$H_TEST_LIMACTL_LOG"',
+    'case "$*" in',
+    '  *"bash -s --"*) cat >/dev/null; [ "${H_TEST_GUARD_FAIL:-0}" = 1 ] && { echo "active guard injected failure" >&2; exit 9; }; echo active-state=ready; exit 0 ;;',
+    '  *verify-b3-long-task.mjs*) [ "${H_TEST_B3_FAIL:-0}" = 1 ] && { echo "b3 injected failure" >&2; exit 8; }; printf "%s\\n" ' + "'{\"ok\":true,\"checks\":{\"realFeishuInbound\":true}}'" + '; exit 0 ;;',
+    'esac',
+    'exit 0',
+  ].join('\n'), { mode: 0o755 })
+
+  const health = (commit = expectedCommit) => ({
+    ok: true,
+    connected: true,
+    executionSite: 'mini',
+    behaviorContractVersion: expectedContract,
+    queueDepthTotal: 0,
+    activeSessions: 0,
+    deploy: { commit, dirty: false },
+    deliveryOutbox: { pending: 0, retrying: 0 },
+    runnerWorker: { connected: true, registeredApps: 1, pending: 0, active: 0, children: 0 },
+    orphanRecovery: { total: 0 },
+    apps: {
+      cli_test: { uid, connected: true, lastError: null, executionSite: 'mini', behaviorContractVersion: expectedContract },
+    },
+  })
+  const run = async ({ guardFail = false, b3Fail = false, healthCommit = expectedCommit } = {}) => {
+    await fs.writeFile(logFile, '')
+    await fs.writeFile(healthFile, JSON.stringify(health(healthCommit)))
+    try {
+      const result = await exec('bash', [
+        verifier,
+        '--expected-commit', expectedCommit,
+        '--expected-contract', expectedContract,
+        '--uid', uid,
+        '--after', '2026-08-05T06:00:00Z',
+      ], {
+        env: {
+          ...process.env,
+          LIMACTL: path.join(bin, 'limactl'),
+          CURL_BIN: path.join(bin, 'curl'),
+          UNAME_BIN: path.join(bin, 'uname'),
+          H_TEST_HEALTH_FILE: healthFile,
+          H_TEST_LIMACTL_LOG: logFile,
+          H_TEST_GUARD_FAIL: guardFail ? '1' : '0',
+          H_TEST_B3_FAIL: b3Fail ? '1' : '0',
+        },
+      })
+      return { code: 0, stdout: String(result.stdout || ''), stderr: '', log: await fs.readFile(logFile, 'utf8') }
+    } catch (error) {
+      return {
+        code: error.code,
+        stdout: String(error.stdout || ''),
+        stderr: String(error.stderr || ''),
+        log: await fs.readFile(logFile, 'utf8'),
+      }
+    }
+  }
+
+  const guardBlocked = await run({ guardFail: true })
+  assert.notEqual(guardBlocked.code, 0)
+  assert.match(guardBlocked.stderr, /active guard injected failure/)
+  assert.doesNotMatch(guardBlocked.log, /verify-b3-long-task/)
+
+  const healthBlocked = await run({ healthCommit: '1111111111111111111111111111111111111111' })
+  assert.notEqual(healthBlocked.code, 0)
+  assert.match(healthBlocked.stderr, /deploy_commit/)
+  assert.doesNotMatch(healthBlocked.log, /verify-b3-long-task/)
+
+  const b3Blocked = await run({ b3Fail: true })
+  assert.notEqual(b3Blocked.code, 0)
+  assert.match(b3Blocked.stderr, /b3 injected failure/)
+
+  const passed = await run()
+  assert.equal(passed.code, 0, passed.stderr)
+  assert.match(passed.stdout, /"ok": true/)
+  assert.match(passed.stdout, /"commitRef": "2eb827dd8aaa"/)
+  assert.match(passed.log, /verify-b3-long-task\.mjs/)
+})
+
+test('已割接态验证器只读，不得包含任何服务启动、停止或割接动作', async () => {
+  const verifier = await fs.readFile(path.join(root, 'deploy/lima/verify-mini-b2-active.sh'), 'utf8')
+  assert.match(verifier, /assert-mini-b2-active-state\.sh/)
+  assert.match(verifier, /verify-b3-long-task\.mjs/)
+  assert.match(verifier, /--threshold-ms 120000/)
+  assert.doesNotMatch(verifier, /systemctl --user (?:start|stop|restart)/)
+  assert.doesNotMatch(verifier, /launchctl/)
+  assert.doesNotMatch(verifier, /cutover-mini-b2\.sh|rollback-mini-b2\.sh/)
+})
+
 test('deploy/lima 不再存在依赖 set -e 的空 shell 取反闸门', async () => {
   const directory = path.join(root, 'deploy/lima')
   const files = (await fs.readdir(directory)).filter((name) => name.endsWith('.sh'))
