@@ -8,16 +8,18 @@ UNAME_BIN=${UNAME_BIN:-uname}
 STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
 APP_ROOT=${H_B2_APP_ROOT:-/opt/h-platform/app}
 HEALTH_URL=${H_B2_HEALTH_URL:-http://127.0.0.1:18775/healthz}
+NODE_BIN=${H_B2_NODE_BIN:-}
 EXPECTED_COMMIT=''
 TARGET_APP_ID=''
 TARGET_UID=''
 OWNER_APP_ID=''
+TARGET_SOURCE_ROOT=''
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/h-mini-b2-preflight.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 fail() { echo "Mini B2 upgrade preflight failed: $*" >&2; exit 1; }
 usage() {
-  echo "usage: $0 --expected-commit SHA --target-app-id APP --target-uid UID --owner-app-id APP" >&2
+  echo "usage: $0 --expected-commit SHA --target-app-id APP --target-uid UID --owner-app-id APP --target-source-root DIR" >&2
   exit 2
 }
 
@@ -27,6 +29,7 @@ while [ "$#" -gt 0 ]; do
     --target-app-id) TARGET_APP_ID=${2:-}; shift 2 ;;
     --target-uid) TARGET_UID=${2:-}; shift 2 ;;
     --owner-app-id) OWNER_APP_ID=${2:-}; shift 2 ;;
+    --target-source-root) TARGET_SOURCE_ROOT=${2:-}; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -35,8 +38,21 @@ done
 [[ "$TARGET_APP_ID" =~ ^[A-Za-z0-9_.-]{1,128}$ ]] || fail "--target-app-id is invalid"
 [[ "$TARGET_UID" =~ ^[A-Za-z0-9_.-]{1,64}$ ]] || fail "--target-uid is invalid"
 [[ "$OWNER_APP_ID" =~ ^[A-Za-z0-9_.-]{1,128}$ ]] || fail "--owner-app-id is invalid"
+[ -n "$TARGET_SOURCE_ROOT" ] || fail "--target-source-root is required"
+TARGET_RENDERER="$TARGET_SOURCE_ROOT/deploy/lima/render-mini-b2-env.mjs"
+# 持久键的双源对撞必须拿【升级目标】的 renderer 比，不能拿活动 VM 里那份——活动版正是
+# 要被替换掉的版本。2026-08-05 首次真机 dry-run 就栽在这里：VM 的 1d5ccc5 renderer 只有
+# 25 个 override、一个持久键都不钉，于是 rendererCount=0、checkerOnly=全部 17 个键，
+# 这条判据在升级前必然红，守不了它本该守的那次升级。
+[ -f "$TARGET_RENDERER" ] || fail "target renderer missing: $TARGET_RENDERER"
 [ "$($UNAME_BIN -s)" = Darwin ] || fail "run on Mini macOS"
 [ -x "$LIMACTL" ] || fail "limactl missing"
+
+# 非交互 ssh 的 PATH 里通常没有 node（skill 铁律 9 在 dev198 上记过同一个坑，Mini 一样）。
+# 先按显式配置，再按当前 PATH，最后退到登录 shell；三条都拿不到就 fail-loud，不静默跳过。
+if [ -z "$NODE_BIN" ]; then NODE_BIN=$(command -v node 2>/dev/null || true); fi
+if [ -z "$NODE_BIN" ]; then NODE_BIN=$(bash -lc 'command -v node' 2>/dev/null || true); fi
+[ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ] || fail "node not found; set H_B2_NODE_BIN"
 
 "$CURL_BIN" -fsS --max-time 5 --noproxy 127.0.0.1 \
   -H 'Cache-Control: no-cache' "$HEALTH_URL" > "$TMP/mini-health.json" 2> "$TMP/mini-health.err"
@@ -99,30 +115,6 @@ print(json.dumps({
         'outsideWorkspace': sorted(outside),
     },
 }, ensure_ascii=False))
-PY
-
-RENDER_OUTPUT=$(mktemp "${TMPDIR:-/tmp}/h-mini-b2-render.XXXXXX")
-trap 'rm -f "$RENDER_OUTPUT"' EXIT INT TERM
-node "$APP_ROOT/deploy/lima/render-mini-b2-env.mjs" \
-  --input /dev/null \
-  --output "$RENDER_OUTPUT" \
-  --source-root /nonexistent-h-mini-b2-source \
-  --app-root "$APP_ROOT" \
-  --state-root "$STATE_ROOT" \
-  --guest-home "${HOME:-/home/lima}"
-python3 - "$RENDER_OUTPUT" "$STATE_ROOT/workspace" <<'PY'
-import json, sys
-
-env_file, workspace_root = sys.argv[1:]
-keys = []
-for raw in open(env_file, encoding='utf-8'):
-    if '=' not in raw or raw.lstrip().startswith('#'):
-        continue
-    key, value = raw.rstrip('\n').split('=', 1)
-    value = value.strip().strip('"').strip("'")
-    if value.startswith(workspace_root):
-        keys.append(key)
-print(json.dumps({'kind': 'renderer', 'workspaceKeys': sorted(keys)}, ensure_ascii=False))
 PY
 
 node --env-file="$ENV_FILE" --input-type=module - "$TARGET_APP_ID" "$TARGET_UID" <<'NODE'
@@ -192,15 +184,44 @@ NODE
 GUEST
 GUEST_STATUS=$?
 
+# 目标版本的 renderer 在宿主上跑：它对 /dev/null 输入只做纯路径计算，不读 VM 文件系统，
+# 所以宿主 macOS 与 Guest Linux 产出逐字相同；而目标源目录只存在于宿主。
+"$NODE_BIN" "$TARGET_RENDERER" \
+  --input /dev/null \
+  --output "$TMP/target-render.env" \
+  --source-root /nonexistent-h-mini-b2-source \
+  --app-root "$APP_ROOT" \
+  --state-root "$STATE_ROOT" \
+  --guest-home /home/lima \
+  > "$TMP/target-render.log" 2> "$TMP/target-render.err"
+TARGET_RENDER_STATUS=$?
+if [ "$TARGET_RENDER_STATUS" -eq 0 ]; then
+  python3 - "$TMP/target-render.env" "$STATE_ROOT/workspace" > "$TMP/renderer.json" <<'PY'
+import json, sys
+
+env_file, workspace_root = sys.argv[1:]
+keys = []
+for raw in open(env_file, encoding='utf-8'):
+    if '=' not in raw or raw.lstrip().startswith('#'):
+        continue
+    key, value = raw.rstrip('\n').split('=', 1)
+    value = value.strip().strip('"').strip("'")
+    if value.startswith(workspace_root):
+        keys.append(key)
+print(json.dumps({'kind': 'renderer', 'workspaceKeys': sorted(keys)}, ensure_ascii=False))
+PY
+  TARGET_RENDER_STATUS=$?
+fi
+
 python3 - \
-  "$TMP/mini-health.json" "$TMP/guest.jsonl" \
-  "$MINI_HEALTH_STATUS" "$GUEST_STATUS" \
+  "$TMP/mini-health.json" "$TMP/guest.jsonl" "$TMP/renderer.json" \
+  "$MINI_HEALTH_STATUS" "$GUEST_STATUS" "$TARGET_RENDER_STATUS" \
   "$EXPECTED_COMMIT" "$TARGET_APP_ID" "$TARGET_UID" "$OWNER_APP_ID" <<'PY'
 import datetime, json, sys
 
-mini_file, guest_file = sys.argv[1:3]
-mini_status, guest_status = map(int, sys.argv[3:5])
-expected_commit, target_app_id, target_uid, owner_app_id = sys.argv[5:9]
+mini_file, guest_file, renderer_file = sys.argv[1:4]
+mini_status, guest_status, target_render_status = map(int, sys.argv[4:7])
+expected_commit, target_app_id, target_uid, owner_app_id = sys.argv[7:11]
 
 def load_json(path):
     try:
@@ -225,8 +246,8 @@ def load_guest(path):
 mini = load_json(mini_file)
 guest_parts = load_guest(guest_file)
 guest = guest_parts.get('guest')
-renderer = guest_parts.get('renderer')
 control = guest_parts.get('control')
+renderer = load_json(renderer_file)
 
 def read(obj, path, errors, source):
     node = obj
@@ -380,23 +401,32 @@ errors = []
 env_present = read(guest, 'durableState.envPresent', errors, 'guest state')
 env_mode = read(guest, 'durableState.envMode', errors, 'guest state')
 checker_keys = read(guest, 'durableState.checkerKeys', errors, 'guest state')
-renderer_keys = read(renderer, 'workspaceKeys', errors, 'renderer')
 present_count = read(guest, 'durableState.presentCount', errors, 'guest state')
 missing_keys = read(guest, 'durableState.missing', errors, 'guest state')
 outside_keys = read(guest, 'durableState.outsideWorkspace', errors, 'guest state')
 checker_set = set(checker_keys) if isinstance(checker_keys, list) else set()
-renderer_set = set(renderer_keys) if isinstance(renderer_keys, list) else set()
-checker_only = sorted(checker_set - renderer_set)
-renderer_only = sorted(renderer_set - checker_set)
-if checker_only or renderer_only:
-    errors.append(
-        'durable checker/renderer key mismatch: '
-        + 'checkerOnly=' + ','.join(checker_only)
-        + ' rendererOnly=' + ','.join(renderer_only)
-    )
+# 取不到目标 renderer 与两源键表不一致是两件事，必须分开报：空的 renderer_set 会让
+# checkerOnly 变成全部 17 个键，读起来像「目标版本一个键都不钉」，而真相可能只是 node
+# 没跑起来。同一轮 criterion01 已经踩过「快照不可用被写成业务判据」。
+if target_render_status != 0 or renderer is None:
+    errors.append(f'target renderer snapshot unavailable: exit {target_render_status}')
+    renderer_set = set()
+    checker_only = []
+    renderer_only = []
+else:
+    renderer_keys = read(renderer, 'workspaceKeys', errors, 'renderer')
+    renderer_set = set(renderer_keys) if isinstance(renderer_keys, list) else set()
+    checker_only = sorted(checker_set - renderer_set)
+    renderer_only = sorted(renderer_set - checker_set)
+    if checker_only or renderer_only:
+        errors.append(
+            'durable checker/renderer key mismatch: '
+            + 'checkerOnly=' + ','.join(checker_only)
+            + ' rendererOnly=' + ','.join(renderer_only)
+        )
+    mismatch(errors, 'durable key present count', present_count, len(renderer_set))
 mismatch(errors, 'mini-b2.env present', env_present, True)
 mismatch(errors, 'mini-b2.env mode', env_mode, '0600')
-mismatch(errors, 'durable key present count', present_count, len(renderer_set))
 mismatch(errors, 'durable key missing list', missing_keys, [])
 mismatch(errors, 'durable keys outside workspace', outside_keys, [])
 criteria['criterion09_durable_state_paths'] = item({
@@ -431,6 +461,7 @@ payload = {
     'snapshotExitCodes': {
         'miniHealth': mini_status,
         'guestAndControl': guest_status,
+        'targetRenderer': target_render_status,
     },
     'criteria': criteria,
 }

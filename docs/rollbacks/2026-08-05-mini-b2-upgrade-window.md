@@ -126,16 +126,27 @@ set +e
   --target-app-id <AI专家AppID> \
   --target-uid <AI专家UID> \
   --owner-app-id <owner-AppID> \
+  --target-source-root "$HOME/local/h-mini-b2-source-2eb827dd8aaa" \
   > "$EVIDENCE_DIR/preflight-before.json"
 PREFLIGHT_EXIT=$?
 set -e
 test "$PREFLIGHT_EXIT" -eq 0
 ```
 
+`--target-source-root` 必须指向第 2 节建立的**升级目标** commit 级源目录。持久键的双源对撞
+比的是目标版本的 `render-mini-b2-env.mjs`，**不是活动 VM 里那份**——活动版正是要被替换掉
+的版本。2026-08-05 首次真机 dry-run 就栽在这里：VM 的 `1d5ccc5` renderer 只有 25 个
+override、一个持久键都不钉，于是 `rendererCount=0`、`checkerOnly` 是全部 17 个键，这条判据
+在升级前必然红。目标 renderer 在 Mini **宿主**执行（对 `/dev/null` 输入只做纯路径计算，
+不读 VM 文件系统）；非交互 ssh 的 PATH 常没有 node，脚本会依次尝试 `H_B2_NODE_BIN`、当前
+PATH、登录 shell，三条都拿不到就 fail-loud。
+
 输出中的 `criteria` 必须恰好包含 `criterion01` 至 `criterion10` 十项且顶层 `ok=true`。
 失败项会同时给出当次 `current` 和精确错误；缺键与值不符是两种不同错误，不能把上游字段改名
-误判成空闲。`snapshotExitCodes.miniHealth` 与 `snapshotExitCodes.guestAndControl` 必须全为 0，
-证明 Mini healthz、VM 状态和控制面快照都真取到。`criterion07` 还必须证明：Mini healthz 的
+误判成空闲。`snapshotExitCodes` 的 `miniHealth`、`guestAndControl`、`targetRenderer` 必须全为 0，
+证明 Mini healthz、VM 状态、控制面和目标 renderer 四路快照都真取到；`targetRenderer` 非 0 时
+criterion09 只报 `target renderer snapshot unavailable: exit <code>`，不得写成两源键表不一致
+——空的 renderer 集合会让 `checkerOnly` 变成全部 17 个键，读起来像目标版本一个键都不钉。`criterion07` 还必须证明：Mini healthz 的
 `apps` 键集等于控制面所有 `active && executionSite==='mini'` 的 App 集合，并与控制面 dev198
 集合无交集；owner App 不得出现在 Mini 集合中。
 

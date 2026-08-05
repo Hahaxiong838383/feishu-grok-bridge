@@ -452,6 +452,7 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
   const sentinel = path.join(temp, 'side-effect')
   const stateRoot = path.join(temp, 'state')
   const appRoot = path.join(temp, 'app')
+  const targetSourceRoot = path.join(temp, 'target-source')
   const envFile = path.join(stateRoot, 'config/mini-b2.env')
   const expectedCommit = '1d5ccc53872ccd3cb642b468831bf2f58cc7aeb9'
   const targetAppId = 'cli_target'
@@ -468,10 +469,13 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
   await fs.mkdir(bin, { recursive: true })
   await fs.mkdir(path.join(stateRoot, 'config'), { recursive: true })
   await fs.mkdir(path.join(appRoot, 'deploy/lima'), { recursive: true })
-  await fs.copyFile(
-    path.join(root, 'deploy/lima/render-mini-b2-env.mjs'),
-    path.join(appRoot, 'deploy/lima/render-mini-b2-env.mjs'),
-  )
+  await fs.mkdir(path.join(targetSourceRoot, 'deploy/lima'), { recursive: true })
+  // 双源对撞比的是【升级目标】的 renderer，不是活动 VM 里那份，所以桩要放在目标源目录下。
+  const writeTargetRenderer = async (broken = false) => {
+    const dest = path.join(targetSourceRoot, 'deploy/lima/render-mini-b2-env.mjs')
+    if (broken) await fs.writeFile(dest, "throw new Error('injected renderer failure')\n")
+    else await fs.copyFile(path.join(root, 'deploy/lima/render-mini-b2-env.mjs'), dest)
+  }
   await fs.writeFile(path.join(bin, 'uname'), '#!/bin/sh\necho Darwin\n', { mode: 0o755 })
   await fs.writeFile(path.join(bin, 'curl'), [
     '#!/bin/sh',
@@ -572,6 +576,7 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
       placement: basePlacement(),
       controlMode: 'ok',
       curlFail: false,
+      brokenRenderer: false,
       guest: {},
     }
     mutate(state)
@@ -579,6 +584,7 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
     controlUsers = state.controlUsers
     placement = state.placement
     controlHits = []
+    await writeTargetRenderer(state.brokenRenderer)
     await writeGuestFixture(state.guest)
     await fs.writeFile(miniFile, JSON.stringify(mini))
     await fs.writeFile(logFile, '')
@@ -589,6 +595,7 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
       '--target-app-id', targetAppId,
       '--target-uid', targetUid,
       '--owner-app-id', ownerAppId,
+      '--target-source-root', targetSourceRoot,
     ]
     try {
       const result = await exec('bash', [
@@ -607,6 +614,7 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
           H_TEST_CURL_FAIL: state.curlFail ? '1' : '0',
           H_B2_STATE_ROOT: stateRoot,
           H_B2_APP_ROOT: appRoot,
+          H_B2_NODE_BIN: process.execPath,
         },
       })
       const stdout = String(result.stdout || '')
@@ -680,6 +688,16 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
     )
     assert.equal(snapshotUnavailable.payload.snapshotExitCodes.miniHealth, 7)
 
+    // 目标 renderer 跑不起来，必须报「取不到」而不是「两源不一致」——空的 renderer 集合
+    // 会让 checkerOnly 变成全部 17 个键，读起来像目标版本一个都不钉。
+    const rendererUnavailable = await run((state) => { state.brokenRenderer = true })
+    assert.notEqual(rendererUnavailable.code, 0)
+    const c9 = rendererUnavailable.payload.criteria.criterion09_durable_state_paths
+    assert.equal(c9.ok, false)
+    assert.match(c9.errors.join('\n'), /target renderer snapshot unavailable: exit [1-9]/)
+    assert.doesNotMatch(c9.errors.join('\n'), /durable checker\/renderer key mismatch/)
+    assert.notEqual(rendererUnavailable.payload.snapshotExitCodes.targetRenderer, 0)
+
     const source = await fs.readFile(preflight, 'utf8')
     const degradedSource = source.replace(
       "    'GROK_CWD', 'GROK_SESSION_MAP'",
@@ -702,7 +720,7 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
     assert.equal(Object.values(passed.payload.criteria).every((entry) => entry.ok), true)
     assert.equal(passed.payload.criteria.criterion09_durable_state_paths.current.checkerCount, 17)
     assert.equal(passed.payload.criteria.criterion09_durable_state_paths.current.rendererCount, 17)
-    assert.deepEqual(passed.payload.snapshotExitCodes, { miniHealth: 0, guestAndControl: 0 })
+    assert.deepEqual(passed.payload.snapshotExitCodes, { miniHealth: 0, guestAndControl: 0, targetRenderer: 0 })
     assert.equal(passed.sideEffect, true)
     assert.match(passed.log, /curl http:\/\/127\.0\.0\.1:18775\/healthz/)
     assert.match(passed.log, /limactl shell h-b2 -- bash -s --/)
@@ -723,6 +741,11 @@ test('升级 preflight 整个调用图只读，且回滚包记录两个 B2 Launc
   assert.doesNotMatch(preflight, /launchctl|cutover-mini-b2\.sh|rollback-mini-b2\.sh|sync-mini-b2-state/)
   assert.doesNotMatch(preflight, /dev198-health-url|DEV198_HEALTH_URL/)
   assert.match(preflight, /\/internal\/users/)
+  // 防回归：持久键双源必须比【升级目标】的 renderer。指回 $APP_ROOT 就是比活动 VM 里
+  // 那份——正是它要替换掉的版本，这条判据会在升级前恒红（2026-08-05 首次真机 dry-run）。
+  assert.match(preflight, /--target-source-root/)
+  assert.match(preflight, /TARGET_RENDERER="\$TARGET_SOURCE_ROOT\/deploy\/lima\/render-mini-b2-env\.mjs"/)
+  assert.doesNotMatch(preflight, /\$APP_ROOT\/deploy\/lima\/render-mini-b2-env\.mjs/)
   assert.doesNotMatch(doc, /--dev198-health-url/)
   assert.match(doc, /com\.hplatform\.mini-b2-health\.plist/)
   assert.match(doc, /com\.hplatform\.mini-b2-lima\.plist/)
