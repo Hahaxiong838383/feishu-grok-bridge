@@ -76,7 +76,8 @@ OPS_ARCHIVE=/tmp/h-mini-b2-verifier-$OPS_SHORT.tar.gz
 
 git -C "$REPO" archive --format=tar.gz --output="$OPS_ARCHIVE" "$OPS_COMMIT" \
   deploy/lima/verify-mini-b2-active.sh \
-  deploy/lima/assert-mini-b2-active-state.sh
+  deploy/lima/assert-mini-b2-active-state.sh \
+  deploy/lima/preflight-mini-b2-upgrade.sh
 scp "$OPS_ARCHIVE" mini-pub:/tmp/
 ssh mini-pub "
   set -euo pipefail
@@ -85,7 +86,8 @@ ssh mini-pub "
   mkdir -m 700 \"\$target\"
   tar -xzf /tmp/h-mini-b2-verifier-$OPS_SHORT.tar.gz -C \"\$target\"
   chmod 755 \"\$target/deploy/lima/verify-mini-b2-active.sh\" \
-    \"\$target/deploy/lima/assert-mini-b2-active-state.sh\"
+    \"\$target/deploy/lima/assert-mini-b2-active-state.sh\" \
+    \"\$target/deploy/lima/preflight-mini-b2-upgrade.sh\"
 "
 ```
 
@@ -108,6 +110,30 @@ ssh mini-pub "
 10. 飞书当前没有尚未完成的用户任务、授权续跑或待补发消息。
 
 健康计数必须取窗口开始后的新快照，禁止拿历史日志或累计总数代替当前状态。
+
+窗口当天先运行只读 dry-run，把十条判据一次性保存为结构化 JSON；脚本只读取 Mini/VM、
+dev198 healthz 和控制面目标 App 租约，不调用任何启动、停止、重启、状态同步或割接动作：
+
+```bash
+OPS_ROOT="$HOME/local/h-mini-b2-verifier-<ops-sha12>"
+EVIDENCE_DIR="<第 5 节已建立的站外回滚目录>/evidence"
+test -d "$EVIDENCE_DIR"
+set +e
+"$OPS_ROOT/deploy/lima/preflight-mini-b2-upgrade.sh" \
+  --expected-commit 1d5ccc53872ccd3cb642b468831bf2f58cc7aeb9 \
+  --target-app-id <AI专家AppID> \
+  --target-uid <AI专家UID> \
+  --owner-app-id <owner-AppID> \
+  --dev198-health-url http://<dev198有线地址>:18765/healthz \
+  > "$EVIDENCE_DIR/preflight-before.json"
+PREFLIGHT_EXIT=$?
+set -e
+test "$PREFLIGHT_EXIT" -eq 0
+```
+
+输出中的 `criteria` 必须恰好包含 `criterion01` 至 `criterion10` 十项且顶层 `ok=true`。
+失败项会同时给出当次 `current` 和精确错误；缺键与值不符是两种不同错误，不能把上游字段改名
+误判成空闲。`snapshotExitCodes` 三项也必须全为 0，证明 Mini、dev198 和 VM/控制面快照都真取到。
 
 ## 5. 站外回滚包
 
@@ -265,4 +291,3 @@ OPS_ROOT="$HOME/local/h-mini-b2-verifier-<ops-sha12>"
 - 没有同步状态、重启服务或进行割接。
 - 没有修改活动 VM `.deploy-meta.json`。
 - 没有触碰 Mini、dev198、owner Bot、用户数据、凭据和历史证据目录。
-

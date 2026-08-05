@@ -442,8 +442,178 @@ test('已割接态验证器真跑编排：状态、health、长任务三层依�
   assert.match(passed.log, /verify-b3-long-task\.mjs/)
 })
 
+test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时才放行', async () => {
+  const preflight = path.join(root, 'deploy/lima/preflight-mini-b2-upgrade.sh')
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-upgrade-preflight-'))
+  const bin = path.join(temp, 'bin')
+  const miniFile = path.join(temp, 'mini-health.json')
+  const devFile = path.join(temp, 'dev198-health.json')
+  const guestFile = path.join(temp, 'guest.jsonl')
+  const logFile = path.join(temp, 'commands.log')
+  const sentinel = path.join(temp, 'side-effect')
+  const expectedCommit = '1d5ccc53872ccd3cb642b468831bf2f58cc7aeb9'
+  const targetAppId = 'cli_target'
+  const targetUid = 'u-target'
+  const ownerAppId = 'cli_owner'
+  await fs.mkdir(bin, { recursive: true })
+  await fs.writeFile(path.join(bin, 'uname'), '#!/bin/sh\necho Darwin\n', { mode: 0o755 })
+  await fs.writeFile(path.join(bin, 'curl'), [
+    '#!/bin/sh',
+    'for arg in "$@"; do last=$arg; done',
+    'printf "curl %s\\n" "$last" >> "$H_TEST_COMMAND_LOG"',
+    'case "$last" in',
+    '  *dev198*) cat "$H_TEST_DEV_HEALTH" ;;',
+    '  *) cat "$H_TEST_MINI_HEALTH" ;;',
+    'esac',
+  ].join('\n'), { mode: 0o755 })
+  await fs.writeFile(path.join(bin, 'limactl'), [
+    '#!/bin/sh',
+    'printf "limactl %s\\n" "$*" >> "$H_TEST_COMMAND_LOG"',
+    'cat >/dev/null',
+    'cat "$H_TEST_GUEST_JSONL"',
+  ].join('\n'), { mode: 0o755 })
+
+  const baseMini = () => ({
+    ok: true,
+    connected: true,
+    executionSite: 'mini',
+    queueDepthTotal: 0,
+    activeSessions: 0,
+    liveGrokSessions: 0,
+    deploy: { commit: expectedCommit, dirty: false },
+    deliveryOutbox: { pending: 0, retrying: 0 },
+    runnerWorker: { connected: true, registeredApps: 1, pending: 0, active: 0, children: 0, leases: 0 },
+    orphanRecovery: { total: 0 },
+    followUps: { pending: 0, applied: 0 },
+    runnerRpc: { running: 0, inflight: 0 },
+    workConcurrency: { active: 0, waiting: 0 },
+    apps: {
+      [targetAppId]: { uid: targetUid, connected: true, lastError: null, executionSite: 'mini' },
+    },
+  })
+  const baseDev = () => ({
+    ok: true,
+    connected: true,
+    executionSite: 'dev198',
+    apps: { cli_colleague: { uid: 'u-colleague', connected: true, lastError: null, executionSite: 'dev198' } },
+  })
+  const baseGuest = () => ({
+    guest: {
+      kind: 'guest',
+      deployMeta: { present: true, commit: expectedCommit, dirty: false, matchesExpected: true },
+      durableState: {
+        envPresent: true,
+        envMode: '0600',
+        expectedCount: 17,
+        presentCount: 17,
+        missing: [],
+        outsideWorkspace: [],
+      },
+    },
+    placement: {
+      kind: 'placement',
+      ok: true,
+      uid: targetUid,
+      expectedUid: targetUid,
+      site: 'mini',
+      lease: { appId: targetAppId, site: 'mini', expiresAt: '2026-08-05T08:30:00Z' },
+    },
+  })
+
+  const run = async (mutate = () => {}) => {
+    const mini = baseMini()
+    const dev = baseDev()
+    const guest = baseGuest()
+    mutate({ mini, dev, guest })
+    await fs.writeFile(miniFile, JSON.stringify(mini))
+    await fs.writeFile(devFile, JSON.stringify(dev))
+    await fs.writeFile(guestFile, `${JSON.stringify(guest.guest)}\n${JSON.stringify(guest.placement)}\n`)
+    await fs.writeFile(logFile, '')
+    await fs.rm(sentinel, { force: true })
+    const args = [
+      preflight,
+      '--expected-commit', expectedCommit,
+      '--target-app-id', targetAppId,
+      '--target-uid', targetUid,
+      '--owner-app-id', ownerAppId,
+      '--dev198-health-url', 'http://dev198.test/healthz',
+    ]
+    try {
+      const result = await exec('bash', [
+        '-c',
+        'set -e; bash "$1" "${@:2}"; printf reached > "$H_TEST_SENTINEL"',
+        'preflight-test', ...args,
+      ], {
+        env: {
+          ...process.env,
+          LIMACTL: path.join(bin, 'limactl'),
+          CURL_BIN: path.join(bin, 'curl'),
+          UNAME_BIN: path.join(bin, 'uname'),
+          H_TEST_MINI_HEALTH: miniFile,
+          H_TEST_DEV_HEALTH: devFile,
+          H_TEST_GUEST_JSONL: guestFile,
+          H_TEST_COMMAND_LOG: logFile,
+          H_TEST_SENTINEL: sentinel,
+        },
+      })
+      return {
+        code: 0,
+        payload: JSON.parse(String(result.stdout || '{}')),
+        stderr: String(result.stderr || ''),
+        sideEffect: true,
+        log: await fs.readFile(logFile, 'utf8'),
+      }
+    } catch (error) {
+      let sideEffect = true
+      try { await fs.access(sentinel) } catch { sideEffect = false }
+      return {
+        code: error.code,
+        payload: JSON.parse(String(error.stdout || '{}')),
+        stderr: String(error.stderr || ''),
+        sideEffect,
+        log: await fs.readFile(logFile, 'utf8'),
+      }
+    }
+  }
+
+  const failures = [
+    ['criterion01_mini_health', ({ mini }) => { mini.ok = false }, /mini health ok/],
+    ['criterion02_target_bot_unique', ({ mini }) => { mini.apps[targetAppId].connected = false }, /target connected/],
+    ['criterion03_execution_idle', ({ mini }) => { mini.queueDepthTotal = 1 }, /queueDepthTotal/],
+    ['criterion04_delivery_outbox_idle', ({ mini }) => { mini.deliveryOutbox.pending = 1 }, /deliveryOutbox\.pending/],
+    ['criterion05_runner_idle', ({ mini }) => { mini.runnerWorker.active = 1 }, /runnerWorker\.active/],
+    ['criterion06_orphan_recovery_empty', ({ mini }) => { mini.orphanRecovery.total = 1 }, /orphanRecovery\.total/],
+    ['criterion07_placement_unique', ({ guest }) => { guest.placement.site = 'dev198' }, /placement site/],
+    ['criterion08_deploy_meta_truth', ({ guest }) => { guest.guest.deployMeta.commit = '1111111111111111111111111111111111111111' }, /guest deploy commit/],
+    ['criterion09_durable_state_paths', ({ guest }) => { guest.guest.durableState.outsideWorkspace = ['GROK_CWD'] }, /durable keys outside workspace/],
+    ['criterion10_no_pending_user_work', ({ mini }) => { mini.followUps.pending = 1 }, /followUps\.pending/],
+  ]
+  for (const [criterion, mutate, message] of failures) {
+    const result = await run(mutate)
+    assert.notEqual(result.code, 0, `${criterion} 失败时 preflight 仍返回成功`)
+    assert.equal(result.payload.ok, false)
+    assert.equal(result.payload.criteria[criterion].ok, false)
+    assert.match(result.payload.criteria[criterion].errors.join('\n'), message)
+    assert.equal(result.sideEffect, false, `${criterion} 失败后仍触达闸门后哨兵`)
+    assert.doesNotMatch(result.log, /\b(?:start|stop|restart|launchctl|cutover|rollback)\b/)
+  }
+
+  const passed = await run()
+  assert.equal(passed.code, 0, passed.stderr)
+  assert.equal(passed.payload.ok, true)
+  assert.equal(Object.keys(passed.payload.criteria).length, 10)
+  assert.equal(Object.values(passed.payload.criteria).every((entry) => entry.ok), true)
+  assert.equal(passed.sideEffect, true)
+  assert.match(passed.log, /curl http:\/\/127\.0\.0\.1:18775\/healthz/)
+  assert.match(passed.log, /curl http:\/\/dev198\.test\/healthz/)
+  assert.match(passed.log, /limactl shell h-b2 -- bash -s --/)
+})
+
 test('升级 preflight 整个调用图只读，且回滚包记录两个 B2 LaunchAgent 状态', async () => {
+  const preflight = await fs.readFile(path.join(root, 'deploy/lima/preflight-mini-b2-upgrade.sh'), 'utf8')
   const doc = await fs.readFile(path.join(root, 'docs/rollbacks/2026-08-05-mini-b2-upgrade-window.md'), 'utf8')
+  assert.doesNotMatch(preflight, /systemctl --user (?:start|stop|restart)/)
+  assert.doesNotMatch(preflight, /launchctl|cutover-mini-b2\.sh|rollback-mini-b2\.sh|sync-mini-b2-state/)
   assert.match(doc, /com\.hplatform\.mini-b2-health\.plist/)
   assert.match(doc, /com\.hplatform\.mini-b2-lima\.plist/)
   assert.match(doc, /mini-b2-lima`：回迁原生和重新割接期间都应保持 \*\*enabled \+ loaded\*\*/)
