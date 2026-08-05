@@ -63,8 +63,12 @@ export H_B2_ROLLBACK_DIR="$HOME/local/h-mini-b2-rollback-<timestamp>-pre-cutover
 
 ```bash
 export PROJECT_ROOT="$HOME/local/h-mini-b2-source-<commit>"
+export H_B2_ROLLBACK_DIR="$HOME/local/h-mini-b2-rollback-<timestamp>-pre-rollback"
 "$PROJECT_ROOT/deploy/lima/rollback-mini-b2.sh" --confirm-rollback
 ```
 
-回滚先停 VM Bridge/Runner 和 health tunnel，再恢复 macOS launchd。若 VM 已处理过真实消息，
-必须先导出 TaskSessionLog/Outbox 对账，不能直接用旧备份覆盖新状态。
+回滚先停 VM Bridge/Runner、ai-memory 和 health tunnel，把 VM 内最新的 users、workspace、
+memory、shared、orgs 与控制面配置静止态回迁到 macOS 原生目录，并把 VM 权威状态归档进
+`$H_B2_ROLLBACK_DIR/state/vm-state-pre-rollback.tar.gz`，然后才恢复 macOS launchd。
+回滚目录必须位于原生部署根之外并预先创建 `evidence/`；缺目录或回迁失败时 fail-closed，
+禁止直接启动带旧状态的原生实例。

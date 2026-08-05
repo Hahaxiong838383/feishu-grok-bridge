@@ -101,3 +101,27 @@
 - 影子重装的 rsync 必须排除 `.deploy-meta.json`，避免 `--delete` 删除当前部署版本证据。
 - 真机长任务在 120 秒转后台、255 秒完成，并取得新的飞书完成消息 ID；TaskSessionLog 和
   Outbox ACK 对账通过，当前生产基线可据此回滚和复验。
+
+## 回滚演练前补强：VM 状态必须反向回迁（2026-08-05）
+
+正式割接后，VM 内的会话、TaskSessionLog、Outbox、用户规则和记忆已经比 macOS 原生副本
+更新。旧 `rollback-mini-b2.sh` 只停 VM、删除 marker 并重启原生，会让原生带着割接前旧状态
+上线；这会造成任务历史、记忆和幂等送达状态倒退，因此禁止直接用于生产回滚演练。
+
+新增 `sync-mini-b2-state-back.sh`：只有 VM Bridge、Runner 与 ai-memory 全部停止后才导出
+VM 权威状态；归档先写入站外回滚目录，再以原子前置校验后的 rsync 镜像回原生 users、
+workspace、memory、shared 和 orgs。记忆 `config.toml` 从原生专用的 `config.mini.toml`
+恢复，避免把 Guest 的 `host.lima.internal` 地址带回 Host。缺回滚目录、目录结构、users.json
+或任一状态目录时全部 fail-closed，原生服务不会启动。
+
+⚠️ **服务停止闸门禁止写成裸 `! cmd`**。`set -e` 对被 `!` 取反的命令有豁免（POSIX 明文规定），
+所以 `! systemctl --user is-active --quiet <unit>` 在服务**仍在运行**时只是返回 1，脚本会
+继续往下跑、把一个还在写入的 VM 状态导出并覆盖原生——正是该闸门要拦的那种情况。
+Lima Guest 实测（bash 5.3.9）：`! true` 之后的语句照常执行且退出码 0，而同一个 shell 里
+裸 `false` 会正常中止，可见不是 `set -e` 没生效。闸门一律写成显式 `if …; then exit 1; fi`
+（或 `! cmd || fail "…"`，`sync-mini-b2-state.sh` 用的就是后者）。
+
+对应的测试也不能只断言文件里出现过服务名——那种断言在把整行注释掉之后依然通过。
+`test/mini-ab-lima-b2.test.mjs` 里改为抽出 Guest 代码块、桩掉 `systemctl` 真跑：
+bridge/runner 任一为 active 时必须非零退出且不产出归档，全部停止时必须产出归档
+（正例锚，防闸门恒失败）。

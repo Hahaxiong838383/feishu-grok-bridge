@@ -7,6 +7,7 @@ LIMACTL=${LIMACTL:-/opt/homebrew/bin/limactl}
 SOURCE_ROOT=${PROJECT_ROOT:-}
 NATIVE_ROOT=${H_B2_NATIVE_ROOT:-"$HOME/local/h-platform-mini-bot"}
 STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
+ROLLBACK_DIR=${H_B2_ROLLBACK_DIR:-}
 UID_VALUE=$(id -u)
 HEALTH_LABEL=com.hplatform.mini-b2-health
 
@@ -15,6 +16,11 @@ HEALTH_LABEL=com.hplatform.mini-b2-health
   || { echo "Mini B2 rollback failed: recovery installer missing" >&2; exit 1; }
 [ -x "$SOURCE_ROOT/scripts/ai-memory-provision-macos.sh" ] \
   || { echo "Mini B2 rollback failed: memory provisioner missing" >&2; exit 1; }
+[ -x "$SOURCE_ROOT/deploy/lima/sync-mini-b2-state-back.sh" ] \
+  || { echo "Mini B2 rollback failed: reverse state sync missing" >&2; exit 1; }
+[ -n "$ROLLBACK_DIR" ] || { echo "Mini B2 rollback failed: H_B2_ROLLBACK_DIR is required" >&2; exit 1; }
+case "$ROLLBACK_DIR" in "$NATIVE_ROOT"/*) echo "Mini B2 rollback failed: rollback dir must stay outside native deploy root" >&2; exit 1 ;; esac
+[ -d "$ROLLBACK_DIR/evidence" ] || { echo "Mini B2 rollback failed: rollback evidence dir missing" >&2; exit 1; }
 
 launchctl bootout "gui/$UID_VALUE/$HEALTH_LABEL" >/dev/null 2>&1 || true
 launchctl disable "gui/$UID_VALUE/$HEALTH_LABEL"
@@ -24,6 +30,8 @@ launchctl disable "gui/$UID_VALUE/$HEALTH_LABEL"
   systemctl --user stop 'h-memory@*' || true
   rm -f '$STATE_ROOT/config/mini-b2-enabled'
 "
+
+"$SOURCE_ROOT/deploy/lima/sync-mini-b2-state-back.sh"
 
 PROJECT_ROOT="$NATIVE_ROOT" "$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh"
 if [ -f "$NATIVE_ROOT/data/users.json" ]; then

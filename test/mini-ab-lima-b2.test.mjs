@@ -88,6 +88,7 @@ test('Lima 健康入口只转发本机 loopback', async () => {
 test('正式割接先停原生再静止同步，回滚先停 VM 再恢复原生', async () => {
   const cutover = await fs.readFile(path.join(root, 'deploy/lima/cutover-mini-b2.sh'), 'utf8')
   const rollback = await fs.readFile(path.join(root, 'deploy/lima/rollback-mini-b2.sh'), 'utf8')
+  const reverseSync = await fs.readFile(path.join(root, 'deploy/lima/sync-mini-b2-state-back.sh'), 'utf8')
   const stopNative = cutover.indexOf('launchctl bootout "gui/$UID_VALUE/$label"')
   const waitNative = cutover.indexOf('wait_launchd_unloaded "$label"')
   const syncState = cutover.indexOf('sync-mini-b2-state.sh" quiesced')
@@ -99,14 +100,79 @@ test('正式割接先停原生再静止同步，回滚先停 VM 再恢复原生'
   assert.match(cutover, /PROJECT_ROOT is required/)
   assert.doesNotMatch(cutover, /SOURCE_ROOT=\$\{PROJECT_ROOT:-"\$HOME\/local\/h-platform-mini-bot"\}/)
   const stopGuest = rollback.indexOf('systemctl --user stop h-mini-b2-bridge.service')
+  const syncBack = rollback.lastIndexOf('sync-mini-b2-state-back.sh"')
   const restoreNative = rollback.indexOf('PROJECT_ROOT="$NATIVE_ROOT" "$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh"')
-  assert.ok(stopGuest >= 0 && restoreNative > stopGuest)
+  assert.ok(stopGuest >= 0 && syncBack > stopGuest && restoreNative > syncBack)
   assert.match(rollback, /--confirm-rollback/)
   assert.match(rollback, /SOURCE_ROOT=\$\{PROJECT_ROOT:-\}/)
   assert.match(rollback, /PROJECT_ROOT is required/)
   assert.doesNotMatch(rollback, /SOURCE_ROOT=\$\{PROJECT_ROOT:-"\$HOME\/local\/h-platform-mini-bot"\}/)
   assert.match(rollback, /PROJECT_ROOT="\$NATIVE_ROOT" "\$SOURCE_ROOT\/deploy\/launchd\/install-mini-bot\.sh"/)
   assert.match(rollback, /"\$SOURCE_ROOT\/scripts\/ai-memory-provision-macos\.sh"/)
+  assert.match(rollback, /H_B2_ROLLBACK_DIR is required/)
+  assert.match(reverseSync, /h-mini-b2-bridge\.service/)
+  assert.match(reverseSync, /h-mini-b2-runner\.service/)
+  assert.match(reverseSync, /VM users\.json missing from archive/)
+  assert.match(reverseSync, /vm-state-pre-rollback\.tar\.gz/)
+  assert.match(reverseSync, /rsync -a --delete "\$TMP\/state\/users\/" "\$NATIVE_ROOT\/data\/users\/"/)
+  assert.match(reverseSync, /config\.mini\.toml/)
+  assert.match(reverseSync, /reverse-sync-completed-at\.txt/)
+})
+
+test('反向回迁的服务停止闸门必须真的拒绝执行，而不只是写着服务名', async () => {
+  const script = await fs.readFile(path.join(root, 'deploy/lima/sync-mini-b2-state-back.sh'), 'utf8')
+  const guest = script.split("<<'GUEST'\n")[1]?.split('\nGUEST\n')[0]
+  assert.ok(guest && guest.includes('is-active'), '未能从脚本中提取 guest 代码块')
+
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-guard-'))
+  const guestPath = path.join(temp, 'guest.sh')
+  await fs.writeFile(guestPath, guest)
+
+  // systemctl 桩：is-active 对 activeUnit 返回 0（在跑），其余返回 3（已停）；list-units 无输出
+  const stubFor = async (activeUnit) => {
+    const dir = path.join(temp, `bin-${activeUnit || 'none'}`)
+    await fs.mkdir(dir, { recursive: true })
+    await fs.writeFile(path.join(dir, 'systemctl'), [
+      '#!/bin/sh',
+      'for arg in "$@"; do',
+      `  [ "$arg" = "${activeUnit}" ] && exit 0`,
+      'done',
+      'case "$*" in *is-active*) exit 3 ;; esac',
+      'exit 0',
+    ].join('\n'), { mode: 0o755 })
+    return `${dir}:${process.env.PATH}`
+  }
+
+  const stateRoot = path.join(temp, 'state')
+  await fs.mkdir(path.join(stateRoot, 'config'), { recursive: true })
+  for (const directory of ['users', 'memory', 'shared', 'orgs', 'workspace']) {
+    await fs.mkdir(path.join(stateRoot, directory), { recursive: true })
+  }
+  await fs.writeFile(path.join(stateRoot, 'config/users.json'), '{"users":[]}')
+
+  const run = async (activeUnit, archive) => {
+    try {
+      await exec('bash', [guestPath, stateRoot, archive], { env: { ...process.env, PATH: await stubFor(activeUnit) } })
+      return { code: 0, stderr: '' }
+    } catch (error) {
+      return { code: error.code, stderr: String(error.stderr || '') }
+    }
+  }
+
+  // 负向：bridge / runner 任一仍在跑，必须非零退出且不产出归档
+  for (const unit of ['h-mini-b2-bridge.service', 'h-mini-b2-runner.service']) {
+    const archive = path.join(temp, `blocked-${unit}.tar.gz`)
+    const result = await run(unit, archive)
+    assert.notEqual(result.code, 0, `${unit} 仍在跑却放行了反向回迁`)
+    assert.match(result.stderr, /must be stopped before reverse sync/)
+    await assert.rejects(() => fs.access(archive), `${unit} 仍在跑却已导出 VM 状态`)
+  }
+
+  // 正向锚：全部已停时必须真的跑通并产出归档，证明闸门不是恒失败
+  const passArchive = path.join(temp, 'allowed.tar.gz')
+  const passed = await run('', passArchive)
+  assert.equal(passed.code, 0, `服务全停时反向回迁被误拦：${passed.stderr}`)
+  assert.equal((await fs.stat(passArchive)).size > 0, true)
 })
 
 test('静止态同步拒绝原生服务仍在线并重写 memory 上游到 Lima Host', async () => {
