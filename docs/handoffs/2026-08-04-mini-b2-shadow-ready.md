@@ -111,3 +111,54 @@ Outbox、TaskSessionLog、ai-memory 和 bwrap 越界负例均通过。
 用户从飞书发送的长任务在 120 秒后转后台，最终于 255 秒完成；会话底部出现新的完成卡，
 TaskSessionLog 完整记录 accepted、background_yielded、delivery_started、delivery_acked 和
 task_completed，飞书返回独立完成消息 ID。Mini B2 的正式割接与 B3 长任务链路据此验收通过。
+
+## 2026-08-05 13:30 · 状态根修复的上线决策
+
+仓库提交 `49478898d062` 已把 17 个持久状态路径无条件钉到
+`/srv/h-platform/workspace`，其中包含此前遗漏的 `GROK_CWD`。新增的退化输入测试会用
+全部空值的 `.env` 验证路径，避免生产 `.env` 中的偶然非空值掩盖全新部署缺陷；Mini A/B
+专项复验为 41/41。
+
+**本轮决定不重新割接活动 VM。** 当前活动部署仍为 `1d5ccc53872c`、`dirty=false`，但运行时
+`mini-b2.env` 的 17 个持久键已经全部指向 `/srv/h-platform/workspace`，Bridge/Runner active、
+Bot connected、队列与 Outbox pending/retrying 均为 0。`GROK_CWD` 补丁对当前运行态没有行为变化，
+只防止以后使用空值 `.env` 重装或新建 VM 时回退到 `/opt/h-platform/app/workspace`。
+
+`install-mini-b2-shadow.sh` 不能当作活动 VM 的原地升级器。为了一个当前零行为变化的预防性
+修复重新走回滚、影子安装和割接，会引入不必要的长连接与状态同步风险。
+
+⚠️ **这条纪律由人保证，脚本并不会替你拦住**（2026-08-05 逐行核对 + Lima Guest 实测）。
+该脚本真正在动作前执行的前置校验只有 macOS 侧那几条（`uname`、`limactl`、原生 `.env` 存在且
+0600、`H_DEPLOY_COMMIT/BRANCH` 合法、原生 healthz 可达）。而“marker 不存在、Bridge/Runner
+inactive”这三项写在 guest 块的**末尾**（L70–74），排在下列破坏性动作**之后**：
+
+| 行 | 动作 | 影响 |
+|---|---|---|
+| L50 | `rsync -a --delete` 进 `$APP_ROOT` | 覆盖活动应用根 |
+| L53 | `npm ci --omit=dev` | 在活动应用根重装依赖 |
+| L54 | 写 `.deploy-meta.json` | 版本证据被改写 |
+| L59 | 渲染 `$STATE_ROOT/config/mini-b2.env` | **覆盖运行中的 env 文件** |
+
+也就是说，即便这三项判定成立，也只是事后断言，救不回已经被覆盖的活动部署与 env。
+
+更糟的是其中两项**根本不生效**：L73/L74 写成裸 `! systemctl --user is-active --quiet <unit>`，
+而 `set -e` 对被 `!` 取反的命令有豁免（POSIX 明文）。Lima Guest（bash 5.3.9）实测：服务正在
+运行时该行返回 1 但脚本继续执行、退出码 0；同一 shell 里裸 `false` 正常中止（对照锚，排除
+“`set -e` 没生效”）。只有 L72 的 `test ! -e '<marker>'` 是真会中止的——它是 `test` 的参数而非
+shell 的取反操作符，实测对存在的文件退 1 并中止。
+
+当前 marker 存在，所以**今天**误跑会被 L72 拦下——但那已经是在应用根和 env 被覆盖之后。
+待修（不在本轮允许提交的文件内，留给 Codex）：把这三项前移为**前置**校验，并把 L73/L74 改成
+显式 `if systemctl --user is-active --quiet <unit>; then echo …>&2; exit 1; fi`
+（与 `sync-mini-b2-state-back.sh` 在 `ba4fb4c` 里的修法一致——同一缺陷在这个兄弟脚本里还活着）。
+
+当前版本落差必须如实保留：
+
+- 活动 VM：`1d5ccc53872ccd3cb642b468831bf2f58cc7aeb9`。
+- 仓库与远端：`49478898d062b7e5d3c05e5b84d6a8718deb7cdf`。
+- 下一次安装源：`/Users/rayman.chen/local/h-mini-b2-source-49478898d062`。
+- 禁止为了“看起来一致”手工修改活动 VM 的 `.deploy-meta.json`。
+
+下次必须在低峰维护窗口、且在任何重装或新建 VM 之前使用 `4947889` 及以上版本：先建立站外
+回滚包并确认运行态静止，再按正式流程回迁/影子安装/割接；割接后回读 deploy meta、17 个持久键、
+健康状态和真实飞书任务。未满足这些门槛前，保留当前稳定活动 VM，不做原地覆盖。
