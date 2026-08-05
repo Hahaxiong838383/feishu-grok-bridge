@@ -108,6 +108,16 @@ function log(...args) {
   console.log(`[${new Date().toISOString()}]`, ...args.map(String))
 }
 
+/**
+ * 出站字段截断。原本是 /internal/context-report 处理块里的局部 const，
+ * 结果同名调用出现在别的路由块里就是 ReferenceError——只在那条路由被真正
+ * 请求时才炸，语法检查和源码断言都看不见（2026-08-05 /api/model-state 恒 500）。
+ * 纯函数、无自由变量，提到模块作用域后语义与原局部实现逐字相同。
+ */
+function cap(v, n) {
+  return v == null ? null : String(v).slice(0, n)
+}
+
 function json(res, code, obj) {
   const body = JSON.stringify(obj)
   res.writeHead(code, {
@@ -1111,7 +1121,6 @@ async function main() {
           if (!store.get(who)) return json(res, 404, { ok: false, error: 'unknown uid' })
           const r = body.report
           if (!r || typeof r !== 'object') return json(res, 400, { ok: false, error: 'bad report' })
-          const cap = (v, n) => (v == null ? null : String(v).slice(0, n))
           const capList = (v, n) =>
             Array.isArray(v)
               ? v.slice(0, n).map((x) => ({
@@ -2356,6 +2365,23 @@ async function main() {
         if (!uid) return json(res, 401, { ok: false, error: 'unauthorized' })
         const user = store.get(uid)
         if (!user) return json(res, 401, { ok: false, error: 'unknown user' })
+
+        // 新用户可能先打开后台、后完成第一次 Bot 对话。模型目录由 Grok CLI
+        // 在首次任务时生成，再经 context report 回传；页面不能永远停在首次渲染
+        // 的空列表。只返回当前登录 uid 的白名单模型元数据，供待同步占位区轮询。
+        if (req.method === 'GET' && p === '/api/model-state') {
+          const available = Array.isArray(user.grokModelsAvailable)
+            ? user.grokModelsAvailable.slice(0, 20).map((x) => cap(x, 64)).filter(Boolean)
+            : []
+          return json(res, 200, {
+            ok: true,
+            engine: sanitizeEngine(user.engine),
+            current: cap(user.grokModel, 64) || '',
+            available,
+            defaultModel: cap(user.grokModelsDefault, 64) || 'grok-4.5',
+            updatedAt: cap(user.grokModelsAt, 40) || null,
+          })
+        }
 
         /**
          * Phase A · 助手切换。这是全站唯一一扇「跨 uid」的门，判定只认

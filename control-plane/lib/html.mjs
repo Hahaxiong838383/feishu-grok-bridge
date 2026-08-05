@@ -3575,7 +3575,9 @@ ${shellPane('overview', {
         const chosen = gm.current || ''
         const def = gm.defaultModel || 'grok-4.5'
         if (!list.length) {
-          return `<div class="tiny" style="margin-top:9px">模型：${escapeHtml(chosen || `平台默认（${def}）`)}——可选列表随助手下一次任务自动刷新，之后可在这里切换</div>`
+          return `<div id="grokModelPending" style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
+      <select disabled><option>正在同步可选模型…</option></select>
+      <span class="tiny" id="gmPendingMsg">当前默认 ${escapeHtml(chosen || def)} · 新助手首次完成一条对话后自动出现，本页会自动更新</span></div>`
         }
         return `<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
       <select onchange="setGrokModel(this.value)">
@@ -3760,6 +3762,56 @@ async function setGrokModel(m) {
     el.textContent = r.ok ? (m ? '已切换为 ' + m : '已恢复平台默认') + '，下一个任务生效' : (r.error || '失败')
   } catch (e) { el.textContent = '网络错误：' + e.message }
 }
+function renderGrokModelState(state) {
+  const box = document.getElementById('grokModelPending')
+  if (!box || !state || !Array.isArray(state.available) || !state.available.length) return false
+  box.innerHTML = ''
+  const label = document.createElement('span')
+  label.className = 'tiny'
+  label.textContent = '模型'
+  const select = document.createElement('select')
+  const fallback = document.createElement('option')
+  fallback.value = ''
+  fallback.textContent = '平台默认（' + (state.defaultModel || 'grok-4.5') + '）'
+  fallback.selected = !state.current
+  select.appendChild(fallback)
+  state.available.forEach(function(id) {
+    const option = document.createElement('option')
+    option.value = id
+    option.textContent = id
+    option.selected = state.current === id
+    select.appendChild(option)
+  })
+  select.onchange = function() { setGrokModel(select.value) }
+  const status = document.createElement('span')
+  status.className = 'tiny'
+  status.id = 'gmMsg'
+  status.textContent = '已同步 ' + state.available.length + ' 个可选模型'
+  box.append(label, select, status)
+  return true
+}
+let grokModelPollCount = 0
+async function pollGrokModelState() {
+  const pending = document.getElementById('grokModelPending')
+  if (!pending) return
+  grokModelPollCount += 1
+  let broken = ''
+  try {
+    const res = await fetch('/api/model-state', { cache: 'no-store' })
+    if (res.status === 401) { location.href = '/'; return }
+    const state = await res.json()
+    if (res.ok && state.ok && state.engine === 'xai' && renderGrokModelState(state)) return
+    if (!res.ok) broken = '模型接口异常 HTTP ' + res.status
+  } catch (e) { broken = '模型接口不可达' }
+  const msg = document.getElementById('gmPendingMsg')
+  // 接口报错时禁止继续说「还在同步」——那是把平台故障说成助手还没干活，用户
+  // 只会一直等。2026-08-05 /api/model-state 因跨块引用恒 500，页面就是这么
+  // 静默骗人的（服务端 500，界面显示「首次对话后自动出现」）。
+  if (msg && broken) msg.textContent = broken + ' · 暂时取不到列表，请把这行告诉管理员'
+  else if (msg && grokModelPollCount > 1) msg.textContent = '模型列表仍在同步 · 新助手首次完成一条对话后会自动出现'
+  if (grokModelPollCount < 30) setTimeout(pollGrokModelState, 10000)
+}
+void pollGrokModelState()
 async function schedSave() {
   const el = document.getElementById('schedMsg')
   const name = document.getElementById('schName').value.trim()

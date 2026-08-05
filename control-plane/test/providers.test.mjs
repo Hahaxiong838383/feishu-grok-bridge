@@ -10,8 +10,13 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises'
+import { spawn } from 'node:child_process'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
 import { ENGINES, PROVIDERS, apikeyProviders, sanitizeEngine } from '../lib/providers.mjs'
+import { createSessions } from '../lib/session.mjs'
 
 test('引擎白名单 = 注册表键集合，恶意/未知值兜回 grok', () => {
   assert.deepEqual(ENGINES, ['xai', 'kimi', 'zhipu', 'minimax'])
@@ -118,4 +123,140 @@ test('subscribe-key 端点：验活失败才拒、key 永不回显、engine 端�
   }
   const eng = src.match(/p === '\/api\/engine'[\s\S]*?\n        \}/)[0]
   assert.ok(/ENGINES\.includes/.test(eng), '/api/engine 没走注册表白名单')
+})
+
+test('模型状态端点只返回当前用户的白名单目录，供新用户页面自动补齐下拉', async () => {
+  const src = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
+  assert.match(src, /req\.method === 'GET' && p === '\/api\/model-state'/)
+  const endpoint = src.match(/p === '\/api\/model-state'[\s\S]*?\n        \}/)?.[0] || ''
+  assert.match(endpoint, /user\.grokModelsAvailable/)
+  assert.match(endpoint, /user\.grokModelsDefault/)
+  assert.match(endpoint, /user\.grokModelsAt/)
+  assert.match(endpoint, /slice\(0, 20\)/)
+  assert.doesNotMatch(endpoint, /store\.list\(/)
+})
+
+/**
+ * 上面那条只读源码文本，恒真——它在 `/api/model-state` 100% HTTP 500 的那版
+ * 照样全绿。真因是端点引用了 `/internal/context-report` 处理块里的局部 `const cap`，
+ * 跨块 = ReferenceError，**只在这条路由被真正请求时**才炸：`node --check` 过、
+ * 源码断言过、全量 179/179 过，接口一次也没被调用过。
+ *
+ * 所以这条必须真起服务、真发请求。qrcode 是 control-plane 唯一外部依赖且只在
+ * 二维码路由里用，这里用 loader 钩子存根掉，装没装依赖都能跑（跳过 = 「通过」
+ * 和「没执行」长一样）。
+ */
+test('模型状态端点真跑：隔离实例发真请求，鉴权、隔离与 20 项上限都认响应体', async () => {
+  const repoRoot = new URL('../..', import.meta.url).pathname
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'h-model-state-'))
+  const dataDir = path.join(dir, 'data')
+  await mkdir(dataDir, { recursive: true })
+
+  const many = Array.from({ length: 40 }, (_, i) => `grok-probe-${i}`)
+  await writeFile(
+    path.join(dataDir, 'users.json'),
+    JSON.stringify({
+      users: {
+        'u-hasmodels': {
+          uid: 'u-hasmodels', name: '已同步', engine: 'xai', status: 'active', appId: 'cli_a',
+          grokModel: 'grok-4.5',
+          grokModelsAvailable: ['grok-4.5', 'grok-4.3', 'grok-3'],
+          grokModelsDefault: 'grok-4.5',
+          grokModelsAt: '2026-08-05T06:08:00.000Z',
+        },
+        'u-newuser': {
+          uid: 'u-newuser', name: '新用户', engine: 'xai', status: 'active', appId: 'cli_b',
+        },
+        'u-overflow': {
+          uid: 'u-overflow', name: '超量', engine: 'xai', status: 'active', appId: 'cli_c',
+          grokModelsAvailable: many,
+        },
+      },
+      persons: {},
+    }),
+  )
+
+  // qrcode 存根：server.mjs 顶层 import 它，但只有二维码路由会调用。
+  const stub = path.join(dir, 'stub-qrcode.mjs')
+  await writeFile(stub, "export default { toDataURL: async () => 'data:,' }\n")
+  const hook = path.join(dir, 'loader.mjs')
+  await writeFile(hook, `
+import { register } from 'node:module'
+import { pathToFileURL } from 'node:url'
+register(pathToFileURL(${JSON.stringify(path.join(dir, 'resolve-hook.mjs'))}))
+`)
+  await writeFile(path.join(dir, 'resolve-hook.mjs'), `
+export async function resolve(specifier, context, next) {
+  if (specifier === 'qrcode') return { url: ${JSON.stringify(new URL(`file://${dir}/stub-qrcode.mjs`).href)}, shortCircuit: true }
+  return next(specifier, context)
+}
+`)
+
+  const port = await new Promise((done) => {
+    const probe = net.createServer()
+    probe.listen(0, '127.0.0.1', () => {
+      const { port: p } = probe.address()
+      probe.close(() => done(p))
+    })
+  })
+  const SESSION_SECRET = 'test-session-secret-0123456789abcdefgh'
+  const base = `http://127.0.0.1:${port}`
+  const child = spawn(process.execPath, ['--import', hook, path.join(repoRoot, 'control-plane/server.mjs')], {
+    env: {
+      ...process.env,
+      PORT: String(port), HOST: '127.0.0.1', BASE_URL: base, DATA_DIR: dataDir,
+      SERVICE_TOKEN: 'test-service-token-0123456789abcdefgh',
+      SESSION_SECRET,
+      VAULT_KEY_FILE: path.join(dataDir, '.vault-key'),
+      ADMIN_PASSWORD: 'test-admin',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let stderr = ''
+  child.stdout.on('data', (b) => { stderr += b })
+  child.stderr.on('data', (b) => { stderr += b })
+
+  try {
+    let up = false
+    for (let i = 0; i < 120 && !up; i += 1) {
+      if (child.exitCode !== null) break
+      try { await fetch(base, { signal: AbortSignal.timeout(500) }); up = true } catch { await new Promise((r) => setTimeout(r, 100)) }
+    }
+    assert.ok(up, `控制面没起来（这条测试的前提失败，不是端点通过）：${stderr.slice(-800)}`)
+
+    const sessions = createSessions({ secret: SESSION_SECRET, baseUrl: base })
+    const call = async (uid) => {
+      const res = await fetch(`${base}/api/model-state`, {
+        headers: uid ? { Cookie: sessions.issueCookie(uid) } : {},
+      })
+      return { status: res.status, body: await res.json() }
+    }
+
+    // 锚：未登录必须 401。它同时证明请求真的到达了这段代码。
+    assert.equal((await call(null)).status, 401)
+
+    const hit = await call('u-hasmodels')
+    assert.equal(hit.status, 200, `端点没跑起来：${JSON.stringify(hit.body)} / ${stderr.slice(-400)}`)
+    assert.equal(hit.body.ok, true)
+    assert.equal(hit.body.engine, 'xai')
+    assert.deepEqual(hit.body.available, ['grok-4.5', 'grok-4.3', 'grok-3'])
+    assert.equal(hit.body.current, 'grok-4.5')
+    assert.equal(hit.body.updatedAt, '2026-08-05T06:08:00.000Z')
+
+    // 新用户：必须是「成功但列表空」，不能是错误——页面据此继续轮询。
+    const fresh = await call('u-newuser')
+    assert.equal(fresh.status, 200)
+    assert.deepEqual(fresh.body.available, [])
+    assert.equal(fresh.body.defaultModel, 'grok-4.5')
+    // 隔离：新用户看不到别人的目录。
+    assert.equal(fresh.body.current, '')
+
+    const over = await call('u-overflow')
+    assert.equal(over.status, 200)
+    assert.equal(over.body.available.length, 20)
+
+    assert.doesNotMatch(stderr, /is not defined/, `服务端抛了 ReferenceError：${stderr.slice(-400)}`)
+  } finally {
+    child.kill('SIGKILL')
+  }
 })

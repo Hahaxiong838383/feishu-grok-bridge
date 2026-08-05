@@ -791,5 +791,16 @@ test('xai 用户 + 列表未上报 → 占位说明（不渲染空下拉）', ()
     { mySkills: [], sharedSkills: [], grokModel: { current: '', available: [], defaultModel: 'grok-4.5' } },
   )
   assert.ok(!page.includes('setGrokModel(this.value)'))
-  assert.match(page, /随助手下一次任务自动刷新/)
+  assert.match(page, /id="grokModelPending"/)
+  assert.match(page, /正在同步可选模型/)
+  assert.match(page, /新助手首次完成一条对话后自动出现，本页会自动更新/)
+  assert.match(page, /fetch\('\/api\/model-state'/)
+  assert.match(page, /renderGrokModelState/)
+  // 接口报错必须与「列表还没到」分开显示：否则服务端 500 会被渲染成
+  // 「首次对话后自动出现」，用户永远在等一个不会来的东西。
+  assert.match(page, /模型接口异常 HTTP/)
+  assert.match(page, /请把这行告诉管理员/)
+  for (const m of page.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    assert.doesNotThrow(() => new Function(m[1]), '模型待同步页面 script 块必须可解析')
+  }
 })
