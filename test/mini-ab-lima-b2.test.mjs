@@ -134,6 +134,108 @@ test('Lima 服务由显式标记门控，影子安装不会抢生产长连接', 
   assert.doesNotMatch(install, /systemctl --user start h-mini-b2/)
 })
 
+test('影子态闸门真跑：服务或 marker 在线时阻断，全部静止时放行', async () => {
+  const guard = path.join(root, 'deploy/lima/assert-mini-b2-shadow-state.sh')
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-shadow-guard-'))
+  const bin = path.join(temp, 'bin')
+  const stateRoot = path.join(temp, 'state')
+  const nativeRoot = '/Users/test/local/h-platform-mini-bot'
+  const activeFile = path.join(temp, 'active-unit')
+  const sentinel = path.join(temp, 'side-effect')
+  await fs.mkdir(bin, { recursive: true })
+  await fs.mkdir(path.join(stateRoot, 'config'), { recursive: true })
+  await fs.writeFile(path.join(bin, 'systemctl'), [
+    '#!/bin/sh',
+    'active=$(cat "$H_TEST_ACTIVE_UNIT" 2>/dev/null || true)',
+    'last=""',
+    'for arg in "$@"; do last=$arg; done',
+    'case "$*" in',
+    '  *is-active*) [ -n "$active" ] && [ "$last" = "$active" ] && exit 0; exit 3 ;;',
+    'esac',
+    'exit 0',
+  ].join('\n'), { mode: 0o755 })
+
+  const run = async ({ mode = 'preflight', activeUnit = '', marker = false, leak = false } = {}) => {
+    await fs.writeFile(activeFile, activeUnit)
+    await fs.rm(sentinel, { force: true })
+    const markerFile = path.join(stateRoot, 'config/mini-b2-enabled')
+    if (marker) await fs.writeFile(markerFile, 'enabled')
+    else await fs.rm(markerFile, { force: true })
+    await fs.writeFile(
+      path.join(stateRoot, 'config/mini-b2.env'),
+      leak ? `GROK_CWD=${nativeRoot}/workspace\n` : 'GROK_CWD=/srv/h-platform/workspace\n',
+    )
+    try {
+      await exec('bash', [
+        '-c',
+        'set -e; bash "$1" "$2" "$3" "$4"; printf reached > "$5"',
+        'shadow-guard-test', guard, mode, stateRoot, nativeRoot, sentinel,
+      ], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, H_TEST_ACTIVE_UNIT: activeFile } })
+      return { code: 0, stderr: '', sideEffect: true }
+    } catch (error) {
+      let sideEffect = true
+      try { await fs.access(sentinel) } catch { sideEffect = false }
+      return { code: error.code, stderr: String(error.stderr || ''), sideEffect }
+    }
+  }
+
+  for (const unit of ['h-mini-b2-runner.service', 'h-mini-b2-bridge.service']) {
+    const blocked = await run({ activeUnit: unit })
+    assert.notEqual(blocked.code, 0, `${unit} active 时影子安装闸门仍放行`)
+    assert.ok(blocked.stderr.includes(`${unit} must be stopped`), blocked.stderr)
+    assert.equal(blocked.sideEffect, false, `${unit} active 时已触达闸门后的副作用`)
+  }
+
+  const marked = await run({ marker: true })
+  assert.notEqual(marked.code, 0, 'marker 存在时影子安装闸门仍放行')
+  assert.match(marked.stderr, /mini-b2-enabled marker must be absent/)
+  assert.equal(marked.sideEffect, false)
+
+  const leaked = await run({ mode: 'ready', leak: true })
+  assert.notEqual(leaked.code, 0, 'mini-b2.env 含原生根时影子验证仍放行')
+  assert.match(leaked.stderr, /native deploy root leaked into mini-b2\.env/)
+  assert.equal(leaked.sideEffect, false)
+
+  const preflightPassed = await run()
+  assert.equal(preflightPassed.code, 0, `服务静止时 preflight 被误拦：${preflightPassed.stderr}`)
+  assert.equal(preflightPassed.sideEffect, true)
+  const readyPassed = await run({ mode: 'ready' })
+  assert.equal(readyPassed.code, 0, `合法影子态被误拦：${readyPassed.stderr}`)
+  assert.equal(readyPassed.sideEffect, true)
+})
+
+test('影子安装必须在任何覆盖动作前执行真闸门，verify 复用同一实现', async () => {
+  const install = await fs.readFile(path.join(root, 'deploy/lima/install-mini-b2-shadow.sh'), 'utf8')
+  const verify = await fs.readFile(path.join(root, 'deploy/lima/verify-mini-b2-shadow.sh'), 'utf8')
+  const guard = install.indexOf('assert-mini-b2-shadow-state.sh')
+  const bootstrap = install.indexOf('bootstrap-mini-b2-guest.sh')
+  const memoryInstall = install.indexOf('install-ai-memory-linux.sh')
+  const archive = install.indexOf('mkdir -p "$TMP/app"')
+  const destructiveGuest = install.indexOf("rm -rf '$APP_ROOT.stage'")
+  assert.ok(guard >= 0, 'install 缺少影子态前置闸门')
+  assert.ok(guard < bootstrap && guard < memoryInstall && guard < archive && guard < destructiveGuest)
+  assert.match(install, /assert-mini-b2-shadow-state\.sh' ready/)
+  assert.match(verify, /assert-mini-b2-shadow-state\.sh' ready/)
+})
+
+test('deploy/lima 不再存在依赖 set -e 的空 shell 取反闸门', async () => {
+  const directory = path.join(root, 'deploy/lima')
+  const files = (await fs.readdir(directory)).filter((name) => name.endsWith('.sh'))
+  const hits = []
+  for (const file of files) {
+    const lines = (await fs.readFile(path.join(directory, file), 'utf8')).split('\n')
+    lines.forEach((line, index) => {
+      if (/^\s*!\s/.test(line)) hits.push({ file, line: index + 1, text: line.trim() })
+    })
+  }
+  assert.equal(hits.length, 4, `deploy/lima shell 取反命中数异常：${JSON.stringify(hits)}`)
+  assert.deepEqual(
+    hits.filter(({ text }) => /systemctl --user is-active|grep -[F]?q/.test(text)),
+    [],
+    `仍有空闸门：${JSON.stringify(hits)}`,
+  )
+})
+
 test('Linux ai-memory 下载只经过 Mini GitHub Xray 包装器', async () => {
   const install = await fs.readFile(path.join(root, 'deploy/lima/install-ai-memory-linux.sh'), 'utf8')
   assert.match(install, /mini-github-fetch\.sh/)

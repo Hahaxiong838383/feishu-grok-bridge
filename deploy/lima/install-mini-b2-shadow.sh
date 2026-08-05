@@ -29,6 +29,8 @@ fi
 curl -fsS --noproxy 127.0.0.1 "$HEALTH_URL" >/dev/null || fail "native Mini must stay healthy during shadow install"
 
 "$LIMACTL" start "$INSTANCE" >/dev/null
+"$LIMACTL" shell "$INSTANCE" -- bash -s -- preflight "$STATE_ROOT" "$NATIVE_ROOT" \
+  < "$SOURCE_ROOT/deploy/lima/assert-mini-b2-shadow-state.sh"
 "$LIMACTL" shell "$INSTANCE" -- bash -s < "$SOURCE_ROOT/deploy/lima/bootstrap-mini-b2-guest.sh"
 PROJECT_ROOT="$SOURCE_ROOT" "$SOURCE_ROOT/deploy/lima/install-ai-memory-linux.sh"
 
@@ -69,9 +71,7 @@ COPYFILE_DISABLE=1 tar -C "$TMP/app" -czf "$TMP/app.tar.gz" .
   node --check runner-worker.mjs
   systemctl --user is-enabled h-mini-b2-runner.service >/dev/null
   systemctl --user is-enabled h-mini-b2-bridge.service >/dev/null
-  test ! -e '$STATE_ROOT/config/mini-b2-enabled'
-  ! systemctl --user is-active --quiet h-mini-b2-runner.service
-  ! systemctl --user is-active --quiet h-mini-b2-bridge.service
+  bash '$APP_ROOT/deploy/lima/assert-mini-b2-shadow-state.sh' ready '$STATE_ROOT' '$NATIVE_ROOT'
 "
 
 echo "Mini B2 shadow runtime prepared; production launchd remains active"

@@ -5,6 +5,7 @@ INSTANCE=${H_B2_LIMA_INSTANCE:-h-b2}
 LIMACTL=${LIMACTL:-/opt/homebrew/bin/limactl}
 STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
 APP_ROOT=${H_B2_APP_ROOT:-/opt/h-platform/app}
+NATIVE_ROOT=${H_B2_NATIVE_ROOT:-"$HOME/local/h-platform-mini-bot"}
 
 "$LIMACTL" shell "$INSTANCE" -- bash -lc "
   set -euo pipefail
@@ -13,14 +14,11 @@ APP_ROOT=${H_B2_APP_ROOT:-/opt/h-platform/app}
   test -x \"\$HOME/.local/node/lib/node_modules/@larksuite/cli/bin/lark-cli\"
   test -f '$STATE_ROOT/config/mini-b2.env'
   test \"\$(stat -c %a '$STATE_ROOT/config/mini-b2.env')\" = 600
-  test ! -e '$STATE_ROOT/config/mini-b2-enabled'
-  ! systemctl --user is-active --quiet h-mini-b2-runner.service
-  ! systemctl --user is-active --quiet h-mini-b2-bridge.service
+  bash '$APP_ROOT/deploy/lima/assert-mini-b2-shadow-state.sh' ready '$STATE_ROOT' '$NATIVE_ROOT'
   grep -q '^H_USER_SANDBOX_MODE=bwrap$' '$STATE_ROOT/config/mini-b2.env'
   grep -q '^H_OWNER_EXECUTION_SITE=dev198$' '$STATE_ROOT/config/mini-b2.env'
   grep -q '^H_EXECUTION_SITE=mini$' '$STATE_ROOT/config/mini-b2.env'
   grep -q 'host.lima.internal:10808' '$STATE_ROOT/config/mini-b2.env'
-  ! grep -q '$HOME/local/h-platform-mini-bot' '$STATE_ROOT/config/mini-b2.env'
   cd '$APP_ROOT'
   H_USER_SANDBOX_MODE=bwrap node --test test/sandbox.test.mjs >/dev/null
   outside=\$(mktemp /tmp/h-b2-outside.XXXXXX)
