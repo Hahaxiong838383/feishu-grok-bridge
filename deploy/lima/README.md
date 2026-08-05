@@ -70,5 +70,9 @@ export H_B2_ROLLBACK_DIR="$HOME/local/h-mini-b2-rollback-<timestamp>-pre-rollbac
 回滚先停 VM Bridge/Runner、ai-memory 和 health tunnel，把 VM 内最新的 users、workspace、
 memory、shared、orgs 与控制面配置静止态回迁到 macOS 原生目录，并把 VM 权威状态归档进
 `$H_B2_ROLLBACK_DIR/state/vm-state-pre-rollback.tar.gz`，然后才恢复 macOS launchd。
-回滚目录必须位于原生部署根之外并预先创建 `evidence/`；缺目录或回迁失败时 fail-closed，
-禁止直接启动带旧状态的原生实例。
+回滚目录必须位于原生部署根和当前代码源之外，并预先创建 `evidence/`；缺目录、落入代码源
+或回迁失败时 fail-closed，禁止直接启动带旧状态的原生实例。
+
+health tunnel 使用独立、禁止 SSH multiplex 的连接，确保 launchd 卸载时端口随进程释放。
+回滚仍会兼容清理旧版复用连接中的 18775 转发，并以端口实际可绑定作为独立闸门；端口未释放
+时输出占用进程并中止。状态回迁完成后先恢复每用户 ai-memory，再启动原生 Runner/Bridge。

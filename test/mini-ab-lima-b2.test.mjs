@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
@@ -82,6 +83,8 @@ test('Linux ai-memory 下载只经过 Mini GitHub Xray 包装器', async () => {
 test('Lima 健康入口只转发本机 loopback', async () => {
   const forward = await fs.readFile(path.join(root, 'deploy/lima/mini-b2-health-forward.sh'), 'utf8')
   assert.match(forward, /127\.0\.0\.1:\$LOCAL_PORT:127\.0\.0\.1:\$LOCAL_PORT/)
+  assert.match(forward, /ControlMaster=no/)
+  assert.match(forward, /ControlPath=none/)
   assert.match(forward, /ExitOnForwardFailure=yes/)
 })
 
@@ -101,8 +104,9 @@ test('正式割接先停原生再静止同步，回滚先停 VM 再恢复原生'
   assert.doesNotMatch(cutover, /SOURCE_ROOT=\$\{PROJECT_ROOT:-"\$HOME\/local\/h-platform-mini-bot"\}/)
   const stopGuest = rollback.indexOf('systemctl --user stop h-mini-b2-bridge.service')
   const syncBack = rollback.lastIndexOf('sync-mini-b2-state-back.sh"')
+  const restoreMemory = rollback.lastIndexOf('scripts/ai-memory-provision-macos.sh')
   const restoreNative = rollback.indexOf('PROJECT_ROOT="$NATIVE_ROOT" "$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh"')
-  assert.ok(stopGuest >= 0 && syncBack > stopGuest && restoreNative > syncBack)
+  assert.ok(stopGuest >= 0 && syncBack > stopGuest && restoreMemory > syncBack && restoreNative > restoreMemory)
   assert.match(rollback, /--confirm-rollback/)
   assert.match(rollback, /SOURCE_ROOT=\$\{PROJECT_ROOT:-\}/)
   assert.match(rollback, /PROJECT_ROOT is required/)
@@ -110,13 +114,81 @@ test('正式割接先停原生再静止同步，回滚先停 VM 再恢复原生'
   assert.match(rollback, /PROJECT_ROOT="\$NATIVE_ROOT" "\$SOURCE_ROOT\/deploy\/launchd\/install-mini-bot\.sh"/)
   assert.match(rollback, /"\$SOURCE_ROOT\/scripts\/ai-memory-provision-macos\.sh"/)
   assert.match(rollback, /H_B2_ROLLBACK_DIR is required/)
+  assert.match(rollback, /systemctl --user stop h-mini-b2-bridge\.service h-mini-b2-runner\.service \|\| true/)
+  assert.match(rollback, /stop_health_forward/)
+  assert.match(rollback, /-O cancel/)
+  assert.match(rollback, /health port \$HEALTH_PORT is still occupied after tunnel shutdown/)
+  assert.match(rollback, /rollback dir must stay outside source root/)
   assert.match(reverseSync, /h-mini-b2-bridge\.service/)
   assert.match(reverseSync, /h-mini-b2-runner\.service/)
+  assert.match(reverseSync, /VM users\.json missing before reverse sync/)
   assert.match(reverseSync, /VM users\.json missing from archive/)
+  assert.match(reverseSync, /rollback dir must stay outside source root/)
   assert.match(reverseSync, /vm-state-pre-rollback\.tar\.gz/)
   assert.match(reverseSync, /rsync -a --delete "\$TMP\/state\/users\/" "\$NATIVE_ROOT\/data\/users\/"/)
   assert.match(reverseSync, /config\.mini\.toml/)
   assert.match(reverseSync, /reverse-sync-completed-at\.txt/)
+})
+
+test('macOS ai-memory provision 对 launchd 瞬时 bootstrap 失败做有界重试', async () => {
+  const provision = await fs.readFile(path.join(root, 'scripts/ai-memory-provision-macos.sh'), 'utf8')
+  assert.match(provision, /bootstrap_job\(\)/)
+  assert.match(provision, /while \[ "\$i" -lt 20 \]/)
+  assert.match(provision, /launchctl enable "\$TARGET"/)
+  assert.match(provision, /launchctl kickstart "\$TARGET"/)
+})
+
+test('回滚的健康端口闸门必须拦住活监听、同时忽略 TIME_WAIT 残留', async () => {
+  const rollback = await fs.readFile(path.join(root, 'deploy/lima/rollback-mini-b2.sh'), 'utf8')
+  const probeSource = rollback.split('health_port_is_free() {')[1]?.split("<<'PY'\n")[1]?.split('\nPY\n')[0]
+  assert.ok(probeSource && probeSource.includes('bind('), '未能从 rollback 脚本中提取端口探针')
+
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-port-'))
+  const probePath = path.join(temp, 'probe.py')
+  await fs.writeFile(probePath, probeSource)
+  // 锚：不带 SO_REUSEADDR 的裸 bind。用它证明「TIME_WAIT 确实存在」，
+  // 否则下面那条断言会在压根没有 TIME_WAIT 时空洞通过。
+  const barePath = path.join(temp, 'bare.py')
+  await fs.writeFile(barePath, [
+    'import socket,sys',
+    'sock=socket.socket()',
+    'try:',
+    '    sock.bind(("127.0.0.1", int(sys.argv[1])))',
+    'except OSError:',
+    '    raise SystemExit(1)',
+    'finally:',
+    '    sock.close()',
+  ].join('\n'))
+  const run = async (script, port) => {
+    try {
+      await exec('python3', [script, String(port)])
+      return 'free'
+    } catch {
+      return 'occupied'
+    }
+  }
+  const listenOn = (server) => new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => resolve(server.address().port))
+  })
+
+  // ① 真实活监听必须判占用——漏放的话回滚会在隧道还持有端口时继续走下去
+  const live = net.createServer()
+  const livePort = await listenOn(live)
+  assert.equal(await run(probePath, livePort), 'occupied', '活监听被判为端口空闲')
+  await new Promise((resolve) => live.close(resolve))
+
+  // ② 服务端先关的连接会在本地端口留下 TIME_WAIT（2*MSL，macOS 达 30s，
+  //    远长于闸门 10s 的重试窗口）；必须判空闲，否则回滚被假故障中断
+  const graceful = net.createServer((socket) => socket.end())
+  const twPort = await listenOn(graceful)
+  await new Promise((resolve, reject) => {
+    const client = net.connect(twPort, '127.0.0.1')
+    client.on('close', resolve)
+    client.on('error', reject)
+  })
+  await new Promise((resolve) => graceful.close(resolve))
+  assert.equal(await run(barePath, twPort), 'occupied', 'TIME_WAIT 未形成，本用例无效')
+  assert.equal(await run(probePath, twPort), 'free', 'TIME_WAIT 残留被误判为端口占用')
 })
 
 test('反向回迁的服务停止闸门必须真的拒绝执行，而不只是写着服务名', async () => {

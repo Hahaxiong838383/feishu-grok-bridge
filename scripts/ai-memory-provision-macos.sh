@@ -200,13 +200,31 @@ PY
 plutil -lint "$PLIST" >/dev/null
 
 TARGET="gui/$(id -u)/$LABEL"
+bootstrap_job() {
+  error_file="$LOG_DIR/launchctl-bootstrap.log"
+  i=0
+  while [ "$i" -lt 20 ]; do
+    i=$((i + 1))
+    if launchctl bootstrap "gui/$(id -u)" "$PLIST" 2>"$error_file"; then
+      rm -f "$error_file"
+      return 0
+    fi
+    sleep 0.25
+  done
+  cat "$error_file" >&2 2>/dev/null || true
+  echo "ai-memory launchd bootstrap failed: $LABEL" >&2
+  exit 1
+}
+
+launchctl enable "$TARGET"
 if launchctl print "$TARGET" >/dev/null 2>&1; then
   if [ "$CFG_CHANGED" = 1 ] || [ "$PLIST_CHANGED" = 1 ]; then
     launchctl kickstart -k "$TARGET"
+  else
+    launchctl kickstart "$TARGET"
   fi
 else
-  launchctl enable "$TARGET"
-  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+  bootstrap_job
   launchctl kickstart -k "$TARGET"
 fi
 

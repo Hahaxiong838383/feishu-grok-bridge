@@ -6,6 +6,7 @@ LIMACTL=${LIMACTL:-/opt/homebrew/bin/limactl}
 NATIVE_ROOT=${H_B2_NATIVE_ROOT:-"$HOME/local/h-platform-mini-bot"}
 STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
 ROLLBACK_DIR=${H_B2_ROLLBACK_DIR:-}
+SOURCE_ROOT=$(cd "$(dirname "$0")/../.." && pwd -P)
 REMOTE_ARCHIVE="/tmp/h-mini-b2-state-back.$$.tar.gz"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/h-mini-b2-state-back.XXXXXX")
 
@@ -16,12 +17,17 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 fail() { echo "Mini B2 reverse state sync failed: $*" >&2; exit 1; }
+canonical_path() { python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 
 [ "$(uname -s)" = Darwin ] || fail "run on Mini macOS"
 [ -x "$LIMACTL" ] || fail "limactl missing"
 [ -d "$NATIVE_ROOT/data/users" ] || fail "native users root missing"
 [ -n "$ROLLBACK_DIR" ] || fail "H_B2_ROLLBACK_DIR is required"
-case "$ROLLBACK_DIR" in "$NATIVE_ROOT"/*) fail "rollback dir must stay outside native deploy root" ;; esac
+SOURCE_ROOT_REAL=$(canonical_path "$SOURCE_ROOT")
+NATIVE_ROOT_REAL=$(canonical_path "$NATIVE_ROOT")
+ROLLBACK_DIR_REAL=$(canonical_path "$ROLLBACK_DIR")
+case "$ROLLBACK_DIR_REAL/" in "$NATIVE_ROOT_REAL/"*) fail "rollback dir must stay outside native deploy root" ;; esac
+case "$ROLLBACK_DIR_REAL/" in "$SOURCE_ROOT_REAL/"*) fail "rollback dir must stay outside source root" ;; esac
 [ -d "$ROLLBACK_DIR/evidence" ] || fail "rollback evidence dir missing"
 
 "$LIMACTL" shell "$INSTANCE" -- bash -s -- "$STATE_ROOT" "$REMOTE_ARCHIVE" <<'GUEST'
@@ -38,7 +44,10 @@ if systemctl --user list-units --type=service --state=active --no-legend 'h-memo
   echo "ai-memory services must be stopped before reverse sync" >&2
   exit 1
 fi
-[ -f "$state_root/config/users.json" ]
+[ -f "$state_root/config/users.json" ] || {
+  echo "VM users.json missing before reverse sync: $state_root/config/users.json" >&2
+  exit 1
+}
 items=(config/users.json users memory shared orgs workspace)
 [ ! -f "$state_root/config/accounts.json" ] || items+=(config/accounts.json)
 tar -C "$state_root" -czf "$archive" "${items[@]}"

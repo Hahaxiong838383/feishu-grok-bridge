@@ -114,6 +114,30 @@ workspace、memory、shared 和 orgs。记忆 `config.toml` 从原生专用的 `
 恢复，避免把 Guest 的 `host.lima.internal` 地址带回 Host。缺回滚目录、目录结构、users.json
 或任一状态目录时全部 fail-closed，原生服务不会启动。
 
+回滚目录同时禁止位于原生部署根或当前代码源之内；路径先做真实路径归一化，避免通过 `..`
+或符号链接把包含用户状态的归档写进 Git 工作树。Guest 缺 `config/users.json` 时必须输出明确
+错误，不能只留下无上下文的 exit 1。VM stop 继续保留 `|| true`，由下游独立服务状态闸门
+判定是否真正停止；这样重复回滚保持幂等，同时停止失败也无法绕过反向回迁门。
+
+真实回滚演练还暴露了 OpenSSH multiplex 代持端口：health LaunchAgent 已卸载，但 Lima 的 SSH
+master 仍监听 18775，导致原生 Bridge 只能以 `health=off` 启动。健康转发因此改成独立非复用
+连接；回滚兼容向旧 master 发送 cancel，并以端口实际可绑定为 fail-closed 闸门。原生恢复顺序
+调整为 ai-memory → Runner → Bridge，ai-memory 的 launchd bootstrap 增加有界重试。
+
+⚠️ **端口可绑定闸门必须带 `SO_REUSEADDR`**。健康隧道被关掉后，之前经它 accept 的连接会在
+本地端口留下 `TIME_WAIT`，时长 `2*MSL`（macOS `net.inet.tcp.msl=15000` → **30 秒**），而闸门的
+重试窗口只有 40×0.25s = **10 秒**——窗口熬不过 TIME_WAIT，裸 bind 必然假报「端口仍被占用」
+并中断回滚。macOS 实测：加 `SO_REUSEADDR` 后 TIME_WAIT 下可绑定，但仍被**真实 LISTEN**
+拒绝（errno 48），所以不会漏放。
+
+诊断同时要打 `netstat`：`lsof` 看不到无属主的 socket，端口处于 TIME_WAIT 时
+`lsof -iTCP:<port>` 与 `-sTCP:LISTEN` **都是 0 行**，只打 lsof 会在事故现场给出
+「端口被占用」+ 空白进程列表的自相矛盾输出。
+
+> 备用端口测试（新建 forwarder 持有 18776、杀掉后立即释放）**覆盖不到这个场景**——
+> 那条链路上没有先前 accept 过的连接，因而不存在 TIME_WAIT。测试通过是因为
+> 测试场景缺少触发条件，不是因为闸门正确。
+
 ⚠️ **服务停止闸门禁止写成裸 `! cmd`**。`set -e` 对被 `!` 取反的命令有豁免（POSIX 明文规定），
 所以 `! systemctl --user is-active --quiet <unit>` 在服务**仍在运行**时只是返回 1，脚本会
 继续往下跑、把一个还在写入的 VM 状态导出并覆盖原生——正是该闸门要拦的那种情况。
