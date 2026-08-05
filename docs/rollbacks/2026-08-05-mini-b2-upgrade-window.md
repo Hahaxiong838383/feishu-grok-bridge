@@ -139,6 +139,8 @@ evidence/
 launchd/
   com.hplatform.mini-bot.bridge.plist
   com.hplatform.mini-bot.runner.plist
+  com.hplatform.mini-b2-health.plist
+  com.hplatform.mini-b2-lima.plist
   com.hplatform.memory.*.plist
 state/
   native-state-before.tar.gz
@@ -147,6 +149,18 @@ state/
 
 注意：`vm.mini-b2.env` 和 `native.env` 含敏感配置，只保存到 600 的站外回滚目录，不打印、
 不传进聊天、不进入 Git。生成 `SHA256SUMS` 后必须执行一次 `shasum -a 256 -c`。
+
+两个 B2 专属 LaunchAgent 不只是备份文件，还必须把窗口前后的加载/启用状态写入
+`evidence/launchd-state-before.txt` 与对应的回迁、重割接回读记录：
+
+- `com.hplatform.mini-b2-lima`：回迁原生和重新割接期间都应保持 **enabled + loaded**。
+  它只负责保证 Lima VM 可启动，状态同步和影子重建都依赖 VM 在线；不能因为业务暂由原生承载
+  就把 VM 自启入口一起关掉。
+- `com.hplatform.mini-b2-health`：回迁原生后应为 **disabled + unloaded**，避免健康隧道继续抢占
+  `18775`；重新割接到 VM 后应为 **enabled + loaded**，并由它提供 VM healthz 的本机转发。
+
+若实际状态与以上期望不符，先停止窗口并查明是谁改变了 LaunchAgent；不得只凭 healthz 可访问
+就跳过该证据，因为残留隧道和错误自启状态都可能制造“看起来正常”的假象。
 
 ## 6. 维护窗口执行顺序
 

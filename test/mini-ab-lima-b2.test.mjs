@@ -427,6 +427,15 @@ test('已割接态验证器真跑编排：状态、health、长任务三层依�
   assert.match(passed.log, /verify-b3-long-task\.mjs/)
 })
 
+test('升级 preflight 整个调用图只读，且回滚包记录两个 B2 LaunchAgent 状态', async () => {
+  const doc = await fs.readFile(path.join(root, 'docs/rollbacks/2026-08-05-mini-b2-upgrade-window.md'), 'utf8')
+  assert.match(doc, /com\.hplatform\.mini-b2-health\.plist/)
+  assert.match(doc, /com\.hplatform\.mini-b2-lima\.plist/)
+  assert.match(doc, /mini-b2-lima`：回迁原生和重新割接期间都应保持 \*\*enabled \+ loaded\*\*/)
+  assert.match(doc, /mini-b2-health`：回迁原生后应为 \*\*disabled \+ unloaded\*\*/)
+  assert.match(doc, /重新割接到 VM 后应为 \*\*enabled \+ loaded\*\*/)
+})
+
 test('已割接态验证器只读，不得包含任何服务启动、停止或割接动作', async () => {
   const verifier = await fs.readFile(path.join(root, 'deploy/lima/verify-mini-b2-active.sh'), 'utf8')
   assert.match(verifier, /assert-mini-b2-active-state\.sh/)
