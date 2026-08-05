@@ -11,13 +11,14 @@ case "$ARCH" in
 esac
 
 DEST=${H_AI_MEMORY_BIN:-"$HOME/.local/bin/ai-memory"}
+CANDIDATE="$DEST.tmp.$$"
 BASE="https://github.com/akitaonrails/ai-memory/releases/download/v$VERSION"
 TMP=${TMPDIR:-/tmp}/h-ai-memory-install.$$
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 GITHUB_FETCH="$SCRIPT_DIR/../../scripts/mini-github-fetch.sh"
 mkdir -p "$TMP" "$(dirname "$DEST")"
 chmod 700 "$TMP" "$(dirname "$DEST")"
-trap 'rm -rf "$TMP"' EXIT INT TERM
+trap 'rm -rf "$TMP"; rm -f "$CANDIDATE"' EXIT INT TERM
 
 if [ -n "${AI_MEMORY_RELEASE_DIR:-}" ]; then
   cp "$AI_MEMORY_RELEASE_DIR/$ASSET" "$TMP/$ASSET"
@@ -35,7 +36,11 @@ fi
 
 SOURCE=$(find "$TMP" -type f -name ai-memory -perm -111 | head -1)
 [ -n "$SOURCE" ] || { echo "release 中没有 ai-memory 可执行文件" >&2; exit 1; }
-cp "$SOURCE" "$DEST.tmp.$$"
-chmod 755 "$DEST.tmp.$$"
-mv "$DEST.tmp.$$" "$DEST"
+cp "$SOURCE" "$CANDIDATE"
+chmod 755 "$CANDIDATE"
+"$CANDIDATE" --version | grep -q "ai-memory $VERSION" || {
+  echo "release 中 ai-memory 版本不匹配，现有安装未修改" >&2
+  exit 1
+}
+mv "$CANDIDATE" "$DEST"
 "$DEST" --version

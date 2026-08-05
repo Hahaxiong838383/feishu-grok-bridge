@@ -116,6 +116,7 @@ test('持久状态路径必须无条件钉住，输入为空值也不得回退�
 test('Lima 服务由显式标记门控，影子安装不会抢生产长连接', async () => {
   const bootstrap = await fs.readFile(path.join(root, 'deploy/lima/bootstrap-mini-b2-guest.sh'), 'utf8')
   const install = await fs.readFile(path.join(root, 'deploy/lima/install-mini-b2-shadow.sh'), 'utf8')
+  const guestInstall = await fs.readFile(path.join(root, 'deploy/lima/install-mini-b2-shadow-guest.sh'), 'utf8')
   assert.match(bootstrap, /ConditionPathExists=\$STATE_ROOT\/config\/mini-b2-enabled/)
   assert.match(bootstrap, /rm -f "\$STATE_ROOT\/config\/mini-b2-enabled"/)
   assert.match(bootstrap, /systemctl --user stop h-mini-b2-bridge\.service h-mini-b2-runner\.service/)
@@ -123,12 +124,14 @@ test('Lima 服务由显式标记门控，影子安装不会抢生产长连接', 
   assert.match(bootstrap, /runtime audit audit\/lark-cli rollback/)
   assert.match(install, /native Mini must stay healthy during shadow install/)
   assert.match(install, /NATIVE_ROOT=\$\{H_B2_NATIVE_ROOT/)
-  assert.match(install, /--source-root '\$NATIVE_ROOT'/)
+  assert.match(guestInstall, /--source-root "\$NATIVE_ROOT"/)
   assert.match(install, /rsync -a --delete/)
-  assert.match(install, /rsync -a --delete --exclude '\/\.deploy-meta\.json'/)
+  assert.match(install, /install-mini-b2-shadow-guest\.sh/)
   assert.match(install, /set H_DEPLOY_COMMIT to the verified source commit/)
-  assert.match(install, /node scripts\/write-deploy-meta\.mjs/)
-  assert.match(install, /--commit '\$DEPLOY_COMMIT'/)
+  assert.match(guestInstall, /node scripts\/write-deploy-meta\.mjs/)
+  assert.match(guestInstall, /--commit "\$DEPLOY_COMMIT"/)
+  assert.ok(guestInstall.indexOf('npm ci --omit=dev') < guestInstall.indexOf('mv "$APP_ROOT" "$BACKUP_ROOT"'))
+  assert.ok(guestInstall.indexOf('node --check bridge.mjs') < guestInstall.indexOf('mv "$APP_ROOT" "$BACKUP_ROOT"'))
   assert.match(install, /--exclude '\/data\/'/)
   assert.doesNotMatch(install, /tar .*--exclude=.*data/)
   assert.doesNotMatch(install, /launchctl (bootout|disable)/)
@@ -207,6 +210,7 @@ test('影子态闸门真跑：服务或 marker 在线时阻断，全部静止时
 
 test('影子安装必须在任何覆盖动作前执行真闸门，verify 复用同一实现', async () => {
   const install = await fs.readFile(path.join(root, 'deploy/lima/install-mini-b2-shadow.sh'), 'utf8')
+  const guestInstall = await fs.readFile(path.join(root, 'deploy/lima/install-mini-b2-shadow-guest.sh'), 'utf8')
   const verify = await fs.readFile(path.join(root, 'deploy/lima/verify-mini-b2-shadow.sh'), 'utf8')
   const guard = install.indexOf('assert-mini-b2-shadow-state.sh')
   const bootstrap = install.indexOf('bootstrap-mini-b2-guest.sh')
@@ -215,8 +219,119 @@ test('影子安装必须在任何覆盖动作前执行真闸门，verify 复用�
   const destructiveGuest = install.indexOf("rm -rf '$APP_ROOT.stage'")
   assert.ok(guard >= 0, 'install 缺少影子态前置闸门')
   assert.ok(guard < bootstrap && guard < memoryInstall && guard < archive && guard < destructiveGuest)
-  assert.match(install, /assert-mini-b2-shadow-state\.sh' ready/)
+  assert.ok(
+    guestInstall.indexOf('assert-mini-b2-shadow-state.sh" preflight')
+      < guestInstall.indexOf('mv "$APP_ROOT" "$BACKUP_ROOT"'),
+  )
+  assert.match(guestInstall, /assert-mini-b2-shadow-state\.sh" ready/)
   assert.match(verify, /assert-mini-b2-shadow-state\.sh' ready/)
+})
+
+test('影子 Guest 安装先完成 npm、语法和环境准备，失败时活动 App 与 env 保持原样', async () => {
+  const installer = path.join(root, 'deploy/lima/install-mini-b2-shadow-guest.sh')
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-shadow-guest-'))
+  const bin = path.join(temp, 'bin')
+  const appRoot = path.join(temp, 'app')
+  const stageRoot = `${appRoot}.stage`
+  const stateRoot = path.join(temp, 'state')
+  const nativeRoot = path.join(temp, 'native')
+  const nativeEnv = path.join(temp, 'native.env')
+  const commit = '2eb827dd8aaabee6f5f9e3223d47abe85f6f45a0'
+  await fs.mkdir(bin, { recursive: true })
+  await fs.mkdir(path.join(stateRoot, 'config'), { recursive: true })
+  await fs.writeFile(path.join(bin, 'systemctl'), [
+    '#!/bin/sh',
+    'case "$*" in',
+    '  *is-enabled*) exit 0 ;;',
+    '  *is-active*) exit 3 ;;',
+    'esac',
+    'exit 0',
+  ].join('\n'), { mode: 0o755 })
+  await fs.writeFile(path.join(bin, 'npm'), [
+    '#!/bin/sh',
+    '[ "${H_TEST_NPM_FAIL:-0}" = 1 ] && { echo injected npm failure >&2; exit 9; }',
+    'mkdir -p node_modules',
+    'exit 0',
+  ].join('\n'), { mode: 0o755 })
+  await fs.writeFile(path.join(bin, 'node'), [
+    '#!/bin/sh',
+    'case "$1" in',
+    '  scripts/write-deploy-meta.mjs)',
+    '    shift; while [ "$#" -gt 0 ]; do [ "$1" = --root ] && { printf "{\\"dirty\\":false}\\n" > "$2/.deploy-meta.json"; exit 0; }; shift; done ;;',
+    '  deploy/lima/render-mini-b2-env.mjs)',
+    '    shift; while [ "$#" -gt 0 ]; do [ "$1" = --output ] && output=$2; shift; done',
+    '    cat > "$output" <<EOF',
+    'H_USER_SANDBOX_MODE=bwrap',
+    'H_OWNER_EXECUTION_SITE=dev198',
+    'H_EXECUTION_SITE=mini',
+    'EOF',
+    '    exit 0 ;;',
+    '  --check) exit 0 ;;',
+    'esac',
+    'exit 0',
+  ].join('\n'), { mode: 0o755 })
+
+  const prepare = async () => {
+    await fs.rm(appRoot, { recursive: true, force: true })
+    await fs.rm(stageRoot, { recursive: true, force: true })
+    await fs.mkdir(appRoot, { recursive: true })
+    await fs.mkdir(path.join(stageRoot, 'deploy/lima'), { recursive: true })
+    await fs.mkdir(path.join(stageRoot, 'scripts'), { recursive: true })
+    await fs.writeFile(path.join(appRoot, 'current.txt'), 'current\n')
+    await fs.writeFile(path.join(stageRoot, 'candidate.txt'), 'candidate\n')
+    await fs.writeFile(path.join(stageRoot, 'bridge.mjs'), '')
+    await fs.writeFile(path.join(stageRoot, 'runner-worker.mjs'), '')
+    await fs.writeFile(path.join(stageRoot, 'scripts/write-deploy-meta.mjs'), '')
+    await fs.writeFile(path.join(stageRoot, 'deploy/lima/render-mini-b2-env.mjs'), '')
+    await fs.copyFile(
+      path.join(root, 'deploy/lima/assert-mini-b2-shadow-state.sh'),
+      path.join(stageRoot, 'deploy/lima/assert-mini-b2-shadow-state.sh'),
+    )
+    await fs.writeFile(path.join(stateRoot, 'config/mini-b2.env'), 'OLD_ENV=1\n', { mode: 0o600 })
+    await fs.writeFile(nativeEnv, 'H_EXECUTION_SITE=mini\n', { mode: 0o600 })
+  }
+  const run = async ({ npmFail = false, npmBin = path.join(bin, 'npm') } = {}) => {
+    try {
+      const result = await exec('bash', [
+        installer, appRoot, stateRoot, nativeRoot, nativeEnv, commit, 'codex/h-mini-ab-poc', 'test-mini',
+      ], {
+        env: {
+          ...process.env,
+          HOME: temp,
+          PATH: `${bin}:${process.env.PATH}`,
+          H_B2_NPM_BIN: npmBin,
+          H_TEST_NPM_FAIL: npmFail ? '1' : '0',
+        },
+      })
+      return { code: 0, stdout: String(result.stdout || ''), stderr: '' }
+    } catch (error) {
+      return { code: error.code, stdout: String(error.stdout || ''), stderr: String(error.stderr || '') }
+    }
+  }
+
+  await prepare()
+  const unavailable = await run({ npmBin: path.join(temp, 'missing-npm') })
+  assert.notEqual(unavailable.code, 0)
+  assert.match(unavailable.stderr, /npm unavailable; no runtime state has been changed/)
+  assert.doesNotMatch(unavailable.stderr, /npm ci failed/)
+  assert.equal(await fs.readFile(path.join(appRoot, 'current.txt'), 'utf8'), 'current\n')
+  assert.equal(await fs.readFile(path.join(stateRoot, 'config/mini-b2.env'), 'utf8'), 'OLD_ENV=1\n')
+
+  await prepare()
+  const blocked = await run({ npmFail: true })
+  assert.notEqual(blocked.code, 0)
+  assert.match(blocked.stderr, /npm ci failed; no runtime state has been changed/)
+  assert.doesNotMatch(blocked.stderr, /npm unavailable/)
+  assert.equal(await fs.readFile(path.join(appRoot, 'current.txt'), 'utf8'), 'current\n')
+  await assert.rejects(() => fs.access(path.join(appRoot, 'candidate.txt')))
+  assert.equal(await fs.readFile(path.join(stateRoot, 'config/mini-b2.env'), 'utf8'), 'OLD_ENV=1\n')
+
+  await prepare()
+  const passed = await run()
+  assert.equal(passed.code, 0, passed.stderr)
+  assert.equal(await fs.readFile(path.join(appRoot, 'candidate.txt'), 'utf8'), 'candidate\n')
+  await assert.rejects(() => fs.access(path.join(appRoot, 'current.txt')))
+  assert.match(await fs.readFile(path.join(stateRoot, 'config/mini-b2.env'), 'utf8'), /H_USER_SANDBOX_MODE=bwrap/)
 })
 
 test('共享 Node 解析器按显式路径、当前 PATH、登录 shell 三级回退且区分不可执行与取不到', async () => {
@@ -309,6 +424,11 @@ test('共享 Node 解析器按显式路径、当前 PATH、登录 shell 三级�
     'exit 0',
   ].join('\n'))
   const memoryBin = await makeExecutable(path.join(temp, 'ai-memory'))
+  const syncStub = await makeExecutable(path.join(temp, 'sync-stub'), [
+    '#!/bin/sh',
+    '[ "$1" = --check-only ] || exit 64',
+    'exit 0',
+  ].join('\n'))
   for (const file of [
     'bridge.mjs',
     'runner-worker.mjs',
@@ -329,18 +449,57 @@ test('共享 Node 解析器按显式路径、当前 PATH、登录 shell 三级�
   ].join('\n') + '\n', { mode: 0o600 })
   await fs.chmod(path.join(nativeRoot, '.env'), 0o600)
 
-  const checked = await exec('/bin/sh', [windowCheck, root, nativeRoot], {
+  const checked = await exec('/bin/sh', [windowCheck, root, nativeRoot, 'cutover'], {
     env: {
       ...process.env,
       HOME: path.join(temp, 'home'),
       H_B2_NODE_BIN: checkNode,
       H_AI_MEMORY_BIN: memoryBin,
+      H_B2_FORWARD_SYNC: syncStub,
+      H_B2_REVERSE_SYNC: syncStub,
       H_TEST_NODE_LOG: nodeLog,
     },
   })
   assert.equal(String(checked.stdout || '').trim(), checkNode)
   assert.match(await fs.readFile(nodeLog, 'utf8'), /write-deploy-meta\.mjs .*--check/)
   await assert.rejects(() => fs.access(path.join(temp, 'home/Library/LaunchAgents')))
+
+  const protectedMarker = path.join(temp, 'protected-marker')
+  const protectedService = path.join(temp, 'protected-service')
+  const failingSync = await makeExecutable(path.join(temp, 'failing-sync'), [
+    '#!/bin/sh',
+    'echo injected sync preflight failure >&2',
+    'exit 7',
+  ].join('\n'))
+  for (const [mode, envKey, message] of [
+    ['cutover', 'H_B2_FORWARD_SYNC', /forward state sync preflight failed/],
+    ['rollback', 'H_B2_REVERSE_SYNC', /reverse state sync preflight failed/],
+  ]) {
+    await fs.writeFile(protectedMarker, 'present\n')
+    await fs.writeFile(protectedService, 'active\n')
+    let failure
+    try {
+      await exec('/bin/sh', [windowCheck, root, nativeRoot, mode], {
+        env: {
+          ...process.env,
+          HOME: path.join(temp, 'home'),
+          H_B2_NODE_BIN: checkNode,
+          H_AI_MEMORY_BIN: memoryBin,
+          H_B2_FORWARD_SYNC: syncStub,
+          H_B2_REVERSE_SYNC: syncStub,
+          [envKey]: failingSync,
+          H_TEST_NODE_LOG: nodeLog,
+        },
+      })
+    } catch (error) {
+      failure = error
+    }
+    assert.ok(failure, `${mode} 同步预检失败时仍被放行`)
+    assert.match(String(failure.stderr || ''), message)
+    assert.match(String(failure.stderr || ''), /no runtime state has been changed/)
+    assert.equal(await fs.readFile(protectedMarker, 'utf8'), 'present\n')
+    assert.equal(await fs.readFile(protectedService, 'utf8'), 'active\n')
+  }
 })
 
 test('rollback 与 cutover 在 Node 无效时必须先失败，VM active 与 marker 哨兵保持不变', async () => {
@@ -1155,7 +1314,7 @@ test('反向回迁的服务停止闸门必须真的拒绝执行，而不只是�
 
   const run = async (activeUnit, archive) => {
     try {
-      await exec('bash', [guestPath, stateRoot, archive], { env: { ...process.env, PATH: await stubFor(activeUnit) } })
+      await exec('bash', [guestPath, 'apply', stateRoot, archive], { env: { ...process.env, PATH: await stubFor(activeUnit) } })
       return { code: 0, stderr: '' }
     } catch (error) {
       return { code: error.code, stderr: String(error.stderr || '') }
@@ -1176,6 +1335,114 @@ test('反向回迁的服务停止闸门必须真的拒绝执行，而不只是�
   const passed = await run('', passArchive)
   assert.equal(passed.code, 0, `服务全停时反向回迁被误拦：${passed.stderr}`)
   assert.equal((await fs.stat(passArchive)).size > 0, true)
+})
+
+test('正反状态同步 check-only 真跑传输与解包，失败或成功都不改运行状态', async () => {
+  const forward = path.join(root, 'deploy/lima/sync-mini-b2-state.sh')
+  const reverse = path.join(root, 'deploy/lima/sync-mini-b2-state-back.sh')
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-sync-preflight-'))
+  const bin = path.join(temp, 'bin')
+  const nativeRoot = path.join(temp, 'native')
+  const stateRoot = path.join(temp, 'guest-state')
+  const rollbackDir = path.join(temp, 'rollback')
+  const commandLog = path.join(temp, 'commands.log')
+  await fs.mkdir(bin, { recursive: true })
+  await fs.mkdir(path.join(nativeRoot, 'data/users'), { recursive: true })
+  for (const directory of ['memory', 'shared', 'orgs', 'workspace']) {
+    await fs.mkdir(path.join(nativeRoot, directory), { recursive: true })
+    await fs.writeFile(path.join(nativeRoot, directory, 'native-sentinel'), `${directory}-native\n`)
+  }
+  await fs.writeFile(path.join(nativeRoot, 'data/users/u.json'), '{}\n')
+  await fs.writeFile(path.join(nativeRoot, 'data/users.json'), '{"users":[]}\n')
+  await fs.mkdir(path.join(rollbackDir, 'evidence'), { recursive: true })
+  await fs.mkdir(stateRoot, { recursive: true })
+  await fs.writeFile(path.join(stateRoot, 'runtime-sentinel'), 'guest-runtime\n')
+  await fs.writeFile(path.join(bin, 'tar'), [
+    '#!/usr/bin/env bash',
+    'args=()',
+    'for arg in "$@"; do',
+    '  case "$arg" in --touch|--no-same-owner|--no-same-permissions) ;; *) args+=("$arg") ;; esac',
+    'done',
+    'exec /usr/bin/tar "${args[@]}"',
+  ].join('\n'), { mode: 0o755 })
+  await fs.writeFile(path.join(bin, 'rsync'), [
+    '#!/bin/sh',
+    'case "$*" in *-an*) [ "${H_TEST_RSYNC_DRY_RUN_FAIL:-0}" = 1 ] && exit 9 ;; esac',
+    'exec /usr/bin/rsync "$@"',
+  ].join('\n'), { mode: 0o755 })
+  await fs.writeFile(path.join(bin, 'limactl'), [
+    '#!/bin/sh',
+    'printf "%s\\n" "$*" >> "$H_TEST_COMMAND_LOG"',
+    'case "$1" in',
+    '  copy)',
+    '    source=$2; target=$3',
+    '    case "$source" in *:*) source=${source#*:} ;; esac',
+    '    case "$target" in *:*) target=${target#*:} ;; esac',
+    '    cp "$source" "$target" ;;',
+    '  shell)',
+    '    shift 3',
+    '    exec "$@" ;;',
+    '  *) exit 64 ;;',
+    'esac',
+  ].join('\n'), { mode: 0o755 })
+  const baseEnv = {
+    ...process.env,
+    LIMACTL: path.join(bin, 'limactl'),
+    H_B2_NATIVE_ROOT: nativeRoot,
+    H_B2_STATE_ROOT: stateRoot,
+    H_B2_ROLLBACK_DIR: rollbackDir,
+    H_TEST_COMMAND_LOG: commandLog,
+    PATH: `${bin}:${process.env.PATH}`,
+  }
+  const run = async (script, args = [], envOverrides = {}) => {
+    try {
+      const result = await exec('bash', [script, ...args], { env: { ...baseEnv, ...envOverrides } })
+      return { code: 0, stdout: String(result.stdout || ''), stderr: '' }
+    } catch (error) {
+      return { code: error.code, stdout: String(error.stdout || ''), stderr: String(error.stderr || '') }
+    }
+  }
+
+  const forwardPassed = await run(forward, ['--check-only'])
+  assert.equal(forwardPassed.code, 0, forwardPassed.stderr)
+  assert.match(forwardPassed.stdout, /no runtime state has been changed/)
+  assert.equal(await fs.readFile(path.join(stateRoot, 'runtime-sentinel'), 'utf8'), 'guest-runtime\n')
+  await assert.rejects(() => fs.access(path.join(stateRoot, 'config/users.json')))
+
+  await fs.rm(path.join(nativeRoot, 'data/users.json'))
+  const forwardBlocked = await run(forward, ['--check-only'])
+  assert.notEqual(forwardBlocked.code, 0)
+  assert.match(forwardBlocked.stderr, /native users\.json missing/)
+  assert.equal(await fs.readFile(path.join(stateRoot, 'runtime-sentinel'), 'utf8'), 'guest-runtime\n')
+  await fs.writeFile(path.join(nativeRoot, 'data/users.json'), '{"users":[]}\n')
+
+  await fs.mkdir(path.join(stateRoot, 'config'), { recursive: true })
+  await fs.writeFile(path.join(stateRoot, 'config/users.json'), '{"users":[]}\n')
+  for (const directory of ['users', 'memory', 'shared', 'orgs', 'workspace']) {
+    await fs.mkdir(path.join(stateRoot, directory), { recursive: true })
+    await fs.writeFile(path.join(stateRoot, directory, 'guest-sentinel'), `${directory}-guest\n`)
+  }
+  const reversePassed = await run(reverse, ['--check-only'])
+  assert.equal(reversePassed.code, 0, reversePassed.stderr)
+  assert.match(reversePassed.stdout, /no runtime state has been changed/)
+  assert.equal(await fs.readFile(path.join(nativeRoot, 'memory/native-sentinel'), 'utf8'), 'memory-native\n')
+  await assert.rejects(() => fs.access(path.join(nativeRoot, 'memory/guest-sentinel')))
+  await assert.rejects(() => fs.access(path.join(rollbackDir, 'state')))
+  await assert.rejects(() => fs.access(path.join(rollbackDir, 'evidence/vm-state-pre-rollback.sha256')))
+
+  const reverseRejected = await run(reverse, ['--check-only'], { H_TEST_RSYNC_DRY_RUN_FAIL: '1' })
+  assert.notEqual(reverseRejected.code, 0)
+  assert.match(reverseRejected.stderr, /native users dry-run validation failed/)
+  assert.doesNotMatch(reverseRejected.stderr, /VM users\.json missing/)
+  assert.equal(await fs.readFile(path.join(nativeRoot, 'memory/native-sentinel'), 'utf8'), 'memory-native\n')
+  await assert.rejects(() => fs.access(path.join(nativeRoot, 'memory/guest-sentinel')))
+
+  await fs.rm(path.join(stateRoot, 'config/users.json'))
+  const reverseBlocked = await run(reverse, ['--check-only'])
+  assert.notEqual(reverseBlocked.code, 0)
+  assert.match(reverseBlocked.stderr, /VM users\.json missing before reverse sync/)
+  assert.equal(await fs.readFile(path.join(nativeRoot, 'memory/native-sentinel'), 'utf8'), 'memory-native\n')
+  await assert.rejects(() => fs.access(path.join(nativeRoot, 'memory/guest-sentinel')))
 })
 
 test('静止态同步拒绝原生服务仍在线并重写 memory 上游到 Lima Host', async () => {

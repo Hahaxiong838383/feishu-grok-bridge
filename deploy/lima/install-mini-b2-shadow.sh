@@ -46,32 +46,13 @@ COPYFILE_DISABLE=1 tar -C "$TMP/app" -czf "$TMP/app.tar.gz" .
 
 "$LIMACTL" shell "$INSTANCE" -- bash -lc "
   set -euo pipefail
+  trap 'rm -f /tmp/h-mini-b2-app.tar.gz /tmp/h-mini-b2-native.env' EXIT
   rm -rf '$APP_ROOT.stage'
   mkdir -p '$APP_ROOT.stage'
   tar -xzf /tmp/h-mini-b2-app.tar.gz -C '$APP_ROOT.stage'
-  rsync -a --delete --exclude '/.deploy-meta.json' '$APP_ROOT.stage/' '$APP_ROOT/'
-  rm -rf '$APP_ROOT.stage' /tmp/h-mini-b2-app.tar.gz
-  cd '$APP_ROOT'
-  HTTPS_PROXY=http://host.lima.internal:10808 HTTP_PROXY=http://host.lima.internal:10808 npm ci --omit=dev
-  node scripts/write-deploy-meta.mjs \
-    --root '$APP_ROOT' \
-    --commit '$DEPLOY_COMMIT' \
-    --branch '$DEPLOY_BRANCH' \
-    --source-host '$DEPLOY_SOURCE_HOST' >/dev/null
-  node deploy/lima/render-mini-b2-env.mjs \
-    --input /tmp/h-mini-b2-native.env \
-    --output '$STATE_ROOT/config/mini-b2.env' \
-    --source-root '$NATIVE_ROOT' \
-    --app-root '$APP_ROOT' \
-    --state-root '$STATE_ROOT' \
-    --guest-home \"\$HOME\" >/dev/null
-  shred -u /tmp/h-mini-b2-native.env 2>/dev/null || rm -f /tmp/h-mini-b2-native.env
-  chmod 600 '$STATE_ROOT/config/mini-b2.env'
-  node --check bridge.mjs
-  node --check runner-worker.mjs
-  systemctl --user is-enabled h-mini-b2-runner.service >/dev/null
-  systemctl --user is-enabled h-mini-b2-bridge.service >/dev/null
-  bash '$APP_ROOT/deploy/lima/assert-mini-b2-shadow-state.sh' ready '$STATE_ROOT' '$NATIVE_ROOT'
+  bash '$APP_ROOT.stage/deploy/lima/install-mini-b2-shadow-guest.sh' \
+    '$APP_ROOT' '$STATE_ROOT' '$NATIVE_ROOT' /tmp/h-mini-b2-native.env \
+    '$DEPLOY_COMMIT' '$DEPLOY_BRANCH' '$DEPLOY_SOURCE_HOST'
 "
 
 echo "Mini B2 shadow runtime prepared; production launchd remains active"

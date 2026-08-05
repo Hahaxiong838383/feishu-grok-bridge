@@ -27,7 +27,13 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
   src=\$(find \"\$tmp\" -type f -name ai-memory -perm -111 | head -1)
   test -n \"\$src\"
   install -d -m 700 \"\$HOME/.local/bin\"
-  install -m 755 \"\$src\" \"\$HOME/.local/bin/ai-memory\"
-  \"\$HOME/.local/bin/ai-memory\" --version | grep -q 'ai-memory $VERSION'
+  candidate=\"\$HOME/.local/bin/.ai-memory.candidate.\$\$\"
+  trap 'rm -rf \"\$tmp\" /tmp/$ASSET; rm -f \"\$candidate\"' EXIT
+  install -m 755 \"\$src\" \"\$candidate\"
+  \"\$candidate\" --version | grep -q 'ai-memory $VERSION' || {
+    echo 'downloaded ai-memory version mismatch; existing install unchanged' >&2
+    exit 1
+  }
+  mv \"\$candidate\" \"\$HOME/.local/bin/ai-memory\"
 "
 echo "ai-memory $VERSION installed in $INSTANCE"

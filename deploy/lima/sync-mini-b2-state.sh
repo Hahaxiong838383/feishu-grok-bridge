@@ -6,14 +6,22 @@ INSTANCE=${H_B2_LIMA_INSTANCE:-h-b2}
 LIMACTL=${LIMACTL:-/opt/homebrew/bin/limactl}
 NATIVE_ROOT=${H_B2_NATIVE_ROOT:-"$HOME/local/h-platform-mini-bot"}
 STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
+REMOTE_ARCHIVE="/tmp/h-mini-b2-state.$$.tar.gz"
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/h-mini-b2-state.XXXXXX")
-trap 'rm -rf "$TMP"' EXIT INT TERM
+cleanup() {
+  rm -rf "$TMP"
+  "$LIMACTL" shell "$INSTANCE" -- rm -f "$REMOTE_ARCHIVE" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT INT TERM
 
 fail() { echo "Mini B2 state sync failed: $*" >&2; exit 1; }
-case "$MODE" in shadow|quiesced) ;; *) fail "usage: $0 [shadow|quiesced]" ;; esac
+case "$MODE" in shadow|quiesced|--check-only) ;; *) fail "usage: $0 [shadow|quiesced|--check-only]" ;; esac
 [ "$(uname -s)" = Darwin ] || fail "run on Mini macOS"
 [ -x "$LIMACTL" ] || fail "limactl missing"
 [ -d "$NATIVE_ROOT/data/users" ] || fail "native users root missing"
+[ -f "$NATIVE_ROOT/data/users.json" ] || fail "native users.json missing"
+command -v rsync >/dev/null 2>&1 || fail "rsync missing"
+command -v tar >/dev/null 2>&1 || fail "tar missing"
 
 if [ "$MODE" = quiesced ]; then
   uid=$(id -u)
@@ -26,33 +34,57 @@ fi
 
 mkdir -p "$TMP/state/config" "$TMP/state/users" "$TMP/state/memory" \
   "$TMP/state/shared" "$TMP/state/orgs" "$TMP/state/workspace"
-rsync -a "$NATIVE_ROOT/data/users/" "$TMP/state/users/"
+rsync -a "$NATIVE_ROOT/data/users/" "$TMP/state/users/" \
+  || fail "native users snapshot unavailable"
 for file in users.json accounts.json; do
   [ -f "$NATIVE_ROOT/data/$file" ] && cp -p "$NATIVE_ROOT/data/$file" "$TMP/state/config/$file"
 done
 for directory in memory shared orgs workspace; do
   [ -d "$NATIVE_ROOT/$directory" ] || continue
   rsync -a --exclude '/.logs/' --exclude '/.runner-worker/*.sock' \
-    "$NATIVE_ROOT/$directory/" "$TMP/state/$directory/"
+    "$NATIVE_ROOT/$directory/" "$TMP/state/$directory/" \
+    || fail "native $directory snapshot unavailable"
 done
 
 COPYFILE_DISABLE=1 tar -C "$TMP/state" -czf "$TMP/state.tar.gz" .
-"$LIMACTL" copy "$TMP/state.tar.gz" "$INSTANCE:/tmp/h-mini-b2-state.tar.gz"
-"$LIMACTL" shell "$INSTANCE" -- bash -lc "
-  set -euo pipefail
-  mkdir -p '$STATE_ROOT'
-  tar --touch --no-same-owner --no-same-permissions -xzf /tmp/h-mini-b2-state.tar.gz -C '$STATE_ROOT'
-  rm -f /tmp/h-mini-b2-state.tar.gz
-  chmod 700 '$STATE_ROOT/config' '$STATE_ROOT/users' '$STATE_ROOT/memory' \
-    '$STATE_ROOT/shared' '$STATE_ROOT/orgs' '$STATE_ROOT/workspace'
-  find '$STATE_ROOT/memory' -type f -name 'config.mini.toml' -print0 | while IFS= read -r -d '' file; do
-    target=\"\${file%/config.mini.toml}/config.toml\"
-    cp \"\$file\" \"\$target\"
-    sed -i \
-      -e 's#http://127.0.0.1:11434#http://host.lima.internal:11434#g' \
-      -e 's#http://192.168.61.66:11434#http://host.lima.internal:11434#g' \
-      \"\$target\"
-    chmod 600 \"\$target\"
-  done
-"
-echo "Mini B2 state sync complete mode=$MODE"
+"$LIMACTL" copy "$TMP/state.tar.gz" "$INSTANCE:$REMOTE_ARCHIVE"
+"$LIMACTL" shell "$INSTANCE" -- bash -s -- "$MODE" "$STATE_ROOT" "$REMOTE_ARCHIVE" <<'GUEST'
+set -euo pipefail
+mode=$1
+state_root=$2
+archive=$3
+destination=$state_root
+if [ "$mode" = --check-only ]; then
+  destination=$(mktemp -d)
+  trap 'rm -rf "$destination" "$archive"' EXIT INT TERM
+else
+  mkdir -p "$destination"
+fi
+tar --touch --no-same-owner --no-same-permissions -xzf "$archive" -C "$destination"
+rm -f "$archive"
+for required in config/users.json users memory shared orgs workspace; do
+  [ -e "$destination/$required" ] || {
+    echo "state archive missing required item: $required" >&2
+    exit 1
+  }
+done
+chmod 700 "$destination/config" "$destination/users" "$destination/memory" \
+  "$destination/shared" "$destination/orgs" "$destination/workspace"
+find "$destination/memory" -type f -name 'config.mini.toml' -print0 | while IFS= read -r -d '' file; do
+  target="${file%/config.mini.toml}/config.toml"
+  cp "$file" "$target"
+  sed -i \
+    -e 's#http://127.0.0.1:11434#http://host.lima.internal:11434#g' \
+    -e 's#http://192.168.61.66:11434#http://host.lima.internal:11434#g' \
+    "$target"
+  chmod 600 "$target"
+done
+if [ "$mode" = --check-only ]; then
+  printf 'state-sync-preflight=ready\n'
+fi
+GUEST
+if [ "$MODE" = --check-only ]; then
+  echo "Mini B2 state sync preflight ready; no runtime state has been changed"
+else
+  echo "Mini B2 state sync complete mode=$MODE"
+fi

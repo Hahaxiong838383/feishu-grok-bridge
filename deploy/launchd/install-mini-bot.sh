@@ -28,6 +28,9 @@ NODE_BIN=$(H_B2_NODE_BIN="${H_B2_NODE_BIN:-${NODE_BIN:-}}" "$NODE_RESOLVER") \
   || fail "node resolution failed"
 [ -f "$NODE_BIN" ] && [ -x "$NODE_BIN" ] \
   || fail "node executable not found; set H_B2_NODE_BIN"
+command -v plutil >/dev/null 2>&1 || fail "plutil unavailable"
+command -v launchctl >/dev/null 2>&1 || fail "launchctl unavailable"
+command -v curl >/dev/null 2>&1 || fail "curl unavailable"
 [ -f "$PROJECT_ROOT/bridge.mjs" ] || fail "missing bridge.mjs at PROJECT_ROOT"
 [ -f "$PROJECT_ROOT/runner-worker.mjs" ] || fail "missing runner-worker.mjs at PROJECT_ROOT"
 [ -f "$PROJECT_ROOT/scripts/run-entry-with-env.mjs" ] || fail "missing env-first entry loader"
@@ -95,7 +98,8 @@ write_plist() {
   out=$3
   err=$4
   plist="$LAUNCH_DIR/$label.plist"
-  cat > "$plist" <<PLIST
+  candidate="$plist.tmp.$$"
+  cat > "$candidate" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -121,7 +125,11 @@ write_plist() {
 </dict>
 </plist>
 PLIST
-  plutil -lint "$plist" >/dev/null
+  if ! plutil -lint "$candidate" >/dev/null; then
+    rm -f "$candidate"
+    fail "generated plist is invalid: $label"
+  fi
+  mv "$candidate" "$plist"
 }
 
 write_plist "$RUNNER_LABEL" runner-worker.mjs runner.out.log runner.err.log

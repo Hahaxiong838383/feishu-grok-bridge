@@ -3,6 +3,7 @@ set -eu
 
 SOURCE_ROOT=${1:-}
 NATIVE_ROOT=${2:-}
+MODE=${3:-}
 
 fail() {
   echo "Mini B2 window environment invalid: $*; no runtime state has been changed" >&2
@@ -11,12 +12,13 @@ fail() {
 
 [ -n "$SOURCE_ROOT" ] || fail "SOURCE_ROOT is required"
 [ -n "$NATIVE_ROOT" ] || fail "NATIVE_ROOT is required"
+case "$MODE" in cutover|rollback) ;; *) fail "mode must be cutover or rollback" ;; esac
 
 resolver="$SOURCE_ROOT/deploy/lima/resolve-node-bin.sh"
 installer="$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh"
 memory_provisioner="$SOURCE_ROOT/scripts/ai-memory-provision-macos.sh"
-reverse_sync="$SOURCE_ROOT/deploy/lima/sync-mini-b2-state-back.sh"
-forward_sync="$SOURCE_ROOT/deploy/lima/sync-mini-b2-state.sh"
+reverse_sync=${H_B2_REVERSE_SYNC:-"$SOURCE_ROOT/deploy/lima/sync-mini-b2-state-back.sh"}
+forward_sync=${H_B2_FORWARD_SYNC:-"$SOURCE_ROOT/deploy/lima/sync-mini-b2-state.sh"}
 shadow_verifier="$SOURCE_ROOT/deploy/lima/verify-mini-b2-shadow.sh"
 
 for required in \
@@ -46,6 +48,16 @@ if ! PROJECT_ROOT="$NATIVE_ROOT" \
   NODE_BIN="$resolved_node" \
   "$installer" --check-only >/dev/null; then
   fail "native installer preflight failed"
+fi
+
+if [ "$MODE" = cutover ]; then
+  if ! H_B2_NATIVE_ROOT="$NATIVE_ROOT" "$forward_sync" --check-only >/dev/null; then
+    fail "forward state sync preflight failed"
+  fi
+else
+  if ! H_B2_NATIVE_ROOT="$NATIVE_ROOT" "$reverse_sync" --check-only >/dev/null; then
+    fail "reverse state sync preflight failed"
+  fi
 fi
 
 printf '%s\n' "$resolved_node"

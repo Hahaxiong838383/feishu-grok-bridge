@@ -33,7 +33,7 @@ case "$ROLLBACK_DIR" in "$NATIVE_ROOT"/*) fail "rollback dir must stay outside n
 WINDOW_ENV_CHECK="$SOURCE_ROOT/deploy/lima/assert-mini-b2-window-env.sh"
 [ -x "$WINDOW_ENV_CHECK" ] \
   || fail "window environment checker missing; no runtime state has been changed"
-if ! NODE_BIN=$("$WINDOW_ENV_CHECK" "$SOURCE_ROOT" "$NATIVE_ROOT"); then
+if ! NODE_BIN=$("$WINDOW_ENV_CHECK" "$SOURCE_ROOT" "$NATIVE_ROOT" cutover); then
   fail "window environment preflight failed; no runtime state has been changed"
 fi
 export H_B2_NODE_BIN="$NODE_BIN"

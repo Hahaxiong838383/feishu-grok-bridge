@@ -9,17 +9,26 @@ LAUNCH_DIR="$HOME/Library/LaunchAgents"
 UID_VALUE=$(id -u)
 START_LABEL=com.hplatform.mini-b2-lima
 HEALTH_LABEL=com.hplatform.mini-b2-health
+START_PLIST="$LAUNCH_DIR/$START_LABEL.plist"
+HEALTH_PLIST="$LAUNCH_DIR/$HEALTH_LABEL.plist"
+START_CANDIDATE="$START_PLIST.tmp.$$"
+HEALTH_CANDIDATE="$HEALTH_PLIST.tmp.$$"
+
+cleanup() { rm -f "$START_CANDIDATE" "$HEALTH_CANDIDATE"; }
+trap cleanup EXIT INT TERM
 
 [ "$(uname -s)" = Darwin ] || { echo "run on Mini macOS" >&2; exit 2; }
 [ -x "$LIMACTL" ] || { echo "limactl missing" >&2; exit 1; }
 [ -x "$SOURCE_ROOT/deploy/lima/mini-b2-health-forward.sh" ] || { echo "health forwarder missing" >&2; exit 1; }
+command -v plutil >/dev/null 2>&1 || { echo "plutil unavailable; no host service state has been changed" >&2; exit 1; }
+command -v launchctl >/dev/null 2>&1 || { echo "launchctl unavailable; no host service state has been changed" >&2; exit 1; }
 
 mkdir -p "$HOST_ROOT" "$LAUNCH_DIR" "$HOST_ROOT/logs"
 chmod 700 "$HOST_ROOT" "$HOST_ROOT/logs"
 cp "$SOURCE_ROOT/deploy/lima/mini-b2-health-forward.sh" "$HOST_ROOT/mini-b2-health-forward.sh"
 chmod 755 "$HOST_ROOT/mini-b2-health-forward.sh"
 
-cat > "$LAUNCH_DIR/$START_LABEL.plist" <<EOF
+cat > "$START_CANDIDATE" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -32,7 +41,7 @@ cat > "$LAUNCH_DIR/$START_LABEL.plist" <<EOF
 </dict></plist>
 EOF
 
-cat > "$LAUNCH_DIR/$HEALTH_LABEL.plist" <<EOF
+cat > "$HEALTH_CANDIDATE" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -48,10 +57,18 @@ cat > "$LAUNCH_DIR/$HEALTH_LABEL.plist" <<EOF
 </dict></plist>
 EOF
 
-plutil -lint "$LAUNCH_DIR/$START_LABEL.plist" >/dev/null
-plutil -lint "$LAUNCH_DIR/$HEALTH_LABEL.plist" >/dev/null
+plutil -lint "$START_CANDIDATE" >/dev/null || {
+  echo "invalid Lima launch plist; existing host services unchanged" >&2
+  exit 1
+}
+plutil -lint "$HEALTH_CANDIDATE" >/dev/null || {
+  echo "invalid health launch plist; existing host services unchanged" >&2
+  exit 1
+}
+mv "$START_CANDIDATE" "$START_PLIST"
+mv "$HEALTH_CANDIDATE" "$HEALTH_PLIST"
 launchctl bootout "gui/$UID_VALUE/$START_LABEL" >/dev/null 2>&1 || true
-launchctl bootstrap "gui/$UID_VALUE" "$LAUNCH_DIR/$START_LABEL.plist"
+launchctl bootstrap "gui/$UID_VALUE" "$START_PLIST"
 launchctl enable "gui/$UID_VALUE/$START_LABEL"
 launchctl bootout "gui/$UID_VALUE/$HEALTH_LABEL" >/dev/null 2>&1 || true
 launchctl disable "gui/$UID_VALUE/$HEALTH_LABEL"

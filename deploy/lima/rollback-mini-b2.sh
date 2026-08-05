@@ -71,7 +71,7 @@ case "$ROLLBACK_DIR_REAL/" in "$SOURCE_ROOT_REAL/"*) echo "Mini B2 rollback fail
 WINDOW_ENV_CHECK="$SOURCE_ROOT/deploy/lima/assert-mini-b2-window-env.sh"
 [ -x "$WINDOW_ENV_CHECK" ] \
   || { echo "Mini B2 rollback failed: window environment checker missing; no runtime state has been changed" >&2; exit 1; }
-if ! NODE_BIN=$("$WINDOW_ENV_CHECK" "$SOURCE_ROOT" "$NATIVE_ROOT"); then
+if ! NODE_BIN=$("$WINDOW_ENV_CHECK" "$SOURCE_ROOT" "$NATIVE_ROOT" rollback); then
   echo "Mini B2 rollback failed: window environment preflight failed; no runtime state has been changed" >&2
   exit 1
 fi
