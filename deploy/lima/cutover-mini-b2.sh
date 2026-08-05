@@ -30,6 +30,14 @@ wait_launchd_unloaded() {
 case "$ROLLBACK_DIR" in "$NATIVE_ROOT"/*) fail "rollback dir must stay outside native deploy root" ;; esac
 [ -d "$ROLLBACK_DIR" ] || fail "rollback dir missing"
 
+WINDOW_ENV_CHECK="$SOURCE_ROOT/deploy/lima/assert-mini-b2-window-env.sh"
+[ -x "$WINDOW_ENV_CHECK" ] \
+  || fail "window environment checker missing; no runtime state has been changed"
+if ! NODE_BIN=$("$WINDOW_ENV_CHECK" "$SOURCE_ROOT" "$NATIVE_ROOT"); then
+  fail "window environment preflight failed; no runtime state has been changed"
+fi
+export H_B2_NODE_BIN="$NODE_BIN"
+
 "$SOURCE_ROOT/deploy/lima/verify-mini-b2-shadow.sh" >/dev/null
 curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:18775/healthz | python3 -c '
 import json,sys

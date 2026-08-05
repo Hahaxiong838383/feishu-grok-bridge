@@ -219,6 +219,189 @@ test('影子安装必须在任何覆盖动作前执行真闸门，verify 复用�
   assert.match(verify, /assert-mini-b2-shadow-state\.sh' ready/)
 })
 
+test('共享 Node 解析器按显式路径、当前 PATH、登录 shell 三级回退且区分不可执行与取不到', async () => {
+  const resolver = path.join(root, 'deploy/lima/resolve-node-bin.sh')
+  const windowCheck = path.join(root, 'deploy/lima/assert-mini-b2-window-env.sh')
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-node-resolver-'))
+  const makeExecutable = async (file, body = '#!/bin/sh\nexit 0\n') => {
+    await fs.mkdir(path.dirname(file), { recursive: true })
+    await fs.writeFile(file, body, { mode: 0o755 })
+    return file
+  }
+  const explicitNode = await makeExecutable(path.join(temp, 'explicit/node'))
+  const pathNode = await makeExecutable(path.join(temp, 'path-bin/node'))
+  const loginNode = await makeExecutable(path.join(temp, 'login/node'))
+  const loginShell = await makeExecutable(path.join(temp, 'login-shell'), [
+    '#!/bin/sh',
+    '[ "$1" = -lc ] || exit 64',
+    `printf '%s\\n' '${loginNode}'`,
+  ].join('\n'))
+  const noNodeShell = await makeExecutable(path.join(temp, 'no-node-shell'), '#!/bin/sh\nexit 1\n')
+  const emptyPath = path.join(temp, 'empty-path')
+  await fs.mkdir(emptyPath)
+
+  const runResolver = async (env) => {
+    try {
+      const result = await exec('/bin/sh', [resolver], { env })
+      return { code: 0, stdout: String(result.stdout || '').trim(), stderr: '' }
+    } catch (error) {
+      return { code: error.code, stdout: String(error.stdout || '').trim(), stderr: String(error.stderr || '') }
+    }
+  }
+
+  const explicit = await runResolver({ ...process.env, H_B2_NODE_BIN: explicitNode, PATH: emptyPath })
+  assert.deepEqual(explicit, { code: 0, stdout: explicitNode, stderr: '' })
+
+  const currentPath = await runResolver({
+    ...process.env,
+    H_B2_NODE_BIN: '',
+    NODE_BIN: '',
+    PATH: path.dirname(pathNode),
+    H_B2_LOGIN_SHELL: noNodeShell,
+  })
+  assert.deepEqual(currentPath, { code: 0, stdout: pathNode, stderr: '' })
+
+  const loginFallback = await runResolver({
+    ...process.env,
+    H_B2_NODE_BIN: '',
+    NODE_BIN: '',
+    PATH: emptyPath,
+    H_B2_LOGIN_SHELL: loginShell,
+  })
+  assert.deepEqual(loginFallback, { code: 0, stdout: loginNode, stderr: '' })
+
+  const invalidExplicit = await runResolver({
+    ...process.env,
+    H_B2_NODE_BIN: path.join(temp, 'not-executable'),
+    PATH: path.dirname(pathNode),
+    H_B2_LOGIN_SHELL: loginShell,
+  })
+  assert.notEqual(invalidExplicit.code, 0)
+  assert.match(invalidExplicit.stderr, /explicit node path is not executable/)
+  assert.doesNotMatch(invalidExplicit.stderr, /node not found via/)
+
+  const directoryExplicit = await runResolver({
+    ...process.env,
+    H_B2_NODE_BIN: emptyPath,
+    PATH: path.dirname(pathNode),
+    H_B2_LOGIN_SHELL: loginShell,
+  })
+  assert.notEqual(directoryExplicit.code, 0)
+  assert.match(directoryExplicit.stderr, /explicit node path is not executable/)
+  assert.doesNotMatch(directoryExplicit.stderr, /node not found via/)
+
+  const unavailable = await runResolver({
+    ...process.env,
+    H_B2_NODE_BIN: '',
+    NODE_BIN: '',
+    PATH: emptyPath,
+    H_B2_LOGIN_SHELL: noNodeShell,
+  })
+  assert.notEqual(unavailable.code, 0)
+  assert.match(unavailable.stderr, /node not found via H_B2_NODE_BIN, current PATH, or login shell/)
+  assert.doesNotMatch(unavailable.stderr, /explicit node path is not executable/)
+
+  const nativeRoot = path.join(temp, 'native')
+  const nodeLog = path.join(temp, 'node.log')
+  const checkNode = await makeExecutable(path.join(temp, 'check-node'), [
+    '#!/bin/sh',
+    'printf "%s\\n" "$*" >> "$H_TEST_NODE_LOG"',
+    'exit 0',
+  ].join('\n'))
+  const memoryBin = await makeExecutable(path.join(temp, 'ai-memory'))
+  for (const file of [
+    'bridge.mjs',
+    'runner-worker.mjs',
+    'scripts/run-entry-with-env.mjs',
+    'scripts/write-deploy-meta.mjs',
+    'node_modules/@larksuiteoapi/node-sdk/package.json',
+  ]) {
+    await fs.mkdir(path.dirname(path.join(nativeRoot, file)), { recursive: true })
+    await fs.writeFile(path.join(nativeRoot, file), '{}\n')
+  }
+  await fs.writeFile(path.join(nativeRoot, '.deploy-meta.json'), '{}\n')
+  await fs.writeFile(path.join(nativeRoot, '.env'), [
+    'H_EXECUTION_SITE=mini',
+    'H_APP_PLACEMENT_ENFORCE=1',
+    'H_USER_SANDBOX_MODE=native',
+    'H_OWNER_EXECUTION_SITE=dev198',
+    'H_USER_MEMORY=0',
+  ].join('\n') + '\n', { mode: 0o600 })
+  await fs.chmod(path.join(nativeRoot, '.env'), 0o600)
+
+  const checked = await exec('/bin/sh', [windowCheck, root, nativeRoot], {
+    env: {
+      ...process.env,
+      HOME: path.join(temp, 'home'),
+      H_B2_NODE_BIN: checkNode,
+      H_AI_MEMORY_BIN: memoryBin,
+      H_TEST_NODE_LOG: nodeLog,
+    },
+  })
+  assert.equal(String(checked.stdout || '').trim(), checkNode)
+  assert.match(await fs.readFile(nodeLog, 'utf8'), /write-deploy-meta\.mjs .*--check/)
+  await assert.rejects(() => fs.access(path.join(temp, 'home/Library/LaunchAgents')))
+})
+
+test('rollback 与 cutover 在 Node 无效时必须先失败，VM active 与 marker 哨兵保持不变', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-window-precondition-'))
+  const bin = path.join(temp, 'bin')
+  const nativeRoot = path.join(temp, 'native')
+  const rollbackDir = path.join(temp, 'rollback')
+  const marker = path.join(temp, 'mini-b2-enabled')
+  const serviceState = path.join(temp, 'service-state')
+  const actionLog = path.join(temp, 'actions.log')
+  await fs.mkdir(path.join(rollbackDir, 'evidence'), { recursive: true })
+  await fs.mkdir(nativeRoot, { recursive: true })
+  await fs.mkdir(bin, { recursive: true })
+  await fs.writeFile(marker, 'present\n')
+  await fs.writeFile(serviceState, 'active\n')
+  const actionStub = [
+    '#!/bin/sh',
+    'printf "%s\\n" "$0 $*" >> "$H_TEST_ACTION_LOG"',
+    'printf stopped > "$H_TEST_SERVICE_STATE"',
+    'rm -f "$H_TEST_MARKER"',
+    'exit 0',
+  ].join('\n')
+  for (const command of ['limactl', 'launchctl', 'curl']) {
+    await fs.writeFile(path.join(bin, command), actionStub, { mode: 0o755 })
+  }
+  const invalidNode = path.join(temp, 'missing-node')
+  const baseEnv = {
+    ...process.env,
+    PATH: `${bin}:${process.env.PATH}`,
+    PROJECT_ROOT: root,
+    H_B2_NATIVE_ROOT: nativeRoot,
+    H_B2_ROLLBACK_DIR: rollbackDir,
+    H_B2_NODE_BIN: invalidNode,
+    LIMACTL: path.join(bin, 'limactl'),
+    H_TEST_ACTION_LOG: actionLog,
+    H_TEST_SERVICE_STATE: serviceState,
+    H_TEST_MARKER: marker,
+  }
+
+  for (const [script, confirmation] of [
+    ['deploy/lima/rollback-mini-b2.sh', '--confirm-rollback'],
+    ['deploy/lima/cutover-mini-b2.sh', '--confirm-cutover'],
+  ]) {
+    await fs.writeFile(actionLog, '')
+    await fs.writeFile(marker, 'present\n')
+    await fs.writeFile(serviceState, 'active\n')
+    let failure
+    try {
+      await exec('bash', [path.join(root, script), confirmation], { env: baseEnv })
+    } catch (error) {
+      failure = error
+    }
+    assert.ok(failure, `${script} 在 NODE_BIN 无效时仍继续执行`)
+    assert.match(String(failure.stderr || ''), /explicit node path is not executable/)
+    assert.match(String(failure.stderr || ''), /no runtime state has been changed/)
+    assert.equal(await fs.readFile(marker, 'utf8'), 'present\n')
+    assert.equal(await fs.readFile(serviceState, 'utf8'), 'active\n')
+    assert.equal(await fs.readFile(actionLog, 'utf8'), '', `${script} 已触达破坏性外部命令`)
+  }
+})
+
 test('已割接态闸门真跑：marker、服务、状态根和 deploy meta 任一不符都阻断', async () => {
   const guard = path.join(root, 'deploy/lima/assert-mini-b2-active-state.sh')
   // macOS Unix socket 路径上限很短；走 /var/folders/... 会让测试 socket 路径被截断。
@@ -238,6 +421,11 @@ test('已割接态闸门真跑：marker、服务、状态根和 deploy meta 任�
     'H_PROACTIVE_ACCEPTANCE_REQUEST_FILE', 'H_PROACTIVE_ACCEPTANCE_RESULT_FILE',
     'H_EVOLVE_CARD_ACCEPTANCE_REQUEST_FILE', 'H_EVOLVE_CARD_ACCEPTANCE_RESULT_FILE',
   ]
+  await fs.copyFile(
+    path.join(root, 'deploy/lima/resolve-node-bin.sh'),
+    path.join(temp, 'resolve-node-bin.sh'),
+  )
+  await fs.chmod(path.join(temp, 'resolve-node-bin.sh'), 0o755)
   await fs.mkdir(bin, { recursive: true })
   await fs.mkdir(path.join(stateRoot, 'config'), { recursive: true })
   await fs.mkdir(path.dirname(socketPath), { recursive: true })
@@ -375,19 +563,21 @@ test('已割接态验证器真跑编排：状态、health、长任务三层依�
       cli_test: { uid, connected: true, lastError: null, executionSite: 'mini', behaviorContractVersion: expectedContract },
     },
   })
-  const run = async ({ guardFail = false, b3Fail = false, healthCommit = expectedCommit, mutateHealth = null } = {}) => {
+  const run = async ({ guardFail = false, b3Fail = false, healthCommit = expectedCommit, mutateHealth = null, skipLongTask = false } = {}) => {
     await fs.writeFile(logFile, '')
     const snapshot = health(healthCommit)
     mutateHealth?.(snapshot)
     await fs.writeFile(healthFile, JSON.stringify(snapshot))
     try {
-      const result = await exec('bash', [
+      const args = [
         verifier,
         '--expected-commit', expectedCommit,
         '--expected-contract', expectedContract,
         '--uid', uid,
-        '--after', '2026-08-05T06:00:00Z',
-      ], {
+      ]
+      if (skipLongTask) args.push('--skip-long-task')
+      else args.push('--after', '2026-08-05T06:00:00Z')
+      const result = await exec('bash', args, {
         env: {
           ...process.env,
           LIMACTL: path.join(bin, 'limactl'),
@@ -436,9 +626,22 @@ test('已割接态验证器真跑编排：状态、health、长任务三层依�
   assert.notEqual(b3Blocked.code, 0)
   assert.match(b3Blocked.stderr, /b3 injected failure/)
 
+  const partial = await run({ skipLongTask: true })
+  assert.equal(partial.code, 0, partial.stderr)
+  const partialPayload = JSON.parse(partial.stdout)
+  assert.equal(partialPayload.ok, false)
+  assert.equal(partialPayload.status, 'partial')
+  assert.deepEqual(partialPayload.layersVerified, { activeState: true, health: true, longTask: false })
+  assert.deepEqual(partialPayload.longTask, {
+    skipped: true,
+    reason: 'explicit --skip-long-task; active-state and health layers only',
+  })
+  assert.doesNotMatch(partial.log, /verify-b3-long-task/)
+
   const passed = await run()
   assert.equal(passed.code, 0, passed.stderr)
   assert.match(passed.stdout, /"ok": true/)
+  assert.match(passed.stdout, /"status": "complete"/)
   assert.match(passed.stdout, /"commitRef": "2eb827dd8aaa"/)
   assert.match(passed.log, /verify-b3-long-task\.mjs/)
 })
@@ -706,6 +909,11 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
     assert.notEqual(degradedSource, source, '未能构造 checker 键表退化版本')
     const degraded = path.join(temp, 'preflight-missing-checker-key.sh')
     await fs.writeFile(degraded, degradedSource, { mode: 0o755 })
+    await fs.copyFile(
+      path.join(root, 'deploy/lima/resolve-node-bin.sh'),
+      path.join(temp, 'resolve-node-bin.sh'),
+    )
+    await fs.chmod(path.join(temp, 'resolve-node-bin.sh'), 0o755)
     const dualSourceBlocked = await run(() => {}, { script: degraded })
     assert.notEqual(dualSourceBlocked.code, 0, 'criterion09 dual-source mismatch was not detected')
     assert.match(
@@ -808,22 +1016,31 @@ test('正式割接先停原生再静止同步，回滚先停 VM 再恢复原生'
   const waitNative = cutover.indexOf('wait_launchd_unloaded "$label"')
   const syncState = cutover.indexOf('sync-mini-b2-state.sh" quiesced')
   const startGuest = cutover.indexOf('systemctl --user start h-mini-b2-runner.service')
+  const cutoverEnvCheck = cutover.indexOf('assert-mini-b2-window-env.sh')
+  const verifyShadow = cutover.indexOf('verify-mini-b2-shadow.sh" >/dev/null')
   assert.ok(stopNative >= 0 && waitNative > stopNative && syncState > waitNative && startGuest > syncState)
+  assert.ok(cutoverEnvCheck >= 0 && verifyShadow > cutoverEnvCheck && stopNative > cutoverEnvCheck)
   assert.match(cutover, /--confirm-cutover/)
   assert.match(cutover, /H_B2_ROLLBACK_DIR is required/)
   assert.match(cutover, /SOURCE_ROOT=\$\{PROJECT_ROOT:-\}/)
   assert.match(cutover, /PROJECT_ROOT is required/)
   assert.doesNotMatch(cutover, /SOURCE_ROOT=\$\{PROJECT_ROOT:-"\$HOME\/local\/h-platform-mini-bot"\}/)
   const stopGuest = rollback.indexOf('systemctl --user stop h-mini-b2-bridge.service')
+  const rollbackEnvCheck = rollback.indexOf('assert-mini-b2-window-env.sh')
+  const stopHealth = rollback.indexOf('\nstop_health_forward\n', rollbackEnvCheck)
   const syncBack = rollback.lastIndexOf('sync-mini-b2-state-back.sh"')
   const restoreMemory = rollback.lastIndexOf('scripts/ai-memory-provision-macos.sh')
-  const restoreNative = rollback.indexOf('PROJECT_ROOT="$NATIVE_ROOT" "$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh"')
+  const restoreNative = rollback.lastIndexOf('"$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh"')
   assert.ok(stopGuest >= 0 && syncBack > stopGuest && restoreMemory > syncBack && restoreNative > restoreMemory)
+  assert.ok(rollbackEnvCheck >= 0 && stopHealth > rollbackEnvCheck && stopGuest > rollbackEnvCheck)
   assert.match(rollback, /--confirm-rollback/)
   assert.match(rollback, /SOURCE_ROOT=\$\{PROJECT_ROOT:-\}/)
   assert.match(rollback, /PROJECT_ROOT is required/)
   assert.doesNotMatch(rollback, /SOURCE_ROOT=\$\{PROJECT_ROOT:-"\$HOME\/local\/h-platform-mini-bot"\}/)
-  assert.match(rollback, /PROJECT_ROOT="\$NATIVE_ROOT" "\$SOURCE_ROOT\/deploy\/launchd\/install-mini-bot\.sh"/)
+  assert.match(
+    rollback,
+    /PROJECT_ROOT="\$NATIVE_ROOT" \\\n\s+H_B2_NODE_RESOLVER="\$SOURCE_ROOT\/deploy\/lima\/resolve-node-bin\.sh" \\\n\s+NODE_BIN="\$NODE_BIN" \\\n\s+"\$SOURCE_ROOT\/deploy\/launchd\/install-mini-bot\.sh"/,
+  )
   assert.match(rollback, /"\$SOURCE_ROOT\/scripts\/ai-memory-provision-macos\.sh"/)
   assert.match(rollback, /H_B2_ROLLBACK_DIR is required/)
   assert.match(rollback, /systemctl --user stop h-mini-b2-bridge\.service h-mini-b2-runner\.service \|\| true/)
@@ -831,6 +1048,8 @@ test('正式割接先停原生再静止同步，回滚先停 VM 再恢复原生'
   assert.match(rollback, /-O cancel/)
   assert.match(rollback, /health port \$HEALTH_PORT is still occupied after tunnel shutdown/)
   assert.match(rollback, /rollback dir must stay outside source root/)
+  assert.match(rollback, /no runtime state has been changed/)
+  assert.match(cutover, /no runtime state has been changed/)
   assert.match(reverseSync, /h-mini-b2-bridge\.service/)
   assert.match(reverseSync, /h-mini-b2-runner\.service/)
   assert.match(reverseSync, /VM users\.json missing before reverse sync/)

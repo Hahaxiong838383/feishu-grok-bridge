@@ -3,7 +3,8 @@ set -eu
 
 PROJECT_ROOT=${PROJECT_ROOT:-"$HOME/local/h-platform-mini-bot"}
 ENV_FILE=${H_ENV_FILE:-"$PROJECT_ROOT/.env"}
-NODE_BIN=${NODE_BIN:-$(command -v node || true)}
+MODE=${1:-}
+NODE_RESOLVER=${H_B2_NODE_RESOLVER:-"$PROJECT_ROOT/deploy/lima/resolve-node-bin.sh"}
 BRIDGE_LABEL=com.hplatform.mini-bot.bridge
 RUNNER_LABEL=com.hplatform.mini-bot.runner
 LAUNCH_DIR="$HOME/Library/LaunchAgents"
@@ -20,7 +21,13 @@ env_value() {
   sed -n "s/^${key}=//p" "$ENV_FILE" | tail -1 | tr -d "'\""
 }
 
-[ -x "$NODE_BIN" ] || fail "node executable not found; set NODE_BIN"
+case "$MODE" in ''|--check-only) ;; *) fail "usage: $0 [--check-only]" ;; esac
+[ -f "$NODE_RESOLVER" ] && [ -x "$NODE_RESOLVER" ] \
+  || fail "missing node resolver: $NODE_RESOLVER"
+NODE_BIN=$(H_B2_NODE_BIN="${H_B2_NODE_BIN:-${NODE_BIN:-}}" "$NODE_RESOLVER") \
+  || fail "node resolution failed"
+[ -f "$NODE_BIN" ] && [ -x "$NODE_BIN" ] \
+  || fail "node executable not found; set H_B2_NODE_BIN"
 [ -f "$PROJECT_ROOT/bridge.mjs" ] || fail "missing bridge.mjs at PROJECT_ROOT"
 [ -f "$PROJECT_ROOT/runner-worker.mjs" ] || fail "missing runner-worker.mjs at PROJECT_ROOT"
 [ -f "$PROJECT_ROOT/scripts/run-entry-with-env.mjs" ] || fail "missing env-first entry loader"
@@ -36,7 +43,8 @@ env_value() {
 if [ "$(env_value H_USER_MEMORY)" != "0" ]; then
   MEMORY_BIN=$(env_value H_AI_MEMORY_BIN)
   MEMORY_BIN=${MEMORY_BIN:-"$HOME/.local/bin/ai-memory"}
-  [ -x "$MEMORY_BIN" ] || fail "H_USER_MEMORY requires executable ai-memory at $MEMORY_BIN"
+  [ -f "$MEMORY_BIN" ] && [ -x "$MEMORY_BIN" ] \
+    || fail "H_USER_MEMORY requires executable ai-memory at $MEMORY_BIN"
   [ -x "$PROJECT_ROOT/scripts/ai-memory-provision-macos.sh" ] || fail "missing macOS ai-memory provisioner"
   MEMORY_ROOT=$(env_value H_MEMORY_ROOT)
   [ -n "$MEMORY_ROOT" ] || fail "H_USER_MEMORY requires H_MEMORY_ROOT"
@@ -44,6 +52,13 @@ if [ "$(env_value H_USER_MEMORY)" != "0" ]; then
     "$HOME"/*) ;;
     *) fail "H_MEMORY_ROOT must stay under the Mini user HOME" ;;
   esac
+fi
+
+if [ "$MODE" = "--check-only" ]; then
+  [ -f "$PROJECT_ROOT/.deploy-meta.json" ] || fail "missing deploy metadata for check-only"
+  "$NODE_BIN" "$PROJECT_ROOT/scripts/write-deploy-meta.mjs" --root "$PROJECT_ROOT" --check >/dev/null
+  printf 'install-preflight=ready node=%s\n' "$NODE_BIN"
+  exit 0
 fi
 
 if [ -n "${H_DEPLOY_COMMIT:-}" ]; then

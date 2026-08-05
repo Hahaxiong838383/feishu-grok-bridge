@@ -9,6 +9,7 @@ STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
 APP_ROOT=${H_B2_APP_ROOT:-/opt/h-platform/app}
 HEALTH_URL=${H_B2_HEALTH_URL:-http://127.0.0.1:18775/healthz}
 NODE_BIN=${H_B2_NODE_BIN:-}
+SCRIPT_ROOT=$(cd "$(dirname "$0")" && pwd -P)
 EXPECTED_COMMIT=''
 TARGET_APP_ID=''
 TARGET_UID=''
@@ -48,11 +49,9 @@ TARGET_RENDERER="$TARGET_SOURCE_ROOT/deploy/lima/render-mini-b2-env.mjs"
 [ "$($UNAME_BIN -s)" = Darwin ] || fail "run on Mini macOS"
 [ -x "$LIMACTL" ] || fail "limactl missing"
 
-# 非交互 ssh 的 PATH 里通常没有 node（skill 铁律 9 在 dev198 上记过同一个坑，Mini 一样）。
-# 先按显式配置，再按当前 PATH，最后退到登录 shell；三条都拿不到就 fail-loud，不静默跳过。
-if [ -z "$NODE_BIN" ]; then NODE_BIN=$(command -v node 2>/dev/null || true); fi
-if [ -z "$NODE_BIN" ]; then NODE_BIN=$(bash -lc 'command -v node' 2>/dev/null || true); fi
-[ -n "$NODE_BIN" ] && [ -x "$NODE_BIN" ] || fail "node not found; set H_B2_NODE_BIN"
+NODE_RESOLVER="$SCRIPT_ROOT/resolve-node-bin.sh"
+[ -x "$NODE_RESOLVER" ] || fail "node resolver missing: $NODE_RESOLVER"
+NODE_BIN=$(H_B2_NODE_BIN="$NODE_BIN" "$NODE_RESOLVER") || fail "node resolution failed"
 
 "$CURL_BIN" -fsS --max-time 5 --noproxy 127.0.0.1 \
   -H 'Cache-Control: no-cache' "$HEALTH_URL" > "$TMP/mini-health.json" 2> "$TMP/mini-health.err"

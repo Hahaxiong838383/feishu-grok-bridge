@@ -53,6 +53,7 @@ stop_health_forward() {
 }
 
 [ -n "$SOURCE_ROOT" ] || { echo "Mini B2 rollback failed: PROJECT_ROOT is required" >&2; exit 1; }
+[ -x "$LIMACTL" ] || { echo "Mini B2 rollback failed: limactl missing; no runtime state has been changed" >&2; exit 1; }
 [ -x "$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh" ] \
   || { echo "Mini B2 rollback failed: recovery installer missing" >&2; exit 1; }
 [ -x "$SOURCE_ROOT/scripts/ai-memory-provision-macos.sh" ] \
@@ -66,6 +67,15 @@ ROLLBACK_DIR_REAL=$(canonical_path "$ROLLBACK_DIR")
 case "$ROLLBACK_DIR_REAL/" in "$NATIVE_ROOT_REAL/"*) echo "Mini B2 rollback failed: rollback dir must stay outside native deploy root" >&2; exit 1 ;; esac
 case "$ROLLBACK_DIR_REAL/" in "$SOURCE_ROOT_REAL/"*) echo "Mini B2 rollback failed: rollback dir must stay outside source root" >&2; exit 1 ;; esac
 [ -d "$ROLLBACK_DIR/evidence" ] || { echo "Mini B2 rollback failed: rollback evidence dir missing" >&2; exit 1; }
+
+WINDOW_ENV_CHECK="$SOURCE_ROOT/deploy/lima/assert-mini-b2-window-env.sh"
+[ -x "$WINDOW_ENV_CHECK" ] \
+  || { echo "Mini B2 rollback failed: window environment checker missing; no runtime state has been changed" >&2; exit 1; }
+if ! NODE_BIN=$("$WINDOW_ENV_CHECK" "$SOURCE_ROOT" "$NATIVE_ROOT"); then
+  echo "Mini B2 rollback failed: window environment preflight failed; no runtime state has been changed" >&2
+  exit 1
+fi
+export H_B2_NODE_BIN="$NODE_BIN"
 
 stop_health_forward
 "$LIMACTL" shell "$INSTANCE" -- bash -lc "
@@ -88,7 +98,10 @@ PY
       "$SOURCE_ROOT/scripts/ai-memory-provision-macos.sh" "$uid"
   done
 fi
-PROJECT_ROOT="$NATIVE_ROOT" "$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh"
+PROJECT_ROOT="$NATIVE_ROOT" \
+  H_B2_NODE_RESOLVER="$SOURCE_ROOT/deploy/lima/resolve-node-bin.sh" \
+  NODE_BIN="$NODE_BIN" \
+  "$SOURCE_ROOT/deploy/launchd/install-mini-bot.sh"
 
 curl -fsS --noproxy 127.0.0.1 "http://127.0.0.1:$HEALTH_PORT/healthz" | python3 -c '
 import json,sys

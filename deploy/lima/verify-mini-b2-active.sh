@@ -15,12 +15,13 @@ EXPECTED_CONTRACT=''
 UID_VALUE=''
 TASK_ID=''
 AFTER=''
+SKIP_LONG_TASK=0
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/h-mini-b2-active.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 
 fail() { echo "Mini B2 active verification failed: $*" >&2; exit 1; }
 usage() {
-  echo "usage: $0 --expected-commit SHA --expected-contract VERSION --uid UID --after ISO [--task-id ID]" >&2
+  echo "usage: $0 --expected-commit SHA --expected-contract VERSION --uid UID [--after ISO] [--task-id ID] [--skip-long-task]" >&2
   exit 2
 }
 
@@ -31,6 +32,7 @@ while [ "$#" -gt 0 ]; do
     --uid) UID_VALUE=${2:-}; shift 2 ;;
     --task-id) TASK_ID=${2:-}; shift 2 ;;
     --after) AFTER=${2:-}; shift 2 ;;
+    --skip-long-task) SKIP_LONG_TASK=1; shift ;;
     *) usage ;;
   esac
 done
@@ -39,13 +41,18 @@ done
 [[ "$EXPECTED_CONTRACT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || fail "--expected-contract is invalid"
 [[ "$UID_VALUE" =~ ^[A-Za-z0-9_.-]{1,64}$ ]] || fail "--uid is invalid"
 [ -z "$TASK_ID" ] || [[ "$TASK_ID" =~ ^[A-Za-z0-9_.:-]{1,128}$ ]] || fail "--task-id is invalid"
-python3 - "$AFTER" <<'PY' || fail "--after must be a valid ISO timestamp"
+if [ "$SKIP_LONG_TASK" = 1 ] && [ -n "$TASK_ID" ]; then
+  fail "--task-id cannot be used with --skip-long-task"
+fi
+if [ "$SKIP_LONG_TASK" = 0 ]; then
+  python3 - "$AFTER" <<'PY' || fail "--after must be a valid ISO timestamp"
 import datetime, sys
 value = sys.argv[1]
 if not value:
     raise SystemExit(1)
 datetime.datetime.fromisoformat(value.replace('Z', '+00:00'))
 PY
+fi
 [ "$($UNAME_BIN -s)" = Darwin ] || fail "run on Mini macOS"
 [ -x "$LIMACTL" ] || fail "limactl missing"
 
@@ -133,18 +140,24 @@ if failed:
 print(json.dumps({'ok': True, 'checks': checks}, ensure_ascii=False))
 PY
 
-b3_args=(
-  --uid "$UID_VALUE"
-  --after "$AFTER"
-  --users-root "$STATE_ROOT/users"
-  --users-file "$STATE_ROOT/config/users.json"
-  --outbox-root "$STATE_ROOT/workspace/.delivery-outbox"
-  --threshold-ms 120000
-)
-[ -z "$TASK_ID" ] || b3_args+=(--task-id "$TASK_ID")
-"$LIMACTL" shell "$INSTANCE" -- bash -lc \
-  'cd "$1"; shift; exec node scripts/verify-b3-long-task.mjs "$@"' \
-  _ "$APP_ROOT" "${b3_args[@]}" > "$TMP/long-task.json"
+if [ "$SKIP_LONG_TASK" = 1 ]; then
+  cat > "$TMP/long-task.json" <<'JSON'
+{"skipped":true,"reason":"explicit --skip-long-task; active-state and health layers only"}
+JSON
+else
+  b3_args=(
+    --uid "$UID_VALUE"
+    --after "$AFTER"
+    --users-root "$STATE_ROOT/users"
+    --users-file "$STATE_ROOT/config/users.json"
+    --outbox-root "$STATE_ROOT/workspace/.delivery-outbox"
+    --threshold-ms 120000
+  )
+  [ -z "$TASK_ID" ] || b3_args+=(--task-id "$TASK_ID")
+  "$LIMACTL" shell "$INSTANCE" -- bash -lc \
+    'cd "$1"; shift; exec node scripts/verify-b3-long-task.mjs "$@"' \
+    _ "$APP_ROOT" "${b3_args[@]}" > "$TMP/long-task.json"
+fi
 
 python3 - "$TMP/health.json" "$TMP/health-checks.json" "$TMP/long-task.json" "$EXPECTED_COMMIT" <<'PY'
 import json, sys
@@ -152,16 +165,23 @@ import json, sys
 health = json.load(open(sys.argv[1], encoding='utf-8'))
 health_checks = json.load(open(sys.argv[2], encoding='utf-8'))
 long_task = json.load(open(sys.argv[3], encoding='utf-8'))
-if long_task.get('ok') is not True:
+skipped = long_task.get('skipped') is True
+if not skipped and long_task.get('ok') is not True:
     raise SystemExit('long task verification failed')
 commit = sys.argv[4]
 result = {
-    'ok': True,
+    'ok': False if skipped else True,
+    'status': 'partial' if skipped else 'complete',
     'schemaVersion': 1,
     'commitRef': commit[:12],
     'executionSite': health.get('executionSite'),
     'behaviorContractVersion': health.get('behaviorContractVersion'),
     'healthChecks': health_checks.get('checks') or {},
+    'layersVerified': {
+        'activeState': True,
+        'health': True,
+        'longTask': not skipped,
+    },
     'longTask': long_task,
 }
 print(json.dumps(result, ensure_ascii=False, indent=2))
