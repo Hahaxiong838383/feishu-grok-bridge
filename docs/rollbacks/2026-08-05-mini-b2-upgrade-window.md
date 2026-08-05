@@ -111,8 +111,10 @@ ssh mini-pub "
 
 健康计数必须取窗口开始后的新快照，禁止拿历史日志或累计总数代替当前状态。
 
-窗口当天先运行只读 dry-run，把十条判据一次性保存为结构化 JSON；脚本只读取 Mini/VM、
-dev198 healthz 和控制面目标 App 租约，不调用任何启动、停止、重启、状态同步或割接动作：
+窗口当天先运行只读 dry-run，把十条判据一次性保存为结构化 JSON；脚本只读取 Mini healthz、
+VM 内状态，以及控制面的目标 App 租约和 `/internal/users` 站点登记，不调用任何启动、停止、
+重启、状态同步或割接动作。dev198 healthz 只监听其本机 loopback，禁止为了预检把它暴露到局域网；
+dev198/Mini 的应有 App 集合统一从控制面登记计算：
 
 ```bash
 OPS_ROOT="$HOME/local/h-mini-b2-verifier-<ops-sha12>"
@@ -124,7 +126,6 @@ set +e
   --target-app-id <AI专家AppID> \
   --target-uid <AI专家UID> \
   --owner-app-id <owner-AppID> \
-  --dev198-health-url http://<dev198有线地址>:18765/healthz \
   > "$EVIDENCE_DIR/preflight-before.json"
 PREFLIGHT_EXIT=$?
 set -e
@@ -133,7 +134,10 @@ test "$PREFLIGHT_EXIT" -eq 0
 
 输出中的 `criteria` 必须恰好包含 `criterion01` 至 `criterion10` 十项且顶层 `ok=true`。
 失败项会同时给出当次 `current` 和精确错误；缺键与值不符是两种不同错误，不能把上游字段改名
-误判成空闲。`snapshotExitCodes` 三项也必须全为 0，证明 Mini、dev198 和 VM/控制面快照都真取到。
+误判成空闲。`snapshotExitCodes.miniHealth` 与 `snapshotExitCodes.guestAndControl` 必须全为 0，
+证明 Mini healthz、VM 状态和控制面快照都真取到。`criterion07` 还必须证明：Mini healthz 的
+`apps` 键集等于控制面所有 `active && executionSite==='mini'` 的 App 集合，并与控制面 dev198
+集合无交集；owner App 不得出现在 Mini 集合中。
 
 ## 5. 站外回滚包
 

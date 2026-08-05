@@ -8,7 +8,6 @@ UNAME_BIN=${UNAME_BIN:-uname}
 STATE_ROOT=${H_B2_STATE_ROOT:-/srv/h-platform}
 APP_ROOT=${H_B2_APP_ROOT:-/opt/h-platform/app}
 HEALTH_URL=${H_B2_HEALTH_URL:-http://127.0.0.1:18775/healthz}
-DEV198_HEALTH_URL=${H_B2_DEV198_HEALTH_URL:-}
 EXPECTED_COMMIT=''
 TARGET_APP_ID=''
 TARGET_UID=''
@@ -18,7 +17,7 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 
 fail() { echo "Mini B2 upgrade preflight failed: $*" >&2; exit 1; }
 usage() {
-  echo "usage: $0 --expected-commit SHA --target-app-id APP --target-uid UID --owner-app-id APP --dev198-health-url URL" >&2
+  echo "usage: $0 --expected-commit SHA --target-app-id APP --target-uid UID --owner-app-id APP" >&2
   exit 2
 }
 
@@ -28,7 +27,6 @@ while [ "$#" -gt 0 ]; do
     --target-app-id) TARGET_APP_ID=${2:-}; shift 2 ;;
     --target-uid) TARGET_UID=${2:-}; shift 2 ;;
     --owner-app-id) OWNER_APP_ID=${2:-}; shift 2 ;;
-    --dev198-health-url) DEV198_HEALTH_URL=${2:-}; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -37,17 +35,12 @@ done
 [[ "$TARGET_APP_ID" =~ ^[A-Za-z0-9_.-]{1,128}$ ]] || fail "--target-app-id is invalid"
 [[ "$TARGET_UID" =~ ^[A-Za-z0-9_.-]{1,64}$ ]] || fail "--target-uid is invalid"
 [[ "$OWNER_APP_ID" =~ ^[A-Za-z0-9_.-]{1,128}$ ]] || fail "--owner-app-id is invalid"
-[[ "$DEV198_HEALTH_URL" =~ ^https?:// ]] || fail "--dev198-health-url must be http(s)"
 [ "$($UNAME_BIN -s)" = Darwin ] || fail "run on Mini macOS"
 [ -x "$LIMACTL" ] || fail "limactl missing"
 
 "$CURL_BIN" -fsS --max-time 5 --noproxy 127.0.0.1 \
   -H 'Cache-Control: no-cache' "$HEALTH_URL" > "$TMP/mini-health.json" 2> "$TMP/mini-health.err"
 MINI_HEALTH_STATUS=$?
-
-"$CURL_BIN" -fsS --max-time 5 --noproxy '*' -H 'Cache-Control: no-cache' \
-  "$DEV198_HEALTH_URL" > "$TMP/dev198-health.json" 2> "$TMP/dev198-health.err"
-DEV198_HEALTH_STATUS=$?
 
 "$LIMACTL" shell "$INSTANCE" -- bash -s -- \
   "$EXPECTED_COMMIT" "$TARGET_APP_ID" "$TARGET_UID" "$STATE_ROOT" "$APP_ROOT" \
@@ -113,37 +106,77 @@ const appId = process.argv[2]
 const expectedUid = process.argv[3]
 const base = String(process.env.H_CONTROL_URL || '').replace(/\/$/, '')
 const token = String(process.env.H_CONTROL_TOKEN || '')
-if (!base || !token) throw new Error('control plane configuration missing')
-const response = await fetch(`${base}/internal/app-placement?appId=${encodeURIComponent(appId)}`, {
-  headers: { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-cache' },
-  signal: AbortSignal.timeout(15_000),
-})
-const data = await response.json().catch(() => null)
-if (!response.ok || !data?.ok) throw new Error(`placement lookup failed: HTTP ${response.status}`)
-const lease = data.lease && typeof data.lease === 'object'
-  ? { appId: data.lease.appId || null, site: data.lease.site || null, expiresAt: data.lease.expiresAt || null }
-  : null
-console.log(JSON.stringify({
-  kind: 'placement',
-  ok: data.ok === true,
-  uid: data.uid || null,
-  expectedUid,
-  site: data.site || null,
-  lease,
-}))
+if (!base || !token) {
+  console.log(JSON.stringify({ kind: 'control', ok: false, error: 'configuration_missing' }))
+} else {
+  try {
+    const headers = { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-cache' }
+    const [placementResponse, usersResponse] = await Promise.all([
+      fetch(`${base}/internal/app-placement?appId=${encodeURIComponent(appId)}`, {
+        headers,
+        signal: AbortSignal.timeout(15_000),
+      }),
+      fetch(`${base}/internal/users`, {
+        headers,
+        signal: AbortSignal.timeout(15_000),
+      }),
+    ])
+    const [placementData, usersData] = await Promise.all([
+      placementResponse.json().catch(() => null),
+      usersResponse.json().catch(() => null),
+    ])
+    if (!placementResponse.ok || !placementData?.ok || !usersResponse.ok || !usersData?.ok) {
+      console.log(JSON.stringify({
+        kind: 'control',
+        ok: false,
+        error: 'response_not_ok',
+        placementStatus: placementResponse.status,
+        usersStatus: usersResponse.status,
+      }))
+    } else {
+      const lease = placementData.lease && typeof placementData.lease === 'object'
+        ? {
+            appId: placementData.lease.appId || null,
+            site: placementData.lease.site || null,
+            expiresAt: placementData.lease.expiresAt || null,
+          }
+        : null
+      const users = Array.isArray(usersData.users)
+        ? usersData.users.map((user) => ({
+            appId: String(user?.appId || ''),
+            active: user?.active === true,
+            executionSite: String(user?.executionSite || ''),
+          }))
+        : []
+      console.log(JSON.stringify({
+        kind: 'control',
+        ok: true,
+        expectedUid,
+        placement: {
+          uid: placementData.uid || null,
+          site: placementData.site || null,
+          lease,
+        },
+        users,
+      }))
+    }
+  } catch {
+    console.log(JSON.stringify({ kind: 'control', ok: false, error: 'fetch_failed' }))
+  }
+}
 NODE
 GUEST
 GUEST_STATUS=$?
 
 python3 - \
-  "$TMP/mini-health.json" "$TMP/dev198-health.json" "$TMP/guest.jsonl" \
-  "$MINI_HEALTH_STATUS" "$DEV198_HEALTH_STATUS" "$GUEST_STATUS" \
+  "$TMP/mini-health.json" "$TMP/guest.jsonl" \
+  "$MINI_HEALTH_STATUS" "$GUEST_STATUS" \
   "$EXPECTED_COMMIT" "$TARGET_APP_ID" "$TARGET_UID" "$OWNER_APP_ID" <<'PY'
 import datetime, json, sys
 
-mini_file, dev_file, guest_file = sys.argv[1:4]
-mini_status, dev_status, guest_status = map(int, sys.argv[4:7])
-expected_commit, target_app_id, target_uid, owner_app_id = sys.argv[7:11]
+mini_file, guest_file = sys.argv[1:3]
+mini_status, guest_status = map(int, sys.argv[3:5])
+expected_commit, target_app_id, target_uid, owner_app_id = sys.argv[5:9]
 
 def load_json(path):
     try:
@@ -166,10 +199,9 @@ def load_guest(path):
     return result
 
 mini = load_json(mini_file)
-dev = load_json(dev_file)
 guest_parts = load_guest(guest_file)
 guest = guest_parts.get('guest')
-placement = guest_parts.get('placement')
+control = guest_parts.get('control')
 
 def read(obj, path, errors, source):
     node = obj
@@ -262,28 +294,43 @@ mismatch(errors, 'orphanRecovery.total', orphan_total, 0)
 criteria['criterion06_orphan_recovery_empty'] = item({'total': orphan_total}, errors)
 
 errors = []
-if dev_status != 0 or dev is None:
-    errors.append(f'dev198 health snapshot unavailable: exit {dev_status}')
-if guest_status != 0 or placement is None:
-    errors.append(f'placement snapshot unavailable: guest exit {guest_status}')
-dev_apps = read(dev, 'apps', errors, 'dev198 health')
-placement_ok = read(placement, 'ok', errors, 'placement')
-placement_uid = read(placement, 'uid', errors, 'placement')
-placement_site = read(placement, 'site', errors, 'placement')
-lease_app = read(placement, 'lease.appId', errors, 'placement')
-lease_site = read(placement, 'lease.site', errors, 'placement')
+if guest_status != 0 or control is None:
+    errors.append(f'control snapshot unavailable: guest exit {guest_status}')
+control_ok = read(control, 'ok', errors, 'control')
+control_error = control.get('error') if isinstance(control, dict) else None
+if control_ok is not True:
+    errors.append(f'control snapshot unavailable: {control_error or "response_not_ok"}')
+control_users = read(control, 'users', errors, 'control') if control_ok is True else []
+if not isinstance(control_users, list):
+    control_users = []
+placement_uid = read(control, 'placement.uid', errors, 'control') if control_ok is True else None
+placement_site = read(control, 'placement.site', errors, 'control') if control_ok is True else None
+lease_app = read(control, 'placement.lease.appId', errors, 'control') if control_ok is True else None
+lease_site = read(control, 'placement.lease.site', errors, 'control') if control_ok is True else None
 mini_app_ids = sorted(apps.keys()) if isinstance(apps, dict) else []
-dev_app_ids = sorted(dev_apps.keys()) if isinstance(dev_apps, dict) else []
-overlap = sorted(set(mini_app_ids).intersection(dev_app_ids))
-mismatch(errors, 'placement ok', placement_ok, True)
+control_mini_ids = sorted({
+    str(user.get('appId') or '') for user in control_users
+    if isinstance(user, dict) and user.get('active') is True and user.get('executionSite') == 'mini' and user.get('appId')
+})
+control_dev198_ids = sorted({
+    str(user.get('appId') or '') for user in control_users
+    if isinstance(user, dict) and user.get('active') is True and user.get('executionSite') == 'dev198' and user.get('appId')
+})
+overlap = sorted(set(control_mini_ids).intersection(control_dev198_ids))
+mismatch(errors, 'control ok', control_ok, True)
 mismatch(errors, 'placement uid', placement_uid, target_uid)
 mismatch(errors, 'placement site', placement_site, 'mini')
 mismatch(errors, 'placement lease appId', lease_app, target_app_id)
 mismatch(errors, 'placement lease site', lease_site, 'mini')
-mismatch(errors, 'Mini/dev198 app overlap', overlap, [])
+mismatch(errors, 'Mini health apps vs control mini apps', mini_app_ids, control_mini_ids)
+mismatch(errors, 'control mini/dev198 app overlap', overlap, [])
+mismatch(errors, 'target app registered on Mini', target_app_id in control_mini_ids, True)
+mismatch(errors, 'owner present in control Mini set', owner_app_id in control_mini_ids, False)
 criteria['criterion07_placement_unique'] = item({
     'uid': placement_uid, 'site': placement_site, 'leaseAppId': lease_app,
-    'leaseSite': lease_site, 'miniDev198Overlap': overlap,
+    'leaseSite': lease_site, 'miniHealthApps': mini_app_ids,
+    'controlMiniApps': control_mini_ids, 'controlDev198Apps': control_dev198_ids,
+    'miniDev198Overlap': overlap, 'ownerPresent': owner_app_id in control_mini_ids,
 }, errors)
 
 errors = []
@@ -343,7 +390,6 @@ payload = {
     'targetUid': target_uid,
     'snapshotExitCodes': {
         'miniHealth': mini_status,
-        'dev198Health': dev_status,
         'guestAndPlacement': guest_status,
     },
     'criteria': criteria,

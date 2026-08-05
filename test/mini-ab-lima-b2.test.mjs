@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
+import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -447,31 +448,75 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-upgrade-preflight-'))
   const bin = path.join(temp, 'bin')
   const miniFile = path.join(temp, 'mini-health.json')
-  const devFile = path.join(temp, 'dev198-health.json')
-  const guestFile = path.join(temp, 'guest.jsonl')
   const logFile = path.join(temp, 'commands.log')
   const sentinel = path.join(temp, 'side-effect')
+  const stateRoot = path.join(temp, 'state')
+  const appRoot = path.join(temp, 'app')
+  const envFile = path.join(stateRoot, 'config/mini-b2.env')
   const expectedCommit = '1d5ccc53872ccd3cb642b468831bf2f58cc7aeb9'
   const targetAppId = 'cli_target'
   const targetUid = 'u-target'
   const ownerAppId = 'cli_owner'
+  const controlToken = 'test-control-token-must-never-appear-0123456789'
+  const durableKeys = [
+    'GROK_CWD', 'GROK_SESSION_MAP', 'GROK_MSG_DEDUPE', 'H_GREETING_STATE', 'ROLE_STICKY_FILE',
+    'EVOLVE_ROOT', 'H_SQLITE_STATE_FILE', 'H_SQLITE_BACKUP_DIR', 'H_SQLITE_MAINT_STATUS_FILE',
+    'H_DELIVERY_OUTBOX_ROOT', 'H_FOLLOW_UP_ROOT', 'H_RUNNER_RPC_ROOT', 'H_BASE_INTAKE_STATE_FILE',
+    'H_PROACTIVE_ACCEPTANCE_REQUEST_FILE', 'H_PROACTIVE_ACCEPTANCE_RESULT_FILE',
+    'H_EVOLVE_CARD_ACCEPTANCE_REQUEST_FILE', 'H_EVOLVE_CARD_ACCEPTANCE_RESULT_FILE',
+  ]
   await fs.mkdir(bin, { recursive: true })
+  await fs.mkdir(path.join(stateRoot, 'config'), { recursive: true })
+  await fs.mkdir(path.join(appRoot, 'deploy/lima'), { recursive: true })
   await fs.writeFile(path.join(bin, 'uname'), '#!/bin/sh\necho Darwin\n', { mode: 0o755 })
   await fs.writeFile(path.join(bin, 'curl'), [
     '#!/bin/sh',
     'for arg in "$@"; do last=$arg; done',
     'printf "curl %s\\n" "$last" >> "$H_TEST_COMMAND_LOG"',
-    'case "$last" in',
-    '  *dev198*) cat "$H_TEST_DEV_HEALTH" ;;',
-    '  *) cat "$H_TEST_MINI_HEALTH" ;;',
-    'esac',
+    'cat "$H_TEST_MINI_HEALTH"',
   ].join('\n'), { mode: 0o755 })
   await fs.writeFile(path.join(bin, 'limactl'), [
     '#!/bin/sh',
     'printf "limactl %s\\n" "$*" >> "$H_TEST_COMMAND_LOG"',
-    'cat >/dev/null',
-    'cat "$H_TEST_GUEST_JSONL"',
+    '[ "$1" = shell ] || exit 64',
+    'shift 3',
+    'exec "$@"',
   ].join('\n'), { mode: 0o755 })
+
+  let controlMode = 'ok'
+  let controlUsers = []
+  let placement = null
+  let controlHits = []
+  const control = http.createServer((req, res) => {
+    controlHits.push(req.url || '')
+    const authorized = req.headers.authorization === `Bearer ${controlToken}`
+    res.setHeader('Content-Type', 'application/json')
+    if (!authorized) {
+      res.statusCode = 401
+      res.end(JSON.stringify({ ok: false, error: 'unauthorized' }))
+      return
+    }
+    if (controlMode !== 'ok') {
+      res.statusCode = 503
+      res.end(JSON.stringify({ ok: false, error: 'injected unavailable' }))
+      return
+    }
+    if (req.url === '/internal/users') {
+      res.end(JSON.stringify({ ok: true, users: controlUsers }))
+      return
+    }
+    if (req.url?.startsWith('/internal/app-placement?')) {
+      res.end(JSON.stringify({ ok: true, ...placement }))
+      return
+    }
+    res.statusCode = 404
+    res.end(JSON.stringify({ ok: false, error: 'not found' }))
+  })
+  const controlPort = await new Promise((resolve, reject) => {
+    control.once('error', reject)
+    control.listen(0, '127.0.0.1', () => resolve(control.address().port))
+  })
+  const controlUrl = `http://127.0.0.1:${controlPort}`
 
   const baseMini = () => ({
     ok: true,
@@ -491,52 +536,53 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
       [targetAppId]: { uid: targetUid, connected: true, lastError: null, executionSite: 'mini' },
     },
   })
-  const baseDev = () => ({
-    ok: true,
-    connected: true,
-    executionSite: 'dev198',
-    apps: { cli_colleague: { uid: 'u-colleague', connected: true, lastError: null, executionSite: 'dev198' } },
-  })
-  const baseGuest = () => ({
-    guest: {
-      kind: 'guest',
-      deployMeta: { present: true, commit: expectedCommit, dirty: false, matchesExpected: true },
-      durableState: {
-        envPresent: true,
-        envMode: '0600',
-        expectedCount: 17,
-        presentCount: 17,
-        missing: [],
-        outsideWorkspace: [],
-      },
-    },
-    placement: {
-      kind: 'placement',
-      ok: true,
-      uid: targetUid,
-      expectedUid: targetUid,
-      site: 'mini',
-      lease: { appId: targetAppId, site: 'mini', expiresAt: '2026-08-05T08:30:00Z' },
-    },
+  const baseControlUsers = () => [
+    { uid: targetUid, appId: targetAppId, active: true, executionSite: 'mini' },
+    { uid: 'u-owner', appId: ownerAppId, active: true, executionSite: 'dev198' },
+    { uid: 'u-colleague', appId: 'cli_colleague', active: true, executionSite: 'dev198' },
+  ]
+  const basePlacement = () => ({
+    uid: targetUid,
+    site: 'mini',
+    lease: { appId: targetAppId, site: 'mini', expiresAt: '2026-08-05T08:30:00Z' },
   })
 
-  const run = async (mutate = () => {}) => {
+  const writeGuestFixture = async ({ missingKey = '', outsideKey = '', envMode = 0o600, metaCommit = expectedCommit } = {}) => {
+    const workspace = path.join(stateRoot, 'workspace')
+    const env = durableKeys
+      .filter((key) => key !== missingKey)
+      .map((key) => `${key}=${key === outsideKey ? '/opt/h-platform/app/workspace' : `${workspace}/${key.toLowerCase()}`}`)
+    env.push(`H_CONTROL_URL=${controlUrl}`)
+    env.push(`H_CONTROL_TOKEN=${controlToken}`)
+    await fs.writeFile(envFile, `${env.join('\n')}\n`, { mode: envMode })
+    await fs.chmod(envFile, envMode)
+    await fs.writeFile(path.join(appRoot, '.deploy-meta.json'), JSON.stringify({ commit: metaCommit, dirty: false }))
+  }
+
+  const run = async (mutate = () => {}, { script = preflight } = {}) => {
     const mini = baseMini()
-    const dev = baseDev()
-    const guest = baseGuest()
-    mutate({ mini, dev, guest })
+    const state = {
+      mini,
+      controlUsers: baseControlUsers(),
+      placement: basePlacement(),
+      controlMode: 'ok',
+      guest: {},
+    }
+    mutate(state)
+    controlMode = state.controlMode
+    controlUsers = state.controlUsers
+    placement = state.placement
+    controlHits = []
+    await writeGuestFixture(state.guest)
     await fs.writeFile(miniFile, JSON.stringify(mini))
-    await fs.writeFile(devFile, JSON.stringify(dev))
-    await fs.writeFile(guestFile, `${JSON.stringify(guest.guest)}\n${JSON.stringify(guest.placement)}\n`)
     await fs.writeFile(logFile, '')
     await fs.rm(sentinel, { force: true })
     const args = [
-      preflight,
+      script,
       '--expected-commit', expectedCommit,
       '--target-app-id', targetAppId,
       '--target-uid', targetUid,
       '--owner-app-id', ownerAppId,
-      '--dev198-health-url', 'http://dev198.test/healthz',
     ]
     try {
       const result = await exec('bash', [
@@ -550,63 +596,78 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
           CURL_BIN: path.join(bin, 'curl'),
           UNAME_BIN: path.join(bin, 'uname'),
           H_TEST_MINI_HEALTH: miniFile,
-          H_TEST_DEV_HEALTH: devFile,
-          H_TEST_GUEST_JSONL: guestFile,
           H_TEST_COMMAND_LOG: logFile,
           H_TEST_SENTINEL: sentinel,
+          H_B2_STATE_ROOT: stateRoot,
+          H_B2_APP_ROOT: appRoot,
         },
       })
+      const stdout = String(result.stdout || '')
+      const stderr = String(result.stderr || '')
       return {
         code: 0,
-        payload: JSON.parse(String(result.stdout || '{}')),
-        stderr: String(result.stderr || ''),
+        payload: JSON.parse(stdout || '{}'),
+        stdout,
+        stderr,
         sideEffect: true,
         log: await fs.readFile(logFile, 'utf8'),
+        controlHits: [...controlHits],
       }
     } catch (error) {
       let sideEffect = true
       try { await fs.access(sentinel) } catch { sideEffect = false }
+      const stdout = String(error.stdout || '')
+      const stderr = String(error.stderr || '')
       return {
         code: error.code,
-        payload: JSON.parse(String(error.stdout || '{}')),
-        stderr: String(error.stderr || ''),
+        payload: JSON.parse(stdout || '{}'),
+        stdout,
+        stderr,
         sideEffect,
         log: await fs.readFile(logFile, 'utf8'),
+        controlHits: [...controlHits],
       }
     }
   }
 
-  const failures = [
-    ['criterion01_mini_health', ({ mini }) => { mini.ok = false }, /mini health ok/],
-    ['criterion02_target_bot_unique', ({ mini }) => { mini.apps[targetAppId].connected = false }, /target connected/],
-    ['criterion03_execution_idle', ({ mini }) => { mini.queueDepthTotal = 1 }, /queueDepthTotal/],
-    ['criterion04_delivery_outbox_idle', ({ mini }) => { mini.deliveryOutbox.pending = 1 }, /deliveryOutbox\.pending/],
-    ['criterion05_runner_idle', ({ mini }) => { mini.runnerWorker.active = 1 }, /runnerWorker\.active/],
-    ['criterion06_orphan_recovery_empty', ({ mini }) => { mini.orphanRecovery.total = 1 }, /orphanRecovery\.total/],
-    ['criterion07_placement_unique', ({ guest }) => { guest.placement.site = 'dev198' }, /placement site/],
-    ['criterion08_deploy_meta_truth', ({ guest }) => { guest.guest.deployMeta.commit = '1111111111111111111111111111111111111111' }, /guest deploy commit/],
-    ['criterion09_durable_state_paths', ({ guest }) => { guest.guest.durableState.outsideWorkspace = ['GROK_CWD'] }, /durable keys outside workspace/],
-    ['criterion10_no_pending_user_work', ({ mini }) => { mini.followUps.pending = 1 }, /followUps\.pending/],
-  ]
-  for (const [criterion, mutate, message] of failures) {
-    const result = await run(mutate)
-    assert.notEqual(result.code, 0, `${criterion} 失败时 preflight 仍返回成功`)
-    assert.equal(result.payload.ok, false)
-    assert.equal(result.payload.criteria[criterion].ok, false)
-    assert.match(result.payload.criteria[criterion].errors.join('\n'), message)
-    assert.equal(result.sideEffect, false, `${criterion} 失败后仍触达闸门后哨兵`)
-    assert.doesNotMatch(result.log, /\b(?:start|stop|restart|launchctl|cutover|rollback)\b/)
-  }
+  try {
+    const failures = [
+      ['criterion01_mini_health', ({ mini }) => { mini.ok = false }, /mini health ok/],
+      ['criterion02_target_bot_unique', ({ mini }) => { mini.apps[targetAppId].connected = false }, /target connected/],
+      ['criterion03_execution_idle', ({ mini }) => { mini.queueDepthTotal = 1 }, /queueDepthTotal/],
+      ['criterion04_delivery_outbox_idle', ({ mini }) => { mini.deliveryOutbox.pending = 1 }, /deliveryOutbox\.pending/],
+      ['criterion05_runner_idle', ({ mini }) => { mini.runnerWorker.active = 1 }, /runnerWorker\.active/],
+      ['criterion06_orphan_recovery_empty', ({ mini }) => { mini.orphanRecovery.total = 1 }, /orphanRecovery\.total/],
+      ['criterion07_placement_unique', (state) => { state.controlUsers[0].executionSite = 'dev198' }, /Mini health apps vs control mini apps/],
+      ['criterion08_deploy_meta_truth', (state) => { state.guest.metaCommit = '1111111111111111111111111111111111111111' }, /guest deploy commit/],
+      ['criterion09_durable_state_paths', (state) => { state.guest.outsideKey = 'GROK_CWD' }, /durable keys outside workspace/],
+      ['criterion10_no_pending_user_work', ({ mini }) => { mini.followUps.pending = 1 }, /followUps\.pending/],
+    ]
+    for (const [criterion, mutate, message] of failures) {
+      const result = await run(mutate)
+      assert.notEqual(result.code, 0, `${criterion} 失败时 preflight 仍返回成功`)
+      assert.equal(result.payload.ok, false)
+      assert.equal(result.payload.criteria[criterion].ok, false)
+      assert.match(result.payload.criteria[criterion].errors.join('\n'), message)
+      assert.equal(result.sideEffect, false, `${criterion} 失败后仍触达闸门后哨兵`)
+      assert.doesNotMatch(result.log, /\b(?:start|stop|restart|launchctl|cutover|rollback)\b/)
+    }
 
-  const passed = await run()
-  assert.equal(passed.code, 0, passed.stderr)
-  assert.equal(passed.payload.ok, true)
-  assert.equal(Object.keys(passed.payload.criteria).length, 10)
-  assert.equal(Object.values(passed.payload.criteria).every((entry) => entry.ok), true)
-  assert.equal(passed.sideEffect, true)
-  assert.match(passed.log, /curl http:\/\/127\.0\.0\.1:18775\/healthz/)
-  assert.match(passed.log, /curl http:\/\/dev198\.test\/healthz/)
-  assert.match(passed.log, /limactl shell h-b2 -- bash -s --/)
+    const passed = await run()
+    assert.equal(passed.code, 0, passed.stderr)
+    assert.equal(passed.payload.ok, true)
+    assert.equal(Object.keys(passed.payload.criteria).length, 10)
+    assert.equal(Object.values(passed.payload.criteria).every((entry) => entry.ok), true)
+    assert.equal(passed.sideEffect, true)
+    assert.match(passed.log, /curl http:\/\/127\.0\.0\.1:18775\/healthz/)
+    assert.match(passed.log, /limactl shell h-b2 -- bash -s --/)
+    assert.deepEqual(controlHits.sort(), [
+      `/internal/app-placement?appId=${targetAppId}`,
+      '/internal/users',
+    ].sort())
+  } finally {
+    await new Promise((resolve) => control.close(resolve))
+  }
 })
 
 test('升级 preflight 整个调用图只读，且回滚包记录两个 B2 LaunchAgent 状态', async () => {
@@ -614,6 +675,9 @@ test('升级 preflight 整个调用图只读，且回滚包记录两个 B2 Launc
   const doc = await fs.readFile(path.join(root, 'docs/rollbacks/2026-08-05-mini-b2-upgrade-window.md'), 'utf8')
   assert.doesNotMatch(preflight, /systemctl --user (?:start|stop|restart)/)
   assert.doesNotMatch(preflight, /launchctl|cutover-mini-b2\.sh|rollback-mini-b2\.sh|sync-mini-b2-state/)
+  assert.doesNotMatch(preflight, /dev198-health-url|DEV198_HEALTH_URL/)
+  assert.match(preflight, /\/internal\/users/)
+  assert.doesNotMatch(doc, /--dev198-health-url/)
   assert.match(doc, /com\.hplatform\.mini-b2-health\.plist/)
   assert.match(doc, /com\.hplatform\.mini-b2-lima\.plist/)
   assert.match(doc, /mini-b2-lima`：回迁原生和重新割接期间都应保持 \*\*enabled \+ loaded\*\*/)
