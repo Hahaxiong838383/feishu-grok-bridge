@@ -43,12 +43,73 @@ test('Lima 环境渲染保留 secret 且切换到 Linux 路径、bwrap 和 Host 
   assert.match(rendered, /^H_USERS_ROOT=\/srv\/h-platform\/users$/m)
   assert.match(rendered, /^H_MEMORY_ROOT=\/srv\/h-platform\/memory$/m)
   assert.match(rendered, /^H_RUNNER_WORKER_SOCKET=\/srv\/h-platform\/runtime\/runner-worker\.sock$/m)
+  assert.match(rendered, /^GROK_SESSION_MAP=\/srv\/h-platform\/workspace\/\.session-map\.json$/m)
+  assert.match(rendered, /^GROK_MSG_DEDUPE=\/srv\/h-platform\/workspace\/\.msg-dedupe\.json$/m)
+  assert.match(rendered, /^H_GREETING_STATE=\/srv\/h-platform\/workspace\/\.greeting-state\.json$/m)
+  assert.match(rendered, /^ROLE_STICKY_FILE=\/srv\/h-platform\/workspace\/\.role-sticky\.json$/m)
+  assert.match(rendered, /^EVOLVE_ROOT=\/srv\/h-platform\/workspace\/evolve$/m)
+  assert.match(rendered, /^H_SQLITE_STATE_FILE=\/srv\/h-platform\/workspace\/\.state\/h-state\.v1\.sqlite$/m)
+  assert.match(rendered, /^H_SQLITE_BACKUP_DIR=\/srv\/h-platform\/workspace\/\.state\/backups$/m)
+  assert.match(rendered, /^H_SQLITE_MAINT_STATUS_FILE=\/srv\/h-platform\/workspace\/\.state\/maintenance-status\.v1\.json$/m)
+  assert.match(rendered, /^H_DELIVERY_OUTBOX_ROOT=\/srv\/h-platform\/workspace\/\.delivery-outbox$/m)
+  assert.match(rendered, /^H_FOLLOW_UP_ROOT=\/srv\/h-platform\/workspace\/\.follow-ups$/m)
+  assert.match(rendered, /^H_RUNNER_RPC_ROOT=\/srv\/h-platform\/workspace\/\.runner-rpc$/m)
+  assert.match(rendered, /^H_BASE_INTAKE_STATE_FILE=\/srv\/h-platform\/workspace\/\.state\/base-intake-state\.v1\.json$/m)
+  assert.match(rendered, /^H_PROACTIVE_ACCEPTANCE_REQUEST_FILE=\/srv\/h-platform\/workspace\/\.state\/proactive-acceptance-request\.v1\.json$/m)
+  assert.match(rendered, /^H_PROACTIVE_ACCEPTANCE_RESULT_FILE=\/srv\/h-platform\/workspace\/\.state\/proactive-acceptance-result\.v1\.json$/m)
+  assert.match(rendered, /^H_EVOLVE_CARD_ACCEPTANCE_REQUEST_FILE=\/srv\/h-platform\/workspace\/\.state\/evolve-card-acceptance-request\.v1\.json$/m)
+  assert.match(rendered, /^H_EVOLVE_CARD_ACCEPTANCE_RESULT_FILE=\/srv\/h-platform\/workspace\/\.state\/evolve-card-acceptance-result\.v1\.json$/m)
   assert.match(rendered, /^ALL_PROXY=socks5h:\/\/host\.lima\.internal:10808$/m)
   assert.match(rendered, /^H_MEMORY_LLM_URL=http:\/\/host\.lima\.internal:11434\/v1$/m)
   assert.match(rendered, /^H_MEMORY_EMBED_BASE_URL=http:\/\/host\.lima\.internal:11434\/v1$/m)
   assert.match(rendered, /^H_USER_SANDBOX_MODE=bwrap$/m)
   assert.match(rendered, /^H_OWNER_EXECUTION_SITE=dev198$/m)
   assert.doesNotMatch(rendered, /\/Users\/test/)
+  assert.doesNotMatch(rendered, /^H_(?:SQLITE_STATE_FILE|DELIVERY_OUTBOX_ROOT|FOLLOW_UP_ROOT|RUNNER_RPC_ROOT|PROACTIVE_ACCEPTANCE_REQUEST_FILE)=\/opt\/h-platform\/app\/workspace/m)
+})
+
+test('持久状态路径必须无条件钉住，输入为空值也不得回退到 app root', async () => {
+  // .env.example 出厂即为空值（GROK_CWD=）。只在「原生 .env 恰好给了 sourceRoot 路径」时
+  // 靠 mapSourcePath 兜住是不够的——全新部署会让状态落在 /srv 同步范围之外。
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-b2-empty-'))
+  const input = path.join(temp, 'native.env')
+  const output = path.join(temp, 'mini-b2.env')
+  const durableKeys = [
+    'GROK_CWD', 'GROK_SESSION_MAP', 'GROK_MSG_DEDUPE', 'H_GREETING_STATE', 'ROLE_STICKY_FILE',
+    'EVOLVE_ROOT', 'H_SQLITE_STATE_FILE', 'H_SQLITE_BACKUP_DIR', 'H_SQLITE_MAINT_STATUS_FILE',
+    'H_DELIVERY_OUTBOX_ROOT', 'H_FOLLOW_UP_ROOT', 'H_RUNNER_RPC_ROOT', 'H_BASE_INTAKE_STATE_FILE',
+    'H_PROACTIVE_ACCEPTANCE_REQUEST_FILE', 'H_PROACTIVE_ACCEPTANCE_RESULT_FILE',
+    'H_EVOLVE_CARD_ACCEPTANCE_REQUEST_FILE', 'H_EVOLVE_CARD_ACCEPTANCE_RESULT_FILE',
+  ]
+  await fs.writeFile(input, durableKeys.map((key) => `${key}=`).join('\n'))
+
+  await exec(process.execPath, [
+    path.join(root, 'deploy/lima/render-mini-b2-env.mjs'),
+    '--input', input,
+    '--output', output,
+    '--source-root', '/Users/test/local/h-platform-mini-bot',
+    '--guest-home', '/home/lima',
+  ])
+  const rendered = await fs.readFile(output, 'utf8')
+
+  for (const key of durableKeys) {
+    const line = rendered.split('\n').find((row) => row.startsWith(`${key}=`))
+    assert.ok(line, `${key} 未被渲染出来`)
+    const value = line.slice(key.length + 1)
+    assert.notEqual(value, '', `${key} 仍为空值，运行时会回退到 app root/workspace`)
+    assert.ok(
+      value.startsWith('/srv/h-platform/workspace'),
+      `${key} 未钉到同步范围内，实得 ${value}`,
+    )
+  }
+  // 锚：非持久状态的键在空值输入下本就应保持空，证明上面的断言不是"渲染器给所有键都填了值"
+  await fs.writeFile(input, 'SOME_UNMANAGED_PATH=\n')
+  await exec(process.execPath, [
+    path.join(root, 'deploy/lima/render-mini-b2-env.mjs'),
+    '--input', input, '--output', output,
+    '--source-root', '/Users/test/local/h-platform-mini-bot', '--guest-home', '/home/lima',
+  ])
+  assert.match(await fs.readFile(output, 'utf8'), /^SOME_UNMANAGED_PATH=$/m)
 })
 
 test('Lima 服务由显式标记门控，影子安装不会抢生产长连接', async () => {

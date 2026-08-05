@@ -7,6 +7,8 @@
 
 - Lima VM 不挂载 macOS HOME；Host 文件不会自动出现在 Guest。
 - VM 内代码位于 `/opt/h-platform/app`，租户数据位于 `/srv/h-platform`。
+- SQLite、Outbox、Runner RPC、follow-up、验收请求和进化状态统一落在
+  `/srv/h-platform/workspace`；代码目录下的 `workspace` 不得成为权威运行态。
 - Bridge、Runner 和 ai-memory 全部在 VM 内运行；macOS 只负责启动 Lima 和转发本机 healthz。
 - 影子阶段没有 `mini-b2-enabled` 标记，systemd 即使 enabled 也不会启动 Bridge/Runner。
 - GitHub 资产只能由 macOS 的 `scripts/mini-github-fetch.sh` 下载后通过 `limactl copy` 进入 VM。

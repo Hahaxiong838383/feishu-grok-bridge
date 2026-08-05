@@ -13,6 +13,8 @@ const sourceRoot = path.resolve(option('--source-root'))
 const appRoot = path.resolve(option('--app-root', '/opt/h-platform/app'))
 const stateRoot = path.resolve(option('--state-root', '/srv/h-platform'))
 const guestHome = path.resolve(option('--guest-home', process.env.HOME || '/home/lima'))
+const workspaceRoot = path.join(stateRoot, 'workspace')
+const workspaceStateRoot = path.join(workspaceRoot, '.state')
 
 if (!option('--input') || !option('--output') || !option('--source-root')) {
   throw new Error('usage: render-mini-b2-env.mjs --input FILE --output FILE --source-root DIR')
@@ -80,6 +82,26 @@ const overrides = new Map([
   ['H_ORGS_ROOT', path.join(stateRoot, 'orgs')],
   ['H_OWNER_ROOT', path.join(stateRoot, 'owner-disabled')],
   ['H_RUNNER_WORKER_SOCKET', path.join(stateRoot, 'runtime', 'runner-worker.sock')],
+  // GROK_CWD 若为空，bridge.mjs 会回退到 path.join(ROOT, 'workspace') = /opt/h-platform/app/workspace，
+  // 而 ensureWorkspaceScaffold() 就写在这个目录下。原生 .env 恰好给了非空值时靠 mapSourcePath 兜住，
+  // 但 .env.example 出厂即为空值——不显式钉住，全新部署会重现「状态落在同步范围之外」。
+  ['GROK_CWD', workspaceRoot],
+  ['GROK_SESSION_MAP', path.join(workspaceRoot, '.session-map.json')],
+  ['GROK_MSG_DEDUPE', path.join(workspaceRoot, '.msg-dedupe.json')],
+  ['H_GREETING_STATE', path.join(workspaceRoot, '.greeting-state.json')],
+  ['ROLE_STICKY_FILE', path.join(workspaceRoot, '.role-sticky.json')],
+  ['EVOLVE_ROOT', path.join(workspaceRoot, 'evolve')],
+  ['H_SQLITE_STATE_FILE', path.join(workspaceStateRoot, 'h-state.v1.sqlite')],
+  ['H_SQLITE_BACKUP_DIR', path.join(workspaceStateRoot, 'backups')],
+  ['H_SQLITE_MAINT_STATUS_FILE', path.join(workspaceStateRoot, 'maintenance-status.v1.json')],
+  ['H_DELIVERY_OUTBOX_ROOT', path.join(workspaceRoot, '.delivery-outbox')],
+  ['H_FOLLOW_UP_ROOT', path.join(workspaceRoot, '.follow-ups')],
+  ['H_RUNNER_RPC_ROOT', path.join(workspaceRoot, '.runner-rpc')],
+  ['H_BASE_INTAKE_STATE_FILE', path.join(workspaceStateRoot, 'base-intake-state.v1.json')],
+  ['H_PROACTIVE_ACCEPTANCE_REQUEST_FILE', path.join(workspaceStateRoot, 'proactive-acceptance-request.v1.json')],
+  ['H_PROACTIVE_ACCEPTANCE_RESULT_FILE', path.join(workspaceStateRoot, 'proactive-acceptance-result.v1.json')],
+  ['H_EVOLVE_CARD_ACCEPTANCE_REQUEST_FILE', path.join(workspaceStateRoot, 'evolve-card-acceptance-request.v1.json')],
+  ['H_EVOLVE_CARD_ACCEPTANCE_RESULT_FILE', path.join(workspaceStateRoot, 'evolve-card-acceptance-result.v1.json')],
   ['H_AI_MEMORY_BIN', path.join(guestHome, '.local', 'bin', 'ai-memory')],
   ['H_MEMORY_PROVISION_SCRIPT', path.join(appRoot, 'scripts', 'ai-memory-provision.sh')],
   ['GROK_BIN', path.join(guestHome, '.grok', 'bin', 'grok')],

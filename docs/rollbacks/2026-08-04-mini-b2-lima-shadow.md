@@ -124,6 +124,20 @@ master 仍监听 18775，导致原生 Bridge 只能以 `health=off` 启动。健
 连接；回滚兼容向旧 master 发送 cancel，并以端口实际可绑定为 fail-closed 闸门。原生恢复顺序
 调整为 ai-memory → Runner → Bridge，ai-memory 的 launchd bootstrap 增加有界重试。
 
+复切真机验收发现，若不显式覆盖路径，VM 的 SQLite、Delivery Outbox、Runner RPC、follow-up
+和主动验收文件会默认写进 `/opt/h-platform/app/workspace`，而状态同步与回滚操作的是
+`/srv/h-platform/workspace`。空闲切换不会立刻丢数据，但处理过任务后回滚会漏掉最新权威状态。
+Lima 环境渲染因此必须把全部持久运维状态显式钉到 `/srv/h-platform/workspace`。
+
+⚠️ **「钉住」必须对空值也成立。** 渲染器有两条覆盖路径，健壮性不同：显式 override 无条件生效；
+而 `mapSourcePath` 只在原生 `.env` 给了 `<sourceRoot>/workspace/...` 这类**非空**值时才映射。
+`GROK_CWD` 原先只有后一条覆盖——生产恰好非空所以没出事，但 `.env.example` 出厂即为
+`GROK_CWD=`，全新部署会让 `bridge.mjs` 回退到 `path.join(ROOT, 'workspace')`，
+即 `/opt/h-platform/app/workspace`，而 `ensureWorkspaceScaffold()` 正写在该目录。
+现已加入显式 override。判据：**拿一份全部持久键都为空的输入跑渲染器，输出必须仍全部落在
+`/srv/h-platform/workspace` 之下**（对应 `test/mini-ab-lima-b2.test.mjs` 的空值用例，
+并配了一个未管理键保持空值的锚，防止"渲染器给所有键都填了值"这种假通过）。
+
 ⚠️ **端口可绑定闸门必须带 `SO_REUSEADDR`**。健康隧道被关掉后，之前经它 accept 的连接会在
 本地端口留下 `TIME_WAIT`，时长 `2*MSL`（macOS `net.inet.tcp.msl=15000` → **30 秒**），而闸门的
 重试窗口只有 40×0.25s = **10 秒**——窗口熬不过 TIME_WAIT，裸 bind 必然假报「端口仍被占用」
