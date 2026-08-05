@@ -224,12 +224,14 @@ criteria = {}
 errors = []
 if mini_status != 0 or mini is None:
     errors.append(f'mini health snapshot unavailable: exit {mini_status}')
-mini_ok = read(mini, 'ok', errors, 'mini health')
-mini_connected = read(mini, 'connected', errors, 'mini health')
-mini_site = read(mini, 'executionSite', errors, 'mini health')
-mismatch(errors, 'mini health ok', mini_ok, True)
-mismatch(errors, 'mini health connected', mini_connected, True)
-mismatch(errors, 'mini health executionSite', mini_site, 'mini')
+    mini_ok = mini_connected = mini_site = None
+else:
+    mini_ok = read(mini, 'ok', errors, 'mini health')
+    mini_connected = read(mini, 'connected', errors, 'mini health')
+    mini_site = read(mini, 'executionSite', errors, 'mini health')
+    mismatch(errors, 'mini health ok', mini_ok, True)
+    mismatch(errors, 'mini health connected', mini_connected, True)
+    mismatch(errors, 'mini health executionSite', mini_site, 'mini')
 criteria['criterion01_mini_health'] = item(
     {'ok': mini_ok, 'connected': mini_connected, 'executionSite': mini_site}, errors)
 
@@ -390,7 +392,7 @@ payload = {
     'targetUid': target_uid,
     'snapshotExitCodes': {
         'miniHealth': mini_status,
-        'guestAndPlacement': guest_status,
+        'guestAndControl': guest_status,
     },
     'criteria': criteria,
 }

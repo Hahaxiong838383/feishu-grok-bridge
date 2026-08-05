@@ -473,6 +473,7 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
     '#!/bin/sh',
     'for arg in "$@"; do last=$arg; done',
     'printf "curl %s\\n" "$last" >> "$H_TEST_COMMAND_LOG"',
+    '[ "${H_TEST_CURL_FAIL:-0}" = 1 ] && exit 7',
     'cat "$H_TEST_MINI_HEALTH"',
   ].join('\n'), { mode: 0o755 })
   await fs.writeFile(path.join(bin, 'limactl'), [
@@ -566,6 +567,7 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
       controlUsers: baseControlUsers(),
       placement: basePlacement(),
       controlMode: 'ok',
+      curlFail: false,
       guest: {},
     }
     mutate(state)
@@ -598,6 +600,7 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
           H_TEST_MINI_HEALTH: miniFile,
           H_TEST_COMMAND_LOG: logFile,
           H_TEST_SENTINEL: sentinel,
+          H_TEST_CURL_FAIL: state.curlFail ? '1' : '0',
           H_B2_STATE_ROOT: stateRoot,
           H_B2_APP_ROOT: appRoot,
         },
@@ -665,11 +668,20 @@ test('Mini B2 升级 dry-run 真跑十项新快照，逐项失败且全通过时
       assert.doesNotMatch(`${result.stdout}\n${result.stderr}\n${result.log}`, new RegExp(controlToken))
     }
 
+    const snapshotUnavailable = await run((state) => { state.curlFail = true })
+    assert.notEqual(snapshotUnavailable.code, 0)
+    assert.deepEqual(
+      snapshotUnavailable.payload.criteria.criterion01_mini_health.errors,
+      ['mini health snapshot unavailable: exit 7'],
+    )
+    assert.equal(snapshotUnavailable.payload.snapshotExitCodes.miniHealth, 7)
+
     const passed = await run()
     assert.equal(passed.code, 0, passed.stderr)
     assert.equal(passed.payload.ok, true)
     assert.equal(Object.keys(passed.payload.criteria).length, 10)
     assert.equal(Object.values(passed.payload.criteria).every((entry) => entry.ok), true)
+    assert.deepEqual(passed.payload.snapshotExitCodes, { miniHealth: 0, guestAndControl: 0 })
     assert.equal(passed.sideEffect, true)
     assert.match(passed.log, /curl http:\/\/127\.0\.0\.1:18775\/healthz/)
     assert.match(passed.log, /limactl shell h-b2 -- bash -s --/)
