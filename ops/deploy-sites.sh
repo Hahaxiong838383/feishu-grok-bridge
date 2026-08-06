@@ -30,9 +30,16 @@ DEV_NODE=/home/chuan/.local/node/bin/node
 DEV_HEALTH='http://127.0.0.1:18765/healthz'
 
 MINI_HOST=mini-pub                       # Air 在外网，走公网别名；局域网内可换 192.168.61.66
+# ⚠️ 2026-08-04 B2 割接之后，Mini 的部署目标是 Lima VM 里的 APP_ROOT，**不再是宿主目录**。
+# 宿主的 local/h-platform-mini-bot 只是影子安装的源码树，launchd 作业
+# com.hplatform.mini-bot.{bridge,runner} 早已注销、宿主无进程；
+# assert-mini-b2-active-state.sh 甚至把它出现在 active env 里判定为泄漏。
+# 拿它的 .deploy-meta.json 当"线上版本"会读到 B1 时代的快照。
 # 相对 home 的路径：'~' 一旦进了引号就不展开，ssh 过去是字面量（体检时踩到）
-MINI_DIR=local/h-platform-mini-bot        # 非 git 仓库，文件同步部署
-MINI_NODE="\$HOME/.nvm/versions/node/v20.20.1/bin/node"   # 远端展开，别在本地展开
+MINI_NATIVE_DIR=local/h-platform-mini-bot   # B1 遗留源码树，只在体检里标注，禁止再写入
+MINI_LIMACTL=/opt/homebrew/bin/limactl
+MINI_INSTANCE=h-b2
+MINI_APP_ROOT=/opt/h-platform/app           # VM 内真正在跑的那份
 MINI_HEALTH='http://127.0.0.1:18775/healthz'
 
 BRANCH=codex/h-mini-ab-poc
@@ -51,6 +58,9 @@ step(){ echo; echo "── $* ──"; }
 jq_field() { python3 -c 'import sys,json;print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 health_version() { ssh "$1" "curl -fsS --noproxy 127.0.0.1 '$2'" | jq_field version; }
 meta_commit()    { ssh "$1" "cat '$2/.deploy-meta.json'" | jq_field commit; }
+# Mini B2 的部署真值在 VM 里。ssh → limactl 只有两层且内层无引号，可以直接串；
+# 一旦需要更复杂的远端命令，改成 scp 脚本文件过去（嵌套引号会被逐层吃掉）。
+mini_vm_meta()   { ssh "$MINI_HOST" "$MINI_LIMACTL shell $MINI_INSTANCE cat $MINI_APP_ROOT/.deploy-meta.json" | jq_field commit; }
 
 [ -n "$TARGET" ] || die "用法：$0 <dev198|mini|both> [--check]"
 case "$TARGET" in dev198|mini|both) ;; *) die "未知目标：$TARGET" ;; esac
@@ -150,68 +160,35 @@ REMOTE
 
 # ══════════════════════════ Mini ══════════════════════════
 deploy_mini() {
-  step "Mini（非 git · launchd）"
+  step "Mini B2（Lima VM · systemd --user）"
 
   if [ "$CHECK_ONLY" = 1 ]; then
-    echo "  meta:    $(meta_commit "$MINI_HOST" "$MINI_DIR" | cut -c1-12)"
+    echo "  VM meta: $(mini_vm_meta | cut -c1-12)"
     echo "  healthz: $(health_version "$MINI_HOST" "$MINI_HEALTH")"
+    # 遗留目录只做提示，**不参与任何判定**——它常年停在 B1 时代的 commit 上，
+    # 谁把它当线上版本读，就会得出"三通道不一致"的假故障。
+    local native
+    native="$(meta_commit "$MINI_HOST" "$MINI_NATIVE_DIR" 2>/dev/null | cut -c1-12 || true)"
+    echo "  遗留源码树 $MINI_NATIVE_DIR meta: ${native:-（读不到）}（B1 残留，不参与判定）"
     return 0
   fi
 
-  # 传哪些文件：与上一个已部署 commit 的差异（Mini 非 git，只能按清单拷）
-  local prev files
-  prev="$(meta_commit "$MINI_HOST" "$MINI_DIR" 2>/dev/null || echo '')"
-  if [ -n "$prev" ] && git cat-file -e "$prev^{commit}" 2>/dev/null; then
-    files="$(git diff --name-only "$prev" "$COMMIT" -- bridge.mjs lib ops scripts test package.json)"
-    echo "  自 ${prev:0:12} 起变更 $(echo "$files" | grep -c . || true) 个文件"
-  else
-    files="$(git ls-files bridge.mjs lib ops scripts test package.json)"
-    echo "  Mini 上无可用基线，全量同步"
-  fi
-  [ -n "$files" ] || { echo "  无文件变更，跳过拷贝"; }
+  # ── 这条路已经死了，别再让它看起来能走 ──────────────────────────────
+  # 旧实现把文件 scp 进 MINI_NATIVE_DIR，再 kickstart
+  # com.hplatform.mini-bot.{runner,bridge}——那两个 launchd label 在 B2 割接时
+  # 就注销了。跑下去的后果不是报错这么简单：文件已经落进遗留目录、meta 也已被
+  # 改写成新 commit，然后才在重启那步炸。下一次体检读那个目录会看到"版本对上了"，
+  # 而 VM 里一个字节都没变——一次失败的部署反而把体检骗过去了。
+  # 验证通道（healthz 18775）是 VM 的 ssh 转发，压根观测不到宿主目录，
+  # 所以它永远不会替你发现这件事。
+  die "Mini B2 不能用本脚本部署（B2 割接后宿主 launchd 作业已注销，这条路会写坏遗留目录且不生效）。
+    走 deploy/lima/ 的影子→割接流程，步骤见 deploy/lima/README.md：
+      1) install-mini-b2-shadow.sh   （Air 侧 git archive + scp，Mini 禁止直连 GitHub）
+      2) sync-mini-b2-state.sh shadow / verify-mini-b2-shadow.sh
+      3) cutover-mini-b2.sh --confirm-cutover
+    回滚：rollback-mini-b2.sh --confirm-rollback
+    体检仍然可用：ops/deploy-sites.sh mini --check"
 
-  # ⚠️ 先拷文件，再 kickstart：KeepAlive=true 会在 4 秒内拉起进程，
-  #    顺序反了会用旧代码起来，healthz 一切正常而你以为部署成功了
-  local n=0
-  for f in $files; do
-    ssh "$MINI_HOST" "mkdir -p $MINI_DIR/\$(dirname '$f')"
-    scp -q "$REPO_ROOT/$f" "$MINI_HOST:$MINI_DIR/$f" || die "拷贝 $f 失败"
-    n=$((n+1))
-  done
-  [ "$n" -gt 0 ] && ok "已同步 $n 个文件"
-
-  ssh "$MINI_HOST" "cd $MINI_DIR && $MINI_NODE scripts/write-deploy-meta.mjs --root . \
-    --commit '$COMMIT' --branch '$BRANCH' --source-host \$(hostname -s) >/dev/null" \
-    || die "Mini 写 meta 失败"
-  local meta
-  meta="$(meta_commit "$MINI_HOST" "$MINI_DIR")"
-  [ "$meta" = "$COMMIT" ] || die "Mini meta=$meta ≠ $COMMIT"
-  ok "Mini meta 回读对撞一致"
-
-  if [ "${SKIP_RESTART:-0}" = 1 ]; then
-    echo "  SKIP_RESTART=1 → 不重启"
-    return 0
-  fi
-
-  # 顺序固定：先 runner 后 bridge
-  ssh "$MINI_HOST" "U=\$(id -u); launchctl kickstart -k gui/\$U/com.hplatform.mini-bot.runner; sleep 3; \
-    launchctl kickstart -k gui/\$U/com.hplatform.mini-bot.bridge"
-  ssh "$MINI_HOST" bash -s <<'REMOTE' || die "Mini 重启后 healthz 无响应（看 workspace/.logs/bridge.err.log）"
-for i in $(seq 1 20); do
-  sleep 6
-  r=$(curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:18775/healthz 2>/dev/null) || continue
-  [ -z "$r" ] && continue
-  printf '%s' "$r" | python3 -c 'import sys,json;d=json.load(sys.stdin);print("    version="+d["version"], "ok="+str(d["ok"]))'
-  exit 0
-done
-echo '    超时：healthz 无响应'
-exit 1
-REMOTE
-
-  local hv
-  hv="$(health_version "$MINI_HOST" "$MINI_HEALTH")"
-  [ "$hv" = "$SHORT" ] || die "Mini healthz version=$hv ≠ $SHORT"
-  ok "Mini healthz version=$hv"
 }
 
 case "$TARGET" in
