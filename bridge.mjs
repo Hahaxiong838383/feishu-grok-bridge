@@ -118,6 +118,7 @@ import {
 } from './lib/feishu-permission.mjs'
 import {
   buildCommandCard,
+  FAILURE_COMMAND_KEYS,
   buildCommandButtonRowsV1,
   buildCommandButtonRowsV2,
   buildSnapshotListCard,
@@ -4655,14 +4656,14 @@ async function startApp(cred, ctx, shared) {
                         heading: failTitle,
                         body: failFull,
                         template: stopped ? 'orange' : 'red',
-                        extraElements: buildCommandButtonRowsV2(sessionKey, { feedbackUrl }),
+                        extraElements: buildCommandButtonRowsV2(sessionKey, { feedbackUrl }, { only: FAILURE_COMMAND_KEYS }),
                       },
                       sendFresh: () =>
                         sendCard(client, taskChatId, {
                           title: failTitle,
                           template: stopped ? 'orange' : 'red',
                           body: failFull.slice(0, 8000),
-                          extraElements: buildCommandButtonRowsV1(sessionKey, { feedbackUrl }),
+                          extraElements: buildCommandButtonRowsV1(sessionKey, { feedbackUrl }, { only: FAILURE_COMMAND_KEYS }),
                         }, 'chat_id', record.requestUuid).catch(() =>
                           sendText(
                             client,
