@@ -70,7 +70,7 @@ import {
   newOnceSchedule,
   publicSchedule,
   scheduleDefinitionHashInput,
-} from '../lib/schedule-contract.mjs'
+} from './lib/schedule-contract.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 

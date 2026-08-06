@@ -154,7 +154,7 @@ export const ARCHITECTURE_COMPONENTS = Object.freeze([
   component({
     id: 'proactive', label: '主动任务与定时执行', technicalName: 'Scheduler / Base Intake / Acceptance', layer: 'capability', x: 330, y: 964, w: 228,
     humanDescription: '让 Bot 主动执行定时任务、需求入口和验收任务；跨用户提醒只发给控制面明确授权且在 Bot 可用范围内的人。',
-    process: 'Bridge + Control Plane', protocols: ['internal-json', 'tenant-unix-http', 'feishu-api'], codeFiles: ['lib/schedule-action-gateway.mjs', 'lib/schedule-contract.mjs', 'lib/schedule-runner.mjs', 'scripts/h-schedule.mjs', 'lib/base-intake-worker.mjs', 'lib/proactive-acceptance.mjs'],
+    process: 'Bridge + Control Plane', protocols: ['internal-json', 'tenant-unix-http', 'feishu-api'], codeFiles: ['lib/schedule-action-gateway.mjs', 'control-plane/lib/schedule-contract.mjs', 'lib/schedule-runner.mjs', 'scripts/h-schedule.mjs', 'lib/base-intake-worker.mjs', 'lib/proactive-acceptance.mjs'],
     inputs: ['持久提醒、授权收件人、计划、需求和验收请求'], outputs: ['本人或授权用户提醒与共享执行主链任务'], dependencies: ['task-orchestrator', 'control-plane'], source: '租户提醒网关、收件人授权、调度器与主动验收状态',
   }),
   component({
