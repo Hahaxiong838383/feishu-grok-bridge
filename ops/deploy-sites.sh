@@ -42,7 +42,9 @@ MINI_INSTANCE=h-b2
 MINI_APP_ROOT=/opt/h-platform/app           # VM 内真正在跑的那份
 MINI_HEALTH='http://127.0.0.1:18775/healthz'
 
-BRANCH=codex/h-mini-ab-poc
+# 2026-08-07：原为 codex/h-mini-ab-poc。它早已不是 PoC 而是生产主线，
+# 而 main 曾落后 70 个提交——两条分支唯一的作用是制造漂移。合并后统一走 main。
+BRANCH=main
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 TARGET="${1:-}"
@@ -200,7 +202,25 @@ esac
 echo
 if [ "$CHECK_ONLY" = 1 ]; then
   echo "体检完成（未改动任何东西）"
-else
-  ok "部署完成：$SHORT"
-  echo "⚠️  新增命令/分支还需**真机触发一次**才算验收——healthz 全绿证明不了它能跑。"
+  exit 0
 fi
+
+ok "部署完成：$SHORT"
+
+# ── 上线公告（H-0029 缺的那一环）─────────────────────────────────────
+# 需求要的是「每次有明确的新功能上线时**主动**发送」，而第一版只有发布工具、
+# 触发靠人跑 --confirm-publish。这里把触发接进部署流程：
+#   有 release-announcements/<线上契约版本>.json → 发；没有 → 静默不发。
+# 放在部署成功之后，且脚本内部还会拿线上 healthz 的契约版本与仓库对撞——
+# 部署没生效就拒绝公告，不能对用户宣布一个他还用不上的功能。
+# 只在 dev198 参与本次部署时跑：publish 是控制面操作、与站点无关，跑一次就够。
+case "$TARGET" in
+  dev198|both)
+    step "上线公告"
+    ssh "$DEV_HOST" "cd $DEV_DIR && $DEV_NODE --env-file=.env ops/announce-release.mjs --health-url '$DEV_HEALTH'" \
+      || die "公告触发失败（清单不合法或发布被拒）。代码已上线，只是公告没发出去——修清单后重跑本脚本即可，publish 幂等不会重发。"
+    ;;
+esac
+
+echo
+echo "⚠️  新增命令/分支还需**真机触发一次**才算验收——healthz 全绿证明不了它能跑。"
