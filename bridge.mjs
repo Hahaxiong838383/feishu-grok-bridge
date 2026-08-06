@@ -1740,10 +1740,35 @@ async function startApp(cred, ctx, shared) {
       log('skill proposal actor mismatch', `uid=${ctx.uid}`, proposalId, `by=${String(openId).slice(0, 12)}`)
       return { toast: { type: 'error', content: '只有生成这条建议的用户本人可以确认' } }
     }
+    // 重复点击在这里就分流：刚成功的场景绝不能回「无法应用」（2026-08-06 真机反馈，
+    // 用户点完没看到即时反馈会再点一次，收到误导文案以为失败了）。
+    if (proposal.status !== 'pending') {
+      const st = proposal.status
+      if (st === 'applying') return { toast: { type: 'info', content: '⏳ 正在应用中，请稍候，完成后会发结果卡' } }
+      if (st === 'applied' || st === 'unchanged') return { toast: { type: 'success', content: '✅ 这条建议已应用完成，不需要重复点击' } }
+      if (st === 'cancelled') return { toast: { type: 'info', content: '这条建议此前已选择暂不处理，可重新发「创建 Skill」' } }
+      if (st === 'failed') return { toast: { type: 'warning', content: '上次应用失败，请重新发「创建 Skill」生成新建议' } }
+      if (st === 'stale') return { toast: { type: 'warning', content: '这条建议已因内容变化被拒绝，请重新发「创建 Skill」' } }
+      return { toast: { type: 'warning', content: '这条建议已过期，请重新发「创建 Skill」' } }
+    }
     const decision = cmd === 'skill_proposal_cancel' ? 'cancel' : 'apply'
     void (async () => {
+      // 过程卡：写入+执行站点回读最长要等一分钟量级，toast 一闪即逝压不住
+      // 这段空白；发一条真实消息，确保「已受理」一定送达。
+      if (decision === 'apply') {
+        await sendCard(client, chatId, {
+          title: '⏳ 正在应用 Skill 建议',
+          template: 'blue',
+          body: '已收到确认，正在写入控制面并等待执行站点回读同版本。完成后会发结果卡，请不要重复点击。',
+        }).catch(() => {})
+      }
       const result = await skillActionGateway.decide(proposalId, decision, { operatorOpenId: openId })
       if (!result.ok) {
+        if (result.error === 'proposal_not_pending' && ['applying', 'applied', 'unchanged'].includes(result.status)) {
+          // 并发重复点击挤过了上面的 pending 检查：另一路正在发结果卡，这里静默。
+          log('skill proposal duplicate click', proposalId, result.status)
+          return
+        }
         const text = result.error === 'stale'
           ? '这条建议生成后 Skill 已发生变化，为避免覆盖你的新内容，平台已拒绝旧建议。请重新发「创建 Skill」分析。'
           : result.error === 'proposal_expired'

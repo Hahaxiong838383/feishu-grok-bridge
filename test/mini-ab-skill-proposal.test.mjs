@@ -154,6 +154,10 @@ test('Skill Action Gateway 未确认不写；确认幂等、取消和 7 天冷�
   const duplicate = await gateway.decide(proposal.id, 'apply', { operatorOpenId: 'ou-owner' })
   assert.equal(duplicate.ok, false)
   assert.equal(calls.length, 1, '重复点击不得重复写入')
+  // 2026-08-06 真机反馈回归：not_pending 必须带回当前 status，
+  // 调用方才能区分「正在应用/已完成/已取消」，不再对成功场景回「无法应用」。
+  assert.equal(duplicate.error, 'proposal_not_pending')
+  assert.equal(duplicate.status, 'applied')
 
   const cancelledProposal = await gateway.create({
     action: 'create', patternId: 'pattern-b', name: 'demo2', content: '# demo2', requesterOpenId: 'ou-owner',
@@ -161,6 +165,9 @@ test('Skill Action Gateway 未确认不写；确认幂等、取消和 7 天冷�
   const cancelled = await gateway.decide(cancelledProposal.id, 'cancel', { operatorOpenId: 'ou-owner' })
   assert.equal(cancelled.status, 'cancelled')
   assert.equal(calls.length, 1)
+  const afterCancel = await gateway.decide(cancelledProposal.id, 'apply', { operatorOpenId: 'ou-owner' })
+  assert.equal(afterCancel.ok, false)
+  assert.equal(afterCancel.status, 'cancelled')
 
   assert.equal(await gateway.canSuggest('pattern-c'), true)
   await gateway.markSuggested('pattern-c', proposal.id, { label: '整理会议纪要并生成待办' })
