@@ -94,6 +94,20 @@ test('sendActionCard 成功与降级都回传 message_id', async () => {
   assert.match(fallback, /^om_/)
 })
 
+test('sendActionCard 接受稳定 UUID，公告重试不会制造重复消息', async () => {
+  const c = stubClient()
+  const s = createFeishuSender()
+  for (let index = 0; index < 2; index += 1) {
+    await s.sendActionCard(c, 'open_x', {
+      title: '新功能上线',
+      body: '短说明',
+    }, 'open_id', 'release-announcement-1')
+  }
+  assert.equal(c.calls.create.length, 2)
+  assert.ok(c.calls.create[0].data.uuid)
+  assert.equal(c.calls.create[0].data.uuid, c.calls.create[1].data.uuid)
+})
+
 test('卡片失败降级成文本时，仍回传文本那条的 id', async () => {
   const c = stubClient({ failCard: true })
   const s = createFeishuSender()

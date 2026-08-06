@@ -40,6 +40,9 @@ journalctl --user -u feishu-grok-bridge -f
 | `H_SKILL_REPEAT_DAYS` | `7` | 重复成功任务分析窗口 |
 | `H_SKILL_REPEAT_MIN` | `3` | 主动建议所需相似成功任务数；用户主动发 `/skill` 不受此下限限制 |
 | `H_SKILL_SUGGEST_COOLDOWN_DAYS` | `7` | 同一任务模式主动建议冷却期 |
+| `H_FEEDBACK_FORM_URL` | — | 完成/失败卡“我要吐槽”直达的飞书 Base 表单；仅接受可信飞书表单 URL，空值隐藏按钮 |
+| `H_RELEASE_ANNOUNCEMENTS` | `1` | 事件驱动的新功能上线卡；设为 `0` 停止拉取和发送新公告 |
+| `H_RELEASE_ANNOUNCEMENT_INTERVAL_MS` | `60000` | 公告待发送列表轮询间隔；内容为结构化短卡，不调用模型 |
 | `H_SCHEDULE_TICK_MS` | `60000` | 调度器拉取与触发周期；一次性提醒支持 30 分钟迟到窗口 |
 | `GROUP_SESSIONS_PER_USER` | `true` | 群内按发送者隔离会话 |
 | `CHAT_HISTORY_LIMIT` | `12` | 注入 prompt 的近期对话条数 |

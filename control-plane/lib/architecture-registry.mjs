@@ -40,7 +40,7 @@ export const ARCHITECTURE_COMPONENTS = Object.freeze([
   component({
     id: 'control-plane', label: 'H 控制面', technicalName: 'control-plane/server.mjs', layer: 'access', x: 330, y: 252, w: 228,
     humanDescription: '管理用户、Bot、订阅、站点、租约、Skills 和运行报告，并向管理台提供 API。',
-    process: 'Control Plane', protocols: ['browser-https', 'admin-json', 'internal-json', 'sse'], codeFiles: ['control-plane/server.mjs', 'control-plane/lib/architecture-registry.mjs'],
+    process: 'Control Plane', protocols: ['browser-https', 'admin-json', 'internal-json', 'sse'], codeFiles: ['control-plane/server.mjs', 'control-plane/lib/architecture-registry.mjs', 'control-plane/lib/release-announcement-store.mjs'],
     inputs: ['管理操作与执行站点上报'], outputs: ['配置、租约与脱敏快照'], dependencies: ['web-console'], source: '当前控制面实例',
   }),
   component({
@@ -118,7 +118,7 @@ export const ARCHITECTURE_COMPONENTS = Object.freeze([
   component({
     id: 'feishu-capabilities', label: '飞书能力出口', technicalName: 'Feishu API / lark-cli / MCP', layer: 'capability', x: 1680, y: 790, w: 176,
     humanDescription: '执行消息、卡片、通讯录、日历、文档、任务、多维表格等飞书操作。',
-    process: 'Bridge + Tooling', protocols: ['feishu-api', 'lark-cli', 'mcp'], codeFiles: ['lib/feishu-send.mjs', 'lib/lark-base-adapter.mjs', 'lib/directory-lookup.mjs'],
+    process: 'Bridge + Tooling', protocols: ['feishu-api', 'lark-cli', 'mcp', 'release-card'], codeFiles: ['lib/feishu-send.mjs', 'lib/feishu-card.mjs', 'lib/release-announcement-delivery.mjs', 'lib/lark-base-adapter.mjs', 'lib/directory-lookup.mjs'],
     inputs: ['已授权飞书动作'], outputs: ['飞书结果与 message ID'], dependencies: ['action-permission', 'durable-state'], source: '飞书 ACK 与任务日志',
   }),
   component({
@@ -231,6 +231,7 @@ export const ARCHITECTURE_PROTOCOLS = Object.freeze([
   { id: 'lark-cli', label: 'lark-cli', description: '以用户权限查飞书 schema 并执行飞书能力。' },
   { id: 'card-callback', label: '飞书卡片 Callback', description: '权限、自进化和恢复按钮操作。' },
   { id: 'feishu-api', label: '飞书 OpenAPI', description: '消息、卡片、日历、文档、任务和多维表格等能力。' },
+  { id: 'release-card', label: '新功能公告卡', description: '结构化新功能公告经可靠送达链路发送，不运行 H 引擎。' },
   { id: 'sqlite-wal', label: 'SQLite WAL', description: '任务、送达、RPC 和恢复的事务真源。' },
   { id: 'jsonl', label: 'JSONL 回滚镜像', description: '保留可审计、可降级的事件镜像。' },
   { id: 'filesystem', label: '租户文件系统', description: '人格、规则、Skills 和原生记忆文件。' },
@@ -259,6 +260,9 @@ export const ARCHITECTURE_ROUTES = Object.freeze([
   route('POST', '/internal/orphan-report', 'recovery', '执行站点上报待恢复任务。'),
   route('GET', '/internal/orphan-ops', 'recovery', '执行站点领取恢复操作。'),
   route('POST', '/internal/orphan-ops-result', 'recovery', '执行站点回写恢复结果。'),
+  route('POST', '/internal/release-announcements/publish', 'control-plane', '发布经人工确认的新功能短公告。'),
+  route('GET', '/internal/release-announcements/pending', 'feishu-capabilities', '执行站点领取本站点待发送公告。'),
+  route('POST', '/internal/release-announcements/ack', 'feishu-capabilities', '执行站点回写飞书公告 message ID。'),
   route('POST', '/internal/memory-digest', 'memory-system', '执行站点上报记忆摘要。'),
   route('POST', '/internal/memory-mirror', 'memory-system', '执行站点同步记忆镜像。'),
   route('GET', '/internal/memory-ops', 'memory-system', '执行站点领取记忆操作。'),
@@ -299,6 +303,7 @@ export const ARCHITECTURE_CODE_WATCH = Object.freeze([
   Object.freeze({ file: 'control-plane/lib/architecture-history-store.mjs', componentId: 'observability', description: '脱敏历史、Diff 与告警审计。' }),
   Object.freeze({ file: 'control-plane/lib/runtime-metrics-store.mjs', componentId: 'observability', description: '执行站点运行报告真源。' }),
   Object.freeze({ file: 'control-plane/lib/app-placement-store.mjs', componentId: 'app-placement', description: '多站点租约控制面真源。' }),
+  Object.freeze({ file: 'control-plane/lib/release-announcement-store.mjs', componentId: 'control-plane', description: '新功能公告、按人去重与 ACK 真源。' }),
   Object.freeze({ file: 'bridge.mjs', componentId: 'bridge', description: '飞书消息主入口。' }),
   Object.freeze({ file: 'runner-worker.mjs', componentId: 'runner-worker', description: '独立 Runner 执行进程。' }),
   Object.freeze({ file: 'lib/bot-behavior-contract.mjs', componentId: 'behavior-parity', description: '全租户共享行为契约。' }),
@@ -306,6 +311,7 @@ export const ARCHITECTURE_CODE_WATCH = Object.freeze([
   Object.freeze({ file: 'lib/app-placement.mjs', componentId: 'app-placement', description: '执行面唯一租约客户端。' }),
   Object.freeze({ file: 'lib/task-session-log.mjs', componentId: 'durable-state', description: '任务事件审计。' }),
   Object.freeze({ file: 'lib/delivery-outbox.mjs', componentId: 'durable-state', description: '可靠送达事务队列。' }),
+  Object.freeze({ file: 'lib/release-announcement-delivery.mjs', componentId: 'feishu-capabilities', description: '新功能短卡可靠送达。' }),
   Object.freeze({ file: 'lib/recovery-planner.mjs', componentId: 'recovery', description: '异常恢复策略。' }),
   Object.freeze({ file: 'lib/schedule-action-gateway.mjs', componentId: 'proactive', description: '租户隔离的一次性提醒工具网关。' }),
   Object.freeze({ file: 'lib/schedule-runner.mjs', componentId: 'proactive', description: '每日任务与一次性提醒执行器。' }),

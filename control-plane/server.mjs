@@ -25,6 +25,7 @@ import { createBotStore } from './lib/bot-store.mjs'
 import { createDigestStore } from './lib/digest-store.mjs'
 import { createMemoryManageStore } from './lib/memory-manage-store.mjs'
 import { createOrphanRecoveryStore } from './lib/orphan-recovery-store.mjs'
+import { createReleaseAnnouncementStore } from './lib/release-announcement-store.mjs'
 import { createRuntimeMetricsStore, summarizeRuntimeStatus } from './lib/runtime-metrics-store.mjs'
 import { createFlows } from './lib/flows.mjs'
 import {
@@ -495,6 +496,11 @@ async function main() {
   const vault = createVault(path.join(DATA_DIR, 'vault'), vaultKey)
   const store = createStore(path.join(DATA_DIR, 'users.json'), { log })
   await store.load()
+  const releaseAnnouncements = createReleaseAnnouncementStore(
+    path.join(DATA_DIR, 'release-announcements.json'),
+    { log },
+  )
+  await releaseAnnouncements.load()
   const appPlacements = createAppPlacementStore(path.join(DATA_DIR, 'app-placement-leases.json'), { log })
   await appPlacements.load()
   // Phase C1：存量 uid 级订阅凭据搬 person 条目（幂等；同 provider 多份合一，
@@ -1486,6 +1492,34 @@ async function main() {
             grokModel: String(u.grokModel || ''),
           }))
           return json(res, 200, { ok: true, users })
+        }
+        if (req.method === 'POST' && p === '/internal/release-announcements/publish') {
+          const body = await readBody(req)
+          try {
+            const result = await releaseAnnouncements.publish(body)
+            log('release announcement published', result.announcement.announcementId, `created=${result.created}`)
+            return json(res, result.created ? 201 : 200, { ok: true, ...result })
+          } catch (error) {
+            const message = String(error?.message || error).slice(0, 160)
+            return json(res, /already published/.test(message) ? 409 : 400, { ok: false, error: message })
+          }
+        }
+        if (req.method === 'GET' && p === '/internal/release-announcements/pending') {
+          const site = String(url.searchParams.get('site') || '').trim()
+          if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(site)) {
+            return json(res, 400, { ok: false, error: 'invalid site' })
+          }
+          const pending = releaseAnnouncements.pending(store.list(), { site, limit: 100 })
+          return json(res, 200, { ok: true, pending, snapshot: releaseAnnouncements.snapshot() })
+        }
+        if (req.method === 'POST' && p === '/internal/release-announcements/ack') {
+          const body = await readBody(req)
+          try {
+            const delivery = await releaseAnnouncements.ack(body)
+            return json(res, 200, { ok: true, delivery })
+          } catch (error) {
+            return json(res, 400, { ok: false, error: String(error?.message || error).slice(0, 160) })
+          }
         }
         if (req.method === 'POST' && p === '/internal/app-placement/set') {
           const body = await readBody(req)

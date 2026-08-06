@@ -80,6 +80,7 @@ import { createSystemMetricsCollector } from './lib/system-metrics.mjs'
 import { createLarkBaseAdapter } from './lib/lark-base-adapter.mjs'
 import { createBaseIntakeWorker, parseIntakeTargets } from './lib/base-intake-worker.mjs'
 import { createProactiveAcceptanceRunner } from './lib/proactive-acceptance.mjs'
+import { createReleaseAnnouncementDelivery } from './lib/release-announcement-delivery.mjs'
 import {
   createInboundDebounce,
   mergeDebouncedTexts,
@@ -117,8 +118,8 @@ import {
 } from './lib/feishu-permission.mjs'
 import {
   buildCommandCard,
-  buildCommandButtonsV1,
-  buildCommandButtonsV2,
+  buildCommandButtonRowsV1,
+  buildCommandButtonRowsV2,
   buildSnapshotListCard,
   buildSnapshotConfirmCard,
   buildBgYieldCard,
@@ -541,6 +542,7 @@ async function startApp(cred, ctx, shared) {
   } = shared
   const { sendText, sendCard, updateCard, sendActionCard, sendRawCard, sendReply, sendJsonFile } = sender
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
+  const feedbackUrl = String(process.env.H_FEEDBACK_FORM_URL || '').trim()
 
   /**
    * 标准包项数（对账卡的分母）。
@@ -4434,7 +4436,11 @@ async function startApp(cred, ctx, shared) {
                         heading: bt(taskBadge, `✅ 完成 · ${sec}s`),
                         body: reply + larkFacts,
                         extraElements: [
-                          buildCommandButtonsV2(sessionKey, { configUrl: cfgUrl, memoryUrl: memUrl }),
+                          ...buildCommandButtonRowsV2(sessionKey, {
+                            configUrl: cfgUrl,
+                            memoryUrl: memUrl,
+                            feedbackUrl,
+                          }),
                         ],
                         enableForward: !(cfgUrl || memUrl),
                       },
@@ -4444,7 +4450,11 @@ async function startApp(cred, ctx, shared) {
                           template: 'green',
                           forceCard: true,
                           extraElements: [
-                            buildCommandButtonsV1(sessionKey, { configUrl: cfgUrl, memoryUrl: memUrl }),
+                            ...buildCommandButtonRowsV1(sessionKey, {
+                              configUrl: cfgUrl,
+                              memoryUrl: memUrl,
+                              feedbackUrl,
+                            }),
                           ],
                           enableForward: !(cfgUrl || memUrl),
                         }, 'chat_id', record.requestUuid),
@@ -4645,12 +4655,14 @@ async function startApp(cred, ctx, shared) {
                         heading: failTitle,
                         body: failFull,
                         template: stopped ? 'orange' : 'red',
+                        extraElements: buildCommandButtonRowsV2(sessionKey, { feedbackUrl }),
                       },
                       sendFresh: () =>
                         sendCard(client, taskChatId, {
                           title: failTitle,
                           template: stopped ? 'orange' : 'red',
                           body: failFull.slice(0, 8000),
+                          extraElements: buildCommandButtonRowsV1(sessionKey, { feedbackUrl }),
                         }, 'chat_id', record.requestUuid).catch(() =>
                           sendText(
                             client,
@@ -5285,6 +5297,7 @@ async function main() {
   let baseIntakeWorker = null
   let proactiveAcceptance = null
   let evolveCardAcceptance = null
+  let releaseAnnouncementDelivery = null
 
   // 启动一个 App 并连接（热加载新增 App 用）。
   async function startAndConnect(cred, ctx) {
@@ -5386,6 +5399,7 @@ async function main() {
         baseIntake: baseIntakeWorker?.snapshot?.() || { enabled: false },
         proactiveAcceptance: proactiveAcceptance?.snapshot?.() || { enabled: false },
         evolveCardAcceptance: evolveCardAcceptance?.snapshot?.() || { enabled: false },
+        releaseAnnouncements: releaseAnnouncementDelivery?.snapshot?.() || { enabled: false },
         queueStats: sessionQueue.stats(),
         runtime: sessionRuntime.snapshot(),
         appCount: handles.length,
@@ -5955,6 +5969,28 @@ async function main() {
       pushUpgradeCards().catch((e) => log('upgrade-push error', String(e.message || e).slice(0, 100)))
     }, 30_000)
     kick.unref?.()
+  }
+
+  if (controlClient?.enabled && process.env.H_RELEASE_ANNOUNCEMENTS !== '0') {
+    releaseAnnouncementDelivery = createReleaseAnnouncementDelivery({
+      controlClient,
+      handles,
+      sender,
+      deliveryOutbox,
+      log,
+    })
+    const runReleaseAnnouncements = () => {
+      releaseAnnouncementDelivery.runOnce().catch((error) =>
+        log('release announcement delivery error', String(error?.message || error).slice(0, 120)),
+      )
+    }
+    const releaseTimer = setInterval(
+      runReleaseAnnouncements,
+      Number(process.env.H_RELEASE_ANNOUNCEMENT_INTERVAL_MS || 60_000),
+    )
+    releaseTimer.unref?.()
+    const releaseKick = setTimeout(runReleaseAnnouncements, 20_000)
+    releaseKick.unref?.()
   }
 
   if (controlClient?.enabled && process.env.H_REBIND_PUSH !== '0') {
