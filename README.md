@@ -35,6 +35,11 @@ journalctl --user -u feishu-grok-bridge -f
 | `H_SCHEDULES` | `1` | 用户每日任务与一次性本人提醒总开关；设为 `0` 关闭 |
 | `H_ONCE_REMINDERS` | `1` | 一次性本人提醒独立熔断；设为 `0` 时保留每日任务 |
 | `H_ONCE_REMINDER_UIDS` | — | 可选租户 UID 灰度名单；空值表示全部登记租户 |
+| `H_SKILL_PROPOSALS` | `1` | 对话式 Skill 分析与确认入口总开关；关闭后不分析、不发建议卡 |
+| `H_SKILL_PROPOSAL_UIDS` | — | 可选租户 UID 灰度名单；测试期建议只放测试 Bot |
+| `H_SKILL_REPEAT_DAYS` | `7` | 重复成功任务分析窗口 |
+| `H_SKILL_REPEAT_MIN` | `3` | 主动建议所需相似成功任务数；用户主动发 `/skill` 不受此下限限制 |
+| `H_SKILL_SUGGEST_COOLDOWN_DAYS` | `7` | 同一任务模式主动建议冷却期 |
 | `H_SCHEDULE_TICK_MS` | `60000` | 调度器拉取与触发周期；一次性提醒支持 30 分钟迟到窗口 |
 | `GROUP_SESSIONS_PER_USER` | `true` | 群内按发送者隔离会话 |
 | `CHAT_HISTORY_LIMIT` | `12` | 注入 prompt 的近期对话条数 |

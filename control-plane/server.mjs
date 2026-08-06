@@ -59,6 +59,7 @@ import { loadReminderGrants, resolveReminderRecipient } from './lib/reminder-gra
 import { createSessions } from './lib/session.mjs'
 import { publishPlatformSkill } from './lib/skills-publish.mjs'
 import { createSkillsStore } from './lib/skills-store.mjs'
+import { createSkillRevisionsStore } from './lib/skill-revisions-store.mjs'
 import { createSkillRefsStore, REFS_LIMITS } from './lib/skill-refs-store.mjs'
 import { createStore } from './lib/store.mjs'
 import { createTokenManager } from './lib/token-manager.mjs'
@@ -305,6 +306,24 @@ async function handleSkillMutation(skillsStore, body, { layer, actor, uid = null
     if (!r.ok) return { ok: false, error: r.error }
     log(`${actor} skill add-content`, r.key, kind)
     return { ok: true, status: r.skill.status, name: r.skill.name, key: r.key }
+  }
+  if (action === 'upsert-content') {
+    const r = await skillsStore.upsertContent({
+      name: String(body.name || '').trim(),
+      content: String(body.content || ''),
+      layer,
+      origin: { type: String(body.originType || 'manual-update'), sourceUrl: String(body.proposalId || '').slice(0, 120) },
+      summaryZh: String(body.summaryZh || ''),
+      createdBy,
+      expectedSha: body.expectedSha,
+      revisionMeta: {
+        reason: String(body.reason || 'manual-update').slice(0, 80),
+        proposalId: String(body.proposalId || '').slice(0, 80),
+      },
+    })
+    if (!r.ok) return { ok: false, code: r.code === 'STALE' ? 409 : 400, error: r.error, currentSha: r.currentSha || '' }
+    log(`${actor} skill upsert-content`, r.key, r.changed ? 'changed' : 'unchanged')
+    return { ok: true, changed: r.changed, status: r.skill.status, name: r.skill.name, key: r.key, sha256: r.skill.sha256 }
   }
   if (action === 'remove') {
     const key = String(body.key || body.name || '')
@@ -739,9 +758,14 @@ async function main() {
   const sharedPrivacyPatterns = await loadSharedPrivacyPatterns(
     process.env.SKILL_PRIVACY_TERMS_FILE || path.join(__dirname, 'scripts', 'scrub-terms.local.json'),
   )
+  const skillRevisions = createSkillRevisionsStore({
+    rootDir: path.join(DATA_DIR, 'skill-revisions'),
+    log,
+  })
   const skillsStore = createSkillsStore(path.join(DATA_DIR, 'skills.json'), {
     log,
     sharedPrivacyPatterns,
+    revisionStore: skillRevisions,
   })
   await skillsStore.load()
   log('shared skill privacy gate ready', `extraPatterns=${sharedPrivacyPatterns.length}`)
@@ -1996,6 +2020,80 @@ async function main() {
             skill: { name: s.name, layer: s.layer, sha256: s.sha256, content: s.content },
           })
         }
+        if (req.method === 'GET' && p === '/internal/skill-status') {
+          const key = url.searchParams.get('key') || ''
+          const skill = skillsStore.get(key)
+          if (!skill) return json(res, 404, { ok: false, error: 'unknown skill' })
+          return json(res, 200, {
+            ok: true,
+            key,
+            sha256: skill.sha256,
+            installedSha: skill.installedSha || '',
+            installedAt: skill.installedAt || null,
+            status: skill.status,
+          })
+        }
+        if (req.method === 'POST' && p === '/internal/skill-action') {
+          const body = await readBody(req, 160 * 1024)
+          const uid = String(body.uid || '')
+          const user = store.get(uid)
+          if (!user) return json(res, 404, { ok: false, error: 'unknown uid' })
+          const action = String(body.action || '')
+          if (!['create', 'update', 'fork_update'].includes(action)) {
+            return json(res, 400, { ok: false, error: 'bad skill action' })
+          }
+          const name = String(body.name || '').trim()
+          const targetLayer = `user:${uid}`
+          const targetKey = `user:${uid}/${name}`
+          if (body.targetKey && String(body.targetKey) !== targetKey) {
+            return json(res, 403, { ok: false, error: 'target skill is outside user layer' })
+          }
+          if (action === 'update') {
+            const current = skillsStore.get(targetKey)
+            if (!current || current.layer !== targetLayer) {
+              return json(res, 404, { ok: false, error: 'target personal skill not found' })
+            }
+          }
+          let origin = { type: 'bot-assisted', sourceUrl: `proposal:${String(body.proposalId || '').slice(0, 80)}` }
+          if (action === 'fork_update') {
+            const sourceKey = String(body.sourceKey || '')
+            const source = skillsStore.get(sourceKey)
+            const visible = source && (
+              source.layer === 'platform' || (user.org && source.layer === `org:${user.org}`)
+            )
+            if (!visible) return json(res, 403, { ok: false, error: 'shared skill is not visible to user' })
+            if (source.name !== name) return json(res, 400, { ok: false, error: 'fork target name mismatch' })
+            if (!body.sourceSha || String(body.sourceSha) !== String(source.sha256 || '')) {
+              return json(res, 409, { ok: false, error: 'shared source skill changed; regenerate proposal' })
+            }
+            origin = { type: 'bot-assisted-fork', sourceUrl: sourceKey }
+          }
+          const result = await skillsStore.upsertContent({
+            name,
+            content: String(body.content || ''),
+            layer: targetLayer,
+            origin,
+            summaryZh: String(body.summaryZh || ''),
+            createdBy: uid,
+            expectedSha: String(body.expectedSha || ''),
+            revisionMeta: {
+              reason: `bot-${action}`,
+              proposalId: String(body.proposalId || '').slice(0, 80),
+            },
+          })
+          if (!result.ok) {
+            return json(res, result.code === 'STALE' ? 409 : 400, result)
+          }
+          log('bot skill action', uid, action, result.key, result.skill.sha256.slice(0, 8))
+          return json(res, 200, {
+            ok: true,
+            changed: result.changed,
+            key: result.key,
+            name: result.skill.name,
+            sha256: result.skill.sha256,
+            status: result.skill.status,
+          })
+        }
         if (req.method === 'POST' && p === '/internal/skills-installed') {
           const body = await readBody(req)
           await skillsStore.markInstalled(String(body.key || body.name || ''), body.sha256)
@@ -2556,8 +2654,18 @@ async function main() {
             size: s.size,
             // platform / org 层是平台或部门负责人维护的，用户只读；自己的可以改
             editable: s.layer === `user:${uid}`,
+            sha256: s.sha256,
+            summaryZh: s.summaryZh || '',
             content: s.content || '',
           })
+        }
+        if (req.method === 'GET' && p === '/api/skill-revisions') {
+          const key = String(url.searchParams.get('key') || '')
+          const skill = skillsStore.get(key)
+          if (!skill || skill.layer !== `user:${uid}`) {
+            return json(res, 403, { ok: false, error: '只能查看自己 skill 的版本' })
+          }
+          return json(res, 200, { ok: true, revisions: await skillRevisions.list(key) })
         }
         if (req.method === 'GET' && p === '/api/context') {
           // 用户自己的「助手怎么工作」白盒。**接口无 uid 参数位**——uid 恒取会话，
@@ -2690,6 +2798,29 @@ async function main() {
               layerLabel: src.layer === 'platform' ? '系统全局层' : `公司部门层·${src.layer.slice(4)}`,
             })
             return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, name: r.skill.name } : r)
+          }
+          if (body.action === 'rollback') {
+            const key = String(body.key || '')
+            const current = skillsStore.get(key)
+            if (!current || current.layer !== `user:${uid}`) {
+              return json(res, 403, { ok: false, error: '只能回滚自己的 skill' })
+            }
+            const revision = await skillRevisions.get(key, String(body.revisionId || ''))
+            if (!revision || revision.key !== key) {
+              return json(res, 404, { ok: false, error: '版本不存在' })
+            }
+            const result = await skillsStore.upsertContent({
+              name: current.name,
+              content: revision.content,
+              layer: current.layer,
+              origin: { type: 'rollback', sourceUrl: revision.id },
+              summaryZh: revision.summaryZh,
+              createdBy: uid,
+              expectedSha: String(body.expectedSha || ''),
+              revisionMeta: { reason: 'rollback', proposalId: revision.id },
+            })
+            if (!result.ok) return json(res, result.code === 'STALE' ? 409 : 400, result)
+            return json(res, 200, { ok: true, key, sha256: result.skill.sha256 })
           }
           // H-P3.3：leader 可发布到**本部门**的公司部门层；member 只能个人层。
           // 目标层由前端传（默认个人层），服务端用 canWriteLayer 复核——**永不信前端**。

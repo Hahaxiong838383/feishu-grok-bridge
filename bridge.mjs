@@ -46,6 +46,13 @@ import {
 } from './lib/schedule-action-gateway.mjs'
 import { createSkillsSync } from './lib/skills-sync.mjs'
 import {
+  analyzeSkillOpportunity,
+  collectRecentSuccessfulTasks,
+  formatSkillProposalBody,
+  parseSkillProposalUidAllowlist,
+} from './lib/skill-proposal-engine.mjs'
+import { createSkillActionGateway } from './lib/skill-action-gateway.mjs'
+import {
   classifyMode,
   parseCwdDirective,
 } from './lib/grok-session.mjs'
@@ -1298,10 +1305,11 @@ async function startApp(cred, ctx, shared) {
         '- `停` — 中止当前任务',
         '- `新话题` — 开新 session',
         ...(ctx.kind === 'user' ? ['- `快照` — 配置版本备份 / 一键恢复（人格、托管块、技能）'] : []),
+        ...(ctx.kind === 'user' ? ['- `创建 Skill` — 分析近 7 天成功任务，建议复用、创建或更新个人 Skill'] : []),
         '- `帮助` — 本说明',
         '- 发两个字 菜单 — 调出常用命令按钮面板（点按钮即可，不用打字）',
         '',
-        '**兼容命令** `/stop` `/new` `/help`',
+        `**兼容命令** /stop /new /help${ctx.kind === 'user' ? ' /skill' : ''}`,
         '',
         `工作区：\`${ctx.cwd}\``,
         `max_turns=${process.env.GROK_MAX_TURNS || 40}（短问 ${process.env.GROK_SHORT_MAX_TURNS || 8}）`,
@@ -1587,6 +1595,197 @@ async function startApp(cred, ctx, shared) {
     }
     if (!to) return base
     return `${base}${base.includes('?') ? '&' : '?'}to=${encodeURIComponent(to)}`
+  }
+
+  let skillProposalInFlight = false
+
+  async function visibleSkillsForProposal() {
+    if (!controlClient?.enabled || ctx.kind !== 'user') return []
+    const listed = await controlClient.fetchSkills()
+    const visible = (Array.isArray(listed?.skills) ? listed.skills : [])
+      .filter((skill) =>
+        skill.layer === 'platform' ||
+        skill.layer === `user:${ctx.uid}` ||
+        (ctx.org && skill.layer === `org:${ctx.org}`),
+      )
+      .slice(0, 80)
+    const out = []
+    for (const meta of visible) {
+      try {
+        const body = await controlClient.fetchSkillContent(meta.key)
+        out.push({ ...meta, ...(body?.skill || {}) })
+      } catch (error) {
+        log('skill proposal content skip', meta.key, String(error?.message || error).slice(0, 100))
+      }
+    }
+    return out
+  }
+
+  function skillProposalPreview(proposal) {
+    const content = String(proposal.content || '')
+    if (!content) return ''
+    const marker = content.lastIndexOf('## 对话沉淀更新')
+    const preview = marker >= 0 ? content.slice(marker) : content
+    return preview.slice(0, 2800)
+  }
+
+  async function prepareSkillProposal({ force = false, focusLatest = false, requesterOpenId = '' } = {}) {
+    if (!skillActionGateway || !sandbox?.userRootHost || skillProposalInFlight) return null
+    skillProposalInFlight = true
+    try {
+      const days = Math.max(1, Math.min(30, Number(process.env.H_SKILL_REPEAT_DAYS || 7)))
+      const minimum = Math.max(2, Math.min(10, Number(process.env.H_SKILL_REPEAT_MIN || 3)))
+      const tasks = await collectRecentSuccessfulTasks(sandbox.userRootHost, { days })
+      if (!tasks.length) return { ok: false, reason: '近 7 天还没有可分析的成功任务。先完成一次想沉淀的任务，再发「创建 Skill」。' }
+      const skills = await visibleSkillsForProposal()
+      const analyzed = analyzeSkillOpportunity({
+        tasks,
+        skills,
+        uid: ctx.uid,
+        force,
+        focusLatest,
+        minimum,
+      })
+      if (!analyzed.ok) return analyzed
+      const cooldownDays = Math.max(1, Math.min(30, Number(process.env.H_SKILL_SUGGEST_COOLDOWN_DAYS || 7)))
+      if (!force && !(await skillActionGateway.canSuggest(analyzed.patternId, {
+        cooldownMs: cooldownDays * 24 * 60 * 60 * 1000,
+        label: analyzed.label,
+      }))) {
+        return { ok: false, silent: true, reason: 'cooldown' }
+      }
+      const proposal = await skillActionGateway.create({ ...analyzed, requesterOpenId })
+      return { ok: true, proposal }
+    } finally {
+      skillProposalInFlight = false
+    }
+  }
+
+  async function sendSkillProposal(client, chatId, {
+    force = false,
+    focusLatest = false,
+    requesterOpenId = cred.openId || '',
+    receiveIdType = 'chat_id',
+  } = {}) {
+    const prepared = await prepareSkillProposal({ force, focusLatest, requesterOpenId })
+    if (!prepared?.ok) {
+      if (!prepared?.silent && force) {
+        const url = await dashboardUrl('skills').catch(() => '')
+        await sendActionCard(client, chatId, {
+          title: '🧩 Skill 分析',
+          template: 'blue',
+          body: prepared?.reason || '暂时无法分析重复任务。',
+          buttons: url ? [{ text: '打开 Skills 后台', url, primary: true }] : [],
+        }, receiveIdType)
+      }
+      return null
+    }
+    const proposal = prepared.proposal
+    const url = await dashboardUrl('skills').catch(() => '')
+    const verb = proposal.action === 'create'
+      ? '确认创建'
+      : proposal.action === 'update'
+        ? '确认更新'
+        : proposal.action === 'fork_update'
+          ? '确认复制并更新'
+          : '确认直接使用'
+    const preview = skillProposalPreview(proposal)
+    const messageId = await sendActionCard(client, chatId, {
+      title: '🧩 Skill 建议（请你确认）',
+      template: proposal.action === 'use_existing' ? 'blue' : 'orange',
+      body: [
+        formatSkillProposalBody(proposal),
+        ...(preview ? ['', '**正文 / 变更预览**', '```', preview, '```'] : []),
+      ].join('\n'),
+      buttons: [
+        { text: verb, value: { cmd: 'skill_proposal_apply', proposalId: proposal.id }, primary: true },
+        { text: '暂不处理', value: { cmd: 'skill_proposal_cancel', proposalId: proposal.id } },
+        ...(url ? [{ text: '打开 Skills 后台', url }] : []),
+      ],
+    }, receiveIdType)
+    if (messageId && !force) {
+      await skillActionGateway.markSuggested(proposal.patternId, proposal.id, { label: proposal.label })
+    }
+    log('skill proposal delivered', `uid=${ctx.uid}`, proposal.action, proposal.id, `message=${messageId || 'fallback'}`)
+    return proposal
+  }
+
+  async function waitForSkillInstalled(key, sha256, timeoutMs = 70_000) {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      try {
+        const status = await controlClient.fetchSkillStatus(key)
+        if (status.sha256 === sha256 && status.installedSha === sha256) return { ok: true, status }
+      } catch {
+        // 下一轮重试；保存成功和状态取不到必须分开。
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2_000))
+    }
+    return { ok: false }
+  }
+
+  async function handleSkillProposalCardAction(client, chatId, data, cmd) {
+    if (!skillActionGateway || ctx.kind !== 'user') {
+      return { toast: { type: 'error', content: '当前 Bot 未启用 Skill 建议能力' } }
+    }
+    const openId = data?.operator?.open_id || data?.operator_id?.open_id || ''
+    if (allow.size && (!openId || !allow.has(openId))) {
+      log('skill proposal action deny', `uid=${ctx.uid}`, `by=${String(openId).slice(0, 12)}`)
+      return { toast: { type: 'error', content: '没有权限操作这条 Skill 建议' } }
+    }
+    const proposalId = String(data?.action?.value?.proposalId || data?.action?.form_value?.proposalId || '')
+    if (!proposalId) return { toast: { type: 'error', content: '建议参数缺失' } }
+    const proposal = await skillActionGateway.read(proposalId)
+    if (!proposal || !proposal.requesterOpenId || proposal.requesterOpenId !== openId) {
+      log('skill proposal actor mismatch', `uid=${ctx.uid}`, proposalId, `by=${String(openId).slice(0, 12)}`)
+      return { toast: { type: 'error', content: '只有生成这条建议的用户本人可以确认' } }
+    }
+    const decision = cmd === 'skill_proposal_cancel' ? 'cancel' : 'apply'
+    void (async () => {
+      const result = await skillActionGateway.decide(proposalId, decision, { operatorOpenId: openId })
+      if (!result.ok) {
+        const text = result.error === 'stale'
+          ? '这条建议生成后 Skill 已发生变化，为避免覆盖你的新内容，平台已拒绝旧建议。请重新发「创建 Skill」分析。'
+          : result.error === 'proposal_expired'
+            ? '这条建议已经过期，请重新发「创建 Skill」。'
+            : '这条建议已经处理过或暂时无法应用。'
+        await sendCard(client, chatId, { title: '⚠️ Skill 建议未应用', template: 'orange', body: text }).catch(() => {})
+        return
+      }
+      if (result.status === 'cancelled') {
+        await sendCard(client, chatId, { title: '已暂不处理', template: 'grey', body: '没有修改任何 Skill。之后仍可重新发「创建 Skill」分析。' }).catch(() => {})
+        return
+      }
+      const proposal = result.proposal
+      const url = await dashboardUrl('skills').catch(() => '')
+      if (proposal.action === 'use_existing') {
+        await sendActionCard(client, chatId, {
+          title: '✅ 已确认复用已有 Skill',
+          template: 'green',
+          body: `将继续使用 \`${proposal.targetKey}\`，没有创建重复副本，也没有修改共享 Skill。`,
+          buttons: url ? [{ text: '查看 Skills', url, primary: true }] : [],
+        }).catch(() => {})
+        return
+      }
+      const installed = await waitForSkillInstalled(proposal.appliedKey, proposal.appliedSha)
+      await sendActionCard(client, chatId, {
+        title: installed.ok ? '✅ Skill 已创建并生效' : '🟡 Skill 已保存，等待执行站点同步',
+        template: installed.ok ? 'green' : 'orange',
+        body: installed.ok
+          ? [
+              `Skill：\`${proposal.appliedKey}\``,
+              `版本：\`${proposal.appliedSha.slice(0, 12)}\``,
+              '控制面记录与执行站点安装版本已回读一致。',
+            ].join('\n')
+          : [
+              `Skill：\`${proposal.appliedKey}\``,
+              `版本：\`${proposal.appliedSha.slice(0, 12)}\``,
+              '控制面已经保存，后台可见；执行站点尚未在等待窗口内回报相同 SHA，暂不宣称已生效。',
+            ].join('\n'),
+        buttons: url ? [{ text: '打开 Skills 后台', url, primary: true }] : [],
+      }).catch(() => {})
+    })().catch((error) => log('skill proposal action fail', proposalId, String(error?.message || error).slice(0, 140)))
+    return { toast: { type: 'info', content: decision === 'apply' ? '正在安全写入并验证…' : '已取消' } }
   }
 
   /**
@@ -2088,6 +2287,17 @@ async function startApp(cred, ctx, shared) {
       }).catch((error) => {
         log('schedule action gateway disabled', `uid=${ctx.uid}`, String(error?.message || error).slice(0, 140))
         return null
+      })
+    : null
+  const skillProposalUids = parseSkillProposalUidAllowlist(process.env.H_SKILL_PROPOSAL_UIDS)
+  const skillProposalsEnabled = process.env.H_SKILL_PROPOSALS !== '0' &&
+    (!skillProposalUids || skillProposalUids.has(ctx.uid))
+  const skillActionGateway = sandbox && ctx.uid && controlClient?.enabled && skillProposalsEnabled
+    ? createSkillActionGateway({
+        uid: ctx.uid,
+        userRoot: sandbox.userRootHost,
+        controlClient,
+        log,
       })
     : null
   // per-App runner：user app 注入受限 roots + 租户专属提醒 socket。socket 位于
@@ -2753,6 +2963,10 @@ async function startApp(cred, ctx, shared) {
         return handleEvolveCardAction(client, chatId, data, cmd)
       }
 
+      if (['skill_proposal_apply', 'skill_proposal_cancel'].includes(cmd)) {
+        return handleSkillProposalCardAction(client, chatId, data, cmd)
+      }
+
       // P2b：权限对账卡的「重新授权」按钮 → 分批授权链（详见 startLarkReauthChain）。
       // 探测+发卡走异步，回调先 toast——卡片回调有 3s 超时，probe 起两个子进程扛不住。
       if (cmd === 'lark_reauth') {
@@ -2827,6 +3041,21 @@ async function startApp(cred, ctx, shared) {
           log('card new_session fail', String(err.message || err).slice(0, 140))
           return { toast: { type: 'error', content: '新会话命令未进入执行队列，请稍后重试' } }
         }
+      }
+
+      if (cmd === 'skills') {
+        if (ctx.kind !== 'user') {
+          return { toast: { type: 'warning', content: '个人 Skill 建议只对租户 Bot 开放' } }
+        }
+        if (!openId) return { toast: { type: 'error', content: '无法确认操作者身份，请在单聊中发送「创建 Skill」' } }
+        void sendSkillProposal(client, openId, {
+          force: true,
+          requesterOpenId: openId,
+          receiveIdType: 'open_id',
+        }).catch((error) =>
+          log('skill command card fail', `uid=${ctx.uid}`, String(error?.message || error).slice(0, 140)),
+        )
+        return { toast: { type: 'info', content: '正在分析，建议卡会发送到你与 Bot 的单聊' } }
       }
 
       // F5.1：后台任务按钮三件（进度面板 / 按句柄停止 / 召回结果）。
@@ -3143,6 +3372,17 @@ async function startApp(cred, ctx, shared) {
           }
           if (hit === 'model') {
             await handleModelCommand(client, chatId)
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
+          if (hit === 'skill') {
+            if (ctx.kind !== 'user') {
+              await sendText(client, chatId, '个人 Skill 建议只对租户 Bot 开放。')
+            } else if ((chatType || 'p2p') !== 'p2p') {
+              await sendText(client, chatId, 'Skill 创建和更新涉及个人配置，请在与 Bot 的单聊中操作。')
+            } else {
+              await sendSkillProposal(client, chatId, { force: true, requesterOpenId: senderOpenId })
+            }
             await dedupe.commit(messageId)
             return 'ok'
           }
@@ -4245,6 +4485,15 @@ async function startApp(cred, ctx, shared) {
                   if (ctx.kind === 'owner' || ctx.kind === 'user') void maybeProactiveEvolveAdvise(client, taskChatId, {
                     role: ctx.kind === 'user' ? 'all' : taskRole,
                   })
+                  if (ctx.kind === 'user' && (meta.chatType || chatType) === 'p2p') {
+                    void sendSkillProposal(client, taskChatId, {
+                      force: false,
+                      focusLatest: true,
+                      requesterOpenId: taskOpenId,
+                    }).catch((error) =>
+                      log('skill proactive suggest fail', `uid=${ctx.uid}`, String(error?.message || error).slice(0, 140)),
+                    )
+                  }
                   await appendHistory(
                     historyRoot(taskCwd),
                     sessionKey,

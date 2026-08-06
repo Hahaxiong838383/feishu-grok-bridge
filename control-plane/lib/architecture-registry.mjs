@@ -129,9 +129,9 @@ export const ARCHITECTURE_COMPONENTS = Object.freeze([
   }),
   component({
     id: 'skills-system', label: 'Skills L0 / L1 / L2', technicalName: 'Skills Scan / Sync / Publish', layer: 'capability', x: 330, y: 790, w: 228,
-    humanDescription: '管理平台全局、组织共享和用户自建技能，并同步到每个 Bot 的执行环境。',
-    process: 'Control Plane + Bridge', protocols: ['internal-json', 'filesystem'], codeFiles: ['lib/skills-scan.mjs', 'lib/skills-sync.mjs', 'control-plane/lib/skills-publish.mjs'],
-    inputs: ['审核后的 Skill 与本地 Skill'], outputs: ['分层技能目录'], dependencies: ['control-plane'], source: 'Skills Store + Sync 状态',
+    humanDescription: '管理平台全局、组织共享和用户自建技能；Bot 会分析重复任务，用户确认后才创建或更新个人技能，并同步到执行环境。',
+    process: 'Control Plane + Bridge', protocols: ['internal-json', 'card-callback', 'filesystem'], codeFiles: ['lib/skill-proposal-engine.mjs', 'lib/skill-action-gateway.mjs', 'lib/skills-sync.mjs', 'control-plane/lib/skills-store.mjs', 'control-plane/lib/skill-revisions-store.mjs'],
+    inputs: ['成功任务样本、用户确认与审核后的 Skill'], outputs: ['分层技能目录、版本历史与安装回读'], dependencies: ['control-plane', 'durable-state'], source: 'Skills Store + Proposal + Sync 状态',
   }),
   component({
     id: 'memory-system', label: '记忆系统', technicalName: 'ai-memory + Native Memory', layer: 'capability', x: 606, y: 790, w: 228,
@@ -268,6 +268,8 @@ export const ARCHITECTURE_ROUTES = Object.freeze([
   route('POST', '/internal/skills-installed', 'skills-system', '执行站点回写 Skills 安装状态。'),
   route('GET', '/internal/skill-refs', 'skills-system', '执行站点读取 Skill 附属文件索引。'),
   route('GET', '/internal/skill', 'skills-system', '执行站点读取单个 Skill。'),
+  route('GET', '/internal/skill-status', 'skills-system', '执行站点回读 Skill 当前与已安装版本。'),
+  route('POST', '/internal/skill-action', 'skills-system', '用户确认后创建、更新或复制个人 Skill。'),
   route('GET', '/internal/skill-ref', 'skills-system', '执行站点读取单个 Skill 附属文件。'),
   route('POST', '/internal/skill-refs-put', 'skills-system', '执行站点写入 Skill 附属文件。'),
   route('GET', '/admin/api/orphans', 'recovery', '管理台读取恢复项。'),
@@ -285,6 +287,7 @@ export const ARCHITECTURE_ROUTES = Object.freeze([
   route('POST', '/api/memory-op', 'memory-system', '用户后台提交记忆编辑操作。'),
   route('GET', '/api/skill-search', 'skills-system', '用户后台检索 Skills。'),
   route('GET', '/api/skill-content', 'skills-system', '用户后台读取 Skill 内容。'),
+  route('GET', '/api/skill-revisions', 'skills-system', '用户后台读取自己的 Skill 版本历史。'),
   route('POST', '/api/skill', 'skills-system', '用户后台安装或管理自己的 Skill。'),
 ])
 

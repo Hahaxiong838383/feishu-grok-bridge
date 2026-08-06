@@ -74,7 +74,11 @@ function forkIsPristine(forkSkill, sourceSkill) {
   return Boolean(recorded) && bodySha.startsWith(recorded)
 }
 
-export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns = [] } = {}) {
+export function createSkillsStore(file, {
+  log = () => {},
+  sharedPrivacyPatterns = [],
+  revisionStore = null,
+} = {}) {
   // skills 用 null 原型：key 由外部可控，普通对象会把 '__proto__'/'constructor'
   // 当成「已存在的 skill」（setSummary 写 __proto__ = 进程级原型污染，审查抓出）
   let data = { skills: Object.create(null) }
@@ -183,6 +187,8 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
     summaryZh = '',
     createdBy = null,
     replace = false,
+    expectedSha,
+    revisionMeta = null,
   }) {
     if (!validateSkillName(name)) {
       return { ok: false, error: '名称须为小写字母、数字、连字符（≤40 字符）' }
@@ -193,6 +199,20 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
       lay.kind === 'org' ? `org:${lay.org}` : lay.kind === 'user' ? `user:${lay.uid}` : 'platform'
     const key = storeKey(name, layerNorm)
     const current = has(key) ? data.skills[key] : null
+    if (expectedSha !== undefined) {
+      const expected = String(expectedSha || '')
+      const actual = String(current?.sha256 || '')
+      if (expected !== actual) {
+        return {
+          ok: false,
+          code: 'STALE',
+          error: current
+            ? `skill 已被修改，请重新生成建议（当前版本 ${actual.slice(0, 8)}）`
+            : 'skill 状态已变化，请重新生成建议',
+          currentSha: actual,
+        }
+      }
+    }
     if (current && replace && current.layer !== layerNorm) {
       return { ok: false, error: `同名 skill「${name}」已存在于其它层，禁止跨层覆盖` }
     }
@@ -265,6 +285,9 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
       const merged = current && current.sha256 !== skill.sha256 ? [current.sha256, ...prior] : prior
       const seen = new Set()
       skill.shaHistory = merged.filter((s) => /^[a-f0-9]{64}$/.test(s) && !seen.has(s) && seen.add(s)).slice(0, SHA_HISTORY_MAX)
+    }
+    if (current && !unchanged && revisionStore) {
+      await revisionStore.capture(key, current, revisionMeta || {})
     }
     data.skills[key] = skill
     const followedForks = current && current.sha256 !== skill.sha256 && lay.kind !== 'user'
@@ -342,6 +365,8 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
     origin = null,
     summaryZh = '',
     createdBy = null,
+    expectedSha,
+    revisionMeta = null,
   }) {
     let body = String(content || '').replace(/\r\n/g, '\n').trim()
     if (!body) return { ok: false, error: '内容为空' }
@@ -358,6 +383,8 @@ export function createSkillsStore(file, { log = () => {}, sharedPrivacyPatterns 
       summaryZh,
       createdBy,
       replace: true,
+      expectedSha,
+      revisionMeta,
     })
   }
 

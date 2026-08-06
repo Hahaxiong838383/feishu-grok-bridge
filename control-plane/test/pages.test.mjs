@@ -123,6 +123,19 @@ test('每个页面的每个 <script> 块都能解析（模板字符串拼装最�
   }
 })
 
+test('个人 Skill 后台编辑保留简介并展示 Bot 来源', () => {
+  assert.match(DASH, /summaryZh:SV_SUMMARY/)
+  assert.match(DASH, /SV_SUMMARY=String\(d\.summaryZh\|\|''\)/)
+  const botSkillHtml = dashboardPage(
+    { uid: 'u1', engine: 'grok', xai: {}, kimi: {} },
+    {
+      mySkills: [{ ...skill('bot-made', 'user:u1', 'u1'), origin: { type: 'bot-assisted', sourceUrl: 'proposal:test' } }],
+      sharedSkills: [],
+    },
+  )
+  assert.match(botSkillHtml, /Bot 创建/)
+})
+
 test('管理台七个面板齐全，且 tab 与面板一一对应', () => {
   for (const t of ['overview', 'recovery', 'architecture', 'runtime', 'users', 'skills', 'orgs']) {
     assert.ok(ADMIN.includes(`id="pane-${t}"`), `缺面板 ${t}`)

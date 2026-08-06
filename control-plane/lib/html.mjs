@@ -364,6 +364,10 @@ function originLabel(origin) {
     github: 'GitHub',
     raw: '直链',
     fork: '复制',
+    'bot-assisted': 'Bot 创建',
+    'bot-assisted-fork': 'Bot 复制优化',
+    'manual-update': '后台编辑',
+    rollback: '版本恢复',
     file: '本地文件',
     manual: '手写',
   }
@@ -417,16 +421,36 @@ function skillViewModal(apiBase) {
     <b id="svName" style="font-size:15px"></b>
     <div class="tiny mono" id="svMeta" style="color:var(--text-3);margin-top:2px"></div>
   </div>
-  <button class="btn ghost sm" onclick="svClose()" style="padding:4px 8px;flex:none">${I.x}</button>
+  <div style="display:flex;gap:6px;flex:none">
+    <button class="btn ghost sm" id="svHistoryBtn" onclick="svHistory()" style="display:none">版本</button>
+    <button class="btn sm" id="svEditBtn" onclick="svEdit()" style="display:none">编辑</button>
+    <button class="btn ghost sm" onclick="svClose()" style="padding:4px 8px">${I.x}</button>
+  </div>
 </div>
 <div id="svBody" class="sv-body"></div>
+<div id="svEditPane" style="display:none;padding:14px 18px 18px">
+  <textarea id="svEditor" class="mono" style="width:100%;min-height:340px;font-size:12px;line-height:1.65"></textarea>
+  <div id="svEditErr" class="skerr" style="text-align:left;max-width:none;margin-top:6px"></div>
+  <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px">
+    <button class="btn ghost sm" onclick="svEditCancel()">取消</button>
+    <button class="btn sm" id="svSaveBtn" onclick="svSave()">保存更新</button>
+  </div>
+</div>
+<div id="svHistoryPane" style="display:none;padding:14px 18px 18px"></div>
 </div></div>
 <script>
+var SV_KEY='',SV_NAME='',SV_SHA='',SV_SUMMARY='',SV_CONTENT='',SV_EDITABLE=false
 function svClose(){document.getElementById('svModal').style.display='none'}
 async function svOpen(key,name){
+  SV_KEY=key;SV_NAME=name||key;SV_SHA='';SV_SUMMARY='';SV_CONTENT='';SV_EDITABLE=false
   document.getElementById('svName').textContent = name || key
   document.getElementById('svMeta').textContent = '加载中…'
   document.getElementById('svBody').textContent = ''
+  document.getElementById('svBody').style.display='block'
+  document.getElementById('svEditPane').style.display='none'
+  document.getElementById('svHistoryPane').style.display='none'
+  document.getElementById('svEditBtn').style.display='none'
+  document.getElementById('svHistoryBtn').style.display='none'
   document.getElementById('svModal').style.display='flex'
   try{
     const r = await fetch(${JSON.stringify(apiBase)}+'/skill-content?key='+encodeURIComponent(key))
@@ -440,11 +464,68 @@ async function svOpen(key,name){
       : (String(d.layer||'').indexOf('org:')===0 ? '公司部门层 · 部门负责人维护' : '我的个人层')
     document.getElementById('svMeta').textContent = layer + ' · ' + (d.size/1024).toFixed(1) + 'KB'
     // textContent 而非 innerHTML：正文是任意 markdown，可能含 <script>
-    document.getElementById('svBody').textContent = d.content || ''
+    SV_SHA=String(d.sha256||'');SV_SUMMARY=String(d.summaryZh||'');SV_CONTENT=String(d.content||'');SV_EDITABLE=Boolean(d.editable)
+    document.getElementById('svBody').textContent = SV_CONTENT
+    if(SV_EDITABLE){
+      document.getElementById('svEditBtn').style.display='inline-block'
+      document.getElementById('svHistoryBtn').style.display='inline-block'
+    }
   }catch(e){
     document.getElementById('svMeta').textContent = ''
     document.getElementById('svBody').textContent = '读取失败：' + (e.message||e)
   }
+}
+function svEdit(){
+  if(!SV_EDITABLE)return
+  document.getElementById('svBody').style.display='none'
+  document.getElementById('svHistoryPane').style.display='none'
+  document.getElementById('svEditPane').style.display='block'
+  document.getElementById('svEditor').value=SV_CONTENT
+  document.getElementById('svEditErr').textContent=''
+}
+function svEditCancel(){
+  document.getElementById('svEditPane').style.display='none'
+  document.getElementById('svBody').style.display='block'
+}
+async function svSave(){
+  const content=document.getElementById('svEditor').value
+  const btn=document.getElementById('svSaveBtn');const err=document.getElementById('svEditErr')
+  err.textContent='';btn.disabled=true;btn.textContent='保存中…'
+  try{
+    const r=await fetch(${JSON.stringify(apiBase)}+'/skill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'upsert-content',name:SV_NAME,content,summaryZh:SV_SUMMARY,expectedSha:SV_SHA,reason:'dashboard-edit'})})
+    const d=await r.json().catch(function(){return null})
+    if(!r.ok||!d||!d.ok)throw new Error((d&&d.error)||'保存失败')
+    location.reload()
+  }catch(e){err.textContent=e.message||String(e);btn.disabled=false;btn.textContent='保存更新'}
+}
+async function svHistory(){
+  if(!SV_EDITABLE)return
+  const pane=document.getElementById('svHistoryPane');pane.replaceChildren();pane.style.display='block'
+  document.getElementById('svBody').style.display='none';document.getElementById('svEditPane').style.display='none'
+  pane.textContent='加载版本…'
+  try{
+    const r=await fetch(${JSON.stringify(apiBase)}+'/skill-revisions?key='+encodeURIComponent(SV_KEY))
+    const d=await r.json().catch(function(){return null})
+    if(!r.ok||!d||!d.ok)throw new Error((d&&d.error)||'读取失败')
+    pane.replaceChildren()
+    if(!d.revisions.length){pane.textContent='还没有历史版本。第一次更新后会自动保留旧版。';return}
+    d.revisions.forEach(function(v){
+      const row=document.createElement('div');row.className='row';row.style.marginBottom='8px'
+      const info=document.createElement('div');info.style.flex='1'
+      const title=document.createElement('b');title.textContent=String(v.sha256||'').slice(0,12)
+      const meta=document.createElement('div');meta.className='tiny';meta.textContent=String(v.capturedAt||'').slice(0,16).replace('T',' ')+' · '+String(v.reason||'更新前')
+      info.appendChild(title);info.appendChild(meta)
+      const button=document.createElement('button');button.className='btn ghost sm';button.textContent='恢复此版'
+      button.addEventListener('click',function(){svRollback(v.id)})
+      row.appendChild(info);row.appendChild(button);pane.appendChild(row)
+    })
+  }catch(e){pane.textContent='版本读取失败：'+(e.message||e)}
+}
+async function svRollback(revisionId){
+  if(!confirm('确认恢复到这个版本？当前正文会自动保存为新历史版本。'))return
+  const r=await fetch(${JSON.stringify(apiBase)}+'/skill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'rollback',key:SV_KEY,revisionId,expectedSha:SV_SHA})})
+  const d=await r.json().catch(function(){return null})
+  if(r.ok&&d&&d.ok)location.reload();else alert((d&&d.error)||'恢复失败')
 }
 document.getElementById('svModal').addEventListener('click',function(e){if(e.target===this)svClose()})
 document.addEventListener('keydown',function(e){if(e.key==='Escape')svClose()})

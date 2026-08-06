@@ -33,6 +33,15 @@ test('气泡文案与 COMMANDS.say 同源，且各自路由正确', () => {
   assert.equal(matchCommand('新会话'), '')
 })
 
+test('Skill 创建与优化命令进入平台分析，不误伤普通任务', () => {
+  for (const text of ['/skill', '/skills', '创建 Skill', '优化 skill', '创建技能', '沉淀为 Skill']) {
+    assert.equal(matchCommand(text), 'skill', text)
+  }
+  for (const text of ['帮我创建一个 skill 设计方案', '分析 skills 市场趋势', '修复 skill 安装失败']) {
+    assert.equal(matchCommand(text), '', text)
+  }
+})
+
 test('包裹符号一律剥掉（2026-07-25 真机翻车用例）', () => {
   const wrapped = ['「菜单」', '`菜单`', '“菜单”', '【菜单】', '(菜单)', '《菜单》']
   for (const w of wrapped) {
