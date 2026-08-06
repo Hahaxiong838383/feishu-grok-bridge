@@ -25,6 +25,17 @@ wait_launchd_unloaded() {
 [ -n "$SOURCE_ROOT" ] || fail "PROJECT_ROOT is required"
 [ -x "$SOURCE_ROOT/deploy/lima/verify-mini-b2-shadow.sh" ] || fail "verified shadow source missing"
 [ -x "$SOURCE_ROOT/deploy/lima/sync-mini-b2-state.sh" ] || fail "state sync script missing"
+
+# 就绪判据里的行为契约版本必须从【本次要割接的源码】里取，不能写字面量。
+# 2026-08-06 实测：这里原本钉着 '2026-08-04.2'，而目标源码已是 '2026-08-05.3'，
+# 于是就绪循环永远为假 —— 40 次重试后报「Lima health did not become ready」，
+# 症状看起来像 VM 起不来，实际是判据过期了。钉死的期望值一定会腐烂，
+# 换成新字面量只是把同一颗雷往后挪一轮。
+CONTRACT_FILE="$SOURCE_ROOT/lib/bot-behavior-contract.mjs"
+[ -f "$CONTRACT_FILE" ] || fail "behavior contract source missing: $CONTRACT_FILE"
+EXPECTED_CONTRACT=$(sed -nE "s/^export const BOT_BEHAVIOR_CONTRACT_VERSION = '([^']+)'.*/\1/p" "$CONTRACT_FILE")
+[ -n "$EXPECTED_CONTRACT" ] \
+  || fail "cannot resolve BOT_BEHAVIOR_CONTRACT_VERSION from $CONTRACT_FILE"
 [ "$(uname -s)" = Darwin ] || fail "run on Mini macOS"
 [ -n "$ROLLBACK_DIR" ] || fail "H_B2_ROLLBACK_DIR is required"
 case "$ROLLBACK_DIR" in "$NATIVE_ROOT"/*) fail "rollback dir must stay outside native deploy root" ;; esac
@@ -95,11 +106,14 @@ launchctl enable "gui/$UID_VALUE/$HEALTH_LABEL"
 launchctl bootstrap "gui/$UID_VALUE" "$HOME/Library/LaunchAgents/$HEALTH_LABEL.plist"
 for attempt in $(seq 1 40); do
   sleep 3
-  if curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:18775/healthz | python3 -c '
-import json,sys
+  if curl -fsS --noproxy 127.0.0.1 http://127.0.0.1:18775/healthz \
+    | H_B2_EXPECTED_CONTRACT="$EXPECTED_CONTRACT" python3 -c '
+import json,os,sys
 d=json.load(sys.stdin)
 assert d.get("ok") and d.get("connected") and d.get("executionSite")=="mini"
-assert d.get("behaviorContractVersion")=="2026-08-04.2"
+got=d.get("behaviorContractVersion")
+expected=os.environ["H_B2_EXPECTED_CONTRACT"]
+assert got==expected, "behaviorContractVersion %s != %s" % (got, expected)
 ' >/dev/null 2>&1; then
     echo "Mini B2 cutover ready"
     exit 0
