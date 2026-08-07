@@ -37,6 +37,11 @@ function mk(control, over = {}) {
     appId: 'a', site: 's', instanceId: 'i',
     ttlMs: 60_000, renewMs: 5_000,
     reclaimBaseMs: 1_000, reclaimMaxMs: 2_000,
+    // 本文件测的是**租约丢失之后**的重新申领机制，所以显式把宽限关掉
+    // （margin >= ttl ⇒ 宽限窗口为 0），让一次 net 错误立刻进入 lose。
+    // 宽限本身的边界由 app-placement.test.mjs 覆盖；两处别混在一个用例里，
+    // 否则任何一方改动都会让另一方的失败原因变得难以归因。
+    renewGraceMarginMs: 60_000,
     onLost: () => { ev.lost += 1 },
     onRegained: () => { ev.regained += 1 },
     onLease: () => { ev.leases += 1 },
@@ -45,8 +50,9 @@ function mk(control, over = {}) {
   return { lease, ev }
 }
 
-test('① 瞬时网络抖动：续约失败 → 断开 → 自动重新申领 → 回调 onRegained', async () => {
-  // 第一次 renew 网络错 → lose；随后 claim 成功
+test('① 网络中断超过 TTL 宽限：断开 → 自动重新申领 → 回调 onRegained', async () => {
+  // 第一次 renew 网络错 → lose（本文件已关闭宽限）；随后 claim 成功
+  // 注意：默认配置下**瞬时**抖动不会走到这里，见本文件末尾 ⑧
   const c = fakeControl({ claimScript: ['ok'], renewScript: ['net'] })
   const { lease, ev } = mk(c)
   await lease.start()
@@ -142,5 +148,27 @@ test('⑦ status() 能让健康页看出「正在等待重新申领」和掉线�
   assert.equal(st.reclaiming, true)
   await wait(60)
   assert.ok(lease.status().lostSinceMs > 0, '掉线时长应在累计')
+  await lease.stop()
+})
+
+test('⑧ 默认宽限下：瞬时网络抖动不得断开，也不得启动重新申领循环', async () => {
+  // 这是 2026-08-07 事故的回归守门。那天 dev198 出站断了 213 秒，
+  // 第一次续租失败就拆掉了 11 个租户的飞书长连接，而 TTL 还剩 40 秒。
+  // 这里用**真实默认**的 5s 余量，确认一次 net 错误既不 lose 也不进 reclaim。
+  const c = fakeControl({ claimScript: ['ok'], renewScript: ['net'] })
+  const { lease, ev } = mk(c, { renewGraceMarginMs: 5_000 })
+  await lease.start()
+  const claimsAfterStart = c.calls.claim
+
+  assert.equal(await lease.renew(), false, '续租确实失败了')
+  assert.equal(ev.lost, 0, '宽限内绝不能触发 onLost —— 那会拆掉长连接')
+  assert.equal(lease.status().hasLease, true, '租约应保留')
+  assert.equal(lease.status().reclaiming, false, '不该进入重新申领循环')
+  assert.equal(lease.status().renewFailures, 1)
+  assert.ok(lease.status().graceRemainingMs > 0, '宽限应还有余量')
+
+  await wait(1500)
+  assert.equal(c.calls.claim, claimsAfterStart, `宽限内不该有任何 claim（前 ${claimsAfterStart} 后 ${c.calls.claim}）`)
+  assert.equal(ev.regained, 0)
   await lease.stop()
 })
