@@ -37,6 +37,17 @@ STATE_DIR = os.path.expanduser("~/.local/state/h-entry-watch")
 STATE_FILE = os.path.join(STATE_DIR, "state.json")
 OPENID_CACHE = os.path.join(STATE_DIR, "open_id.cache")
 PROBE_LOG = os.path.join(STATE_DIR, "probe-log.jsonl")
+SUPPRESSED_LOG = os.path.join(STATE_DIR, "suppressed-alerts.jsonl")
+
+# 告警开关（2026-08-07 川哥拍板降级为「只记录不告警」）。
+# 原因：本脚本跑在移动办公本上，通勤没网会持续误报——实测 6 天 1361 轮里
+# 83 轮异常，其中 76 轮是本机网络且全堆在 09/18/19/20 点；12 次告警只有 1 次
+# 是服务端。信噪比 10:1，告警疲劳已经发生。
+# 平台可用性告警已移交 RackNerd 的 Uptime Kuma（公网视角、网络稳定、
+# 与家里网络无关），本脚本保留三层探测的**诊断**价值：
+# L3 绿而 L1/L2 红 → 一眼判定「是本机解析，不是平台」。
+# 要临时开回来：H_ENTRY_WATCH_ALERT=1；`--test-alert` 不受此开关限制。
+ALERT_ENABLED = os.environ.get("H_ENTRY_WATCH_ALERT", "0") == "1"
 
 FAIL_THRESHOLD = 2          # 连续异常轮数达到该值才告警
 REALERT_SECONDS = 6 * 3600  # 持续故障的重提醒间隔
@@ -134,8 +145,26 @@ def get_open_id():
     return oid
 
 
-def send_feishu(text):
-    """返回 message_id 或 None。发送失败绝不静默：打 stderr 且由调用方记账。"""
+def record_suppressed(text):
+    """告警被抑制时留痕。诊断价值不能因为闭嘴而消失。"""
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+    with open(SUPPRESSED_LOG, "a") as f:
+        f.write(json.dumps({"ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "host": socket.gethostname(), "text": text},
+                           ensure_ascii=False) + "\n")
+
+
+def send_feishu(text, force=False):
+    """返回 message_id 或 None；告警关闭时返回哨兵 "suppressed"（真值）。
+
+    发送失败绝不静默：打 stderr 且由调用方记账。
+    返回真值哨兵而不是 None 是有意的——「我们决定不发」与「发失败了」
+    对状态机是两回事：前者该照常置 alerted（否则每轮都重试、状态文件永远不收敛），
+    后者才该保持未告警等下轮重试。
+    """
+    if not ALERT_ENABLED and not force:
+        record_suppressed(text)
+        return "suppressed"
     oid = get_open_id()
     if not oid:
         return None
@@ -171,8 +200,10 @@ def log_probe(entry):
 def main():
     args = sys.argv[1:]
     if args and args[0] == "--test-alert":
+        # 显式人工测试通道必须绕过抑制开关——否则「测告警」会静默成功，
+        # 而静默成功与真的发出去了长得一模一样
         mid = send_feishu("[TEST] h-entry-watch 告警链路验证：这条消息由监控脚本直发（绕代理），"
-                          "收到即链路可用。")
+                          "收到即链路可用。", force=True)
         print(f"test-alert message_id={mid}")
         return 0 if mid else 1
 
@@ -206,7 +237,8 @@ def main():
             fails = state.get("consecFails", 0)
             mid = send_feishu(f"{rtag}✅ H 入口已恢复（{ts}，{socket.gethostname()}）\n"
                               f"故障期间失败 {fails} 轮，当前：\n{detail}")
-            print(f"recovery sent message_id={mid}")
+            print("recovery suppressed（只记录不告警）"
+                  if mid == "suppressed" else f"recovery sent message_id={mid}")
         new.update({"status": status, "consecFails": 0, "alerted": False,
                     "failSince": None, "testAlert": False})
     else:
@@ -222,7 +254,8 @@ def main():
             if mid:
                 new.update({"alerted": True, "lastAlertAt": now,
                             "testAlert": test_mode})
-                print(f"alert sent message_id={mid}")
+                print("alert suppressed（只记录不告警，见 suppressed-alerts.jsonl）"
+                      if mid == "suppressed" else f"alert sent message_id={mid}")
             # 发送失败不置 alerted：下一轮重试，stderr 已留痕
         print(f"{status}: {verdict}\n{detail}")
 
