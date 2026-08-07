@@ -1,0 +1,22 @@
+# dev198 出口探针（2026-08-07 213 秒出站中断事故后装）
+# 安装：
+#   cp ~/feishu-grok-bridge/deploy/dev198/egress-probe/h-egress-probe.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now h-egress-probe
+# 查看：journalctl --user -u h-egress-probe --since "-1 hour"
+# 故障窗口取证：grep 'FAIL\|RECOVERED\|snapshot' 即为完整时间线
+[Unit]
+Description=H egress probe (dev198 -> control plane reachability evidence)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/feishu-grok-bridge
+ExecStart=%h/.local/node/bin/node %h/feishu-grok-bridge/ops/egress-probe.mjs
+Restart=always
+RestartSec=5
+# 探针必须复刻 bridge 的直连路径：node fetch 本来就不读 proxy 变量，
+# 但显式清掉可以防止未来有人给探针 unit 挂 proxy drop-in 后行为漂移
+Environment=NODE_USE_ENV_PROXY=
+
+[Install]
+WantedBy=default.target
