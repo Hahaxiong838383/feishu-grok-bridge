@@ -6081,9 +6081,11 @@ async function main() {
    * 姓名与部门，回填控制面。**新用户零配置**——只有 owner 这一个 Bot 需要通讯录
    * 权限，不像 OAuth 路要给每个用户的 Bot 单独配回调白名单。
    *
-   * 2026-07-25 实测：姓名可读（「陈川Rayman」）；部门要给 owner Bot 补上
-   * contact:user.department:readonly / contact:department.base:readonly 的
-   * **tenant 档** + 放开通讯录范围，补上后本代码无需改动即自动生效。
+   * 2026-08-07 复验（取代 07-25 旧结论）：姓名与**部门均可读**——owner Bot 的
+   * tenant_access_token 已能读通讯录，实测可见部门 50 个、全部带 leader_user_id，
+   * 按部门查成员可同时拿到 union_id 与 department_ids。本代码无需改动。
+   * ⚠️ 07-25 此处曾写「部门要补 tenant 档权限」，该结论已失效；
+   *    「做不到 X」类注释腐烂最快，用前现场复验（一次 API 调用的成本）。
    */
   const identityTries = new Map()
   async function resolveIdentities() {

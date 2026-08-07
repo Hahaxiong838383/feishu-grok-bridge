@@ -15,6 +15,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BOT_BEHAVIOR_CONTRACT_VERSION } from '../lib/bot-behavior-contract.mjs'
 import { MANIFEST_DIR, manifestFileName, validateManifest, toPublishPayload } from '../lib/release-manifest.mjs'
+import { createAnnouncementPublisher } from '../lib/announcement-publisher.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -73,43 +74,42 @@ try {
 }
 
 // ── 3. 凭据：只在**确实有东西要发**时才要求，缺了就红灯 ──────────────
-const base = String(process.env.H_CONTROL_URL || '').replace(/\/$/, '')
-const token = String(process.env.H_CONTROL_TOKEN || '')
-if (!base || token.length < 32) {
+// 发布这一棒已拆到 lib/announcement-publisher.mjs（P1），本文件只剩「什么时候发、发什么」。
+let publisher
+try {
+  publisher = createAnnouncementPublisher({
+    baseUrl: process.env.H_CONTROL_URL,
+    token: process.env.H_CONTROL_TOKEN,
+    dryRun,
+  })
+} catch {
   fail(2, `manifest has ${entries.length} announcement(s) but H_CONTROL_URL/H_CONTROL_TOKEN are missing`)
 }
 
 // ── 4. 逐条发布。同 id 同内容幂等；同 id 异内容 409，属于要人看的冲突 ──
-const results = []
+const payloads = []
 for (const entry of entries) {
-  let payload
   try {
-    payload = toPublishPayload(entry, liveVersion)
+    payloads.push(toPublishPayload(entry, liveVersion))
   } catch (error) {
     fail(2, `manifest invalid: ${String(error?.message || error).slice(0, 200)}`)
   }
-  if (dryRun) {
-    results.push({ announcementId: payload.announcementId, dryRun: true, hasAction: Boolean(payload.actionUrl) })
-    continue
-  }
-  let response
-  let body = null
-  try {
-    response = await fetch(`${base}/internal/release-announcements/publish`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(15_000),
-    })
-    try { body = await response.json() } catch { /* non-JSON */ }
-  } catch (error) {
-    fail(1, `publish ${payload.announcementId} failed: ${String(error?.message || error).slice(0, 120)}`)
-  }
-  if (!response.ok || !body?.ok) {
-    // 绝不打印 body 全文——控制面错误对象可能带回请求头
-    fail(1, `publish ${payload.announcementId} failed: ${String(body?.error || `HTTP ${response.status}`).slice(0, 200)}`)
-  }
-  results.push({ announcementId: payload.announcementId, created: Boolean(body.created) })
+}
+let results
+try {
+  results = await publisher.publishAll(payloads)
+} catch (error) {
+  // publisher 已保证错误信息里不含响应体与 token
+  fail(1, String(error?.message || error).slice(0, 200))
+}
+if (dryRun) {
+  // 输出形状必须与重构前逐字一致：dry-run 条目**不带 created 字段**。
+  // publisher 为了 API 一致性会填 created:false，留着会让下面的 idempotent
+  // 从 0 变成 N——一个只在 dry-run 里出现、且看起来像"真发过"的假数字。
+  results = results.map(({ created, ...rest }, i) => ({
+    ...rest,
+    hasAction: Boolean(payloads[i]?.actionUrl),
+  }))
 }
 
 emit({
