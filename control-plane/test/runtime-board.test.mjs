@@ -258,6 +258,34 @@ test('画板骨架齐全，箭头颜色跟着连线走', () => {
   assert.ok(DASH.includes('.rt-arrowhead{fill:context-stroke}'), '箭头没有继承连线颜色')
 })
 
+// 川哥 2026-08-08 的要求原话：「点击卡片时，焦点不要切换移动，浏览器画面不要下移，
+// 像管理台的架构图画板里一样，直接自适应从左或者右侧弹出卡片对应的具体内容。」
+// 三个硬词各配一条：不下移 / 浮出 / 自适应左右。
+test('点卡片不许滚动页面 —— 详情浮出，不是把整页推走', () => {
+  const src = fnSource('rtOpen')
+  assert.ok(!src.includes('scrollIntoView'), 'rtOpen 里又出现了 scrollIntoView，点一下会把整页推走')
+  assert.ok(src.includes('rtPlaceDrawer'), 'rtOpen 没有给详情定位，浮层会永远停在同一侧')
+})
+
+test('详情是浮层且左右两侧都实现了 —— 只做一侧＝挡住半个画板', () => {
+  assert.match(DASH, /\.rt-drawer\{position:absolute/, '详情不是浮层（改回块级会把画板推下去）')
+  // ⚠️ 这两条第一版写成 `at-left{left:`，删掉主规则后**照样全绿**——
+  // 窄屏媒体查询里有条兜底 `at-right,.at-left{left:auto;right:auto}`，把它匹配走了。
+  // 又是「断言作用域比缺陷大」。改成要求带**具体偏移量**（数字开头），auto 不会命中。
+  assert.match(DASH, /\.rt-drawer\.on\.at-right\{right:\d/, '缺右侧浮出样式（或只写了 auto）')
+  assert.match(DASH, /\.rt-drawer\.on\.at-left\{left:\d/, '缺左侧浮出样式（或只写了 auto）')
+  // 窄屏浮层会盖满小屏，必须退回块级
+  assert.match(DASH, /@media\(max-width:1120px\)\{[^@]*\.rt-drawer\{position:static/, '窄屏没有退回块级')
+})
+
+test('浮出侧由卡片位置决定：点右半边从左弹，点左半边从右弹', () => {
+  // rtPlaceDrawer 依赖 DOM，这里只验判定式本身——它是「自适应」这个要求的全部内容。
+  const src = fnSource('rtPlaceDrawer')
+  assert.ok(/center\s*>\s*board\.clientWidth\s*\/\s*2/.test(src), '没有按卡片中心与画板中线比较: ' + src)
+  assert.ok(src.includes("toggle('at-left'"), '没有切左侧')
+  assert.ok(src.includes("toggle('at-right'"), '没有切右侧')
+})
+
 test('清单没被画板顶掉：逐项明细仍然渲染，且分组能被点亮', () => {
   assert.ok(DASH.includes('function rtRenderList'), '逐项明细渲染函数没了')
   assert.ok(DASH.includes('data-rt-group') || DASH.includes('rtGroup'), '明细分组没有可定位的标记')

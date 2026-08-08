@@ -3055,14 +3055,23 @@ function rtOpen(id){
       if(n.mech)body.append(memEl('div','rt-mech','注意：这一环显示的是代码里的固定节奏，不是刚量出来的读数。'))
       if(n.broken)body.append(memEl('div','rt-broken',n.broken))
       drawer.classList.add('on');drawer.setAttribute('aria-hidden','false')
+      rtPlaceDrawer(id)
     }
   }
   rtApply()
-  // 详情卡在画板下方，选中时可能正好在屏外——把它滚进来，不然点了像没反应
-  if(RT_SEL){
-    const dw=document.getElementById('rtDrawer')
-    if(dw&&dw.scrollIntoView)dw.scrollIntoView({behavior:'smooth',block:'nearest'})
-  }
+}
+// 详情浮层落在**离所选卡片远的那一侧**：点右半边的卡就从左边弹出，反之从右边。
+// 刻意不做 scrollIntoView —— 点一下就把整页推走，比看不见详情更烦人，
+// 而且焦点跳走后再点下一张卡，视野已经不在画板上了。
+function rtPlaceDrawer(id){
+  const drawer=document.getElementById('rtDrawer'),board=document.getElementById('rtBoard')
+  const el=document.querySelector('[data-rt-node="'+id+'"]')
+  if(!drawer||!board||!el)return
+  const base=board.getBoundingClientRect(),r=el.getBoundingClientRect()
+  const center=r.left-base.left+r.width/2
+  const atLeft=center>board.clientWidth/2
+  drawer.classList.toggle('at-left',atLeft)
+  drawer.classList.toggle('at-right',!atLeft)
 }
 // 重绘一律走这里：**先同步画一次，再排一次 rAF**。
 // 同步那次是保底——脚本里 shellTabJs 排在 rtLoad 之后（首屏面板还没 on，宽为 0），
@@ -4375,11 +4384,11 @@ ${shellPane('runtime', {
       <div class="rt-board" id="rtBoard">
         <svg class="rt-lines" id="rtLines" aria-hidden="true"><defs><marker id="rtArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path class="rt-arrowhead" d="M 0 0 L 10 5 L 0 10 z"></path></marker></defs><g id="rtEdges"></g></svg>
         <div class="rt-cols" id="rtCols"></div>
+        <aside class="rt-drawer" id="rtDrawer" aria-live="polite" aria-hidden="true">
+          <button type="button" class="rt-drawer-close" id="rtDrawerClose" aria-label="关闭详情">×</button>
+          <div id="rtDrawerBody"></div>
+        </aside>
       </div>
-      <aside class="rt-drawer" id="rtDrawer" aria-live="polite" aria-hidden="true">
-        <button type="button" class="rt-drawer-close" id="rtDrawerClose" aria-label="关闭详情">×</button>
-        <div id="rtDrawerBody"></div>
-      </aside>
       <div id="rtBox" class="tiny rt-list">加载中…</div>
       <p class="tiny sect-d" id="rtScope" style="margin-top:14px">说明：助手背后的引擎是第三方的封装程序，我们拿不到它最终发给模型的完整内容。这里显示的是平台这一侧交给它的东西——足以判断「你写的规则有没有被送进去」，但不等于模型收到的全部。</p>
     </div>
@@ -4412,9 +4421,13 @@ ${shellPane('runtime', {
 .rt-node.is-selected{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 15%,transparent),0 10px 26px rgba(20,20,20,.1)}
 .rt-node.is-up{border-color:#2f6fed;box-shadow:0 0 0 2px color-mix(in srgb,#2f6fed 12%,transparent)}
 .rt-node.is-down{border-color:#7c5ce7;box-shadow:0 0 0 2px color-mix(in srgb,#7c5ce7 12%,transparent)}
-.rt-drawer{position:relative;display:none;margin-top:14px;padding:15px 16px;border:1px solid var(--line-2);border-radius:12px;background:color-mix(in srgb,var(--accent) 3%,var(--surface));box-shadow:0 6px 20px rgba(20,20,20,.07)}
-.rt-drawer.on{display:block;animation:rtIn .22s cubic-bezier(.16,1,.3,1)}
-@keyframes rtIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.rt-drawer{position:absolute;top:26px;display:none;width:min(336px,calc(100% - 28px));max-height:calc(100% - 40px);overflow:auto;padding:15px 16px;border:1px solid var(--line-2);border-radius:12px;background:color-mix(in srgb,var(--surface) 97%,transparent);box-shadow:0 18px 46px rgba(20,20,20,.17);backdrop-filter:blur(14px);z-index:6}
+.rt-drawer.on{display:block}
+/* 落在离所选卡片远的那一侧，别盖住刚点的那张 */
+.rt-drawer.on.at-right{right:12px;animation:rtInR .22s cubic-bezier(.16,1,.3,1)}
+.rt-drawer.on.at-left{left:12px;animation:rtInL .22s cubic-bezier(.16,1,.3,1)}
+@keyframes rtInR{from{opacity:0;transform:translateX(20px)}to{opacity:1;transform:none}}
+@keyframes rtInL{from{opacity:0;transform:translateX(-20px)}to{opacity:1;transform:none}}
 .rt-drawer-close{position:absolute;right:9px;top:6px;border:0;background:transparent;color:var(--text-2);font-size:21px;line-height:1;cursor:pointer}
 .rt-dt{padding-right:26px;font-size:15.5px;font-weight:700;letter-spacing:-.01em}
 .rt-dr{margin-top:7px;color:var(--text-2);font-size:11.5px;line-height:1.7}
@@ -4438,7 +4451,7 @@ ${shellPane('runtime', {
 .rt-group{padding:2px 10px 6px;margin:0 -10px;border-radius:9px;transition:background .25s,box-shadow .25s}
 .rt-group.is-focus{background:color-mix(in srgb,var(--accent) 5%,transparent);box-shadow:inset 3px 0 0 var(--accent)}
 .rt-group .sect-t{margin-top:14px}
-@media(max-width:1120px){.rt-cols{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 26px}}
+@media(max-width:1120px){.rt-cols{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 26px}.rt-drawer{position:static;width:auto;max-height:none;margin-top:14px;box-shadow:none;backdrop-filter:none;background:color-mix(in srgb,var(--accent) 3%,var(--surface))}.rt-drawer.on.at-right,.rt-drawer.on.at-left{left:auto;right:auto;animation:rtIn .2s cubic-bezier(.16,1,.3,1)}@keyframes rtIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}}
 @media(max-width:640px){.rt-cols{grid-template-columns:1fr;gap:14px}.rtrow-l{min-width:0;flex:1 0 100%}}
 </style>`,
   })}
