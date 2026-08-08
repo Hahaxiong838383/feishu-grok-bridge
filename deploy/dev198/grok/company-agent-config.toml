@@ -1,0 +1,12 @@
+[models]
+default = "cpa-grok-4-5"
+
+[model.cpa-grok-4-5]
+model = "grok-4.5"
+base_url = "https://api-direct.hahaxiong.top/v1"
+name = "Grok 4.5 via CPA"
+description = "Company H Engine model through CPA OpenAI-compatible gateway"
+env_key = "CPA_API_KEY"
+api_backend = "chat_completions"
+context_window = 262144
+max_completion_tokens = 8192

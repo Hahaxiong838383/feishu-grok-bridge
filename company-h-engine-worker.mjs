@@ -6,7 +6,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export const COMPANY_H_ENGINE_WORKER_VERSION = '2026-08-08.2'
+export const COMPANY_H_ENGINE_WORKER_VERSION = '2026-08-08.3'
 
 function required(value, name, minLength = 1) {
   const text = String(value || '').trim()
@@ -26,9 +26,11 @@ async function exists(file, mode = fsConstants.F_OK) {
 export function loadWorkerConfig(env = process.env) {
   const home = String(env.H_ENGINE_WORKER_HOME || env.HOME || '/home/chuan')
   const credentialMode = String(env.H_ENGINE_WORKER_CREDENTIAL_MODE || 'existing-h-platform-oauth').trim()
-  if (!['existing-h-platform-oauth', 'company-dedicated-oauth'].includes(credentialMode)) {
+  if (!['existing-h-platform-oauth', 'company-dedicated-oauth', 'cpa-api-key'].includes(credentialMode)) {
     throw new Error('H_ENGINE_WORKER_CREDENTIAL_MODE is invalid')
   }
+  const provider = String(env.H_ENGINE_WORKER_PROVIDER || (credentialMode === 'cpa-api-key' ? 'cpa-openai-compatible' : 'xai-oauth')).trim()
+  const model = String(env.H_ENGINE_WORKER_MODEL || '').trim()
   return {
     host: String(env.H_ENGINE_WORKER_HOST || '127.0.0.1'),
     port: Math.max(1, Number(env.H_ENGINE_WORKER_PORT || 19090)),
@@ -37,6 +39,10 @@ export function loadWorkerConfig(env = process.env) {
     grokHome: String(env.GROK_HOME || `${home}/.grok`),
     home,
     credentialMode,
+    provider,
+    model,
+    grokModel: String(env.H_ENGINE_WORKER_GROK_MODEL || model).trim(),
+    apiKey: String(env.CPA_API_KEY || '').trim(),
     workspace: String(env.H_ENGINE_WORKER_WORKSPACE || '/srv/h-platform/company-agent-worker'),
     proxyUrl: String(env.H_ENGINE_WORKER_PROXY_URL || '').trim(),
     maxClockSkewMs: Math.max(10_000, Number(env.H_ENGINE_WORKER_MAX_CLOCK_SKEW_MS || 300_000)),
@@ -81,9 +87,22 @@ function authenticate({ headers, body, config, now }) {
 
 async function runtimeReady(config) {
   if (!(await exists(config.grokBin, fsConstants.X_OK))) return { ready: false, reason: 'grok_bin_missing' }
-  if (!(await exists(path.join(config.grokHome, 'auth.json'), fsConstants.R_OK))) return { ready: false, reason: 'grok_auth_missing' }
+  const credentialMode = config.credentialMode || 'existing-h-platform-oauth'
+  if (credentialMode === 'cpa-api-key') {
+    if (String(config.apiKey || '').length < 16) return { ready: false, reason: 'cpa_api_key_missing' }
+    if (!(await exists(path.join(config.grokHome, 'config.toml'), fsConstants.R_OK))) return { ready: false, reason: 'grok_config_missing' }
+    if (!config.grokModel || !config.model) return { ready: false, reason: 'grok_model_missing' }
+  } else if (!(await exists(path.join(config.grokHome, 'auth.json'), fsConstants.R_OK))) {
+    return { ready: false, reason: 'grok_auth_missing' }
+  }
   if (!(await exists(config.workspace, fsConstants.W_OK))) return { ready: false, reason: 'worker_workspace_missing' }
-  return { ready: true, credentialMode: config.credentialMode || 'existing-h-platform-oauth', workerVersion: COMPANY_H_ENGINE_WORKER_VERSION }
+  return {
+    ready: true,
+    credentialMode,
+    provider: config.provider || (credentialMode === 'cpa-api-key' ? 'cpa-openai-compatible' : 'xai-oauth'),
+    model: config.model || null,
+    workerVersion: COMPANY_H_ENGINE_WORKER_VERSION,
+  }
 }
 
 function runGrok({ prompt, config, spawnFn = spawn }) {
@@ -101,6 +120,7 @@ function runGrok({ prompt, config, spawnFn = spawn }) {
       '--output-format', 'plain',
       '--prompt-file', promptFile,
     ]
+    if (config.grokModel) args.unshift('--model', config.grokModel)
     const child = spawnFn(config.grokBin, args, {
       cwd: config.workspace,
       env: {
@@ -113,6 +133,7 @@ function runGrok({ prompt, config, spawnFn = spawn }) {
         NO_PROXY: '127.0.0.1,localhost,192.168.61.0/24,10.9.1.0/24,.feishu.cn',
         LANG: 'C.UTF-8',
         LC_ALL: 'C.UTF-8',
+        ...(config.apiKey ? { CPA_API_KEY: config.apiKey } : {}),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -198,7 +219,12 @@ export function createCompanyHEngineWorker({ config, spawnFn = spawn, now = () =
           ok: true,
           status: 'completed',
           reply,
-          runtime: { credentialMode: config.credentialMode || 'existing-h-platform-oauth', workerVersion: COMPANY_H_ENGINE_WORKER_VERSION },
+          runtime: {
+            credentialMode: config.credentialMode || 'existing-h-platform-oauth',
+            provider: config.provider || 'xai-oauth',
+            model: config.model || null,
+            workerVersion: COMPANY_H_ENGINE_WORKER_VERSION,
+          },
         })
       } finally {
         active -= 1
