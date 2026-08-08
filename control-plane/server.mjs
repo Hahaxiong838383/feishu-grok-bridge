@@ -44,6 +44,7 @@ import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
 import {
   discoverEndpointModels,
   endpointBindingAllowed,
+  normalizeContextWindow,
   resolveEndpointGate,
   resolveEndpointModel,
   validateEndpointUrl,
@@ -2348,6 +2349,8 @@ async function main() {
                   access: cred.xaiEndpoint.api_key,
                   base_url: cred.xaiEndpoint.base_url || xaiSub.baseUrl || '',
                   model,
+                  // 0 / 缺失 = 用户没设，执行面不写覆盖、由 grok 自己兜底
+                  context_window: Number(xaiSub.contextWindow) || 0,
                   candidates: (xaiSub.models || []).map((m) => m.id || m).filter(Boolean),
                 }
               : null
@@ -2703,6 +2706,7 @@ async function main() {
               baseUrl: subs.xai?.baseUrl || '',
               models: (subs.xai?.models || []).map((m) => m.id || m).filter(Boolean),
               current: user.grokEndpointModel || '',
+              contextWindow: Number(subs.xai?.contextWindow) || 0,
             },
           }),
         )
@@ -3087,6 +3091,8 @@ async function main() {
           if (!key || key.length < 8 || key.length > 512) {
             return json(res, 400, { ok: false, error: 'API key 为空或长度不合理' })
           }
+          const cw = normalizeContextWindow(body.contextWindow)
+          if (!cw.ok) return json(res, 400, { ok: false, error: cw.error })
           // GET /models 一石二鸟：既验活（401 = key 不对，且不花推理配额），
           // 又拿到这个网关真实可用的模型。拿不到列表就不许绑——自定义端点下
           // 没有「默认模型」这个概念可以兜底（见 resolveEndpointModel 注释）。
@@ -3099,6 +3105,7 @@ async function main() {
             needRebind: false,
             mode: 'endpoint',
             baseUrl: v.url,
+            contextWindow: cw.value,
             models: d.models,
             modelsAt: new Date().toISOString(),
           })
@@ -3129,6 +3136,25 @@ async function main() {
           await store.upsert(uid, { grokEndpointModel: picked })
           log('grok endpoint model', `uid=${uid}`, picked)
           return json(res, 200, { ok: true, model: picked })
+        }
+        /**
+         * 上下文窗口单改（绑定后可随时调，不用重填 key）。
+         * 空值 = 撤掉覆盖、回到引擎兜底，这是合法选择，不是「没填」。
+         */
+        if (req.method === 'POST' && p === '/api/endpoint-context') {
+          if (!endpointBindingAllowed(ENDPOINT_GATE, uid)) {
+            return json(res, 403, { ok: false, error: '这个功能还在灰度中，暂未对你开放' })
+          }
+          const st = subStateFor(store, user, 'xai')
+          if (st?.mode !== 'endpoint') {
+            return json(res, 400, { ok: false, error: '还没有绑定自定义接口地址' })
+          }
+          const body = await readBody(req)
+          const cw = normalizeContextWindow(body.contextWindow)
+          if (!cw.ok) return json(res, 400, { ok: false, error: cw.error })
+          await landSubState({ store }, uid, 'xai', { contextWindow: cw.value })
+          log('grok endpoint context window', `uid=${uid}`, String(cw.value || '(引擎默认)'))
+          return json(res, 200, { ok: true, contextWindow: cw.value })
         }
         /** 解绑自定义端点：清凭据 + 回到未绑定态（原有的 OAuth 绑定不受影响）。 */
         if (req.method === 'POST' && p === '/api/subscribe-endpoint-clear') {

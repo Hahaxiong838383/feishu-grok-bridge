@@ -15,6 +15,7 @@ import {
   discoverEndpointModels,
   endpointBindingAllowed,
   ipIsBlocked,
+  normalizeContextWindow,
   resolveEndpointGate,
   resolveEndpointModel,
   validateEndpointUrl,
@@ -233,4 +234,28 @@ test('模型钉定 · 自定义端点绝不兜底 grok-4.5（实测自动默认�
   assert.equal(resolveEndpointModel('grok-3-mini', pool), 'grok-3-mini')
   // 字符串数组形态也要认（存量 sub state 里存的是 {id} 对象，下发时是字符串）
   assert.equal(resolveEndpointModel('gpt-5.5', ['gpt-5.5']), 'gpt-5.5')
+})
+
+// ── v1.50.1：上下文窗口 ──────────────────────────────────────────────────
+//
+// 网关的 /models 不返回窗口大小，grok 在自定义端点模式下会落到兜底 256000。
+// 用户填错要**明确拒绝**，不能静默改成默认——「我填了 500000 但它按 256000 跑」
+// 这种失败没有任何外部信号，只表现为「它怎么老忘事」。
+
+test('上下文窗口 · 空值合法（= 用引擎兜底），非法值必须拒绝而不是静默取默认', () => {
+  for (const empty of ['', '   ', null, undefined]) {
+    const r = normalizeContextWindow(empty)
+    assert.equal(r.ok, true, `${JSON.stringify(empty)} 应视为「不设置」`)
+    assert.equal(r.value, 0)
+  }
+  for (const bad of ['abc', '50万', '1e6', '-1', '3.5', '500_000', '999', '2000001', ' 12 34 ']) {
+    const r = normalizeContextWindow(bad)
+    assert.equal(r.ok, false, `${bad} 必须被拒绝`)
+    assert.ok(r.error && r.error.length > 0, `${bad} 要给出可读的拒绝理由`)
+  }
+  // 正例锚：合法值必须原样通过，否则上面全绿也可能只是因为「什么都拒绝」
+  assert.deepEqual(normalizeContextWindow('500000'), { ok: true, value: 500000 })
+  assert.deepEqual(normalizeContextWindow(500000), { ok: true, value: 500000 })
+  assert.deepEqual(normalizeContextWindow('1000'), { ok: true, value: 1000 })
+  assert.deepEqual(normalizeContextWindow(' 262144 '), { ok: true, value: 262144 })
 })

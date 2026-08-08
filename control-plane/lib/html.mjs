@@ -4264,6 +4264,8 @@ ${shellPane('overview', {
         <input id="epurl" class="in" style="width:100%" placeholder="https://api.example.com/v1" value="${escapeHtml(eb.baseUrl || '')}">
         <div class="tiny" style="margin:8px 0 6px">API key（加密保存，不会回显，也不会写到执行机磁盘上）</div>
         <input id="epkey" class="in" type="password" style="width:100%" placeholder="粘贴 key" autocomplete="off">
+        <div class="tiny" style="margin:8px 0 6px">上下文窗口（可选，token 数）。自定义接口不会告诉平台这个值，不填就按引擎兜底的 256000 算——比真实值小的话，对话会提前一半被自动压缩，而且没有任何提示。例：grok-4.5 填 <span class="mono">500000</span>。</div>
+        <input id="epcw" class="in" type="text" inputmode="numeric" style="width:100%" placeholder="留空 = 用引擎默认 256000" value="${eb.contextWindow ? String(eb.contextWindow) : ''}">
         <div style="margin-top:8px;display:flex;align-items:center;gap:8px">
           <button class="btn sm" onclick="epSubmit()">验证并保存</button>
           <button class="btn ghost sm" onclick="epOpen()">取消</button>
@@ -4300,11 +4302,16 @@ ${shellPane('overview', {
           return '<div class="tiny" style="margin-top:9px">模型：绑定的接口没返回模型列表，请重新绑定</div>'
         }
         const chosen = eb.current || ''
+        const cw = Number(eb.contextWindow) || 0
         return `<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
       <select onchange="setEndpointModel(this.value)">
         <option value=""${chosen ? '' : ' selected'}>请选择（必选）</option>
         ${list.map((id) => `<option value="${escapeHtml(id)}"${chosen === id ? ' selected' : ''}>${escapeHtml(id)}</option>`).join('')}
-      </select><span class="tiny" id="epmMsg">${chosen ? '' : '自定义接口没有默认模型，选一个才能开始用'}</span></div>`
+      </select><span class="tiny" id="epmMsg">${chosen ? '' : '自定义接口没有默认模型，选一个才能开始用'}</span></div>
+    <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">上下文窗口</span>
+      <input id="epcw2" class="in" type="text" inputmode="numeric" style="width:130px" placeholder="留空=256000" value="${cw ? String(cw) : ''}">
+      <button class="btn ghost sm" onclick="setEndpointContext()">保存</button>
+      <span class="tiny" id="epcwMsg">${cw ? '当前按 ' + cw + ' token 算自动压缩' : '未设置，按引擎兜底 256000 算——比真实窗口小的话会白白少用一半上下文'}</span></div>`
       }
       if (engine === 'xai') {
         const gm = extras.grokModel || {}
@@ -4602,7 +4609,7 @@ async function epSubmit() {
   if (!key) { msg.textContent = '请粘贴 API key'; return }
   msg.textContent = '正在验证…'
   try {
-    const r = await api('/api/subscribe-endpoint', { url: url, key: key })
+    const r = await api('/api/subscribe-endpoint', { url: url, key: key, contextWindow: document.getElementById('epcw').value.trim() })
     if (r.ok) {
       msg.textContent = '绑定成功，读到 ' + (r.models || []).length + ' 个模型，请在下面选一个'
       setTimeout(function () { location.reload() }, 1200)
@@ -4623,6 +4630,18 @@ async function setEndpointModel(m) {
   try {
     const r = await api('/api/endpoint-model', { model: m })
     el.textContent = r.ok ? '已切换为 ' + m + '，下一个任务生效' : (r.error || '失败')
+  } catch (e) { el.textContent = '网络错误：' + e.message }
+}
+async function setEndpointContext() {
+  const el = document.getElementById('epcwMsg')
+  const v = document.getElementById('epcw2').value.trim()
+  el.textContent = '保存中…'
+  try {
+    const r = await api('/api/endpoint-context', { contextWindow: v })
+    if (!r.ok) { el.textContent = r.error || '保存失败'; return }
+    el.textContent = r.contextWindow
+      ? '已设为 ' + r.contextWindow + ' token，下一个任务生效'
+      : '已清空，回到引擎兜底 256000'
   } catch (e) { el.textContent = '网络错误：' + e.message }
 }
 function renderGrokModelState(state) {

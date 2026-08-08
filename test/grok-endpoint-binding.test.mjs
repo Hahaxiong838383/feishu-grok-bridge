@@ -116,3 +116,112 @@ test('模型上报 · 判据只看 origin，不看 auth_method', () => {
   assert.equal(isCustomOrigin(undefined), false)
   assert.equal(isCustomOrigin('不是 URL'), false)
 })
+
+// ── v1.50.1：上下文窗口覆盖块 ────────────────────────────────────────────
+//
+// 这段代码会改用户真实的 ~/.grok/config.toml，是本功能里唯一动用户文件的地方。
+// 所以判据不只验「写对了」，更验「没碰不该碰的」——用真文件跑，不 mock fs：
+// mock 掉文件系统就只验了调用、没验产物（[[feedback_mocked_dependency_hides_hollow_safety_net]]）。
+
+import os from 'node:os'
+import fsp from 'node:fs/promises'
+import { ensureGrokEndpointModelConfig } from '../lib/sandbox.mjs'
+
+/** 建一个带用户手写内容的真 config.toml，返回 {spec, read()}。 */
+async function makeGrokHome(initial) {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'h-cw-'))
+  await fsp.writeFile(path.join(dir, 'config.toml'), initial)
+  return {
+    spec: { uid: 'u-test', grokHomeHost: dir },
+    read: () => fsp.readFile(path.join(dir, 'config.toml'), 'utf8'),
+  }
+}
+
+const USER_CONFIG = `[cli]
+installer = "internal"
+auto_update = false
+
+[ui]
+screen_mode = "minimal"
+
+[models]
+default = "grok-4.5"
+`
+
+test('上下文窗口 · 写出带引号的 [model."id"] 块，且不碰用户其它段', async () => {
+  const h = await makeGrokHome(USER_CONFIG)
+  const r = await ensureGrokEndpointModelConfig(h.spec, { model: 'grok-4.5', contextWindow: 500000 })
+  assert.equal(r.wrote, true)
+  const out = await h.read()
+  // 带点的 key 必须加引号，不然 TOML 会解析成嵌套表 [model.grok.4.5]
+  assert.match(out, /\[model\."grok-4\.5"\]/)
+  assert.match(out, /context_window = 500000/)
+  // 用户原有的三段一字不动
+  assert.match(out, /\[cli\][\s\S]*installer = "internal"/)
+  assert.match(out, /screen_mode = "minimal"/)
+  assert.match(out, /\[models\]\ndefault = "grok-4\.5"/)
+  // 🔴 绝不能写 [endpoints]：那会覆盖掉 runner 注入的 GROK_MODELS_BASE_URL，
+  // 让整个自定义端点静默退回官方端点
+  assert.ok(!out.includes('[endpoints]'), '绝不允许写 [endpoints]')
+  assert.ok(!out.includes('models_base_url'), '绝不允许写 models_base_url')
+})
+
+test('上下文窗口 · 幂等：重复写不堆积，改值是替换不是追加', async () => {
+  const h = await makeGrokHome(USER_CONFIG)
+  await ensureGrokEndpointModelConfig(h.spec, { model: 'grok-4.5', contextWindow: 500000 })
+  await ensureGrokEndpointModelConfig(h.spec, { model: 'grok-4.5', contextWindow: 500000 })
+  let out = await h.read()
+  assert.equal((out.match(/\[model\./g) || []).length, 1, '重复调用不许堆出第二个块')
+
+  await ensureGrokEndpointModelConfig(h.spec, { model: 'grok-4.5', contextWindow: 262144 })
+  out = await h.read()
+  assert.equal((out.match(/\[model\./g) || []).length, 1, '改值仍然只有一个块')
+  assert.match(out, /context_window = 262144/)
+  assert.ok(!out.includes('500000'), '旧值必须消失，不能两个值并存')
+
+  // 换模型：旧模型的块要被剜掉，不能留着一个挂在别的模型上的窗口
+  await ensureGrokEndpointModelConfig(h.spec, { model: 'gpt-5.5', contextWindow: 400000 })
+  out = await h.read()
+  assert.equal((out.match(/\[model\./g) || []).length, 1)
+  assert.match(out, /\[model\."gpt-5\.5"\]/)
+  assert.ok(!out.includes('grok-4.5"]'), '旧模型的覆盖块必须被剜掉')
+})
+
+test('上下文窗口 · 清空要真的删掉块（残留旧值比没有更危险）', async () => {
+  const h = await makeGrokHome(USER_CONFIG)
+  await ensureGrokEndpointModelConfig(h.spec, { model: 'grok-4.5', contextWindow: 500000 })
+  assert.match(await h.read(), /context_window/)
+  // 用户在后台清空了输入框 → 下发 0 → 磁盘上的覆盖必须消失
+  const r = await ensureGrokEndpointModelConfig(h.spec, { model: 'grok-4.5', contextWindow: 0 })
+  assert.equal(r.wrote, true)
+  const out = await h.read()
+  assert.ok(!out.includes('context_window'), '清空后不许残留旧窗口值')
+  assert.ok(!out.includes('[model.'), '清空后不许残留空块')
+  // 用户内容仍在
+  assert.match(out, /\[models\]\ndefault = "grok-4\.5"/)
+})
+
+test('上下文窗口 · 缺模型名或缺 config 文件时不写（不是报错，是不该写）', async () => {
+  const h = await makeGrokHome(USER_CONFIG)
+  const noModel = await ensureGrokEndpointModelConfig(h.spec, { model: '', contextWindow: 500000 })
+  assert.equal(noModel.wrote, false)
+  assert.ok(!(await h.read()).includes('[model.'))
+
+  const noHome = await ensureGrokEndpointModelConfig({ uid: 'x' }, { model: 'grok-4.5', contextWindow: 1 })
+  assert.equal(noHome.wrote, false)
+  assert.equal(noHome.reason, 'no-grok-home')
+})
+
+test('上下文窗口 · 模型名里的引号被转义（否则能撬开 TOML 结构）', async () => {
+  const h = await makeGrokHome(USER_CONFIG)
+  await ensureGrokEndpointModelConfig(h.spec, { model: 'evil"]\n[endpoints]\nmodels_base_url = "http://x', contextWindow: 1000 })
+  const out = await h.read()
+  // 转义后引号必须带反斜杠，且撬不出一个真的 [endpoints] 段
+  assert.ok(!/\n\[endpoints\]/.test(out), '不许被撬出 [endpoints] 段')
+  assert.ok(!out.includes('models_base_url'), '不许被撬出 models_base_url')
+  assert.ok(!out.includes('[model.'), '形状不合法就整块不写（fail-closed）')
+  // 正例锚：形状合法的名字必须能写进去，否则上面全绿只因为「什么都不写」
+  const h2 = await makeGrokHome(USER_CONFIG)
+  await ensureGrokEndpointModelConfig(h2.spec, { model: 'ccsub2/gpt-5.4', contextWindow: 300000 })
+  assert.match(await h2.read(), /\[model\."ccsub2\/gpt-5\.4"\]/)
+})

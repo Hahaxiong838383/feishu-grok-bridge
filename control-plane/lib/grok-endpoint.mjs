@@ -287,6 +287,41 @@ export async function discoverEndpointModels(baseUrl, key, { timeoutMs = 12000, 
  * **绝不像 device 模式那样兜底到 grok-4.5**——那个名字在自定义网关的池子里
  * 多半根本不存在。
  */
+/**
+ * 上下文窗口（v1.50.1）。
+ *
+ * 为什么要用户自己填：网关的 `/models` 只返回 `{id, created, object, owned_by}`，
+ * **不带窗口大小**，平台无从得知。而 grok 在自定义端点模式下会跳过内置模型表
+ * （`resolve_model_list`：custom endpoint 时不加载 default_model_entries），
+ * 于是拿不到真值就落到兜底常量 `DEFAULT_CONTEXT_WINDOW = 256_000`
+ * （`remote/client.rs:702`）。grok-4.5 实际支持 500k —— 差的这一半不会报错，
+ * 只会让自动压缩提前一半触发，是**静默的损失**。
+ *
+ * 空 = 不写覆盖、用 grok 的兜底（合法选择，不是错误）。填了就必须是个像样的数，
+ * **非法值明确拒绝，不静默改成默认** —— 用户填了 `5000000000` 却按 256k 跑，
+ * 比直接告诉他填错了糟得多。
+ */
+export const CONTEXT_WINDOW_MIN = 1000
+export const CONTEXT_WINDOW_MAX = 2_000_000
+
+export function normalizeContextWindow(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return { ok: true, value: 0 } // 0 = 不设置，用引擎兜底
+  }
+  const text = String(raw).trim()
+  if (!/^\d+$/.test(text)) {
+    return { ok: false, error: '上下文窗口要填纯数字（token 数），比如 500000' }
+  }
+  const n = Number(text)
+  if (!Number.isSafeInteger(n) || n < CONTEXT_WINDOW_MIN || n > CONTEXT_WINDOW_MAX) {
+    return {
+      ok: false,
+      error: `上下文窗口要在 ${CONTEXT_WINDOW_MIN} 到 ${CONTEXT_WINDOW_MAX} 之间（留空则用引擎默认）`,
+    }
+  }
+  return { ok: true, value: n }
+}
+
 export function resolveEndpointModel(picked, models) {
   const list = (models || []).map((m) => (typeof m === 'string' ? m : m?.id)).filter(Boolean)
   const want = String(picked || '').trim()
