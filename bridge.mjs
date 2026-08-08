@@ -25,10 +25,12 @@ import { createAppPlacementLease, shouldUseAppPlacement } from './lib/app-placem
 import { createSafeLarkLogger, installSafeProcessHandlers, safeFormat } from './lib/safe-logger.mjs'
 import {
   buildAllowSet,
+  ctxVolatileChanged,
   filterUsersForExecutionSite,
   loadAllCredentials,
   loadUserRegistry,
   mergeControlUsers,
+  patchVolatileCtx,
   selectApps,
   usersFilePath,
   usersRootPath,
@@ -5710,6 +5712,16 @@ async function main() {
         log('hot-reload restart metadata', h.appId, `uid=${target.ctx.uid}`)
         await stopHandle(h)
         await startAndConnect(target.cred, target.ctx)
+      } else if (ctxVolatileChanged(h.ctx, target.ctx)) {
+        // v1.50.5：模型/端点这几个字段用户在后台随手就改，为它重启 App 会掉
+        // WS、重建记忆骨架，代价远大于收益。它们的消费方（「什么模型」卡片、
+        // ensureGrokModelPin）都是**用时才读** ctx，所以原地补丁即刻生效。
+        //
+        // 不补的后果（2026-08-08 真机）：runner 每任务向控制面拉凭据、跑的是
+        // 新模型（对），而卡片和 config.toml 钉定读启动时的 ctx、报的是旧模型。
+        // **执行对、自述错**——比整个功能坏掉更难发现。
+        const diff = patchVolatileCtx(h.ctx, target.ctx)
+        log('hot-patch model fields', h.appId, `uid=${target.ctx.uid}`, diff.join(' '))
       }
     }
     // 新增激活

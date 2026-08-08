@@ -313,3 +313,45 @@ test('user-sync · 全链断言：控制面下发 → 合并 → userCtx，四�
   assert.equal(dctx.endpointMode, false)
   assert.equal(dctx.grokModel, 'grok-4.3', 'device 模式的老字段不能被顺手改坏')
 })
+
+// ── v1.50.5：后台改模型后，运行中的 App 必须立刻跟上 ────────────────────
+//
+// 真机事故（2026-08-08 23:32）：川哥在后台把模型换成 gpt-5.6-luna，users.json
+// 5 秒后就同步好了，但热加载只认 engine/org/元数据，运行中的 App 没有任何
+// 机制更新自己的 ctx。结果 runner 每任务向控制面拉凭据、**跑的是新模型（对）**，
+// 而「什么模型」卡片和 ensureGrokModelPin 读启动时的 ctx、**报的是旧模型（错）**。
+// 执行对、自述错 —— 比整个功能坏掉更难发现，因为每一层看自己都是正常的。
+
+import { ctxVolatileChanged, patchVolatileCtx, VOLATILE_CTX_FIELDS } from '../lib/app-registry.mjs'
+
+test('易变字段 · 改了模型必须被认出来，没改则不动（否则每轮同步都在打补丁）', () => {
+  const live = { uid: 'u-1', grokEndpointModel: 'grok-4.5', endpointMode: true, endpointHost: 'a.com', endpointContextWindow: 500000, grokModel: '' }
+  assert.equal(ctxVolatileChanged(live, { ...live }), false, '没变化不该触发补丁')
+  assert.equal(ctxVolatileChanged(live, { ...live, grokEndpointModel: 'gpt-5.6-luna' }), true)
+  assert.equal(ctxVolatileChanged(live, { ...live, endpointContextWindow: 262144 }), true)
+  assert.equal(ctxVolatileChanged(live, { ...live, endpointMode: false }), true)
+  // 正例锚：非易变字段的变化**不该**走这条路（它们要真重启，改这里会掩盖）
+  assert.equal(ctxVolatileChanged(live, { ...live, botName: '换了名字' }), false)
+  assert.equal(ctxVolatileChanged(live, { ...live, engine: 'kimi' }), false)
+})
+
+test('易变字段 · 必须原地改写（持有 ctx 引用的地方要立刻看到新值）', () => {
+  const live = { uid: 'u-1', grokEndpointModel: 'grok-4.5', endpointMode: true, endpointHost: 'a.com', endpointContextWindow: 0, grokModel: '' }
+  const holder = live // 模拟运行句柄持有的那个引用
+  const diff = patchVolatileCtx(live, { ...live, grokEndpointModel: 'gpt-5.6-luna', endpointContextWindow: 500000 })
+  assert.equal(holder.grokEndpointModel, 'gpt-5.6-luna', '必须原地改，不能返回新对象')
+  assert.equal(holder.endpointContextWindow, 500000)
+  assert.equal(diff.length, 2, '差异要记下来，日志里能看出改了什么')
+  assert.ok(diff.some((d) => d.includes('grok-4.5→gpt-5.6-luna')), '日志要带前后值')
+  // 不在易变集合里的字段不许被顺手改掉
+  patchVolatileCtx(live, { ...live, botName: '不该被改' })
+  assert.equal(live.botName, undefined, '补丁只许碰易变字段')
+})
+
+test('易变字段 · 集合本身就是契约：漏一个字段就会重现这次事故', () => {
+  // 卡片与 ensureGrokModelPin 实际读的就是这几个。任何一个漏进集合，
+  // 用户改了它之后运行中的 App 就永远看不到 —— 正是本次事故的形状。
+  for (const k of ['grokModel', 'grokEndpointModel', 'endpointMode', 'endpointHost', 'endpointContextWindow']) {
+    assert.ok(VOLATILE_CTX_FIELDS.includes(k), `${k} 必须在易变字段集合里`)
+  }
+})
