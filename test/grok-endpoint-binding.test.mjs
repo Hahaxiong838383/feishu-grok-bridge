@@ -236,7 +236,7 @@ test('上下文窗口 · 模型名里的引号被转义（否则能撬开 TOML �
 // 计数非零就放行了——可那个非零来自 userCtx，缺陷在同一文件的另一个函数里。
 // 判据的作用域（文件）比缺陷的作用域（函数）大，于是恒绿。
 
-import { mergeControlUsers } from '../lib/app-registry.mjs'
+import { mergeControlUsers, userCtx } from '../lib/app-registry.mjs'
 
 const REMOTE = {
   uid: 'u-1',
@@ -291,4 +291,25 @@ test('user-sync · 未绑端点时四字段是明确的空值，不是 undefined
   }
   assert.equal(u.endpointMode, false)
   assert.equal(u.endpointContextWindow, 0)
+})
+
+test('user-sync · 全链断言：控制面下发 → 合并 → userCtx，四字段一路活着', () => {
+  // ⚠️ 这条是本组的主判据，前面那些单跳断言只是定位用。
+  // 真实事故连栽两轮，就是因为只测单跳：这条链上有**四个**逐字段白名单
+  // （控制面 /internal/users → mergeControlUsers 两分支 → loadUserRegistry
+  // 归一化 → userCtx）。补了三个漏第四个，users.json 里字段在、ctx 拿到的是空，
+  // 卡片照旧显示错的，全程零报错。只有端到端断言能抓住「随便哪一跳丢了」。
+  for (const local of [[], [{ uid: 'u-1', appId: 'cli_x' }]]) {
+    const [merged] = mergeControlUsers(local, [REMOTE])
+    const ctx = userCtx(merged)
+    assert.equal(ctx.grokEndpointModel, 'gpt-5.5', `本地${local.length ? '有' : '无'}该 uid 时端点模型丢了`)
+    assert.equal(ctx.endpointMode, true, `本地${local.length ? '有' : '无'}该 uid 时 endpointMode 丢了`)
+    assert.equal(ctx.endpointHost, 'api.example.com')
+    assert.equal(ctx.endpointContextWindow, 500000)
+  }
+  // 正例锚：device 模式（未绑端点）必须得到明确的假值，不是 undefined
+  const [d] = mergeControlUsers([], [{ ...REMOTE, endpointMode: false, grokEndpointModel: '', endpointHost: '', endpointContextWindow: 0, grokModel: 'grok-4.3' }])
+  const dctx = userCtx(d)
+  assert.equal(dctx.endpointMode, false)
+  assert.equal(dctx.grokModel, 'grok-4.3', 'device 模式的老字段不能被顺手改坏')
 })
