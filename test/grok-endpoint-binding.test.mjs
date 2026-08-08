@@ -225,3 +225,70 @@ test('上下文窗口 · 模型名里的引号被转义（否则能撬开 TOML �
   await ensureGrokEndpointModelConfig(h2.spec, { model: 'ccsub2/gpt-5.4', contextWindow: 300000 })
   assert.match(await h2.read(), /\[model\."ccsub2\/gpt-5\.4"\]/)
 })
+
+// ── v1.50.3：字段必须穿过每一跳 ──────────────────────────────────────────
+//
+// 真实事故（2026-08-08）：端点四字段在控制面加了、在 userCtx 加了，唯独漏了中间
+// 的 mergeControlUsers —— 那是个**逐字段硬编码白名单**。结果控制面查得到、执行面
+// 永远是空，卡片一直显示「xAI 通道 / 平台默认」，而且不报任何错。
+//
+// 我当时还做过「每一环都有这个字段」的检查，按**文件**数命中，app-registry.mjs
+// 计数非零就放行了——可那个非零来自 userCtx，缺陷在同一文件的另一个函数里。
+// 判据的作用域（文件）比缺陷的作用域（函数）大，于是恒绿。
+
+import { mergeControlUsers } from '../lib/app-registry.mjs'
+
+const REMOTE = {
+  uid: 'u-1',
+  name: 'N',
+  openId: 'ou_x',
+  appId: 'cli_x',
+  engine: 'grok',
+  active: true,
+  role: 'member',
+  executionSite: 'dev198',
+  grokModel: '',
+  grokEndpointModel: 'gpt-5.5',
+  endpointMode: true,
+  endpointHost: 'api.example.com',
+  endpointContextWindow: 500000,
+}
+
+test('user-sync · 端点四字段必须活着穿过 mergeControlUsers', () => {
+  // 分支一：本地已有该 uid（存量用户）
+  const [existing] = mergeControlUsers([{ uid: 'u-1', appId: 'cli_x' }], [REMOTE])
+  assert.equal(existing.grokEndpointModel, 'gpt-5.5', '端点模型被合并丢掉了')
+  assert.equal(existing.endpointMode, true, 'endpointMode 被合并丢掉了')
+  assert.equal(existing.endpointHost, 'api.example.com')
+  assert.equal(existing.endpointContextWindow, 500000)
+
+  // 分支二：本地没有该 uid（新用户）
+  const [fresh] = mergeControlUsers([], [REMOTE])
+  assert.equal(fresh.grokEndpointModel, 'gpt-5.5')
+  assert.equal(fresh.endpointMode, true)
+  assert.equal(fresh.endpointHost, 'api.example.com')
+  assert.equal(fresh.endpointContextWindow, 500000)
+})
+
+test('user-sync · 两个分支的字段集必须完全一致（漏一处=按注册时间分裂）', () => {
+  const [existing] = mergeControlUsers([{ uid: 'u-1', appId: 'cli_x' }], [REMOTE])
+  const [fresh] = mergeControlUsers([], [REMOTE])
+  // 这条是通用护栏：以后任何人往其中一个分支加字段而忘了另一个，这里就红。
+  assert.deepEqual(
+    Object.keys(existing).sort(),
+    Object.keys(fresh).sort(),
+    'mergeControlUsers 两个分支产出的字段集不一致',
+  )
+})
+
+test('user-sync · 未绑端点时四字段是明确的空值，不是 undefined', () => {
+  // undefined 会让 JSON.stringify 直接省略该键，下游拿不到就退回旧行为，
+  // 且「字段不存在」和「字段为假」在排查时长得一样
+  const [u] = mergeControlUsers([], [{ ...REMOTE, grokEndpointModel: '', endpointMode: false, endpointHost: '', endpointContextWindow: 0 }])
+  for (const k of ['grokEndpointModel', 'endpointMode', 'endpointHost', 'endpointContextWindow']) {
+    assert.ok(k in u, `${k} 必须在场`)
+    assert.notEqual(u[k], undefined, `${k} 不能是 undefined`)
+  }
+  assert.equal(u.endpointMode, false)
+  assert.equal(u.endpointContextWindow, 0)
+})
