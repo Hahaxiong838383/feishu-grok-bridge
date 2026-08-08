@@ -34,6 +34,7 @@ test('真模板 incident-recovered 能加载、能渲染、不留占位符', asy
   assert.equal(template.templateId, 'incident-recovered')
 
   const payload = renderTemplate(template, {
+    startedAt: Date.parse('2026-08-08T01:55:27Z'), // 北京时间 09:55
     recoveredAt: Date.parse('2026-08-08T01:59:00Z'), // 北京时间 09:59
     downtime: 213_000, // 那次真事故的时长
   })
@@ -46,6 +47,34 @@ test('真模板 incident-recovered 能加载、能渲染、不留占位符', asy
   }
 })
 
+// 验收基准是**需求原文**，不是我自己写的「预期结果」——H-0029 就是栽在这里
+//（[[feedback_acceptance_baseline_must_be_the_requirement]]）。H-0080 原文：
+// 「讲清什么时候断的、断了多久、影响了什么、现在是否已恢复」——四个硬词各配一条。
+test('卡面覆盖需求原文的四件事：何时断 / 断多久 / 影响什么 / 现在是否恢复', async () => {
+  const template = await realLoader.load('incident-recovered')
+  const payload = renderTemplate(template, {
+    startedAt: Date.parse('2026-08-08T01:55:27Z'),
+    recoveredAt: Date.parse('2026-08-08T01:59:00Z'),
+    downtime: 213_000,
+  })
+  const card = [payload.title, payload.purpose, payload.expectedEffect].join('\n')
+
+  assert.match(card, /2026-08-08 09:55（北京时间）/, '缺「什么时候断的」——起点不能让用户拿恢复时刻减时长自己算')
+  assert.match(card, /3 分 33 秒/, '缺「断了多久」')
+  assert.match(card, /没有收到回复|没办完/, '缺「影响了什么」——要说清这段时间用户的消息怎么了')
+  assert.match(card, /恢复/, '缺「现在是否已恢复」')
+
+  // 反向锚：把起点参数换成另一个时刻，卡面必须跟着变。
+  // 没有这条，上面那句 09:55 也可能是被别处的字符串碰巧匹配到的。
+  const other = renderTemplate(template, {
+    startedAt: Date.parse('2026-08-08T03:11:00Z'),
+    recoveredAt: Date.parse('2026-08-08T03:20:00Z'),
+    downtime: 540_000,
+  })
+  assert.match(other.purpose, /2026-08-08 11:11（北京时间）/)
+  assert.ok(!other.purpose.includes('09:55'), '起点没有真的参与渲染')
+})
+
 test('真模板渲染产物能原样存进控制面 store —— 一个字都不许被静默截断', async () => {
   // 不硬编码 40/100/120：那些上限在 normalizeAnnouncement 里内联，钉死数字迟早腐烂。
   // 改为让**真 store** 跑一遍，再逐字对撞——超长会被 text(value,max) 悄悄砍掉，
@@ -54,7 +83,12 @@ test('真模板渲染产物能原样存进控制面 store —— 一个字都不
     const template = await realLoader.load('incident-recovered')
     const rendered = renderTemplate(
       template,
-      { recoveredAt: Date.parse('2026-08-08T01:59:00Z'), downtime: 3_800_000 }, // 1 小时 3 分 20 秒，取最长形态
+      {
+        // 取最长形态：两个完整时间戳（各 22 字）+ 小时级时长，逼近 purpose 的上限
+        startedAt: Date.parse('2026-08-08T00:56:00Z'),
+        recoveredAt: Date.parse('2026-08-08T01:59:00Z'),
+        downtime: 3_800_000, // 1 小时 3 分 20 秒
+      },
       { announcementId: 'incident.dev198.20260808t015530z', audience: { uids: ['u-test'] } },
     )
 

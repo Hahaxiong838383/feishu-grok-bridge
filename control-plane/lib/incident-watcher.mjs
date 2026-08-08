@@ -172,7 +172,9 @@ export function createIncidentWatcher({
     const template = await loadTemplate()
     const payload = render(
       template,
-      { recoveredAt, downtime: downtimeMs },
+      // 需求原文的四个硬词：什么时候断的 / 断了多久 / 影响了什么 / 现在是否已恢复。
+      // startedAt 不能省成「用恢复时刻减时长自己算」——那是让用户做算术。
+      { startedAt: entry.startedAt, recoveredAt, downtime: downtimeMs },
       {
         // 身份由**事件**推出（站点 + 中断开始时刻），不是发布时刻——
         // 这样重跑、控制面重启后重放都命中同一个 id，控制面按 id 幂等即不会重发。

@@ -100,6 +100,9 @@ test('真中断（同一 instanceId）超过 60 秒 → 发布，且 downtime �
   // 两边一起错还会一起通过。
   assert.equal(card.announcementId, 'incident.dev198.20260808T000000z')
   assert.match(card.purpose, /1 分 50 秒/, 'downtime 应为 110s，说明起点用的是 renewedAt 不是发现时刻')
+  // 卡面上的「什么时候断的」必须等于判定出的中断起点（base=00:00:00Z=北京 08:00），
+  // 而不是发现时刻（+90s）。两者只差一分半，纯看时长看不出来。
+  assert.match(card.purpose, /2026-08-08 08:00（北京时间）/, '卡面起点不是判定起点')
   assert.deepEqual(card.audience.uids, ['u-1'])
 })
 

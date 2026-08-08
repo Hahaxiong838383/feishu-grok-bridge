@@ -2757,88 +2757,261 @@ function hWhen(iso,withDate){
 `
 
 const MEMORY_JS = TIME_JS + `
-// ── 「它怎么工作」面板（用户侧白盒）──────────────────────────────
+// ── 「它怎么工作」白盒画板（用户侧）──────────────────────────────
 // 与管理台那份的差别不只是措辞：engine.bin 这类内部路径**服务端就不下发**。
 // 这里的职责是把实测结果翻译成用户能据以行动的话——每一项都要回答
 // 「这对我意味着什么」，而不是把字段名列出来。
+//
+// v1.45.0 起从平铺清单改成画板（对齐管理台架构 Tab 的那套视觉语言）：
+// 清单能回答「这一项好不好」，回答不了「它在整件事的哪一步、坏了会波及谁」。
+// 节点＝一次任务真实经过的环节，连线＝谁把什么喂给谁，点一下高亮上下游。
+// 清单没删——挪到画板下面当逐项明细，点节点会滚过去并高亮对应那组。
+const RT_ST={ok:['正常','b-ok'],warn:['要注意','b-pend'],bad:['有问题','b-warn'],mute:['读不到','b-mute']}
+const RT_BANDS=['消息进来','你的专属实例','开工前它读到什么','跑起来','结果回到你手上']
+let RT_NODES=[],RT_EDGES=[],RT_SEL='',RT_BOUND=false
+
+function rtNode(id){for(let i=0;i<RT_NODES.length;i++)if(RT_NODES[i].id===id)return RT_NODES[i];return null}
+// 一行「标签 / 值 / 说明」。值本身可能来自执行机（文件名、skill 名），
+// 一律走 textContent —— memEl 内部就是 textContent，这里不许出现 innerHTML。
+function rtRow(label,value,warn,hint){
+  const d1=memEl('div','rtrow')
+  d1.append(memEl('div','rtrow-l',label))
+  const v=memEl('div','rtrow-v')
+  v.append(memEl('span',warn?'badge b-warn':null,value))
+  if(hint)v.append(memEl('div','rtrow-h',hint))
+  d1.append(v);return d1
+}
+function rtRelations(id){
+  const up=new Set(),down=new Set(),inc=new Set(),out=new Set()
+  if(id)RT_EDGES.forEach(function(e,i){
+    if(e.to===id){up.add(e.from);inc.add(i)}
+    if(e.from===id){down.add(e.to);out.add(i)}
+  })
+  return {up:up,down:down,inc:inc,out:out}
+}
+// 高亮：选中=强调色，上游=蓝，下游=紫，其余压暗。与架构画板同一套配色，
+// 两屏之间不用重新学一遍「蓝色是什么意思」。
+function rtApply(){
+  const rel=rtRelations(RT_SEL),has=Boolean(RT_SEL)
+  document.querySelectorAll('[data-rt-node]').forEach(function(el){
+    const id=el.dataset.rtNode,sel=id===RT_SEL,u=rel.up.has(id),d=rel.down.has(id)
+    el.classList.toggle('is-selected',sel);el.classList.toggle('is-up',u);el.classList.toggle('is-down',d)
+    el.classList.toggle('is-dim',has&&!(sel||u||d))
+    el.setAttribute('aria-pressed',sel?'true':'false')
+  })
+  document.querySelectorAll('[data-rt-edge]').forEach(function(g){
+    const i=Number(g.dataset.rtEdge),iin=rel.inc.has(i),iout=rel.out.has(i)
+    g.classList.toggle('is-in',iin);g.classList.toggle('is-out',iout)
+    g.classList.toggle('is-dim',has&&!(iin||iout))
+  })
+  document.querySelectorAll('[data-rt-group]').forEach(function(g){
+    g.classList.toggle('is-focus',has&&g.dataset.rtGroup===RT_SEL)
+  })
+  const hint=document.getElementById('rtHint')
+  if(hint){
+    const n=RT_SEL?rtNode(RT_SEL):null
+    hint.textContent=n?(n.label+'　上游 '+rel.up.size+' 环 · 下游 '+rel.down.size+' 环'):'点任意一环，看它读到什么、又交给谁'
+  }
+}
+// 连线端点按两个盒子的相对位置挑边：右侧走水平贝塞尔，下方走垂直贝塞尔，
+// 其余（回流，比如引擎把新记忆写回去）从底部绕。同一段代码要同时伺候
+// 桌面横排和手机竖排，所以不能写死方向。
+function rtPath(a,b){
+  if(b.x>=a.x+a.w-6){
+    const x1=a.x+a.w,y1=a.y+a.h/2,x2=b.x,y2=b.y+b.h/2,k=Math.max(24,(x2-x1)*0.5)
+    return 'M '+x1+' '+y1+' C '+(x1+k)+' '+y1+', '+(x2-k)+' '+y2+', '+x2+' '+y2
+  }
+  if(b.y>=a.y+a.h-6){
+    const x1=a.x+a.w/2,y1=a.y+a.h,x2=b.x+b.w/2,y2=b.y,k=Math.max(16,(y2-y1)*0.5)
+    return 'M '+x1+' '+y1+' C '+x1+' '+(y1+k)+', '+x2+' '+(y2-k)+', '+x2+' '+y2
+  }
+  const x1=a.x+a.w/2,y1=a.y+a.h,x2=b.x+b.w/2,y2=b.y+b.h,k=Math.max(22,Math.abs(x2-x1)*0.16)
+  return 'M '+x1+' '+y1+' C '+x1+' '+(y1+k)+', '+x2+' '+(y2+k)+', '+x2+' '+y2
+}
+// 布局是 CSS 说了算（响应式），所以坐标只能等排完版再量。
+// 面板没显示时 clientWidth 恒为 0，此时画出来的线全挤在原点——必须早退，
+// 等 h:tabchange 再画一次。
+function rtDraw(){
+  const board=document.getElementById('rtBoard'),svg=document.getElementById('rtLines'),g=document.getElementById('rtEdges')
+  if(!board||!svg||!g)return
+  const W=board.clientWidth,H=board.clientHeight
+  if(!W||!H)return
+  svg.setAttribute('width',W);svg.setAttribute('height',H);svg.setAttribute('viewBox','0 0 '+W+' '+H)
+  // 坐标一律用「相对画板的 rect 差值」，不用 offsetLeft/offsetTop：
+  // offset* 是相对 offsetParent 的，而 offsetParent 会随任何一个祖先加上
+  // position:relative 悄悄改变——真踩过一次：给列加了个 relative，所有线
+  // 缩成画板左边一束，而「坐标是否落在画板内」这类检查照样全绿（列内坐标更小）。
+  const base=board.getBoundingClientRect(),box={}
+  document.querySelectorAll('[data-rt-node]').forEach(function(el){
+    const r=el.getBoundingClientRect()
+    box[el.dataset.rtNode]={x:r.left-base.left,y:r.top-base.top,w:r.width,h:r.height}
+  })
+  g.replaceChildren()
+  const NS='http://www.w3.org/2000/svg'
+  RT_EDGES.forEach(function(e,i){
+    const a=box[e.from],b=box[e.to];if(!a||!b)return
+    const d=rtPath(a,b)
+    const grp=document.createElementNS(NS,'g')
+    grp.setAttribute('class','rt-edge-group');grp.dataset.rtEdge=String(i)
+    const halo=document.createElementNS(NS,'path');halo.setAttribute('class','rt-edge-halo');halo.setAttribute('d',d)
+    const p=document.createElementNS(NS,'path');p.setAttribute('class','rt-edge');p.setAttribute('d',d)
+    const t=document.createElementNS(NS,'title');t.textContent=e.label||'';p.append(t)
+    grp.append(halo,p);g.append(grp)
+  })
+  rtApply()
+}
+function rtOpen(id){
+  const n=rtNode(id);if(!n)return
+  RT_SEL=(RT_SEL===id)?'':id
+  const drawer=document.getElementById('rtDrawer'),body=document.getElementById('rtDrawerBody')
+  if(drawer&&body){
+    if(!RT_SEL){drawer.classList.remove('on');drawer.setAttribute('aria-hidden','true')}
+    else{
+      body.replaceChildren()
+      body.append(memEl('div','rt-dt',n.label))
+      if(n.role)body.append(memEl('div','rt-dr',n.role))
+      const rel=rtRelations(id)
+      const chips=(title,ids,cls)=>{
+        if(!ids.size)return
+        const wrap=memEl('div','rt-chips');wrap.append(memEl('span','rt-chips-t',title))
+        ids.forEach(function(x){
+          const nn=rtNode(x);if(!nn)return
+          const b=memEl('button','rt-chip '+cls,nn.label);b.type='button'
+          b.onclick=function(){rtOpen(x)}
+          wrap.append(b)
+        })
+        body.append(wrap)
+      }
+      chips('上游给它',rel.up,'up')
+      chips('它交给',rel.down,'down')
+      const rows=memEl('div','rt-drows')
+      ;(n.rows||[]).forEach(function(r){rows.append(rtRow(r[0],r[1],r[2],r[3]))})
+      if(!(n.rows||[]).length)rows.append(memEl('div','tiny','这一环没有可展示的实测项。'))
+      body.append(rows)
+      if(n.broken)body.append(memEl('div','rt-broken',n.broken))
+      drawer.classList.add('on');drawer.setAttribute('aria-hidden','false')
+    }
+  }
+  rtApply()
+  // 详情卡在画板下方，选中时可能正好在屏外——把它滚进来，不然点了像没反应
+  if(RT_SEL){
+    const dw=document.getElementById('rtDrawer')
+    if(dw&&dw.scrollIntoView)dw.scrollIntoView({behavior:'smooth',block:'nearest'})
+  }
+}
+// 重绘一律走这里：**先同步画一次，再排一次 rAF**。
+// 同步那次是保底——脚本里 shellTabJs 排在 rtLoad 之后（首屏面板还没 on，宽为 0），
+// 而页面处于后台时浏览器把 rAF 和 ResizeObserver 一起冻住，只挂 rAF ＝ 节点全在、
+// 一条线没有、控制台干干净净。rAF 那次负责等排版稳定后校正坐标。
+function rtSchedule(){rtDraw();requestAnimationFrame(rtDraw)}
+function rtBind(){
+  if(RT_BOUND)return
+  const board=document.getElementById('rtBoard');if(!board)return
+  // 委托挂在外层 card 上，不是画板上：详情卡已经挪到画板外面，
+  // 继续挂画板会让「关闭」和上下游 chip 一个都点不动。
+  const wrap=document.getElementById('rtWrap')||board
+  RT_BOUND=true
+  wrap.addEventListener('click',function(ev){
+    if(ev.target.closest('#rtDrawerClose')){RT_SEL='';const d=document.getElementById('rtDrawer');if(d){d.classList.remove('on');d.setAttribute('aria-hidden','true')}rtApply();return}
+    if(ev.target.closest('.rt-chip'))return
+    const el=ev.target.closest('[data-rt-node]')
+    if(el)rtOpen(el.dataset.rtNode)
+  })
+  window.addEventListener('resize',rtSchedule)
+  window.addEventListener('h:tabchange',function(ev){
+    if(ev.detail&&ev.detail.id==='runtime')rtSchedule()
+  })
+  // ResizeObserver 盯的是「盒子真的有尺寸了」这件事本身，不依赖谁来通知——
+  // 面板由隐藏转可见时它会补一次，事件路径漏了也兜得住。
+  if(window.ResizeObserver)new ResizeObserver(rtSchedule).observe(board)
+  // 回到前台未必带来尺寸变化，ResizeObserver 不一定补，所以显式再来一次。
+  document.addEventListener('visibilitychange',function(){if(!document.hidden)rtSchedule()})
+}
+// 画板本体：按 band 分列，节点进列，线等排完版再量坐标画。
+function rtRenderBoard(){
+  const cols=document.getElementById('rtCols');if(!cols)return
+  cols.replaceChildren()
+  RT_BANDS.forEach(function(band,bi){
+    const col=memEl('div','rt-col')
+    col.append(memEl('div','rt-band',band))
+    RT_NODES.filter(function(n){return n.band===bi}).forEach(function(n){
+      const b=memEl('button','rt-node');b.type='button';b.dataset.rtNode=n.id
+      b.setAttribute('aria-pressed','false')
+      const top=memEl('span','rt-node-top')
+      top.append(memEl('b',null,n.label))
+      const st=RT_ST[n.status]||RT_ST.mute
+      top.append(memEl('span','badge '+st[1],st[0]))
+      b.append(top)
+      b.append(memEl('span','rt-node-v',n.value||''))
+      if(n.note)b.append(memEl('span','rt-node-n',n.note))
+      col.append(b)
+    })
+    cols.append(col)
+  })
+  rtSchedule()
+}
+// 逐项明细：画板下面按环节分组，内容与旧版清单一字不差，只是归了组。
+function rtRenderList(){
+  const box=document.getElementById('rtBox');if(!box)return
+  box.replaceChildren()
+  RT_NODES.forEach(function(n){
+    if(!(n.rows||[]).length)return
+    const g=memEl('div','rt-group');g.dataset.rtGroup=n.id
+    const h=memEl('div','sect-t');h.append(memEl('span',null,n.label));g.append(h)
+    ;(n.rows||[]).forEach(function(r){g.append(rtRow(r[0],r[1],r[2],r[3]))})
+    box.append(g)
+  })
+}
 async function rtLoad(){
   const box=document.getElementById('rtBox'); if(!box) return
   const r=await fetch('/api/context'); const d=await r.json().catch(()=>null)
-  box.replaceChildren()
-  if(!d||!d.ok){ box.append(memEl('div','tiny','读取失败，稍后再试。')); return }
+  const fresh=document.getElementById('rtFresh')
+  if(!d||!d.ok){ box.replaceChildren(memEl('div','tiny','读取失败，稍后再试。')); return }
   const c=d.context
-  if(!c){ box.append(memEl('div','tiny','还没有数据 —— 跟你的助手说句话，它干完一轮活就会上报。')); return }
+  if(!c){ box.replaceChildren(memEl('div','tiny','还没有数据 —— 跟你的助手说句话，它干完一轮活就会上报。')); return }
 
-  const row=(label,value,warn,hint)=>{
-    const d1=memEl('div',null); d1.style.cssText='display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--line,#8882);align-items:baseline;flex-wrap:wrap'
-    const l=memEl('div','tiny',label); l.style.cssText='min-width:150px;opacity:.75'
-    const v=memEl('div',null); v.style.cssText='flex:1;min-width:180px;font-size:13px'
-    v.append(memEl('span',warn?'badge b-warn':null,value))
-    if(hint){ const h=memEl('div','tiny',hint); h.style.cssText='opacity:.7;margin-top:3px'; v.append(h) }
-    d1.append(l,v); return d1
-  }
-  const sect=(t)=>{ const h=memEl('div','sect-t'); h.append(memEl('span',null,t)); h.style.marginTop='14px'; return h }
+  // 新鲜度要显眼：这一整屏都是快照，用户得先知道它有多旧才能判断后面的内容
+  if(fresh)fresh.textContent='数据采集于 '+hWhen(c.generatedAt,true)+'　·　助手每干完一轮活会自动回传，通常一两分钟内更新'
 
-  // 新鲜度要显眼：这一整页都是快照，用户得先知道它有多旧才能判断后面的内容
-  const fresh=memEl('div','tiny','数据采集于 '+hWhen(c.generatedAt,true)
-    +'　·　助手每干完一轮活会自动回传，通常一两分钟内更新')
-  fresh.style.cssText='opacity:.75;margin-bottom:4px'
-  box.append(fresh)
-
-  box.append(sect('每次干活前它会读到什么'))
   const ch=c.conversationHead||{}, sp=c.systemPrompt||{}, ps=ch.profileSources||{}
-  const profileState=(p,emptyText)=>!p||!p.exists?'没有这份文件':(p.chars?('已生效（'+p.chars+' 字）'):emptyText)
-  box.append(row('人格设定 SOUL.md',
-    sp.soulExists?('已生效（'+sp.soulChars+' 字）'):'没有这份文件',
-    !sp.soulExists, sp.soulExists?'决定它怎么称呼你、说话风格、做事偏好。':'助手会用中性默认人格。'))
-  const ag=ch.agentsGlobal
   const managed=ch.agentsGlobal||ch.agentsWorkspace
-  box.append(row('通用约定 AGENTS.md',
-    profileState(ps.global,'文件存在，但你还没有填写约定'),
-    Boolean(ps.global&&!ps.global.exists), '不论使用哪种引擎，平台都会按该引擎的真实通道注入。'))
+  const sk=c.skills||{}, mm=c.memory||{}, tr=c.trace, fr=c.friction
+  const profileState=(p,emptyText)=>!p||!p.exists?'没有这份文件':(p.chars?('已生效（'+p.chars+' 字）'):emptyText)
+  const cnt=(v)=>v===null?'—':(v.length+' 个')
+
+  // 平台托管段落缺失是「注意」不是「有问题」：下一轮对话通常自己补回来
+  let managedRow=null,managedBad=false
   if(managed&&managed.blocks){
     const miss=Object.keys(managed.blocks).filter(k=>!managed.blocks[k])
-    if(miss.length) box.append(row('平台托管段落','有 '+miss.length+' 段缺失',true,'通常下一轮对话会自动补回来；一直不恢复请联系管理员。'))
-    else box.append(row('平台托管段落','完整',false,'记忆读写、身份声明、默认工作方法都装好了。'))
+    managedBad=miss.length>0
+    managedRow=miss.length
+      ?['平台托管段落','有 '+miss.length+' 段缺失',true,'通常下一轮对话会自动补回来；一直不恢复请联系管理员。']
+      :['平台托管段落','完整',false,'记忆读写、身份声明、默认工作方法都装好了。']
   }
-  box.append(row('工作区约定', profileState(ps.workspace,'文件存在，但你还没有填写约定'), false,
-    '只在当前工作目录生效的规矩。'))
-  box.append(row('它自己积累的规则', profileState(ps.rules,'还没有积累规则'), false,
-    '你纠正它之后，它会把教训写成规则存在这里。'))
 
-  box.append(sect('技能'))
-  const sk=c.skills||{}
-  const cnt=(v)=>v===null?'—':(v.length+' 个')
-  box.append(row('我自己的', cnt(sk.l2), false, '同名时你的版本优先。'))
-  box.append(row('部门共享的', cnt(sk.l1), false, sk.l1===null?'你的部门还没有共享技能库。':''))
-  box.append(row('平台提供的', cnt(sk.l0), false, ''))
-  if((sk.shadowedByL2||[]).length) box.append(row('被你的副本覆盖', sk.shadowedByL2.join('、'), false, ''))
-
-  box.append(sect('记忆'))
-  const mm=c.memory||{}
-  box.append(row('记忆功能',
-    mm.mcpConfigured===false?'没接上':(mm.mcpConfigured===null?'读不到':'正常'),
-    mm.mcpConfigured===false, mm.mcpConfigured===false?'助手现在完全没有跨对话记忆，请联系管理员。':'助手能跨对话记住事情。'))
-  box.append(row('自动记录',
-    mm.memoryEnabled===false?'没开':(mm.memoryEnabled===null?'读不到':'已开'),
-    mm.memoryEnabled===false, '关掉的话它不会自己攒记忆。'))
   const v=mm.vectors
-  if(v) box.append(row('按意思检索',
-    v.missing?(v.withVector+'/'+v.total+' 条可用'):('全部 '+v.total+' 条可用'),
-    Boolean(v.missing), v.missing?('有 '+v.missing+' 条还没建索引，助手按意思回忆时找不到它们——内容没丢，通常下次同步会补上。'):''))
+  const memRows=[
+    ['记忆功能', mm.mcpConfigured===false?'没接上':(mm.mcpConfigured===null?'读不到':'正常'), mm.mcpConfigured===false,
+      mm.mcpConfigured===false?'助手现在完全没有跨对话记忆，请联系管理员。':'助手能跨对话记住事情。'],
+    ['自动记录', mm.memoryEnabled===false?'没开':(mm.memoryEnabled===null?'读不到':'已开'), mm.memoryEnabled===false,
+      '关掉的话它不会自己攒记忆。'],
+  ]
+  if(v)memRows.push(['按意思检索',
+    v.missing?(v.withVector+'/'+v.total+' 条可用'):('全部 '+v.total+' 条可用'), Boolean(v.missing),
+    v.missing?('有 '+v.missing+' 条还没建索引，助手按意思回忆时找不到它们——内容没丢，通常下次同步会补上。'):''])
 
-  // A 档：最近几次任务怎么跑的。放在最后 —— 前面几节回答「配置对不对」，
-  // 这一节回答「实际跑起来什么样」，出问题时两边对照着看。
-  const tr=c.trace
+  // 最近几次任务怎么跑的。前面几环回答「配置对不对」，这一环回答「实际跑起来什么样」，
+  // 出问题时两边对照着看。
+  const toolRows=[]
+  let toolBad=false
   if(tr){
-    box.append(sect('最近几次任务'))
-    if(!tr.ok){ box.append(row('读取','没拿到',true,tr.reason||'')) }
-    else if(!(tr.tasks||[]).length){ box.append(row('记录','还没有',false,'跑一次任务后就会出现。')) }
+    if(!tr.ok){ toolRows.push(['读取','没拿到',true,tr.reason||'']); toolBad=true }
+    else if(!(tr.tasks||[]).length){ toolRows.push(['记录','还没有',false,'跑一次任务后就会出现。']) }
     else tr.tasks.forEach(function(t){
       const bad=(t.tools||[]).filter(x=>!x.ok).length
       const slow=(t.tools||[]).filter(x=>x.ms>10000)
       const names=(t.tools||[]).map(x=>x.name+(x.ok?'':'(失败)')).join(' → ')
-      // 标签列只有 150px：相对时间放这儿，绝对时间（北京）放副行，别挤成两行
+      // 标签列窄：相对时间放这儿，绝对时间（北京）放副行，别挤成两行
       const when=hAgo(t.startedAt)||'—'
       // 墙钟远大于模型耗时 = 时间花在工具或等待上，这是最常见的「怎么这么慢」
       const waitMs=Math.max(0,(t.wallMs||0)-(t.totalMs||0))
@@ -2846,37 +3019,124 @@ async function rtLoad(){
       if(slow.length) hint='慢在：'+slow.map(x=>x.name+' '+(x.ms/1000).toFixed(0)+'秒').join('、')
       else if(waitMs>10000) hint='大部分时间不在模型上，花在工具执行或等待。'
       hint=(hint?hint+' ':'')+'（'+hCn(t.startedAt,true)+' 北京时间）'
-      box.append(row(when,
+      if(bad||slow.length)toolBad=true
+      toolRows.push([when,
         (t.turns||0)+' 轮 · 共 '+((t.wallMs||0)/1000).toFixed(1)+'秒（模型 '+((t.totalMs||0)/1000).toFixed(1)+'秒）'
           + (bad?(' · '+bad+' 次工具失败'):''),
         Boolean(bad||slow.length),
-        (names?('用了：'+names+'。 '):'')+hint))
+        (names?('用了：'+names+'。 '):'')+hint])
     })
   }
-  // 两周趋势。与上一节的分工：上面是「最近几次的细节」，这里是「一直以来怎么样」。
+
+  // 两周趋势。与上一环的分工：那边是「最近几次的细节」，这里是「一直以来怎么样」。
   // 「昨天开始就一直超时」这种只有拉长时间窗才看得出来。
   // 这里**不存也不显示任何对话正文** —— 只有成败、耗时、字数。
-  const fr=c.friction
+  const delRows=[]
+  let delBad=false,delValue='还没有统计'
   if(fr&&fr.total){
-    box.append(sect('最近两周'))
-    box.append(row('完成情况',
-      fr.total+' 次任务'+(fr.okRate!=null?('，'+fr.okRate+'% 顺利完成'):''),
-      fr.okRate!=null&&fr.okRate<80,
-      fr.failed?('有 '+fr.failed+' 次没跑完。'):'没有失败。'))
-    if(fr.p50Sec!=null) box.append(row('通常多久',
-      '一半在 '+fr.p50Sec+' 秒内'+(fr.p90Sec!=null?('，九成在 '+fr.p90Sec+' 秒内'):''),
-      false,'复杂任务本来就慢，这里只是给你一个基准。'))
     const KN={task_ok:'顺利完成',timeout:'超时',max_turns:'步骤太多被中止',stopped:'你手动停掉',task_error:'出错'}
-    const bad=Object.keys(fr.byKind||{}).filter(k=>k!=='task_ok')
-    if(bad.length) box.append(row('没跑完的原因',
-      bad.map(k=>(KN[k]||k)+' '+fr.byKind[k]+' 次').join('、'),true,
-      '超时多半是任务太重或网络慢；反复出错请联系管理员。'))
-    box.append(row('统计口径','只记成败与耗时',false,
-      '这份统计不保存你的提问和助手的回复，只有次数、秒数和字数。'))
+    delBad=fr.okRate!=null&&fr.okRate<80
+    delValue=fr.total+' 次任务'+(fr.okRate!=null?('，'+fr.okRate+'% 顺利'):'')
+    delRows.push(['完成情况', fr.total+' 次任务'+(fr.okRate!=null?('，'+fr.okRate+'% 顺利完成'):''), delBad,
+      fr.failed?('有 '+fr.failed+' 次没跑完。'):'没有失败。'])
+    if(fr.p50Sec!=null)delRows.push(['通常多久','一半在 '+fr.p50Sec+' 秒内'+(fr.p90Sec!=null?('，九成在 '+fr.p90Sec+' 秒内'):''),
+      false,'复杂任务本来就慢，这里只是给你一个基准。'])
+    const badKinds=Object.keys(fr.byKind||{}).filter(k=>k!=='task_ok')
+    if(badKinds.length)delRows.push(['没跑完的原因', badKinds.map(k=>(KN[k]||k)+' '+fr.byKind[k]+' 次').join('、'),true,
+      '超时多半是任务太重或网络慢；反复出错请联系管理员。'])
+    delRows.push(['统计口径','只记成败与耗时',false,
+      '这份统计不保存你的提问和助手的回复，只有次数、秒数和字数。'])
   }
 
-  box.append(sect('引擎'))
-  box.append(row('版本', (c.engine&&c.engine.version)||'读不到', false, '出问题时报给管理员用得上。'))
+  const lastTask=(tr&&tr.ok&&(tr.tasks||[])[0])||null
+  const memBad=mm.mcpConfigured===false
+  const memWarn=Boolean(v&&v.missing)||mm.memoryEnabled===false
+
+  RT_NODES=[
+    {id:'msg',band:0,label:'你在飞书发消息',status:lastTask?'ok':'mute',
+      value:lastTask?('最近一次 '+(hAgo(lastTask.startedAt)||'—')):'还没有任务记录',
+      role:'你和 Bot 的单聊就是入口。平台收下消息、排进你自己的队列，不和别人抢。',
+      rows:[['最近一次任务', lastTask?hWhen(lastTask.startedAt,true):'还没有', false,
+        lastTask?'':'跟你的助手说句话，这一屏就会开始有数据。']],
+      broken:'这一环不通时的表现是：消息发出去没有任何回应。先确认是不是发给了正确的 Bot。'},
+    {id:'instance',band:1,label:'你的专属实例',status:'ok',
+      value:'独立沙箱 · 用你自己的订阅',
+      note:'别人读不到你的文件，你也读不到别人的',
+      role:'每个用户一套独立环境，人格、规则、技能、记忆都是你自己的那份，用你绑定的订阅额度跑。',
+      rows:[['数据采集时间', hWhen(c.generatedAt,true), false, '这一屏所有数字都是这个时刻在执行机上量的。']],
+      broken:'实例起不来时，上报会停在旧时间。发现采集时间一直不动，请联系管理员。'},
+    {id:'persona',band:2,label:'人格 SOUL.md',
+      status:sp.soulExists?'ok':'warn',
+      value:sp.soulExists?('已生效 '+sp.soulChars+' 字'):'没有这份文件',
+      role:'决定它怎么称呼你、说话风格、做事偏好。',
+      rows:[['人格设定 SOUL.md', sp.soulExists?('已生效（'+sp.soulChars+' 字）'):'没有这份文件', !sp.soulExists,
+        sp.soulExists?'决定它怎么称呼你、说话风格、做事偏好。':'助手会用中性默认人格。']]},
+    {id:'agreements',band:2,label:'通用约定 AGENTS.md',
+      status:(ps.global&&!ps.global.exists)?'warn':(managedBad?'warn':'ok'),
+      value:profileState(ps.global,'文件在，还没写内容'),
+      role:'不论用哪种引擎，平台都会按该引擎的真实通道注入这份约定；平台托管段落也在这里。',
+      rows:managedRow?[['通用约定 AGENTS.md', profileState(ps.global,'文件存在，但你还没有填写约定'),
+        Boolean(ps.global&&!ps.global.exists), '不论使用哪种引擎，平台都会按该引擎的真实通道注入。'],managedRow]
+        :[['通用约定 AGENTS.md', profileState(ps.global,'文件存在，但你还没有填写约定'),
+        Boolean(ps.global&&!ps.global.exists), '不论使用哪种引擎，平台都会按该引擎的真实通道注入。']]},
+    {id:'workspace',band:2,label:'工作区约定',status:'ok',
+      value:profileState(ps.workspace,'文件在，还没写内容'),
+      role:'只在当前工作目录生效的规矩。',
+      rows:[['工作区约定', profileState(ps.workspace,'文件存在，但你还没有填写约定'), false, '只在当前工作目录生效的规矩。']]},
+    {id:'rules',band:2,label:'它自己积累的规则',status:'ok',
+      value:profileState(ps.rules,'还没有积累规则'),
+      role:'你纠正它之后，它会把教训写成规则存在这里，下次自动带上。',
+      rows:[['它自己积累的规则', profileState(ps.rules,'还没有积累规则'), false, '你纠正它之后，它会把教训写成规则存在这里。']]},
+    {id:'skills',band:2,label:'技能',status:'ok',
+      value:'我的 '+cnt(sk.l2)+' · 部门 '+cnt(sk.l1)+' · 平台 '+cnt(sk.l0),
+      role:'同名时你自己的版本优先，其次部门共享，最后平台提供的。',
+      rows:(function(){
+        const rs=[['我自己的', cnt(sk.l2), false, '同名时你的版本优先。'],
+          ['部门共享的', cnt(sk.l1), false, sk.l1===null?'你的部门还没有共享技能库。':''],
+          ['平台提供的', cnt(sk.l0), false, '']]
+        if((sk.shadowedByL2||[]).length)rs.push(['被你的副本覆盖', sk.shadowedByL2.join('、'), false, ''])
+        return rs
+      })()},
+    {id:'memory',band:2,label:'记忆',status:memBad?'bad':(memWarn?'warn':'ok'),
+      value:v?(v.missing?(v.withVector+'/'+v.total+' 条可按意思召回'):('全部 '+v.total+' 条可召回')):'—',
+      role:'跨对话记住事情。开工时读，干完活写回来——所以它既是上游也是下游。',
+      rows:memRows,
+      broken:'「记忆功能没接上」时助手完全没有跨对话记忆，请联系管理员；只是索引缺失的话内容没丢，下次同步会补。'},
+    {id:'engine',band:3,label:'引擎',status:(c.engine&&c.engine.version)?'ok':'mute',
+      value:(c.engine&&c.engine.version)||'读不到版本',
+      role:'真正跟模型对话的那个程序。上面几环的内容都在开工前塞给它。',
+      rows:[['版本', (c.engine&&c.engine.version)||'读不到', false, '出问题时报给管理员用得上。']]},
+    {id:'tools',band:3,label:'工具调用',status:toolBad?'warn':'ok',
+      value:lastTask?((lastTask.turns||0)+' 轮 · '+((lastTask.wallMs||0)/1000).toFixed(1)+' 秒'):'还没有记录',
+      note:'最近几次任务的真实耗时',
+      role:'引擎干活时会调工具（读写文件、查记忆、发消息）。这里是最近几次的真实耗时与成败。',
+      rows:toolRows},
+    {id:'deliver',band:4,label:'结果发回飞书',status:delBad?'warn':(fr&&fr.total?'ok':'mute'),
+      value:delValue,
+      note:'最近两周',
+      role:'算完不等于你收到。真正的完成是消息送达飞书并拿到回执。',
+      rows:delRows,
+      broken:'长期成功率偏低时，先看「没跑完的原因」；反复出错请联系管理员。'},
+  ]
+  RT_EDGES=[
+    {from:'msg',to:'instance',label:'排进你自己的队列'},
+    {from:'instance',to:'persona',label:'装载'},
+    {from:'instance',to:'agreements',label:'装载'},
+    {from:'instance',to:'workspace',label:'装载'},
+    {from:'instance',to:'rules',label:'装载'},
+    {from:'instance',to:'skills',label:'装载'},
+    {from:'instance',to:'memory',label:'读记忆'},
+    {from:'persona',to:'engine',label:'进对话首部'},
+    {from:'agreements',to:'engine',label:'进对话首部'},
+    {from:'workspace',to:'engine',label:'进对话首部'},
+    {from:'rules',to:'engine',label:'进对话首部'},
+    {from:'skills',to:'engine',label:'可调用'},
+    {from:'memory',to:'engine',label:'召回内容'},
+    {from:'engine',to:'tools',label:'调用工具，结果再回到引擎'},
+    {from:'engine',to:'memory',label:'把新学到的写回记忆'},
+    {from:'engine',to:'deliver',label:'产出结果'},
+  ]
+  rtBind();rtRenderBoard();rtRenderList();rtApply()
 }
 
 let MEM = null, MEM_SEL = -1, MEM_DRAFT = false, MEM_PENDING = null, MEM_ARCH_OPEN = false
@@ -3769,15 +4029,80 @@ ${
   })}
 ${shellPane('runtime', {
     title: '它怎么工作',
-    desc: '你的助手每次干活前会读到哪些东西、记忆通道通不通、技能装了几个 —— 这一屏是执行机上实测的真值，不是说明书。哪一项塌了会直接标出来。',
-    body: `<div class="card" style="padding:16px 20px">
-      <div id="rtBox" class="tiny">加载中…</div>
+    desc: '一次任务从飞书进来、到结果发回你手上，中间每一环读了什么、现在通不通。点任意一环看它的实测值 —— 这一屏是执行机上量出来的真值，不是说明书。哪一环塌了会直接标出来。',
+    body: `<div class="card" id="rtWrap" style="padding:16px 20px">
+      <div class="rt-top">
+        <div class="tiny" id="rtFresh">加载中…</div>
+        <div class="tiny rt-hint" id="rtHint">点任意一环，看它读到什么、又交给谁</div>
+      </div>
+      <div class="rt-board" id="rtBoard">
+        <svg class="rt-lines" id="rtLines" aria-hidden="true"><defs><marker id="rtArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path class="rt-arrowhead" d="M 0 0 L 10 5 L 0 10 z"></path></marker></defs><g id="rtEdges"></g></svg>
+        <div class="rt-cols" id="rtCols"></div>
+      </div>
+      <aside class="rt-drawer" id="rtDrawer" aria-live="polite" aria-hidden="true">
+        <button type="button" class="rt-drawer-close" id="rtDrawerClose" aria-label="关闭详情">×</button>
+        <div id="rtDrawerBody"></div>
+      </aside>
+      <div id="rtBox" class="tiny rt-list">加载中…</div>
       <p class="tiny sect-d" style="margin-top:14px">
         说明：助手背后的引擎是第三方的封装程序，我们拿不到它最终发给模型的完整内容。
         这里显示的是<b>平台这一侧交给它的东西</b>——足以判断「你写的规则有没有被送进去」，
         但不等于模型收到的全部。
       </p>
-    </div>`,
+    </div>
+<style>
+.rt-top{display:flex;align-items:baseline;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+.rt-top #rtFresh{opacity:.75}
+.rt-hint{display:inline-flex;align-items:center;min-height:26px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:color-mix(in srgb,var(--surface) 90%,var(--bg));color:var(--text-3);white-space:nowrap}
+.rt-board{position:relative;padding:4px 0 6px;overflow:hidden}
+.rt-lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:0}
+.rt-arrowhead{fill:context-stroke}
+.rt-edge-halo{fill:none;stroke:color-mix(in srgb,var(--surface) 92%,transparent);stroke-width:6;stroke-linecap:round;vector-effect:non-scaling-stroke;transition:opacity .2s}
+.rt-edge{fill:none;stroke:color-mix(in srgb,var(--text-3) 42%,transparent);stroke-width:1.8;stroke-linecap:round;marker-end:url(#rtArrow);vector-effect:non-scaling-stroke;transition:stroke .2s,stroke-width .2s}
+.rt-edge-group{transition:opacity .2s}
+.rt-edge-group.is-dim{opacity:.08}
+.rt-edge-group.is-in .rt-edge{stroke:#2f6fed;stroke-width:2.8}
+.rt-edge-group.is-out .rt-edge{stroke:#7c5ce7;stroke-width:2.8}
+.rt-cols{position:relative;z-index:1;display:grid;grid-template-columns:minmax(0,.94fr) minmax(0,1fr) minmax(0,1.14fr) minmax(0,.96fr) minmax(0,.96fr);gap:0 30px;align-items:stretch}
+.rt-col{display:flex;flex-direction:column;justify-content:center;gap:9px;min-width:0}
+.rt-band{position:absolute;top:0;padding-bottom:3px;color:var(--text-3);font-size:10.5px;letter-spacing:.04em}
+.rt-col{position:relative;padding-top:22px}
+.rt-node{display:flex;flex-direction:column;align-items:stretch;gap:5px;padding:10px 11px;text-align:left;color:var(--text);font:inherit;border:1px solid var(--line-2);border-radius:10px;background:color-mix(in srgb,var(--surface) 96%,var(--bg));box-shadow:0 3px 10px rgba(20,20,20,.04);cursor:pointer;transition:border-color .18s,box-shadow .18s,opacity .18s,transform .16s}
+.rt-node:hover{border-color:color-mix(in srgb,var(--accent) 44%,var(--line-2));box-shadow:0 7px 20px rgba(20,20,20,.08);transform:translateY(-1px)}
+.rt-node:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.rt-node-top{display:flex;align-items:flex-start;justify-content:space-between;gap:7px}
+.rt-node-top b{font-size:12.5px;line-height:1.4}
+.rt-node .badge{flex:none;font-size:10px;padding:1px 6px}
+.rt-node-v{color:var(--text-2);font-size:11.5px;line-height:1.5;overflow-wrap:anywhere}
+.rt-node-n{color:var(--text-3);font-size:10.5px;line-height:1.5}
+.rt-node.is-dim{opacity:.16}
+.rt-node.is-selected{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 15%,transparent),0 10px 26px rgba(20,20,20,.1)}
+.rt-node.is-up{border-color:#2f6fed;box-shadow:0 0 0 2px color-mix(in srgb,#2f6fed 12%,transparent)}
+.rt-node.is-down{border-color:#7c5ce7;box-shadow:0 0 0 2px color-mix(in srgb,#7c5ce7 12%,transparent)}
+.rt-drawer{position:relative;display:none;margin-top:14px;padding:15px 16px;border:1px solid var(--line-2);border-radius:12px;background:color-mix(in srgb,var(--accent) 3%,var(--surface));box-shadow:0 6px 20px rgba(20,20,20,.07)}
+.rt-drawer.on{display:block;animation:rtIn .22s cubic-bezier(.16,1,.3,1)}
+@keyframes rtIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.rt-drawer-close{position:absolute;right:9px;top:6px;border:0;background:transparent;color:var(--text-2);font-size:21px;line-height:1;cursor:pointer}
+.rt-dt{padding-right:26px;font-size:15.5px;font-weight:700;letter-spacing:-.01em}
+.rt-dr{margin-top:7px;color:var(--text-2);font-size:11.5px;line-height:1.7}
+.rt-chips{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:11px}
+.rt-chips-t{color:var(--text-3);font-size:10.5px}
+.rt-chip{border:1px solid var(--line-2);border-radius:6px;padding:3px 7px;background:var(--surface);color:var(--text-2);font:inherit;font-size:10.5px;cursor:pointer;transition:border-color .16s,color .16s}
+.rt-chip.up:hover{border-color:#2f6fed;color:#2f6fed}
+.rt-chip.down:hover{border-color:#7c5ce7;color:#7c5ce7}
+.rt-drows{margin-top:12px;padding-top:4px;border-top:1px solid var(--line)}
+.rt-broken{margin-top:11px;padding:9px 10px;border-radius:8px;background:color-mix(in srgb,var(--accent) 6%,var(--surface));color:var(--text-2);font-size:11px;line-height:1.65}
+.rt-row,.rtrow{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);align-items:baseline;flex-wrap:wrap}
+.rtrow-l{min-width:150px;opacity:.75;font-size:11px}
+.rtrow-v{flex:1;min-width:170px;font-size:13px}
+.rtrow-h{opacity:.7;margin-top:3px;font-size:11px;line-height:1.6}
+.rt-list{margin-top:18px}
+.rt-group{padding:2px 10px 6px;margin:0 -10px;border-radius:9px;transition:background .25s,box-shadow .25s}
+.rt-group.is-focus{background:color-mix(in srgb,var(--accent) 5%,transparent);box-shadow:inset 3px 0 0 var(--accent)}
+.rt-group .sect-t{margin-top:14px}
+@media(max-width:1120px){.rt-cols{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 26px}}
+@media(max-width:640px){.rt-cols{grid-template-columns:1fr;gap:14px}.rtrow-l{min-width:0;flex:1 0 100%}}
+</style>`,
   })}
 
 </div></div>
