@@ -40,9 +40,9 @@ function fnSource(name) {
 
 /** 把纯函数装进沙箱真跑；RT_EDGES 由调用方注入。 */
 function loadPure() {
-  const src = fnSource('rtPath') + '\n' + fnSource('rtRelations')
+  const src = fnSource('rtRoute') + '\n' + fnSource('rtPoly') + '\n' + fnSource('rtRelations')
   // eslint-disable-next-line no-new-func
-  return new Function('RT_EDGES', src + '\nreturn { rtPath, rtRelations }')
+  return new Function('RT_EDGES', src + '\nreturn { rtRoute, rtPoly, rtRelations }')
 }
 
 // id 用小驼峰（injectProfile / editWeb…），字符类必须含大写。
@@ -179,25 +179,55 @@ test('记忆是唯一的双向环节：经检索喂给引擎，经回写回到�
   )
 })
 
-test('rtPath 三种走向各走各的分支，且端点落在正确的边上', () => {
-  const { rtPath } = loadPure()([])
-  const a = { x: 0, y: 0, w: 100, h: 60 }
+// v1.47 起走线是正交折线，「不遮挡」靠的是**竖直段只出现在沟道/列外通道/上下紧邻两卡之间**
+// 这条结构性质，而不是调参。所以这里验的是折点坐标本身。
+test('rtRoute 四种走法的折点都落在允许的通道上', () => {
+  const { rtRoute } = loadPure()([])
 
-  // 目标在右边 → 从 a 的右缘中点出发
-  const right = rtPath(a, { x: 200, y: 0, w: 100, h: 60 })
-  assert.match(right, /^M 100 30 C /, '右向连线没有从右缘中点出发: ' + right)
+  // side：右缘出 → 沟道竖直 → 左缘入。中间两点的 x 必须都等于沟道 x。
+  const side = rtRoute([100, 30], [200, 90], { mode: 'side', gutterX: 160 })
+  assert.deepEqual(side, [[100, 30], [160, 30], [160, 90], [200, 90]], 'side 折点不对: ' + JSON.stringify(side))
 
-  // 目标在正下方 → 从 a 的下缘中点出发
-  const down = rtPath(a, { x: 0, y: 200, w: 100, h: 60 })
-  assert.match(down, /^M 50 60 C /, '下向连线没有从下缘中点出发: ' + down)
+  // stack：同列上下紧邻，直上直下，不绕
+  const stack = rtRoute([50, 60], [50, 200], { mode: 'stack' })
+  assert.deepEqual(stack, [[50, 60], [50, 200]], 'stack 不该有折点: ' + JSON.stringify(stack))
 
-  // 目标在左上（引擎把记忆写回去）→ 走回流：两端都在下缘
-  const back = rtPath({ x: 400, y: 200, w: 100, h: 60 }, { x: 0, y: 0, w: 100, h: 60 })
-  assert.match(back, /^M 450 260 C /, '回流连线没有从下缘出发: ' + back)
-  assert.ok(back.trim().endsWith(' 50 60'), '回流连线没有收在目标下缘: ' + back)
+  // outer：同列不相邻，绕列外右侧通道
+  const outer = rtRoute([100, 30], [100, 300], { mode: 'outer', outerX: 420 })
+  assert.deepEqual(outer, [[100, 30], [420, 30], [420, 300], [100, 300]], 'outer 折点不对: ' + JSON.stringify(outer))
 
-  // 三种走向必须真的不同——写成一个分支也能让上面三条里的某条碰巧通过
-  assert.equal(new Set([right, down, back]).size, 3, '三种走向产出了相同的路径')
+  // lane：跨列/回流。竖直段必须落在两侧沟道上，横向段落在底部通道上——
+  // 第一版让它从卡片下缘直接垂下，竖直段就穿过了同列下方的卡。
+  const lane = rtRoute([100, 30], [600, 40], { mode: 'lane', laneY: 700, gutterFrom: 160, gutterTo: 560 })
+  assert.deepEqual(
+    lane,
+    [[100, 30], [160, 30], [160, 700], [560, 700], [560, 40], [600, 40]],
+    'lane 折点不对: ' + JSON.stringify(lane),
+  )
+  assert.equal(lane[2][1], 700, 'lane 的竖直段没有降到底部通道')
+  assert.equal(lane[1][0], lane[2][0], 'lane 的第一段竖直线没有贴在起点侧沟道上')
+  assert.equal(lane[3][0], lane[4][0], 'lane 的第二段竖直线没有贴在终点侧沟道上')
+
+  // 四种走法必须真的不同——写成一个分支也能让上面某条碰巧通过
+  const shapes = [side, stack, outer, lane].map((p) => JSON.stringify(p))
+  assert.equal(new Set(shapes).size, 4, '四种走法产出了相同的折线')
+})
+
+test('rtPoly 把折线变成圆角路径，且不产生 NaN', () => {
+  const { rtPoly } = loadPure()([])
+  const d = rtPoly([[0, 0], [100, 0], [100, 100]], 9)
+  assert.ok(!/NaN|Infinity/.test(d), '路径里出现了 NaN/Infinity: ' + d)
+  assert.match(d, /^M 0 0 /, '起点不对: ' + d)
+  assert.ok(d.includes('Q'), '拐角没有做成圆角: ' + d)
+  assert.ok(d.trim().endsWith('100 100'), '终点不对: ' + d)
+
+  // 退化输入：重合点会让方向向量除以 0。这里必须安静跳过，不能吐 NaN——
+  // NaN 进了 path，整条线不渲染，而页面看起来一切正常。
+  const degenerate = rtPoly([[0, 0], [0, 0], [50, 50]], 9)
+  assert.ok(!/NaN/.test(degenerate), '重合点产生了 NaN: ' + degenerate)
+
+  // 两点直线不需要圆角
+  assert.equal(rtPoly([[0, 0], [10, 10]], 9), 'M 0 0 L 10 10')
 })
 
 test('rtRelations 分得清上游下游，且没选中时什么都不亮', () => {

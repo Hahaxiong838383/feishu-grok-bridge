@@ -2773,7 +2773,7 @@ const MEMORY_JS = TIME_JS + `
 // 实时读数（同 [[feedback_placeholder_that_looks_like_real_data]]）。
 const RT_ST={ok:['正常','b-ok'],warn:['要注意','b-pend'],bad:['有问题','b-warn'],mute:['读不到','b-mute'],mech:['固定节奏','b-info']}
 const RT_BANDS=['你在哪儿改','怎么送到你的实例','你的实例上落了什么','开工时怎么装进去','跑起来 → 回到你']
-let RT_NODES=[],RT_EDGES=[],RT_SEL='',RT_BOUND=false
+let RT_NODES=[],RT_EDGES=[],RT_SEL='',RT_BOUND=false,RT_SETTLE=null
 
 function rtNode(id){for(let i=0;i<RT_NODES.length;i++)if(RT_NODES[i].id===id)return RT_NODES[i];return null}
 // 一行「标签 / 值 / 说明」。值本身可能来自执行机（文件名、skill 名、via 字符串），
@@ -2818,21 +2818,51 @@ function rtApply(){
     hint.textContent=n?(n.label+'　上游 '+rel.up.size+' 环 · 下游 '+rel.down.size+' 环'):'点任意一环，看它读到什么、又交给谁'
   }
 }
-// 连线端点按两个盒子的相对位置挑边：右侧走水平贝塞尔，下方走垂直贝塞尔，
-// 其余（回流，比如引擎把新记忆写回去）从底部绕。同一段代码要同时伺候
-// 桌面横排和手机竖排，所以不能写死方向。
-function rtPath(a,b){
-  if(b.x>=a.x+a.w-6){
-    const x1=a.x+a.w,y1=a.y+a.h/2,x2=b.x,y2=b.y+b.h/2,k=Math.max(24,(x2-x1)*0.5)
-    return 'M '+x1+' '+y1+' C '+(x1+k)+' '+y1+', '+(x2-k)+' '+y2+', '+x2+' '+y2
+// 走线（v1.47.0 重写）。原来是「两点之间一条贝塞尔」，27 条线里有 6 条横穿
+// 无关卡片（实测 12 次），另有 10 条从同一个中心点出发、彼此完全重叠——
+// 看不出谁连谁。参照管理台架构画板的做法改成两件事：
+//   ① 锚点沿卡片边**分散**（架构画板是固定偏移 y+52；这里节点高度不一，改成按
+//      同源线数量均分，效果相同：出线不再挤成一个点）
+//   ② 走**正交折线**而不是直连贝塞尔：相邻列走两列之间的沟道，跨列与回流走
+//      画板底部的专用通道。线只在沟道和通道里跑，物理上不经过任何卡片。
+// 圆角由 rtPoly 统一加，视觉上仍是曲线，但拐点可预测、可验证。
+
+/** 折线 → 带圆角的 path。r 为拐角半径，遇到过短的段自动收窄，不产生 NaN。 */
+function rtPoly(pts,r){
+  if(!pts||pts.length<2)return ''
+  let d='M '+pts[0][0]+' '+pts[0][1]
+  for(let i=1;i<pts.length-1;i++){
+    const p=pts[i-1],c=pts[i],n=pts[i+1]
+    const d1=Math.hypot(c[0]-p[0],c[1]-p[1]),d2=Math.hypot(n[0]-c[0],n[1]-c[1])
+    if(d1<0.5||d2<0.5)continue
+    const k=Math.min(r,d1/2,d2/2)
+    const a=[c[0]+(p[0]-c[0])/d1*k,c[1]+(p[1]-c[1])/d1*k]
+    const b=[c[0]+(n[0]-c[0])/d2*k,c[1]+(n[1]-c[1])/d2*k]
+    d+=' L '+a[0]+' '+a[1]+' Q '+c[0]+' '+c[1]+', '+b[0]+' '+b[1]
   }
-  if(b.y>=a.y+a.h-6){
-    const x1=a.x+a.w/2,y1=a.y+a.h,x2=b.x+b.w/2,y2=b.y,k=Math.max(16,(y2-y1)*0.5)
-    return 'M '+x1+' '+y1+' C '+x1+' '+(y1+k)+', '+x2+' '+(y2-k)+', '+x2+' '+y2
-  }
-  const x1=a.x+a.w/2,y1=a.y+a.h,x2=b.x+b.w/2,y2=b.y+b.h,k=Math.max(22,Math.abs(x2-x1)*0.16)
-  return 'M '+x1+' '+y1+' C '+x1+' '+(y1+k)+', '+x2+' '+(y2+k)+', '+x2+' '+y2
+  const last=pts[pts.length-1]
+  return d+' L '+last[0]+' '+last[1]
 }
+
+/**
+ * 四种走法，各自产出一条正交折线。**竖直段只允许出现在列间沟道、右侧通道，
+ * 或同列上下相邻两卡之间**——这是「不穿卡片」的结构性保证，不是调参调出来的。
+ *
+ *   side  —— 相邻列：右缘出 → 沟道 x → 竖直 → 左缘入。
+ *   stack —— 同列上下紧邻：下缘中点出 → 上缘中点入（中间没有别的卡）。
+ *   outer —— 同列但不紧邻：右缘出 → 列外右侧通道 → 竖直 → 右缘入，绕开中间的卡。
+ *   lane  —— 跨列或回流：右/左缘出 → 起点侧沟道 → 降到底部通道 → 横穿 →
+ *            终点侧沟道升回 → 入卡。第一版让它从卡片下缘直接垂下，结果竖直段
+ *            穿过同列下方的卡（实测 5 条线 9 次），所以必须绕沟道。
+ */
+function rtRoute(start,end,opts){
+  const o=opts||{}
+  if(o.mode==='side')return [start,[o.gutterX,start[1]],[o.gutterX,end[1]],end]
+  if(o.mode==='stack')return [start,end]
+  if(o.mode==='outer')return [start,[o.outerX,start[1]],[o.outerX,end[1]],end]
+  return [start,[o.gutterFrom,start[1]],[o.gutterFrom,o.laneY],[o.gutterTo,o.laneY],[o.gutterTo,end[1]],end]
+}
+
 // 布局是 CSS 说了算（响应式），所以坐标只能等排完版再量。
 // 面板没显示时 clientWidth 恒为 0，此时画出来的线全挤在原点——必须早退，
 // 等 rtSchedule 的下一次触发再画。
@@ -2851,11 +2881,138 @@ function rtDraw(){
     const r=el.getBoundingClientRect()
     box[el.dataset.rtNode]={x:r.left-base.left,y:r.top-base.top,w:r.width,h:r.height}
   })
+  const bandOf={};RT_NODES.forEach(function(n){bandOf[n.id]=n.band})
+
+  // 每列的左右边界与整体底边：沟道与底部通道的位置由它们算出，不写死像素。
+  const colL={},colR={};let maxBottom=0
+  RT_NODES.forEach(function(n){
+    const b=box[n.id];if(!b)return
+    const k=n.band
+    colL[k]=colL[k]===undefined?b.x:Math.min(colL[k],b.x)
+    colR[k]=colR[k]===undefined?b.x+b.w:Math.max(colR[k],b.x+b.w)
+    if(b.y+b.h>maxBottom)maxBottom=b.y+b.h
+  })
+  const gutterX=function(fromBand){
+    const r=colR[fromBand],l=colL[fromBand+1]
+    if(r===undefined||l===undefined)return null
+    // 真正的沟道要求下一列在水平方向确实靠右让出了空隙。窄屏塌成单列时
+    // 每个泳道占同一段 x，(r+l)/2 会落在卡片正中——线就从卡片身上穿过去了。
+    if(l-r<8)return null
+    return (r+l)/2
+  }
+
+  // 泳道之间只要有一处没让出沟道，说明布局已经换行/塌成单列——
+  // 此时任何走线都必然从卡片身上穿过去（实测窄屏 84 次）。与其画成一团乱麻，
+  // 不如不画并说清楚：上下游关系点开卡片照样看得到，信息一点不少。
+  const bandKeys=Object.keys(colL).map(Number).sort(function(a,b){return a-b})
+  let laidOutInRow=bandKeys.length>1
+  for(let k=0;k<bandKeys.length-1;k++)if(gutterX(bandKeys[k])===null)laidOutInRow=false
+  const flowHint=document.getElementById('rtFlowHint')
+  if(flowHint)flowHint.hidden=laidOutInRow
+  if(!laidOutInRow){g.replaceChildren();rtApply();return}
+
+  // 同列内按纵向位置排序，用来判断两张卡是不是上下紧邻
+  const colOrder={}
+  RT_NODES.forEach(function(n){if(box[n.id])(colOrder[n.band]=colOrder[n.band]||[]).push(n.id)})
+  Object.keys(colOrder).forEach(function(k){
+    colOrder[k].sort(function(a,b){return box[a].y-box[b].y})
+  })
+  const adjacentInCol=function(f,t){
+    const list=colOrder[bandOf[f]]||[]
+    return Math.abs(list.indexOf(f)-list.indexOf(t))===1
+  }
+  // 列外右侧通道：给同列不相邻的线用，位置取最右一列的右边缘再往外
+  let maxRight=0
+  for(const id in box)maxRight=Math.max(maxRight,box[id].x+box[id].w)
+
+  const side=[],stack=[],outer=[],lane=[]
+  RT_EDGES.forEach(function(e,i){
+    if(!box[e.from]||!box[e.to])return
+    const fb=bandOf[e.from],tb=bandOf[e.to]
+    if(tb===fb+1&&gutterX(fb)!==null)side.push(i)
+    else if(tb===fb)(adjacentInCol(e.from,e.to)?stack:outer).push(i)
+    else lane.push(i)
+  })
+
+  // ── 锚点分配：每张卡的每条边只有**一个**分配器 ────────────────
+  // 教训：第一版 side / lane / outer 各算各的入口高度，两条不同走法的线
+  // 落在同一张卡的左缘同一点上（实测撞了 2 对）。补丁式微调只会再撞——
+  // 结构上的解法是把「进出这条边的所有线」收进一个队列一起排。
+  const attach={} // nodeId|side → [edgeIdx...]
+  const put=function(id,sideKey,i){const k=id+'|'+sideKey;(attach[k]=attach[k]||[]).push(i)}
+  const exitSide={},entrySide={}
+  side.forEach(function(i){exitSide[i]='R';entrySide[i]='L'})
+  outer.forEach(function(i){exitSide[i]='R';entrySide[i]='R'})
+  lane.forEach(function(i){
+    const e=RT_EDGES[i],fwd=bandOf[e.to]>bandOf[e.from]
+    exitSide[i]=fwd?'R':'L';entrySide[i]=fwd?'L':'R'
+  })
+  side.concat(outer,lane).forEach(function(i){
+    put(RT_EDGES[i].from,'out'+exitSide[i],i)
+    put(RT_EDGES[i].to,'in'+entrySide[i],i)
+  })
+  // 对端中心越高的线排越上面，线之间就不会互相交叉
+  const cy=function(id){const b=box[id];return b?b.y+b.h/2:0}
+  const anchorOut={},anchorIn={}
+  Object.keys(attach).forEach(function(k){
+    const id=k.slice(0,k.lastIndexOf('|')),isOut=k.slice(k.lastIndexOf('|')+1).indexOf('out')===0
+    const b=box[id];if(!b)return
+    const list=attach[k].slice().sort(function(a,c){
+      return cy(isOut?RT_EDGES[a].to:RT_EDGES[a].from)-cy(isOut?RT_EDGES[c].to:RT_EDGES[c].from)
+    })
+    list.forEach(function(i,n){
+      const y=b.y+b.h*(n+1)/(list.length+1)
+      if(isOut)anchorOut[i]=y;else anchorIn[i]=y
+    })
+  })
+
+  // 同一沟道里的竖直段也要错开，否则两条肘形线会叠在同一条竖线上。
+  const byGutter={}
+  side.forEach(function(i){const fb=bandOf[RT_EDGES[i].from];(byGutter[fb]=byGutter[fb]||[]).push(i)})
+  const gx={}
+  Object.keys(byGutter).forEach(function(k){
+    const fb=Number(k),list=byGutter[k],center=gutterX(fb)
+    const span=Math.max(0,Math.min(18,(colL[fb+1]-colR[fb])/2-6))
+    list.slice().sort(function(a,b){return anchorOut[a]-anchorOut[b]}).forEach(function(i,n){
+      gx[i]=list.length<2?center:center-span+(2*span*n)/(list.length-1)
+    })
+  })
+  // 底部通道：每条跨列/回流线一条独立车道，横向段互不重叠。
+  // 竖直段不从卡片下缘垂下（那会穿过同列下方的卡），而是先横向走到相邻沟道再降。
+  const laneY={},gFrom={},gTo={}
+  lane.slice().sort(function(a,b){
+    return Math.abs(bandOf[RT_EDGES[b].to]-bandOf[RT_EDGES[b].from])-Math.abs(bandOf[RT_EDGES[a].to]-bandOf[RT_EDGES[a].from])
+  }).forEach(function(i,n){
+    const e=RT_EDGES[i],fb=bandOf[e.from],tb=bandOf[e.to],fwd=tb>fb
+    laneY[i]=maxBottom+16+n*11
+    const gf=fwd?gutterX(fb):gutterX(fb-1)
+    const gt=fwd?gutterX(tb-1):gutterX(tb)
+    // 沟道不存在（首列左侧 / 末列右侧）时退到列外通道，仍然不碰卡片
+    gFrom[i]=gf===null||gf===undefined?(fwd?maxRight+18:Math.max(8,colL[fb]-18)):gf
+    gTo[i]=gt===null||gt===undefined?(fwd?maxRight+18:Math.max(8,colL[tb]-18)):gt
+  })
+  // 同列不相邻：走列外右侧通道，每条一条独立竖线
+  const outerX={}
+  outer.forEach(function(i,n){outerX[i]=maxRight+16+n*12})
+
   g.replaceChildren()
   const NS='http://www.w3.org/2000/svg'
   RT_EDGES.forEach(function(e,i){
     const a=box[e.from],b=box[e.to];if(!a||!b)return
-    const d=rtPath(a,b)
+    const ex=exitSide[i]==='L'?a.x:a.x+a.w
+    const en=entrySide[i]==='L'?b.x:b.x+b.w
+    let pts
+    if(side.indexOf(i)>=0){
+      pts=rtRoute([ex,anchorOut[i]],[en,anchorIn[i]],{mode:'side',gutterX:gx[i]})
+    }else if(stack.indexOf(i)>=0){
+      const down=b.y>a.y
+      pts=rtRoute([a.x+a.w/2,down?a.y+a.h:a.y],[b.x+b.w/2,down?b.y:b.y+b.h],{mode:'stack'})
+    }else if(outer.indexOf(i)>=0){
+      pts=rtRoute([ex,anchorOut[i]],[en,anchorIn[i]],{mode:'outer',outerX:outerX[i]})
+    }else if(lane.indexOf(i)>=0){
+      pts=rtRoute([ex,anchorOut[i]],[en,anchorIn[i]],{mode:'lane',laneY:laneY[i],gutterFrom:gFrom[i],gutterTo:gTo[i]})
+    }else return
+    const d=rtPoly(pts,9)
     const grp=document.createElementNS(NS,'g')
     grp.setAttribute('class','rt-edge-group');grp.dataset.rtEdge=String(i)
     const halo=document.createElementNS(NS,'path');halo.setAttribute('class','rt-edge-halo');halo.setAttribute('d',d)
@@ -2911,7 +3068,13 @@ function rtOpen(id){
 // 同步那次是保底——脚本里 shellTabJs 排在 rtLoad 之后（首屏面板还没 on，宽为 0），
 // 而页面处于后台时浏览器把 rAF 和 ResizeObserver 一起冻住，只挂 rAF ＝ 节点全在、
 // 一条线没有、控制台干干净净。rAF 那次负责等排版稳定后校正坐标。
-function rtSchedule(){rtDraw();requestAnimationFrame(rtDraw)}
+function rtSchedule(){
+  rtDraw()
+  requestAnimationFrame(rtDraw)
+  // 第三次兜底：视口变化后排版要几帧才稳，而 rAF 在后台页被冻结时压根不回调，
+  // 于是只剩同步那一次——它量到的是过渡中的布局，线会停在旧坐标上（实测残留过一条）。
+  clearTimeout(RT_SETTLE);RT_SETTLE=setTimeout(rtDraw,140)
+}
 function rtBind(){
   if(RT_BOUND)return
   const board=document.getElementById('rtBoard');if(!board)return
@@ -2937,7 +3100,7 @@ function rtBind(){
 }
 // 画板本体：按 band 分列，节点进列，线等排完版再量坐标画。
 function rtRenderBoard(){
-  const cols=document.getElementById('rtCols');if(!cols)return
+  const cols=document.getElementById('rtCols'),board=document.getElementById('rtBoard');if(!cols||!board)return
   cols.replaceChildren()
   RT_BANDS.forEach(function(band,bi){
     const col=memEl('div','rt-col')
@@ -2956,6 +3119,20 @@ function rtRenderBoard(){
     })
     cols.append(col)
   })
+  // 跨列与回流线走画板底部的专用通道，这里一次性把地方留出来。
+  // 刻意放在 rtRenderBoard 而不是 rtDraw：rtDraw 里改 padding 会触发
+  // ResizeObserver → 再进 rtDraw → 再改 padding，形成布局回环。
+  const laneCount=RT_EDGES.filter(function(e){
+    const f=RT_NODES.find(function(n){return n.id===e.from}),t=RT_NODES.find(function(n){return n.id===e.to})
+    return !f||!t||t.band!==f.band+1
+  }).length
+  board.style.paddingBottom=(laneCount?laneCount*11+26:8)+'px'
+  // 同列不相邻的线走列外右侧通道，右边也要留地方
+  const outerCount=RT_EDGES.filter(function(e){
+    const f=RT_NODES.find(function(n){return n.id===e.from}),t=RT_NODES.find(function(n){return n.id===e.to})
+    return f&&t&&t.band===f.band
+  }).length
+  board.style.paddingRight=(outerCount?outerCount*12+22:0)+'px'
   rtSchedule()
 }
 // 逐项明细：画板下面按环节分组，内容与旧版清单一字不差，只是归了组。
@@ -4194,6 +4371,7 @@ ${shellPane('runtime', {
         <div class="tiny" id="rtFresh">加载中…</div>
         <div class="tiny rt-hint" id="rtHint">点任意一环，看它读到什么、又交给谁</div>
       </div>
+      <div class="tiny rt-flow-hint" id="rtFlowHint" hidden>屏幕较窄，已按从上到下的顺序排列并<b>暂不画连线</b>——点任意一环仍能看到它的上下游。横屏或用电脑打开可看到完整的流程图。</div>
       <div class="rt-board" id="rtBoard">
         <svg class="rt-lines" id="rtLines" aria-hidden="true"><defs><marker id="rtArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path class="rt-arrowhead" d="M 0 0 L 10 5 L 0 10 z"></path></marker></defs><g id="rtEdges"></g></svg>
         <div class="rt-cols" id="rtCols"></div>
@@ -4212,21 +4390,21 @@ ${shellPane('runtime', {
 .rt-board{position:relative;padding:4px 0 6px;overflow:hidden}
 .rt-lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none;z-index:0}
 .rt-arrowhead{fill:context-stroke}
-.rt-edge-halo{fill:none;stroke:color-mix(in srgb,var(--surface) 92%,transparent);stroke-width:6;stroke-linecap:round;vector-effect:non-scaling-stroke;transition:opacity .2s}
-.rt-edge{fill:none;stroke:color-mix(in srgb,var(--text-3) 42%,transparent);stroke-width:1.8;stroke-linecap:round;marker-end:url(#rtArrow);vector-effect:non-scaling-stroke;transition:stroke .2s,stroke-width .2s}
+.rt-edge-halo{fill:none;stroke:var(--bg);stroke-width:5;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;transition:opacity .2s}
+.rt-edge{fill:none;stroke:color-mix(in srgb,var(--text-3) 52%,transparent);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#rtArrow);vector-effect:non-scaling-stroke;transition:stroke .2s,stroke-width .2s}
 .rt-edge-group{transition:opacity .2s}
 .rt-edge-group.is-dim{opacity:.08}
 .rt-edge-group.is-in .rt-edge{stroke:#2f6fed;stroke-width:2.8}
 .rt-edge-group.is-out .rt-edge{stroke:#7c5ce7;stroke-width:2.8}
-.rt-cols{position:relative;z-index:1;display:grid;grid-template-columns:minmax(0,.94fr) minmax(0,1fr) minmax(0,1.14fr) minmax(0,.96fr) minmax(0,.96fr);gap:0 30px;align-items:stretch}
+.rt-cols{position:relative;z-index:1;display:grid;grid-template-columns:minmax(0,.94fr) minmax(0,1fr) minmax(0,1.12fr) minmax(0,.97fr) minmax(0,.97fr);gap:0 38px;align-items:stretch}
 .rt-col{display:flex;flex-direction:column;justify-content:center;gap:9px;min-width:0}
 .rt-band{position:absolute;top:0;padding-bottom:3px;color:var(--text-3);font-size:10.5px;letter-spacing:.04em}
 .rt-col{position:relative;padding-top:22px}
 .rt-node{display:flex;flex-direction:column;align-items:stretch;gap:5px;padding:10px 11px;text-align:left;color:var(--text);font:inherit;border:1px solid var(--line-2);border-radius:10px;background:color-mix(in srgb,var(--surface) 96%,var(--bg));box-shadow:0 3px 10px rgba(20,20,20,.04);cursor:pointer;transition:border-color .18s,box-shadow .18s,opacity .18s,transform .16s}
 .rt-node:hover{border-color:color-mix(in srgb,var(--accent) 44%,var(--line-2));box-shadow:0 7px 20px rgba(20,20,20,.08);transform:translateY(-1px)}
 .rt-node:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.rt-node-top{display:flex;align-items:flex-start;justify-content:space-between;gap:7px}
-.rt-node-top b{font-size:12.5px;line-height:1.4}
+.rt-node-top{display:flex;align-items:flex-start;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.rt-node-top b{flex:1 1 auto;min-width:0;font-size:12.5px;line-height:1.45}
 .rt-node .badge{flex:none;font-size:10px;padding:1px 6px}
 .rt-node-v{color:var(--text-2);font-size:11.5px;line-height:1.5;overflow-wrap:anywhere}
 .rt-node-n{color:var(--text-3);font-size:10.5px;line-height:1.5}
@@ -4255,6 +4433,7 @@ ${shellPane('runtime', {
 .rtrow-l{min-width:150px;opacity:.75;font-size:11px}
 .rtrow-v{flex:1;min-width:170px;font-size:13px}
 .rtrow-h{opacity:.7;margin-top:3px;font-size:11px;line-height:1.6}
+.rt-flow-hint{margin:0 0 10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--accent) 4%,var(--surface));color:var(--text-2);line-height:1.6}
 .rt-list{margin-top:18px}
 .rt-group{padding:2px 10px 6px;margin:0 -10px;border-radius:9px;transition:background .25s,box-shadow .25s}
 .rt-group.is-focus{background:color-mix(in srgb,var(--accent) 5%,transparent);box-shadow:inset 3px 0 0 var(--accent)}
