@@ -72,6 +72,10 @@ import { createTunnelProbe } from './lib/tunnel-probe.mjs'
 import { createVault, loadVaultKey } from './lib/vault.mjs'
 import { H_VERSION } from './lib/version.mjs'
 import {
+  collectCompanyOntologyStatus,
+  companyOntologyDashboardPage,
+} from './lib/company-ontology-dashboard.mjs'
+import {
   newOnceSchedule,
   publicSchedule,
   scheduleDefinitionHashInput,
@@ -2396,7 +2400,23 @@ async function main() {
             issueTrackerUrl: ISSUE_TRACKER_URL,
           }))
         }
+        if (req.method === 'GET' && p === '/admin/company-ontology') {
+          if (!isAdmin) return html(res, 302, '', { Location: '/admin' })
+          return html(res, 200, companyOntologyDashboardPage(), {
+            'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+            'Referrer-Policy': 'no-referrer',
+          })
+        }
         if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })
+        if (req.method === 'GET' && p === '/admin/api/company-ontology') {
+          try {
+            const status = await collectCompanyOntologyStatus()
+            return json(res, status.ok ? 200 : 503, { ok: status.ok, status })
+          } catch (error) {
+            log('company ontology status error', String(error?.message || error).slice(0, 120))
+            return json(res, 503, { ok: false, error: 'company ontology status unavailable' })
+          }
+        }
         if (req.method === 'GET' && p === '/admin/api/orphans') {
           return json(res, 200, { ok: true, ...(await orphanRecovery.view()) })
         }

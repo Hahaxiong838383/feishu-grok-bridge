@@ -1583,6 +1583,7 @@ ${shellRail(
       { id: 'orgs', label: '部门', icon: I.org, n: orgs.length },
     ],
     `${issueTrackerUrl ? `<a class="navi" href="${escapeHtml(issueTrackerUrl)}" target="_blank" rel="noopener noreferrer"><span class="ico">${I.grid}</span><span class="lb">需求与缺陷闭环</span></a>` : ''}
+<a class="navi" href="/admin/company-ontology"><span class="ico">${I.chart}</span><span class="lb">公司 AI Ontology</span></a>
 <a class="navi" href="${FEISHU_DEV_DOCS_URL}" target="_blank" rel="noopener noreferrer"><span class="ico">${I.search}</span><span class="lb">飞书开发文档</span></a>
 <button class="navi" onclick="location.reload()"><span class="ico">${I.refresh}</span><span class="lb">刷新数据</span></button>
 <a class="navi" href="/admin/logout"><span class="ico">${I.out}</span><span class="lb">退出登录</span></a>`,

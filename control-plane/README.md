@@ -16,6 +16,7 @@ token keep-warm，并向执行面下发 **access token（永不下发 refresh_to
 | `lib/token-manager.mjs` | P1.5：20min 扫 vault keep-warm（唯一刷新者，防 xAI rotation war；不碰 owner） |
 | `lib/session.mjs` | magic link（一次性/10min）+ HMAC session cookie（24h） |
 | `lib/html.mjs` | 服务端渲染中文移动端页 |
+| `lib/company-ontology-dashboard.mjs` | 认证后公司 Ontology 公网看板与 QNAP 状态脱敏聚合 |
 | `deploy/h-control.service` | systemd unit（User=h-control，MemoryMax=200M） |
 
 ## 部署（aliyun-hk）
@@ -37,6 +38,7 @@ systemctl daemon-reload && systemctl enable --now h-control
 - `/internal/creds/<uid>` **只下发 access token**——refresh_token 永不出控制面。
 - owner（川哥个人）凭据不进本 vault，token-manager 永不触碰。
 - dev198 侧配 `H_CONTROL_URL=https://ai.kidshub.cn` + `H_CONTROL_TOKEN=<SERVICE_TOKEN>`。
+- 公司 Ontology 状态只允许经 `COMPANY_ONTOLOGY_STATUS_BASE_URL=http://127.0.0.1:19180` 读取回环隧道；禁止配置公网或任意内网 URL。
 
 ## 状态
 
