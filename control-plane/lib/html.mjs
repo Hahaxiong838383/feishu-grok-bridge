@@ -4239,6 +4239,39 @@ ${shellPane('overview', {
     ${Object.values(PROVIDERS)
       .map((p) => providerRow(p.id, p.label, (extras.subs && extras.subs[p.id]) || user[p.id], p.desc))
       .join('\n    ')}
+    ${(() => {
+      // v1.48.0 · grok 的第二种绑定：自定义接口地址（URL + API key）。
+      // 灰度关着时**整段不渲染**——给没开放的用户看见一个点了会 403 的入口，
+      // 比不给入口更糟。allowed 由服务端算好传进来，前端拿不到放开的办法。
+      const eb = extras.endpointBinding || {}
+      if (!eb.allowed) return ''
+      const bound = eb.mode === 'endpoint'
+      const modelCount = (eb.models || []).length
+      const state = bound
+        ? `<div class="tiny" style="margin-top:6px">已绑定 <span class="mono">${escapeHtml(eb.baseUrl)}</span> · 读到 ${modelCount} 个模型${eb.current ? ' · 当前用 <span class="mono">' + escapeHtml(eb.current) + '</span>' : ' · <span class="warn">还没选模型，助手暂时跑不了</span>'}</div>`
+        : ''
+      return `<div class="row" style="align-items:flex-start;flex-direction:column">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <b>自定义接口地址</b>
+        ${bound ? '<span class="badge b-ok">已绑定</span>' : '<span class="badge b-mute">未绑定</span>'}
+        <button class="btn sm" onclick="epOpen()">${bound ? '换一个' : '绑定'}</button>
+        ${bound ? '<button class="btn ghost sm" onclick="epClear()">解绑</button>' : ''}
+      </div>
+      <div class="tiny" style="margin-top:4px">把 grok 指向任意 OpenAI 兼容的接口，用你自己的额度。绑定后必须自己选一个模型——自定义接口没有默认模型。</div>
+      ${state}
+      <div id="epbox" style="display:none;margin-top:8px;width:100%;max-width:520px">
+        <div class="tiny" style="margin-bottom:6px">接口地址（必须 https，形如 <span class="mono">https://api.example.com/v1</span>，平台会请求它的 <span class="mono">/models</span> 来验证并读取模型列表）</div>
+        <input id="epurl" class="in" style="width:100%" placeholder="https://api.example.com/v1" value="${escapeHtml(eb.baseUrl || '')}">
+        <div class="tiny" style="margin:8px 0 6px">API key（加密保存，不会回显，也不会写到执行机磁盘上）</div>
+        <input id="epkey" class="in" type="password" style="width:100%" placeholder="粘贴 key" autocomplete="off">
+        <div style="margin-top:8px;display:flex;align-items:center;gap:8px">
+          <button class="btn sm" onclick="epSubmit()">验证并保存</button>
+          <button class="btn ghost sm" onclick="epOpen()">取消</button>
+          <span class="tiny" id="epmsg"></span>
+        </div>
+      </div>
+    </div>`
+    })()}
   </div>
   <div class="sect">
     <div class="sect-t">${I.bolt} 对话引擎</div>
@@ -4256,6 +4289,23 @@ ${shellPane('overview', {
       // models_cache（CLI 每任务自己刷新——grok-4.6 上线后自动出现，平台零维护）。
       // 教训同 v1.19.0：scaffold 钉死 grok-code-fast-1 下架后 CLI 静默降级到
       // 非推理档，全租户智力降级还零观测。空选择 = 平台默认（当前 grok-4.5）。
+      // v1.48.0 · 自定义端点模式走另一份列表：模型来自控制面直接问网关拿的
+      // `/models`，不是执行面上报的 models_cache。且**没有「平台默认」这个选项**
+      // ——真机实测不指定时 grok 按网关返回顺序取第一个，抓到过它选中
+      // `gpt-image-2`（图像模型）。答非所问比直接报错难查得多，所以必须显式选。
+      const eb = extras.endpointBinding || {}
+      if (engine === 'xai' && eb.allowed && eb.mode === 'endpoint') {
+        const list = eb.models || []
+        if (!list.length) {
+          return '<div class="tiny" style="margin-top:9px">模型：绑定的接口没返回模型列表，请重新绑定</div>'
+        }
+        const chosen = eb.current || ''
+        return `<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
+      <select onchange="setEndpointModel(this.value)">
+        <option value=""${chosen ? '' : ' selected'}>请选择（必选）</option>
+        ${list.map((id) => `<option value="${escapeHtml(id)}"${chosen === id ? ' selected' : ''}>${escapeHtml(id)}</option>`).join('')}
+      </select><span class="tiny" id="epmMsg">${chosen ? '' : '自定义接口没有默认模型，选一个才能开始用'}</span></div>`
+      }
       if (engine === 'xai') {
         const gm = extras.grokModel || {}
         const list = Array.isArray(gm.available) ? gm.available : []
@@ -4537,6 +4587,42 @@ async function setGrokModel(m) {
   try {
     const r = await api('/api/model', { model: m })
     el.textContent = r.ok ? (m ? '已切换为 ' + m : '已恢复平台默认') + '，下一个任务生效' : (r.error || '失败')
+  } catch (e) { el.textContent = '网络错误：' + e.message }
+}
+function epOpen() {
+  const box = document.getElementById('epbox')
+  box.style.display = box.style.display === 'none' ? 'block' : 'none'
+  document.getElementById('epmsg').textContent = ''
+}
+async function epSubmit() {
+  const msg = document.getElementById('epmsg')
+  const url = document.getElementById('epurl').value.trim()
+  const key = document.getElementById('epkey').value.trim()
+  if (!url) { msg.textContent = '请填接口地址'; return }
+  if (!key) { msg.textContent = '请粘贴 API key'; return }
+  msg.textContent = '正在验证…'
+  try {
+    const r = await api('/api/subscribe-endpoint', { url: url, key: key })
+    if (r.ok) {
+      msg.textContent = '绑定成功，读到 ' + (r.models || []).length + ' 个模型，请在下面选一个'
+      setTimeout(function () { location.reload() }, 1200)
+    } else msg.textContent = r.error || '绑定失败'
+  } catch (e) { msg.textContent = '网络错误：' + e.message }
+}
+async function epClear() {
+  if (!confirm('解绑后助手会回到原来的订阅绑定方式。确定？')) return
+  try {
+    const r = await api('/api/subscribe-endpoint-clear', {})
+    if (r.ok) location.reload()
+    else alert(r.error || '解绑失败')
+  } catch (e) { alert('网络错误：' + e.message) }
+}
+async function setEndpointModel(m) {
+  const el = document.getElementById('epmMsg')
+  if (!m) { el.textContent = '自定义接口没有默认模型，选一个才能开始用'; return }
+  try {
+    const r = await api('/api/endpoint-model', { model: m })
+    el.textContent = r.ok ? '已切换为 ' + m + '，下一个任务生效' : (r.error || '失败')
   } catch (e) { el.textContent = '网络错误：' + e.message }
 }
 function renderGrokModelState(state) {

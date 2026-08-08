@@ -817,3 +817,113 @@ test('xai 用户 + 列表未上报 → 占位说明（不渲染空下拉）', ()
     assert.doesNotThrow(() => new Function(m[1]), '模型待同步页面 script 块必须可解析')
   }
 })
+
+// ── v1.48.0：grok 自定义端点绑定（URL + API key）─────────────────────────
+//
+// ⚠️ 这一组必须单独存在。顶部那个「每个 script 块可解析」的默认 fixture
+// 里 endpointBinding 是缺省的 → allowed 为假 → 整段 UI 与它的四个 JS 函数
+// **一行都不渲染**，那道门看不见这里的任何代码。这正是本文件 684 行
+// 已经写下过的教训（默认 fixture 盖不到变体），换个功能又踩一次。
+
+function endpointPage(eb, user = {}) {
+  return dashboardPage(
+    { uid: 'u1', engine: 'xai', xai: {}, kimi: {}, ...user },
+    { mySkills: [], sharedSkills: [], grokModel: { current: '', available: [], defaultModel: 'grok-4.5' }, endpointBinding: eb },
+  )
+}
+
+test('灰度关闭 → 端点绑定的入口与表单不渲染（点了会 403 的入口，不如不给）', () => {
+  const page = endpointPage({ allowed: false, mode: '', baseUrl: '', models: [], current: '' })
+  // 守的是**可点的入口与可填的表单**，不是 JS 函数定义。四个 ep* 函数住在
+  // 静态 script 块里、对所有人都注入，跟 keySubmit 那些一样——它们在没有
+  // onclick 引用时是死代码，真正的防线是服务端那两个 403（灰度门在
+  // endpointBindingAllowed，前端拿不到放开的办法）。把断言写成「函数不存在」
+  // 会是在守一个不存在的边界。
+  assert.ok(!page.includes('onclick="epOpen()"'), '灰度关闭时不该有可点的入口')
+  assert.ok(!page.includes('id="epurl"'), '灰度关闭时不该渲染地址输入框')
+  assert.ok(!page.includes('id="epkey"'), '灰度关闭时不该渲染 key 输入框')
+  assert.ok(!page.includes('自定义接口地址'), '灰度关闭时不该出现这个功能的名字')
+  // 正例锚：同一份页面在灰度开启时四项都必须出现，否则上面全绿也可能
+  // 只是因为 endpointPage 压根没渲染出东西来
+  const on = endpointPage({ allowed: true, mode: '', baseUrl: '', models: [], current: '' })
+  assert.match(on, /onclick="epOpen\(\)"/)
+  assert.match(on, /id="epurl"/)
+  assert.match(on, /id="epkey"/)
+  assert.match(on, /自定义接口地址/)
+})
+
+test('灰度开启 · 未绑定 → 渲染表单，script 块可解析', () => {
+  const page = endpointPage({ allowed: true, mode: '', baseUrl: '', models: [], current: '' })
+  assert.match(page, /id="epurl"/)
+  assert.match(page, /id="epkey"/)
+  assert.match(page, /type="password"/) // key 输入框不能明文回显
+  assert.match(page, /未绑定/)
+  let n = 0
+  for (const m of page.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    n += 1
+    assert.doesNotThrow(() => new Function(m[1]), `端点绑定页第 ${n} 个 script 块语法错误`)
+  }
+  assert.ok(n > 0, '一个 script 块都没有——页面结构变了？')
+})
+
+test('灰度开启 · 已绑定但没选模型 → 必须明说助手跑不了', () => {
+  const page = endpointPage({
+    allowed: true,
+    mode: 'endpoint',
+    baseUrl: 'https://api.example.com/v1',
+    models: ['gpt-5.5', 'grok-4.5'],
+    current: '',
+  })
+  assert.match(page, /还没选模型，助手暂时跑不了/)
+  assert.match(page, /请选择（必选）/)
+  // 自定义端点下**不许**出现「平台默认」那个选项——真机实测自动默认会选到
+  // 图像模型，那种失败表现为答非所问，比直接报错难查得多
+  assert.ok(!page.includes('平台默认（grok-4.5）'), '端点模式不该出现平台默认选项')
+  assert.match(page, /setEndpointModel\(this\.value\)/)
+  for (const m of page.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    assert.doesNotThrow(() => new Function(m[1]), '已绑定态 script 块必须可解析')
+  }
+})
+
+test('灰度开启 · 已绑定且选了模型 → 显示地址、模型数与当前模型', () => {
+  const page = endpointPage({
+    allowed: true,
+    mode: 'endpoint',
+    baseUrl: 'https://api.example.com/v1',
+    models: ['gpt-5.5', 'grok-4.5', 'claude-opus-4-6'],
+    current: 'gpt-5.5',
+  })
+  assert.match(page, /https:\/\/api\.example\.com\/v1/)
+  assert.match(page, /读到 3 个模型/)
+  assert.match(page, /<option value="gpt-5\.5" selected>/)
+  // 非 grok 模型必须能出现在下拉里（川哥定：任意 OpenAI 兼容网关）
+  assert.match(page, /<option value="claude-opus-4-6">/)
+  assert.ok(!page.includes('还没选模型'), '已选模型时不该再提示没选')
+  assert.match(page, /epClear\(\)/)
+})
+
+test('端点绑定变体不出现 emoji（顶部那道 emoji 门只遍历固定 PAGES，盖不到本变体）', () => {
+  const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu
+  // 先证明这把尺子是活的：零命中必须配一个期望非零的锚，否则「0」既可能是
+  // 干净，也可能是正则压根没生效（[[feedback_truncated_output_negative_conclusion]]）
+  assert.equal('锚🔴'.match(EMOJI)?.length, 1, '检测器本身失效了')
+  for (const eb of [
+    { allowed: true, mode: '', baseUrl: '', models: [], current: '' },
+    { allowed: true, mode: 'endpoint', baseUrl: 'https://api.example.com/v1', models: ['gpt-5.5'], current: '' },
+    { allowed: true, mode: 'endpoint', baseUrl: 'https://api.example.com/v1', models: ['gpt-5.5'], current: 'gpt-5.5' },
+  ]) {
+    assert.doesNotMatch(endpointPage(eb), EMOJI, `端点变体 mode=${eb.mode || '未绑定'} 混进了 emoji`)
+  }
+})
+
+test('端点地址是用户可控输入，必须转义后再进页面', () => {
+  const page = endpointPage({
+    allowed: true,
+    mode: 'endpoint',
+    baseUrl: 'https://evil.example.com/v1"><img src=x onerror=alert(1)>',
+    models: ['gpt-5.5'],
+    current: 'gpt-5.5',
+  })
+  assert.ok(!page.includes('<img src=x onerror='), '用户填的地址必须转义')
+  assert.match(page, /&lt;img src=x onerror=/)
+})

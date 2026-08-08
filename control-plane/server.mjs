@@ -41,6 +41,13 @@ import {
   registerPage,
 } from './lib/html.mjs'
 import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
+import {
+  discoverEndpointModels,
+  endpointBindingAllowed,
+  resolveEndpointGate,
+  resolveEndpointModel,
+  validateEndpointUrl,
+} from './lib/grok-endpoint.mjs'
 import { ENGINES, PROVIDERS, discoverModels, sanitizeEngine, validateProviderKey } from './lib/providers.mjs'
 import {
   landSubState,
@@ -532,6 +539,18 @@ async function main() {
    * 主力是 union_id 接力（路 C，零配置），这条只是补充。
    */
   const FEISHU_AUTHZ_ENABLED = process.env.H_FEISHU_AUTHZ === '1'
+  /**
+   * grok「URL + API key」端点绑定的灰度门。**默认谁都不开**（川哥 2026-08-08
+   * 拍板先只给 owner），代码里没有任何自动放开路径——放开必须改 .env 里的
+   * `H_GROK_ENDPOINT_BINDING_UIDS` 并重启。启动时打一行，否则「现在这功能对谁
+   * 开着」只能等有人来报问题才知道。
+   */
+  const ENDPOINT_GATE = resolveEndpointGate()
+  log(
+    'grok endpoint binding',
+    `灰度=${ENDPOINT_GATE.mode}(${ENDPOINT_GATE.reason})`,
+    ENDPOINT_GATE.mode === 'list' ? `名单 ${ENDPOINT_GATE.uids.length} 人` : '',
+  )
   let botStore = null
   let registerFlows = null
   /** appId -> {flow, at}：/au 入口的节流缓存，防连点堆出一串轮询循环。 */
@@ -2308,12 +2327,41 @@ async function main() {
               fallbackModel: prov.fallbackModel,
             }
           }
+          /**
+           * v1.48.0 · grok 的两种绑定模式在这里汇流成同一个 `xai` 对象。
+           *
+           * 两种模式的 key 都放在 `access` 字段 —— 执行面拿它注入 `XAI_API_KEY`，
+           * 那一段代码一个字都不用改。端点模式额外带 `base_url`（注入
+           * `GROK_MODELS_BASE_URL`）和 `model`（`-m` 用）。
+           *
+           * 端点模式**没绑模型就不下发凭据**：宁可让任务报「还没选模型」，
+           * 也不能放行到 grok 自己挑默认——实测它会挑到图像模型，那种失败
+           * 表现为答非所问，比直接报错难查得多。
+           */
+          const xaiSub = subStateFor(store, user, 'xai')
+          let xaiPayload = null
+          if (xaiSub?.mode === 'endpoint' && cred?.xaiEndpoint?.api_key) {
+            const model = resolveEndpointModel(user.grokEndpointModel, xaiSub.models)
+            xaiPayload = model
+              ? {
+                  mode: 'endpoint',
+                  access: cred.xaiEndpoint.api_key,
+                  base_url: cred.xaiEndpoint.base_url || xaiSub.baseUrl || '',
+                  model,
+                  candidates: (xaiSub.models || []).map((m) => m.id || m).filter(Boolean),
+                }
+              : null
+          }
           return json(res, 200, {
             ok: true,
             uid,
             engine: sanitizeEngine(user.engine),
-            xai: cred?.xai?.access
+            xaiNeedsModel: xaiSub?.mode === 'endpoint' && Boolean(cred?.xaiEndpoint?.api_key) && !xaiPayload,
+            xai: xaiPayload
+              ? xaiPayload
+              : cred?.xai?.access
               ? {
+                  mode: 'device',
                   access: cred.xai.access,
                   expires_at: cred.xai.expires_at,
                   email: cred.xai.email || '',
@@ -2646,6 +2694,15 @@ async function main() {
               current: user.grokModel || '',
               available: Array.isArray(user.grokModelsAvailable) ? user.grokModelsAvailable : [],
               defaultModel: user.grokModelsDefault || 'grok-4.5',
+            },
+            // v1.48.0：自定义端点绑定。`allowed` 关着时整段不渲染——灰度期
+            // 让没开放的用户看见一个点了会 403 的入口，比不给入口更糟。
+            endpointBinding: {
+              allowed: endpointBindingAllowed(ENDPOINT_GATE, uid),
+              mode: subs.xai?.mode || '',
+              baseUrl: subs.xai?.baseUrl || '',
+              models: (subs.xai?.models || []).map((m) => m.id || m).filter(Boolean),
+              current: user.grokEndpointModel || '',
             },
           }),
         )
@@ -3010,6 +3067,81 @@ async function main() {
           })
           log('apikey bound', `uid=${uid}`, prov.id, d.ok ? `models=${d.models.length}` : '(no-list)')
           return json(res, 200, { ok: true, warn })
+        }
+        /**
+         * v1.48.0 · grok 引擎的第二种绑定方式：自定义端点（URL + API key）。
+         *
+         * 与 device 模式（SuperGrok OAuth）互斥、后绑覆盖前绑——同一个引擎只能
+         * 有一条出路，两份同时生效只会让「我到底在用谁的额度」说不清。
+         * 凭据落 `xaiEndpoint`（与 device 的 `xai` 分开存），所以解绑端点模式
+         * 之后原来的 OAuth 绑定还在。
+         */
+        if (req.method === 'POST' && p === '/api/subscribe-endpoint') {
+          if (!endpointBindingAllowed(ENDPOINT_GATE, uid)) {
+            return json(res, 403, { ok: false, error: '这个功能还在灰度中，暂未对你开放' })
+          }
+          const body = await readBody(req)
+          const v = await validateEndpointUrl(body.url)
+          if (!v.ok) return json(res, 400, { ok: false, error: v.error })
+          const key = String(body.key || '').trim()
+          if (!key || key.length < 8 || key.length > 512) {
+            return json(res, 400, { ok: false, error: 'API key 为空或长度不合理' })
+          }
+          // GET /models 一石二鸟：既验活（401 = key 不对，且不花推理配额），
+          // 又拿到这个网关真实可用的模型。拿不到列表就不许绑——自定义端点下
+          // 没有「默认模型」这个概念可以兜底（见 resolveEndpointModel 注释）。
+          const d = await discoverEndpointModels(v.url, key)
+          if (!d.ok) return json(res, 400, { ok: false, error: d.error })
+          await vault.merge(vaultKeyFor(user), { xaiEndpoint: { api_key: key, base_url: v.url } })
+          await landSubState({ store }, uid, 'xai', {
+            bound: true,
+            boundAt: new Date().toISOString(),
+            needRebind: false,
+            mode: 'endpoint',
+            baseUrl: v.url,
+            models: d.models,
+            modelsAt: new Date().toISOString(),
+          })
+          // 新绑的端点，之前选的模型多半不在新池子里 —— 清掉，逼用户重选，
+          // 而不是留一个「看着还选着、实际根本跑不了」的残值。
+          await store.upsert(uid, { grokEndpointModel: '' })
+          log('grok endpoint bound', `uid=${uid}`, v.url, `models=${d.models.length}`)
+          return json(res, 200, { ok: true, models: d.models.map((m) => m.id) })
+        }
+        /**
+         * 自定义端点下的模型选择。**没有「自动·最新」**：真机实测不指定时
+         * grok 会按网关返回顺序取第一个，抓到过它选中 `gpt-image-2`（图像模型）
+         * ——对话助手落到图像模型上，用户看到的是答非所问而不是报错。
+         */
+        if (req.method === 'POST' && p === '/api/endpoint-model') {
+          if (!endpointBindingAllowed(ENDPOINT_GATE, uid)) {
+            return json(res, 403, { ok: false, error: '这个功能还在灰度中，暂未对你开放' })
+          }
+          const st = subStateFor(store, user, 'xai')
+          if (st?.mode !== 'endpoint') {
+            return json(res, 400, { ok: false, error: '还没有绑定自定义接口地址' })
+          }
+          const body = await readBody(req)
+          const picked = resolveEndpointModel(body.model, st.models)
+          if (!picked) {
+            return json(res, 400, { ok: false, error: '请从列表里选一个模型（自定义接口没有默认模型可用）' })
+          }
+          await store.upsert(uid, { grokEndpointModel: picked })
+          log('grok endpoint model', `uid=${uid}`, picked)
+          return json(res, 200, { ok: true, model: picked })
+        }
+        /** 解绑自定义端点：清凭据 + 回到未绑定态（原有的 OAuth 绑定不受影响）。 */
+        if (req.method === 'POST' && p === '/api/subscribe-endpoint-clear') {
+          await vault.merge(vaultKeyFor(user), { xaiEndpoint: null })
+          await landSubState({ store }, uid, 'xai', {
+            bound: false,
+            mode: '',
+            baseUrl: '',
+            models: [],
+          })
+          await store.upsert(uid, { grokEndpointModel: '' })
+          log('grok endpoint cleared', `uid=${uid}`)
+          return json(res, 200, { ok: true })
         }
         /**
          * v1.19.0 · 模型选择（apikey 型引擎）。空 model = 恢复"自动·最新"。
