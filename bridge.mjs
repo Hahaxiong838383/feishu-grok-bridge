@@ -1439,10 +1439,13 @@ async function startApp(cred, ctx, shared) {
     // 配置意图（config.toml 钉定值）与最近实际调用（unified.jsonl 的
     // model changed 事件）**并示**——两值不一致本身就是排障信号（2026-08-03
     // resume 粘旧模型事故：trace 记 4.5、8 租户实际在 4.20 上跑了大半天）。
-    const engineChannel =
-      { grok: 'xAI 通道', kimi: 'Kimi Code 订阅', zhipu: '智谱订阅', minimax: 'MiniMax 订阅' }[
-        ctx.engine
-      ] || String(ctx.engine || 'grok')
+    // v1.50.2：端点模式下再说「xAI 通道」就是在骗人——请求实际打的是用户
+    // 自己填的网关。通道这一行必须跟着绑定模式走。
+    const engineChannel = ctx.endpointMode
+      ? `自定义接口${ctx.endpointHost ? `（${ctx.endpointHost}）` : ''}`
+      : { grok: 'xAI 通道', kimi: 'Kimi Code 订阅', zhipu: '智谱订阅', minimax: 'MiniMax 订阅' }[
+          ctx.engine
+        ] || String(ctx.engine || 'grok')
     const lines = [`- 引擎：H 引擎 · ${engineChannel}`]
     if (ctx.engine === 'kimi') {
       const km = await import('./lib/kimi-model.mjs')
@@ -1494,14 +1497,27 @@ async function startApp(cred, ctx, shared) {
         if (Number.isFinite(t))
           whenCn = ` · ${new Date(t + 8 * 3600e3).toISOString().slice(5, 16).replace('T', ' ')}（北京时间）`
       }
-      lines.push(
-        `- 配置模型：${pinned || '（读取失败）'}${pinned ? (ctx.grokModel ? '（你在后台自选）' : '（平台默认）') : ''}`,
-      )
+      // v1.50.2 · 川哥定的验收标准是「后台设什么，bot 就用什么」。所以这里
+      // **三个值并列**，让「一不一致」自己现形，而不是由平台断言一句「一致」：
+      //   后台设置   = 控制面真源（端点模式在 grokEndpointModel，否则 grokModel）
+      //   本机钉定   = 这台执行机 config.toml 的 [models] default
+      //   最近实际调用 = grok 自己在 unified.jsonl 记的 model changed
+      // 任何两者不同都必须显式标出来——只报一个值，说谎时没人看得见。
+      const backendModel = (ctx.endpointMode ? ctx.grokEndpointModel : ctx.grokModel) || ''
+      const backendLabel = backendModel
+        ? `${backendModel}（你在后台自选）`
+        : `${pinned || '—'}（平台默认）`
+      lines.push(`- 后台设置：${backendLabel}`)
+      lines.push(`- 本机钉定：${pinned || '（读取失败）'}`)
       lines.push(`- 最近实际调用：${actual || '暂无记录'}${whenCn}`)
-      if (pinned && actual && pinned !== actual) {
+      if (ctx.endpointMode && ctx.endpointContextWindow) {
+        lines.push(`- 上下文窗口：${ctx.endpointContextWindow} token（后台设置）`)
+      }
+      const trio = [backendModel || pinned, pinned, actual].filter(Boolean)
+      if (trio.length >= 2 && new Set(trio).size > 1) {
         lines.push(
           '',
-          '⚠️ 配置与最近实际调用不一致：最近没发过消息则属正常（新配置从下一条消息起生效）；持续不一致请反馈管理员。',
+          '⚠️ 上面几个值不一致：最近没发过消息则属正常（新设置从下一条消息起生效）；发过消息仍不一致请反馈管理员。',
         )
       }
     }
@@ -2403,7 +2419,12 @@ async function startApp(cred, ctx, shared) {
     // grok-4.20-non-reasoning，owner 却是 grok-4.5）。钉定结果挂 sandbox，
     // grok-runner 的 trace task_begin 记实际模型（此前恒 null，平台零观测）。
     if ((sandbox.engine || 'grok') === 'grok') {
-      const pin = await ensureGrokModelPin(sandbox, { desired: ctx.grokModel || null, log })
+      // v1.50.2：端点模式下用户的选择在 grokEndpointModel 里。用 ctx.grokModel
+      // 会拿到空值 → 回退平台默认 grok-4.5，而 runner 的 `-m` 走的是端点模型：
+      // 只有「用户恰好也选了 grok-4.5」时两者才一致，选 gpt-5.5 就会出现
+      // config 钉 grok-4.5 / 实际跑 gpt-5.5 / 卡片报 grok-4.5 三处三个样。
+      const desiredModel = (ctx.endpointMode ? ctx.grokEndpointModel : ctx.grokModel) || null
+      const pin = await ensureGrokModelPin(sandbox, { desired: desiredModel, log })
       sandbox.grokModelPinned = pin?.pinned || null
     }
     if (sandbox.engine === 'kimi') {

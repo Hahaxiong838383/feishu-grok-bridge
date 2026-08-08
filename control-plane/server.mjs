@@ -1551,6 +1551,22 @@ async function main() {
             executionSite: String(u.executionSite || 'dev198'),
             // P0b：用户自选 grok 模型（空 = 平台默认）；执行面 merge 后钉进 config
             grokModel: String(u.grokModel || ''),
+            // v1.50.2：端点模式下用户选的模型是**另一个字段**。不推下去的话
+            // 执行面拿 grokModel（端点模式恒空）→ ensureGrokModelPin 回退到平台
+            // 默认 grok-4.5，而 runner 的 `-m` 走的是端点模型 —— 两者只在
+            // 「用户恰好也选了 grok-4.5」时一致。选 gpt-5.5 就会 config 钉
+            // grok-4.5、实际跑 gpt-5.5、「什么模型」卡片报 grok-4.5，三处三个样。
+            grokEndpointModel: String(u.grokEndpointModel || ''),
+            endpointMode: subStateFor(store, u, 'xai')?.mode === 'endpoint',
+            endpointHost: (() => {
+              const raw = subStateFor(store, u, 'xai')?.baseUrl || ''
+              try {
+                return raw ? new URL(raw).hostname : ''
+              } catch {
+                return ''
+              }
+            })(),
+            endpointContextWindow: Number(subStateFor(store, u, 'xai')?.contextWindow) || 0,
           }))
           return json(res, 200, { ok: true, users })
         }
