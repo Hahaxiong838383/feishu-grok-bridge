@@ -2,6 +2,7 @@ const STATUS_ENDPOINTS = Object.freeze({
   foundation: '/healthz',
   agentCore: '/ontology/status/agent-core',
   hLite: '/ontology/status/h-lite',
+  registry: '/ontology/status/registry',
   knowledge: '/ontology/status/knowledge',
   action: '/ontology/status/action',
 })
@@ -79,6 +80,7 @@ export async function collectCompanyOntologyStatus({
   const foundation = upstream.foundation.payload || {}
   const agent = upstream.agentCore.payload || {}
   const hLite = upstream.hLite.payload || {}
+  const registry = upstream.registry.payload || {}
   const knowledge = upstream.knowledge.payload || {}
   const action = upstream.action.payload || {}
   const runtime = agent.runtime && typeof agent.runtime === 'object' ? agent.runtime : {}
@@ -86,6 +88,9 @@ export async function collectCompanyOntologyStatus({
   const lastRun = knowledge.lastRun && typeof knowledge.lastRun === 'object' ? knowledge.lastRun : {}
   const syncStats = lastRun.stats && typeof lastRun.stats === 'object' ? lastRun.stats : {}
   const skipReasons = syncStats.skipReasons && typeof syncStats.skipReasons === 'object' ? syncStats.skipReasons : {}
+  const registryLocal = registry.local && typeof registry.local === 'object' ? registry.local : {}
+  const registryActive = registry.active && typeof registry.active === 'object' ? registry.active : {}
+  const registryCounts = registryLocal.counts && typeof registryLocal.counts === 'object' ? registryLocal.counts : {}
 
   const components = {
     foundation: {
@@ -118,6 +123,18 @@ export async function collectCompanyOntologyStatus({
       model: text(runtime.model || 'unknown', 80),
       credentialMode: text(runtime.credentialMode || 'unknown', 60),
     },
+    registry: {
+      state: componentState(
+        upstream.registry.reachable,
+        registry.ok === true && registry.status === 'in_sync' && registryLocal.contentHash === registryActive.contentHash,
+      ),
+      status: text(registry.status || upstream.registry.error || 'unknown'),
+      version: text(registry.version || 'unknown', 40),
+      schemaVersion: text(registryActive.schemaVersion || registryLocal.schemaVersion || 'unknown', 40),
+      contentHash: text(registryActive.contentHash || registryLocal.contentHash || 'unknown', 64).slice(0, 12),
+      sourceCommit: text(registryActive.sourceCommit || 'unknown', 64).slice(0, 12),
+      elements: Object.values(registryCounts).reduce((total, value) => total + count(value, 100_000), 0),
+    },
     knowledge: {
       state: componentState(upstream.knowledge.reachable, knowledge.ok === true),
       status: text(knowledge.status || upstream.knowledge.error || 'unknown'),
@@ -137,7 +154,7 @@ export async function collectCompanyOntologyStatus({
     },
   }
 
-  const critical = ['foundation', 'hLite', 'agentCore', 'hEngine', 'action']
+  const critical = ['foundation', 'hLite', 'agentCore', 'hEngine', 'registry', 'action']
   const readyCount = Object.values(components).filter((component) => component.state === 'ready').length
   const overallState = critical.every((key) => components[key].state === 'ready')
     ? (components.knowledge.state === 'ready' ? 'ready' : 'degraded')
@@ -160,6 +177,7 @@ export async function collectCompanyOntologyStatus({
       { id: 'company-bot', label: '全员飞书 Bot', done: components.hLite.state === 'ready' },
       { id: 'directory', label: '通讯录只读同步', done: true },
       { id: 'h-engine', label: 'H 引擎生产调用', done: components.hEngine.state === 'ready' },
+      { id: 'ontology-registry', label: 'V3 Ontology Compiler / Registry', done: components.registry.state === 'ready' },
       { id: 'knowledge-acl', label: '知识权限正负验收', done: components.knowledge.indexed > 0 && components.knowledge.aclBlocked === 0 },
       { id: 'canary', label: '10 人真实 Canary', done: false },
       { id: 'p2', label: '真实 P2 闭环', done: false },
@@ -178,17 +196,17 @@ export function companyOntologyDashboardPage() {
 @media(max-width:900px){.summary{grid-column:span 12}.architecture{grid-template-columns:1fr}.arrow{transform:rotate(90deg);height:24px}.cards,.milestones{grid-template-columns:1fr 1fr}}@media(max-width:620px){.wrap{padding:18px 12px 40px}.top{display:block}.actions{margin-top:12px}.cards,.milestones{grid-template-columns:1fr}.top h1{font-size:23px}}
 </style></head><body><main class="wrap"><header class="top"><div><div class="eyebrow">H Platform · Company Ontology</div><h1>公司 AI Ontology 运行看板</h1><div class="muted">公网可达，管理员认证后可见；只展示脱敏状态与实施门禁。</div></div><div class="actions"><button class="btn" onclick="loadStatus()">刷新</button><a class="btn" href="/admin">返回 H 控制台</a></div></header>
 <section class="grid"><article class="panel summary"><div class="muted">核心运行状态</div><div id="overall" class="metric">读取中</div><div id="overallNote" class="muted">正在连接 QNAP 状态通道</div></article><article class="panel summary"><div class="muted">H 引擎模型</div><div id="model" class="metric" style="font-size:21px">—</div><div id="provider" class="muted">—</div></article><article class="panel summary"><div class="muted">组织可见范围快照</div><div id="directory" class="metric">—</div><div class="muted">只读同步，不含邮箱、手机号和聊天内容</div></article>
-<article class="panel"><div class="section-title"><h2>总体架构</h2><span class="badge planned">绿色已完成 · 灰色待完成</span></div><div class="architecture"><div class="lane"><div class="lane-title">员工入口</div><div id="node-company-bot" class="node"><h3>全员飞书 Bot</h3><p>一个公司级 Agent，并发服务全员</p></div><div class="node ready-node"><h3>员工私人 Bot</h3><p>继续由原 H 平台承载，不迁移、不切换</p></div></div><div class="arrow">→</div><div class="lane"><div class="lane-title">QNAP AI 基座</div><div id="node-h-lite" class="node"><h3>H-Lite</h3><p>订阅、会话、Outbox、去重与交付</p></div><div id="node-agent-core" class="node"><h3>Company Agent Core</h3><p>上下文编译、任务编排与并发控制</p></div><div id="node-h-engine" class="node"><h3>H 引擎</h3><p>公司 Ontology 的核心 AI</p></div></div><div class="arrow">→</div><div class="lane"><div class="lane-title">Ontology 与业务系统</div><div id="node-ontology" class="node"><h3>Ontology / Postgres</h3><p>目标、P2、任务、证据、权限和审计真源</p></div><div id="node-knowledge" class="node"><h3>Knowledge Connector</h3><p>飞书知识发现、ACL 映射与权限化检索</p></div><div id="node-action" class="node"><h3>Action Gateway</h3><p>业务写回、人审、回读和回滚边界</p></div><div class="node"><h3>ERP + 社媒监控</h3><p>下一阶段接入业务事实与市场信号</p></div></div></div></article>
+<article class="panel"><div class="section-title"><h2>总体架构</h2><span class="badge planned">绿色已完成 · 灰色待完成</span></div><div class="architecture"><div class="lane"><div class="lane-title">员工入口</div><div id="node-company-bot" class="node"><h3>全员飞书 Bot</h3><p>一个公司级 Agent，并发服务全员</p></div><div class="node ready-node"><h3>员工私人 Bot</h3><p>继续由原 H 平台承载，不迁移、不切换</p></div></div><div class="arrow">→</div><div class="lane"><div class="lane-title">QNAP AI 基座</div><div id="node-h-lite" class="node"><h3>H-Lite</h3><p>订阅、会话、Outbox、去重与交付</p></div><div id="node-agent-core" class="node"><h3>Company Agent Core</h3><p>上下文编译、任务编排与并发控制</p></div><div id="node-h-engine" class="node"><h3>H 引擎</h3><p>公司 Ontology 的核心 AI</p></div></div><div class="arrow">→</div><div class="lane"><div class="lane-title">Ontology 与业务系统</div><div id="node-registry" class="node"><h3>Ontology Registry</h3><p>Git 定义、版本、兼容性与运行时对账</p></div><div id="node-ontology" class="node"><h3>Ontology / Postgres</h3><p>目标、P2、任务、证据、权限和审计真源</p></div><div id="node-knowledge" class="node"><h3>Knowledge Connector</h3><p>飞书知识发现、ACL 映射与权限化检索</p></div><div id="node-action" class="node"><h3>Action Gateway</h3><p>业务写回、人审、回读和回滚边界</p></div><div class="node"><h3>ERP + 社媒监控</h3><p>下一阶段接入业务事实与市场信号</p></div></div></div></article>
 <article class="panel"><div class="section-title"><h2>运行组件</h2><span id="updated" class="muted">—</span></div><div id="components" class="cards"></div></article>
 <article class="panel"><div class="section-title"><h2>实施进展</h2><span class="muted">按生产验收口径，而非仅按代码完成</span></div><div id="milestones" class="milestones"></div></article>
-<article class="panel"><div class="section-title"><h2>当前门禁</h2></div><div class="risk">知识 Connector 已运行，但试点文档尚未完成公司 App 分享授权与 ACL 正负测试；因此知识权限、10 人 Canary、真实 P2、ERP 和社媒接管保持灰色。</div><div class="foot">页面每 20 秒自动刷新。QNAP 没有直接暴露到公网，公网链路仅落到阿里云回环端口。</div></article></section></main>
+<article class="panel"><div class="section-title"><h2>当前门禁</h2></div><div class="risk">V3 Ontology Compiler / Registry 骨架已上线；试点文档仍需完成公司 App 分享授权与 ACL 正负测试，因此知识权限、10 人 Canary、真实 P2、ERP 和社媒接管保持灰色。</div><div class="foot">页面每 20 秒自动刷新。QNAP 没有直接暴露到公网，公网链路仅落到阿里云回环端口。</div></article></section></main>
 <script>
 const esc=(v)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const stateLabel={ready:'正常',degraded:'需关注',offline:'不可达'};
 const stateClass=(s)=>s==='ready'?'ready':s==='degraded'?'degraded':'offline';
 const setNode=(id,ready)=>document.getElementById(id)?.classList.toggle('ready-node',Boolean(ready));
 function card(name,c,rows){return '<div class="card"><div class="card-head"><h3>'+esc(name)+'</h3><span class="state '+stateClass(c.state)+'">'+esc(stateLabel[c.state]||c.state)+'</span></div><div class="kv">'+rows.map(([k,v])=>'<span>'+esc(k)+'</span><b class="mono">'+esc(v)+'</b>').join('')+'</div></div>'}
-async function loadStatus(){try{const r=await fetch('/admin/api/company-ontology',{cache:'no-store'});if(r.status===401){location.href='/admin';return}const d=await r.json();if(!r.ok)throw new Error(d.error||'status unavailable');const s=d.status,c=s.components;s.overall.state==='ready'?(overall.textContent='运行正常'):(overall.textContent=s.overall.state==='degraded'?'部分待完善':'链路异常');overall.className='metric '+stateClass(s.overall.state);overallNote.textContent=s.overall.readyCount+'/'+s.overall.totalCount+' 个运行组件就绪';model.textContent=c.hEngine.model;provider.textContent=c.hEngine.provider+' · '+c.hEngine.implementationProvider+' · '+c.hEngine.credentialMode;directory.textContent=s.acceptedSnapshot.departments+' 部门 / '+s.acceptedSnapshot.people+' 人';updated.textContent='更新 '+new Date(s.generatedAt).toLocaleString('zh-CN',{hour12:false});setNode('node-company-bot',c.hLite.state==='ready');setNode('node-h-lite',c.hLite.state==='ready');setNode('node-agent-core',c.agentCore.state==='ready');setNode('node-h-engine',c.hEngine.state==='ready');setNode('node-ontology',c.agentCore.databaseReady);setNode('node-knowledge',c.knowledge.state==='ready');setNode('node-action',c.action.state==='ready');components.innerHTML=[card('QNAP Foundation',c.foundation,[['状态',c.foundation.status]]),card('H-Lite / 飞书',c.hLite,[['订阅',c.hLite.subscriptionEnabled?'active':'off'],['长连接',c.hLite.feishuConnected?'connected':'offline']]),card('Agent Core',c.agentCore,[['版本',c.agentCore.contractVersion],['并发',c.agentCore.active+'/'+c.agentCore.maxConcurrency],['队列',c.agentCore.queued+'/'+c.agentCore.maxQueue]]),card('H 引擎',c.hEngine,[['模式',c.hEngine.runtimeMode],['模型',c.hEngine.model],['凭据',c.hEngine.credentialMode]]),card('Knowledge Connector',c.knowledge,[['版本',c.knowledge.version],['已索引',c.knowledge.indexed],['ACL 阻断',c.knowledge.aclBlocked]]),card('Action Gateway',c.action,[['版本',c.action.version],['数据库',c.action.databaseReady?'ready':'not-ready']])].join('');milestones.innerHTML=s.milestones.map(m=>'<div class="milestone"><span class="dot '+(m.done?'done':'')+'"></span><span>'+esc(m.label)+'</span><span class="badge '+(m.done?'ready':'planned')+'" style="margin-left:auto">'+(m.done?'已完成':'待完成')+'</span></div>').join('')}catch(e){overall.textContent='状态不可用';overall.className='metric offline';overallNote.textContent=String(e.message||e);}}
+async function loadStatus(){try{const r=await fetch('/admin/api/company-ontology',{cache:'no-store'});if(r.status===401){location.href='/admin';return}const d=await r.json();if(!r.ok)throw new Error(d.error||'status unavailable');const s=d.status,c=s.components;s.overall.state==='ready'?(overall.textContent='运行正常'):(overall.textContent=s.overall.state==='degraded'?'部分待完善':'链路异常');overall.className='metric '+stateClass(s.overall.state);overallNote.textContent=s.overall.readyCount+'/'+s.overall.totalCount+' 个运行组件就绪';model.textContent=c.hEngine.model;provider.textContent=c.hEngine.provider+' · '+c.hEngine.implementationProvider+' · '+c.hEngine.credentialMode;directory.textContent=s.acceptedSnapshot.departments+' 部门 / '+s.acceptedSnapshot.people+' 人';updated.textContent='更新 '+new Date(s.generatedAt).toLocaleString('zh-CN',{hour12:false});setNode('node-company-bot',c.hLite.state==='ready');setNode('node-h-lite',c.hLite.state==='ready');setNode('node-agent-core',c.agentCore.state==='ready');setNode('node-h-engine',c.hEngine.state==='ready');setNode('node-registry',c.registry.state==='ready');setNode('node-ontology',c.agentCore.databaseReady&&c.registry.state==='ready');setNode('node-knowledge',c.knowledge.state==='ready');setNode('node-action',c.action.state==='ready');components.innerHTML=[card('QNAP Foundation',c.foundation,[['状态',c.foundation.status]]),card('H-Lite / 飞书',c.hLite,[['订阅',c.hLite.subscriptionEnabled?'active':'off'],['长连接',c.hLite.feishuConnected?'connected':'offline']]),card('Agent Core',c.agentCore,[['版本',c.agentCore.contractVersion],['并发',c.agentCore.active+'/'+c.agentCore.maxConcurrency],['队列',c.agentCore.queued+'/'+c.agentCore.maxQueue]]),card('H 引擎',c.hEngine,[['模式',c.hEngine.runtimeMode],['模型',c.hEngine.model],['凭据',c.hEngine.credentialMode]]),card('Ontology Registry',c.registry,[['Schema',c.registry.schemaVersion],['定义',c.registry.contentHash],['元素',c.registry.elements]]),card('Knowledge Connector',c.knowledge,[['版本',c.knowledge.version],['已索引',c.knowledge.indexed],['ACL 阻断',c.knowledge.aclBlocked]]),card('Action Gateway',c.action,[['版本',c.action.version],['数据库',c.action.databaseReady?'ready':'not-ready']])].join('');milestones.innerHTML=s.milestones.map(m=>'<div class="milestone"><span class="dot '+(m.done?'done':'')+'"></span><span>'+esc(m.label)+'</span><span class="badge '+(m.done?'ready':'planned')+'" style="margin-left:auto">'+(m.done?'已完成':'待完成')+'</span></div>').join('')}catch(e){overall.textContent='状态不可用';overall.className='metric offline';overallNote.textContent=String(e.message||e);}}
 loadStatus();setInterval(loadStatus,20000);
 </script></body></html>`
 }
