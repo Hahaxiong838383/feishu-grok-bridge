@@ -1510,13 +1510,25 @@ async function startApp(cred, ctx, shared) {
         ? `${backendModel}（你在后台自选）`
         : `${pinned || '—'}（平台默认）`
       lines.push(`- 后台设置：${backendLabel}`)
-      lines.push(`- 本机钉定：${pinned || '（读取失败）'}`)
+      // v1.50.6 ·「本机钉定」（config.toml 的 [models] default）**只在 device 模式
+      // 下才决定行为**。端点模式下 runner 每任务显式传 `-m <后台设置的模型>`，
+      // 而 grok 的解析优先级是 CLI > env > config —— config 里写什么都被压过，
+      // 它是个纯粹的中间态，且只在有真实任务时才被重写（命令代答不走任务路径，
+      // 所以它必然滞后）。
+      //
+      // 川哥 2026-08-08 真机撞到：切模型后这一行卡在旧值上，把告警行也带了出来。
+      // 拿一个**不影响结果**的值去报警，只会训练用户忽略告警——那比不显示更糟。
+      // 所以端点模式下不展示它，判据也只比「后台设置 ↔ 最近实际调用」这两个
+      // 真正决定与真正发生的值。
+      if (!ctx.endpointMode) lines.push(`- 本机钉定：${pinned || '（读取失败）'}`)
       lines.push(`- 最近实际调用：${actual || '暂无记录'}${whenCn}`)
       if (ctx.endpointMode && ctx.endpointContextWindow) {
         lines.push(`- 上下文窗口：${ctx.endpointContextWindow} token（后台设置）`)
       }
-      const trio = [backendModel || pinned, pinned, actual].filter(Boolean)
-      if (trio.length >= 2 && new Set(trio).size > 1) {
+      const compared = ctx.endpointMode
+        ? [backendModel, actual].filter(Boolean)
+        : [backendModel || pinned, pinned, actual].filter(Boolean)
+      if (compared.length >= 2 && new Set(compared).size > 1) {
         lines.push(
           '',
           '⚠️ 上面几个值不一致：最近没发过消息则属正常（新设置从下一条消息起生效）；发过消息仍不一致请反馈管理员。',
