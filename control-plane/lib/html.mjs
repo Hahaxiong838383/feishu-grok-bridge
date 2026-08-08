@@ -2762,16 +2762,21 @@ const MEMORY_JS = TIME_JS + `
 // 这里的职责是把实测结果翻译成用户能据以行动的话——每一项都要回答
 // 「这对我意味着什么」，而不是把字段名列出来。
 //
-// v1.45.0 起从平铺清单改成画板（对齐管理台架构 Tab 的那套视觉语言）：
-// 清单能回答「这一项好不好」，回答不了「它在整件事的哪一步、坏了会波及谁」。
-// 节点＝一次任务真实经过的环节，连线＝谁把什么喂给谁，点一下高亮上下游。
-// 清单没删——挪到画板下面当逐项明细，点节点会滚过去并高亮对应那组。
-const RT_ST={ok:['正常','b-ok'],warn:['要注意','b-pend'],bad:['有问题','b-warn'],mute:['读不到','b-mute']}
-const RT_BANDS=['消息进来','你的专属实例','开工前它读到什么','跑起来','结果回到你手上']
+// v1.45.0 从平铺清单改成画板；v1.46.0 把链路补全到**编辑 → 下发 → 落盘 → 装载 → 运行**。
+// 只画「实例上有什么」回答不了用户真正的问题：我在后台改了人格，什么时候才算数？
+// 我教它的规则存哪了、开工时走哪条通道进的模型？技能是谁装的？所以五条泳道
+// 各回答一段，注入通道的文字**取服务端实测的 via 字符串**（按引擎不同而不同），
+// 不在前端写死。
+//
+// **机制常量与实测读数必须视觉可分**：节点带 mech 标记的（每 10 秒取一次这类）
+// 是代码里的固定节奏，不是刚量出来的值。混在一起显示，用户会把「10 秒」当成
+// 实时读数（同 [[feedback_placeholder_that_looks_like_real_data]]）。
+const RT_ST={ok:['正常','b-ok'],warn:['要注意','b-pend'],bad:['有问题','b-warn'],mute:['读不到','b-mute'],mech:['固定节奏','b-info']}
+const RT_BANDS=['你在哪儿改','怎么送到你的实例','你的实例上落了什么','开工时怎么装进去','跑起来 → 回到你']
 let RT_NODES=[],RT_EDGES=[],RT_SEL='',RT_BOUND=false
 
 function rtNode(id){for(let i=0;i<RT_NODES.length;i++)if(RT_NODES[i].id===id)return RT_NODES[i];return null}
-// 一行「标签 / 值 / 说明」。值本身可能来自执行机（文件名、skill 名），
+// 一行「标签 / 值 / 说明」。值本身可能来自执行机（文件名、skill 名、via 字符串），
 // 一律走 textContent —— memEl 内部就是 textContent，这里不许出现 innerHTML。
 function rtRow(label,value,warn,hint){
   const d1=memEl('div','rtrow')
@@ -2830,7 +2835,7 @@ function rtPath(a,b){
 }
 // 布局是 CSS 说了算（响应式），所以坐标只能等排完版再量。
 // 面板没显示时 clientWidth 恒为 0，此时画出来的线全挤在原点——必须早退，
-// 等 h:tabchange 再画一次。
+// 等 rtSchedule 的下一次触发再画。
 function rtDraw(){
   const board=document.getElementById('rtBoard'),svg=document.getElementById('rtLines'),g=document.getElementById('rtEdges')
   if(!board||!svg||!g)return
@@ -2888,6 +2893,9 @@ function rtOpen(id){
       ;(n.rows||[]).forEach(function(r){rows.append(rtRow(r[0],r[1],r[2],r[3]))})
       if(!(n.rows||[]).length)rows.append(memEl('div','tiny','这一环没有可展示的实测项。'))
       body.append(rows)
+      if(n.edit)body.append(memEl('div','rt-edit','在哪儿改：'+n.edit))
+      if(n.effect)body.append(memEl('div','rt-effect','什么时候算数：'+n.effect))
+      if(n.mech)body.append(memEl('div','rt-mech','注意：这一环显示的是代码里的固定节奏，不是刚量出来的读数。'))
       if(n.broken)body.append(memEl('div','rt-broken',n.broken))
       drawer.classList.add('on');drawer.setAttribute('aria-hidden','false')
     }
@@ -2935,7 +2943,7 @@ function rtRenderBoard(){
     const col=memEl('div','rt-col')
     col.append(memEl('div','rt-band',band))
     RT_NODES.filter(function(n){return n.band===bi}).forEach(function(n){
-      const b=memEl('button','rt-node');b.type='button';b.dataset.rtNode=n.id
+      const b=memEl('button','rt-node'+(n.mech?' is-mech':''));b.type='button';b.dataset.rtNode=n.id
       b.setAttribute('aria-pressed','false')
       const top=memEl('span','rt-node-top')
       top.append(memEl('b',null,n.label))
@@ -2964,7 +2972,13 @@ function rtRenderList(){
 }
 async function rtLoad(){
   const box=document.getElementById('rtBox'); if(!box) return
-  const r=await fetch('/api/context'); const d=await r.json().catch(()=>null)
+  // 两个数据源：context 是执行机上量的装配实况；memory 的 ops 是「你改的东西
+  // 现在排在队里第几个」——后者才回答得了「我刚保存的什么时候算数」。
+  const [cr,mr]=await Promise.all([
+    fetch('/api/context').then(r=>r.json()).catch(()=>null),
+    fetch('/api/memory').then(r=>r.json()).catch(()=>null),
+  ])
+  const d=cr
   const fresh=document.getElementById('rtFresh')
   if(!d||!d.ok){ box.replaceChildren(memEl('div','tiny','读取失败，稍后再试。')); return }
   const c=d.context
@@ -2972,18 +2986,24 @@ async function rtLoad(){
 
   // 新鲜度要显眼：这一整屏都是快照，用户得先知道它有多旧才能判断后面的内容
   if(fresh)fresh.textContent='数据采集于 '+hWhen(c.generatedAt,true)+'　·　助手每干完一轮活会自动回传，通常一两分钟内更新'
+  // 服务端要求原样显示这句：本屏是「平台喂了什么」，不是「模型收到了什么」
+  const scope=document.getElementById('rtScope')
+  if(scope&&c.scopeNote)scope.textContent=c.scopeNote
 
   const ch=c.conversationHead||{}, sp=c.systemPrompt||{}, ps=ch.profileSources||{}
   const managed=ch.agentsGlobal||ch.agentsWorkspace
-  const sk=c.skills||{}, mm=c.memory||{}, tr=c.trace, fr=c.friction
+  const sk=c.skills||{}, mm=c.memory||{}, tr=c.trace, fr=c.friction, ls=c.larkScopes
+  const ops=(mr&&mr.ok&&mr.ops)||null
+  const pending=(ops&&ops.pending)||[], doneList=(ops&&ops.done)||[]
   const profileState=(p,emptyText)=>!p||!p.exists?'没有这份文件':(p.chars?('已生效（'+p.chars+' 字）'):emptyText)
   const cnt=(v)=>v===null?'—':(v.length+' 个')
+  const viaOf=(p)=>(p&&p.via)||sp.via||'—'
 
   // 平台托管段落缺失是「注意」不是「有问题」：下一轮对话通常自己补回来
-  let managedRow=null,managedBad=false
+  let managedRow=null,managedBad=false,managedMiss=0
   if(managed&&managed.blocks){
     const miss=Object.keys(managed.blocks).filter(k=>!managed.blocks[k])
-    managedBad=miss.length>0
+    managedMiss=miss.length;managedBad=miss.length>0
     managedRow=miss.length
       ?['平台托管段落','有 '+miss.length+' 段缺失',true,'通常下一轮对话会自动补回来；一直不恢复请联系管理员。']
       :['平台托管段落','完整',false,'记忆读写、身份声明、默认工作方法都装好了。']
@@ -2993,8 +3013,8 @@ async function rtLoad(){
   const memRows=[
     ['记忆功能', mm.mcpConfigured===false?'没接上':(mm.mcpConfigured===null?'读不到':'正常'), mm.mcpConfigured===false,
       mm.mcpConfigured===false?'助手现在完全没有跨对话记忆，请联系管理员。':'助手能跨对话记住事情。'],
-    ['自动记录', mm.memoryEnabled===false?'没开':(mm.memoryEnabled===null?'读不到':'已开'), mm.memoryEnabled===false,
-      '关掉的话它不会自己攒记忆。'],
+    ['自动记录', mm.memoryEnabled===false?'没开':(mm.memoryEnabled===null?(mm.nativeNa||'读不到'):'已开'), mm.memoryEnabled===false,
+      mm.nativeNa?'这个引擎没有原生记忆，记忆靠平台这一侧捕获与检索。':'关掉的话它不会自己攒记忆。'],
   ]
   if(v)memRows.push(['按意思检索',
     v.missing?(v.withVector+'/'+v.total+' 条可用'):('全部 '+v.total+' 条可用'), Boolean(v.missing),
@@ -3048,48 +3068,121 @@ async function rtLoad(){
       '这份统计不保存你的提问和助手的回复，只有次数、秒数和字数。'])
   }
 
+  // 飞书权限：技能说明它「知道怎么做」，权限决定它「能不能真去调那个接口」。
+  // 两者缺一都会失败，而且失败长得一模一样，所以必须并排看。
+  const scopeRows=[];let scopeStatus='mute',scopeValue='读不到权限状态'
+  if(ls){
+    if(ls.reachable===false){
+      scopeValue='查不到';scopeStatus='mute'
+      scopeRows.push(['权限自检','没查成',false,ls.error?('原因：'+ls.error):'稍后会自动重试。'])
+    }else if(ls.ok){
+      scopeValue='齐全';scopeStatus='ok'
+      scopeRows.push(['常用能力权限','齐全',false,'日程、文档、消息这些常用动作它都调得动。'])
+    }else{
+      const miss=(ls.missingByDomain||[]).map(x=>x.domain+' '+x.count+' 项').join('、')
+      scopeValue=miss?('缺 '+miss):'有缺口';scopeStatus='warn'
+      scopeRows.push(['还缺的权限', miss||'有缺口', true,
+        ls.needsConsole?'这部分只能由管理员在飞书开发者后台开通。':(ls.needsReauth?'重新点一次授权卡就能补上。':'')])
+      if(ls.needsReauth)scopeRows.push(['你能自己解决的','重新授权即可',false,'助手会主动发授权卡，点一下就好。'])
+      if(ls.needsConsole)scopeRows.push(['需要管理员的','后台开通',false,'找管理员开通后自动生效，不用你再操作。'])
+    }
+    if(ls.forbidden&&ls.forbidden.length)scopeRows.push(['刻意不给的',ls.forbidden.length+' 项',false,
+      '人事、薪酬这类敏感权限按设计就不给助手，不是漏配。'])
+  }
+
   const lastTask=(tr&&tr.ok&&(tr.tasks||[])[0])||null
   const memBad=mm.mcpConfigured===false
   const memWarn=Boolean(v&&v.missing)||mm.memoryEnabled===false
+  const editable=['soul','global','workspace','rules'].filter(k=>ps[k]&&ps[k].exists).length
 
   RT_NODES=[
-    {id:'msg',band:0,label:'你在飞书发消息',status:lastTask?'ok':'mute',
+    // ── 泳道 0：你在哪儿改 ──────────────────────────────────────
+    {id:'editWeb',band:0,label:'在这个后台改',status:'ok',
+      value:editable+'/4 份配置已有内容',
+      note:'人格与规则 · 我的记忆 两个页面',
+      role:'你在「人格与规则」改人格与三份约定，在「我的记忆」增删记忆条目。改完不是直接写到实例上，而是先排进一条队列。',
+      edit:'左栏「人格与规则」「我的记忆」',
+      effect:'保存后进队列，执行面取走并落盘才算数——通常十几秒。',
+      rows:[['可编辑的配置', editable+' / 4 份有内容', false, '人格 SOUL.md、全局约定、工作区约定、积累的规则。'],
+        ['记忆条目', v?(v.total+' 条'):'—', false, '在「我的记忆」页增删改，同样走队列。']]},
+    {id:'editChat',band:0,label:'在飞书跟它说',status:lastTask?'ok':'mute',
       value:lastTask?('最近一次 '+(hAgo(lastTask.startedAt)||'—')):'还没有任务记录',
-      role:'你和 Bot 的单聊就是入口。平台收下消息、排进你自己的队列，不和别人抢。',
+      note:'说「以后…」会变成规则',
+      role:'跟它说话有三个作用：发任务、纠正它（会被写成规则存下来）、以及对话内容被自动捕获成记忆。这条路不经过队列，直接发生在你的实例上。',
+      edit:'飞书里跟你的 Bot 单聊',
+      effect:'规则与记忆在这一轮结束后写入，下一轮对话就带上了。',
       rows:[['最近一次任务', lastTask?hWhen(lastTask.startedAt,true):'还没有', false,
         lastTask?'':'跟你的助手说句话，这一屏就会开始有数据。']],
       broken:'这一环不通时的表现是：消息发出去没有任何回应。先确认是不是发给了正确的 Bot。'},
-    {id:'instance',band:1,label:'你的专属实例',status:'ok',
-      value:'独立沙箱 · 用你自己的订阅',
-      note:'别人读不到你的文件，你也读不到别人的',
-      role:'每个用户一套独立环境，人格、规则、技能、记忆都是你自己的那份，用你绑定的订阅额度跑。',
-      rows:[['数据采集时间', hWhen(c.generatedAt,true), false, '这一屏所有数字都是这个时刻在执行机上量的。']],
-      broken:'实例起不来时，上报会停在旧时间。发现采集时间一直不动，请联系管理员。'},
+
+    // ── 泳道 1：怎么送到你的实例 ────────────────────────────────
+    {id:'queue',band:1,label:'改动排队中',status:pending.length?'warn':'ok',
+      value:pending.length?(pending.length+' 条在队列里'):'队列是空的',
+      note:pending.length?'还没落到你的实例上':'',
+      role:'后台的每次保存先进这条队列，由你自己的实例来执行——控制面不直接碰你的文件。',
+      effect:'队列清空即代表已经落到实例上。',
+      rows:(function(){
+        const rs=[]
+        if(pending.length)pending.forEach(function(o){
+          rs.push([o.kind||'操作', o.path||'—', true, '排队中'+(o.at?('，'+(hAgo(o.at)||'刚提交')+'提交'):'')])
+        })
+        else rs.push(['队列','空',false,'你保存的改动都已经落到实例上了。'])
+        const bad=doneList.filter(x=>x&&x.ok===false)
+        if(bad.length)rs.push(['最近失败', bad.length+' 条', true, '改动没能落盘，重试一次；反复失败请联系管理员。'])
+        return rs
+      })()},
+    {id:'sync',band:1,label:'实例来取',status:'mech',mech:true,
+      value:'改动每 10 秒取一次 · 技能每 60 秒同步',
+      note:'代码里的固定节奏',
+      role:'你的实例定时来问控制面「有没有我的新改动」，取走后在本地执行，再把结果推回后台。技能是另一条腿，节奏不同。',
+      effect:'所以后台点保存到真正生效，正常在十几秒内。',
+      rows:[['记忆与配置改动','每 10 秒取一次',false,'取走后立刻在你的实例上执行，并强制把最新状态推回后台。'],
+        ['技能同步','每 60 秒一次',false,'平台层与部门层的技能变更走这条腿。'],
+        ['这一屏的数据','每 30 秒上报一次',false,'所以你看到的采集时间通常是半分钟内的。']]},
+
+    // ── 泳道 2：你的实例上落了什么 ──────────────────────────────
     {id:'persona',band:2,label:'人格 SOUL.md',
-      status:sp.soulExists?'ok':'warn',
-      value:sp.soulExists?('已生效 '+sp.soulChars+' 字'):'没有这份文件',
-      role:'决定它怎么称呼你、说话风格、做事偏好。',
-      rows:[['人格设定 SOUL.md', sp.soulExists?('已生效（'+sp.soulChars+' 字）'):'没有这份文件', !sp.soulExists,
-        sp.soulExists?'决定它怎么称呼你、说话风格、做事偏好。':'助手会用中性默认人格。']]},
-    {id:'agreements',band:2,label:'通用约定 AGENTS.md',
+      status:(ps.soul&&ps.soul.exists)?'ok':'warn',
+      value:profileState(ps.soul,'文件在，还没写内容'),
+      role:(ps.soul&&ps.soul.label)?ps.soul.label+'：决定它怎么称呼你、说话风格、做事偏好。':'决定它怎么称呼你、说话风格、做事偏好。',
+      edit:'「人格与规则」页，或直接对 Bot 说「以后你…」',
+      effect:'落盘后下一轮对话即生效，不用重启。',
+      rows:[['人格设定 SOUL.md', profileState(ps.soul,'文件存在，但你还没有填写约定'), !(ps.soul&&ps.soul.exists),
+        (ps.soul&&ps.soul.exists)?'决定它怎么称呼你、说话风格、做事偏好。':'助手会用中性默认人格。'],
+        ['进模型的通道', viaOf(ps.soul), false, '这一行是执行机上实测的注入方式，不同引擎不一样。']]},
+    {id:'agreements',band:2,label:'全局约定 AGENTS.md',
       status:(ps.global&&!ps.global.exists)?'warn':(managedBad?'warn':'ok'),
       value:profileState(ps.global,'文件在，还没写内容'),
-      role:'不论用哪种引擎，平台都会按该引擎的真实通道注入这份约定；平台托管段落也在这里。',
-      rows:managedRow?[['通用约定 AGENTS.md', profileState(ps.global,'文件存在，但你还没有填写约定'),
-        Boolean(ps.global&&!ps.global.exists), '不论使用哪种引擎，平台都会按该引擎的真实通道注入。'],managedRow]
-        :[['通用约定 AGENTS.md', profileState(ps.global,'文件存在，但你还没有填写约定'),
-        Boolean(ps.global&&!ps.global.exists), '不论使用哪种引擎，平台都会按该引擎的真实通道注入。']]},
+      note:managedMiss?('平台托管段落缺 '+managedMiss+' 段'):'',
+      role:'不论用哪种引擎，平台都会按该引擎的真实通道注入这份约定。平台托管的几段（记忆读写、身份声明、默认工作方法）也住在这个文件里。',
+      edit:'「人格与规则」页',
+      effect:'落盘后下一轮对话即生效；托管段落被误删也会自动补回。',
+      rows:managedRow?[['全局约定 AGENTS.md', profileState(ps.global,'文件存在，但你还没有填写约定'),
+        Boolean(ps.global&&!ps.global.exists), '不论使用哪种引擎，平台都会按该引擎的真实通道注入。'],managedRow,
+        ['进模型的通道', viaOf(ps.global), false, '']]
+        :[['全局约定 AGENTS.md', profileState(ps.global,'文件存在，但你还没有填写约定'),
+        Boolean(ps.global&&!ps.global.exists), '不论使用哪种引擎，平台都会按该引擎的真实通道注入。'],
+        ['进模型的通道', viaOf(ps.global), false, '']]},
     {id:'workspace',band:2,label:'工作区约定',status:'ok',
       value:profileState(ps.workspace,'文件在，还没写内容'),
-      role:'只在当前工作目录生效的规矩。',
-      rows:[['工作区约定', profileState(ps.workspace,'文件存在，但你还没有填写约定'), false, '只在当前工作目录生效的规矩。']]},
+      role:'只在当前工作目录生效的规矩。与全局约定冲突时，这份优先。',
+      edit:'「人格与规则」页',
+      effect:'落盘后下一轮对话即生效。',
+      rows:[['工作区约定', profileState(ps.workspace,'文件存在，但你还没有填写约定'), false, '只在当前工作目录生效的规矩。'],
+        ['进模型的通道', viaOf(ps.workspace), false, '']]},
     {id:'rules',band:2,label:'它自己积累的规则',status:'ok',
       value:profileState(ps.rules,'还没有积累规则'),
-      role:'你纠正它之后，它会把教训写成规则存在这里，下次自动带上。',
-      rows:[['它自己积累的规则', profileState(ps.rules,'还没有积累规则'), false, '你纠正它之后，它会把教训写成规则存在这里。']]},
+      role:'你纠正它之后，它会把教训写成规则存在这里，下次自动带上——这是它「学会」的方式。',
+      edit:'对 Bot 说「以后…」自动写入，也可在「人格与规则」页手改',
+      effect:'落盘后下一轮对话即生效。',
+      rows:[['它自己积累的规则', profileState(ps.rules,'还没有积累规则'), false, '你纠正它之后，它会把教训写成规则存在这里。'],
+        ['进模型的通道', viaOf(ps.rules), false, '']]},
     {id:'skills',band:2,label:'技能',status:'ok',
       value:'我的 '+cnt(sk.l2)+' · 部门 '+cnt(sk.l1)+' · 平台 '+cnt(sk.l0),
-      role:'同名时你自己的版本优先，其次部门共享，最后平台提供的。',
+      note:(sk.shadowedByL2||[]).length?('有 '+sk.shadowedByL2.length+' 个被你的副本覆盖'):'',
+      role:'三层叠加：同名时你自己的版本优先，其次部门共享，最后平台提供的。',
+      edit:'左栏「Skills」页添加或复制到我的',
+      effect:'平台层与部门层每 60 秒同步一次；你自己的即时生效。',
       rows:(function(){
         const rs=[['我自己的', cnt(sk.l2), false, '同名时你的版本优先。'],
           ['部门共享的', cnt(sk.l1), false, sk.l1===null?'你的部门还没有共享技能库。':''],
@@ -3097,20 +3190,75 @@ async function rtLoad(){
         if((sk.shadowedByL2||[]).length)rs.push(['被你的副本覆盖', sk.shadowedByL2.join('、'), false, ''])
         return rs
       })()},
-    {id:'memory',band:2,label:'记忆',status:memBad?'bad':(memWarn?'warn':'ok'),
+    {id:'memory',band:2,label:'记忆库',status:memBad?'bad':(memWarn?'warn':'ok'),
       value:v?(v.missing?(v.withVector+'/'+v.total+' 条可按意思召回'):('全部 '+v.total+' 条可召回')):'—',
-      role:'跨对话记住事情。开工时读，干完活写回来——所以它既是上游也是下游。',
+      role:'跨对话记住事情。开工时被检索出来，干完活新学到的再写回来——所以它既是上游也是下游。',
+      edit:'「我的记忆」页增删改，或对话里自然产生',
+      effect:'落盘即生效；按意思检索要等索引建好（通常下次同步）。',
       rows:memRows,
       broken:'「记忆功能没接上」时助手完全没有跨对话记忆，请联系管理员；只是索引缺失的话内容没丢，下次同步会补。'},
-    {id:'engine',band:3,label:'引擎',status:(c.engine&&c.engine.version)?'ok':'mute',
+
+    // ── 泳道 3：开工时怎么装进去（harness）──────────────────────
+    {id:'injectProfile',band:3,label:'配置注入',status:sp.wired===false?'bad':'ok',
+      value:sp.via||'—',
+      note:'人格与三份约定走这条',
+      role:'开工前，平台把人格与三份约定按这条通道交给引擎。通道随引擎不同而不同，这里显示的是你这台实例实测的那条。',
+      effect:'每次任务开工时重新装载，所以改完下一轮就带上了。',
+      rows:[['注入方式', sp.via||'—', false, '执行机实测，不是文档描述。'],
+        ['接线状态', sp.wired===false?'没接上':'已接线', sp.wired===false, sp.wired===false?'请联系管理员。':'']]},
+    {id:'injectHead',band:3,label:'对话首部注入',status:managedBad?'warn':'ok',
+      value:ch.via||'—',
+      note:managedMiss?('托管段落缺 '+managedMiss+' 段'):'托管段落完整',
+      role:'平台托管的那几段（记忆怎么读写、你是谁、默认工作方法）走这条通道进入每轮对话，与上面的配置注入是两条不同的路。',
+      effect:'每轮对话重新注入；缺了通常下一轮自动补回。',
+      rows:(function(){
+        const rs=[['注入方式', ch.via||'—', false, '执行机实测。']]
+        if(managedRow)rs.push(managedRow)
+        if(ch.managedBlockNote)rs.push(['判定口径', '按引擎分别检查', false, ch.managedBlockNote])
+        return rs
+      })()},
+    {id:'loadSkills',band:3,label:'技能装载',status:'ok',
+      value:sk.via||'—',
+      role:'引擎发现并装载三层技能目录的方式。同名时你自己的副本会盖住平台与部门的那一份。',
+      effect:'每次任务开工时重新发现，新装的技能下一轮就能用。',
+      rows:[['装载方式', sk.via||'—', false, '执行机实测，不同引擎机制不同。'],
+        ['同名遮蔽', (sk.shadowedByL2||[]).length?(sk.shadowedByL2.join('、')):'无', false, '你的个人副本优先级最高。']]},
+    {id:'recall',band:3,label:'记忆检索',status:memBad?'bad':(v&&v.missing?'warn':'ok'),
+      value:mm.mcpConfigured===false?'没接上':(mm.mcpConfigured===null?'读不到':'已接线'),
+      note:v?(v.missing?('有 '+v.missing+' 条按意思检索不到'):'全部可按意思召回'):'',
+      role:'干活时助手主动去记忆库检索相关内容，不是把全部记忆塞进对话——所以「记了」和「这次用上了」是两回事。',
+      effect:'实时检索，落盘的记忆立刻可被检索到（按意思检索需要索引）。',
+      rows:[['检索通道', mm.mcpConfigured===false?'没接上':(mm.mcpConfigured===null?'读不到':'正常'), mm.mcpConfigured===false,
+        mm.mcpConfigured===false?'助手现在完全没有跨对话记忆，请联系管理员。':'助手能主动查自己的记忆库。'],
+        ['按意思检索', v?(v.missing?(v.withVector+'/'+v.total+' 条可用'):('全部 '+v.total+' 条可用')):'—', Boolean(v&&v.missing),
+          (v&&v.missing)?'没建索引的那些，按关键词还能找到，按意思找不到——内容没丢。':'']]},
+    {id:'scopes',band:3,label:'飞书权限',status:scopeStatus,
+      value:scopeValue,
+      note:'决定它能不能真去调接口',
+      role:'技能说明它「知道怎么做」，权限决定它「能不能真去调那个接口」。两者缺一都会失败，而且失败长得一模一样，所以放在一起看。',
+      effect:'管理员在开发者后台开通后自动生效；需要你重新授权的会主动发卡。',
+      rows:scopeRows},
+
+    // ── 泳道 4：跑起来 → 回到你 ─────────────────────────────────
+    {id:'engine',band:4,label:'引擎',status:(c.engine&&c.engine.version)?'ok':'mute',
       value:(c.engine&&c.engine.version)||'读不到版本',
-      role:'真正跟模型对话的那个程序。上面几环的内容都在开工前塞给它。',
-      rows:[['版本', (c.engine&&c.engine.version)||'读不到', false, '出问题时报给管理员用得上。']]},
-    {id:'tools',band:3,label:'工具调用',status:toolBad?'warn':'ok',
+      note:(c.engine&&c.engine.runtime==='bwrap')?'跑在独立沙箱里':(c.engine&&c.engine.entry)||'',
+      role:'真正跟模型对话的那个程序。上面几环的内容都在开工前交给它。它是第三方封装程序，我们拿不到它最终发给模型的完整内容。',
+      rows:[['版本', (c.engine&&c.engine.version)||'读不到', false, '出问题时报给管理员用得上。'],
+        ['运行方式', (c.engine&&c.engine.runtime)==='bwrap'?'独立沙箱':((c.engine&&c.engine.runtime)||'—'), false,
+          '别人读不到你的文件，你也读不到别人的。']]},
+    {id:'tools',band:4,label:'工具调用',status:toolBad?'warn':'ok',
       value:lastTask?((lastTask.turns||0)+' 轮 · '+((lastTask.wallMs||0)/1000).toFixed(1)+' 秒'):'还没有记录',
       note:'最近几次任务的真实耗时',
-      role:'引擎干活时会调工具（读写文件、查记忆、发消息）。这里是最近几次的真实耗时与成败。',
+      role:'引擎干活时会调工具（读写文件、查记忆、发消息、建日程）。调不动多半不是它不会，而是缺权限。',
       rows:toolRows},
+    {id:'writeback',band:4,label:'学到的写回去',status:'mech',mech:true,
+      value:'任务结束后自动捕获',
+      note:'不是每一轮都会产生新记忆',
+      role:'一轮活干完，平台会判断这次有没有值得记下来的东西，有就写回你的记忆库。判断不出价值就不写——所以聊了很多但记忆没涨，是正常的。',
+      effect:'写入后即时可检索；按意思检索的索引随后补上。',
+      rows:[['触发时机','每次任务结束后',false,'由平台这一侧捕获，不依赖引擎自己有没有记忆功能。'],
+        ['已积累', v?(v.total+' 条'):'—', false, '在「我的记忆」页可以逐条查看、修改、删除。']]},
     {id:'deliver',band:4,label:'结果发回飞书',status:delBad?'warn':(fr&&fr.total?'ok':'mute'),
       value:delValue,
       note:'最近两周',
@@ -3119,21 +3267,32 @@ async function rtLoad(){
       broken:'长期成功率偏低时，先看「没跑完的原因」；反复出错请联系管理员。'},
   ]
   RT_EDGES=[
-    {from:'msg',to:'instance',label:'排进你自己的队列'},
-    {from:'instance',to:'persona',label:'装载'},
-    {from:'instance',to:'agreements',label:'装载'},
-    {from:'instance',to:'workspace',label:'装载'},
-    {from:'instance',to:'rules',label:'装载'},
-    {from:'instance',to:'skills',label:'装载'},
-    {from:'instance',to:'memory',label:'读记忆'},
-    {from:'persona',to:'engine',label:'进对话首部'},
-    {from:'agreements',to:'engine',label:'进对话首部'},
-    {from:'workspace',to:'engine',label:'进对话首部'},
-    {from:'rules',to:'engine',label:'进对话首部'},
-    {from:'skills',to:'engine',label:'可调用'},
-    {from:'memory',to:'engine',label:'召回内容'},
-    {from:'engine',to:'tools',label:'调用工具，结果再回到引擎'},
-    {from:'engine',to:'memory',label:'把新学到的写回记忆'},
+    {from:'editWeb',to:'queue',label:'保存即入队'},
+    {from:'queue',to:'sync',label:'等实例来取'},
+    {from:'sync',to:'persona',label:'落盘'},
+    {from:'sync',to:'agreements',label:'落盘'},
+    {from:'sync',to:'workspace',label:'落盘'},
+    {from:'sync',to:'rules',label:'落盘'},
+    {from:'sync',to:'skills',label:'技能同步腿'},
+    {from:'sync',to:'memory',label:'落盘'},
+    {from:'editChat',to:'rules',label:'你纠正它，写成规则'},
+    {from:'editChat',to:'memory',label:'对话被自动捕获'},
+    {from:'editChat',to:'engine',label:'你发的任务'},
+    {from:'persona',to:'injectProfile',label:'开工前装载'},
+    {from:'agreements',to:'injectProfile',label:'开工前装载'},
+    {from:'workspace',to:'injectProfile',label:'开工前装载'},
+    {from:'rules',to:'injectProfile',label:'开工前装载'},
+    {from:'agreements',to:'injectHead',label:'平台托管段落'},
+    {from:'skills',to:'loadSkills',label:'发现三层目录'},
+    {from:'memory',to:'recall',label:'可被检索'},
+    {from:'injectProfile',to:'engine',label:'进模型'},
+    {from:'injectHead',to:'engine',label:'进每轮对话'},
+    {from:'loadSkills',to:'engine',label:'可调用'},
+    {from:'recall',to:'engine',label:'召回内容'},
+    {from:'engine',to:'tools',label:'调用工具'},
+    {from:'scopes',to:'tools',label:'决定调不调得动'},
+    {from:'engine',to:'writeback',label:'这次学到了什么'},
+    {from:'writeback',to:'memory',label:'写回记忆库'},
     {from:'engine',to:'deliver',label:'产出结果'},
   ]
   rtBind();rtRenderBoard();rtRenderList();rtApply()
@@ -4029,7 +4188,7 @@ ${
   })}
 ${shellPane('runtime', {
     title: '它怎么工作',
-    desc: '一次任务从飞书进来、到结果发回你手上，中间每一环读了什么、现在通不通。点任意一环看它的实测值 —— 这一屏是执行机上量出来的真值，不是说明书。哪一环塌了会直接标出来。',
+    desc: '你改的东西怎么送到助手身上、开工时经哪条通道装进模型、跑完又怎么写回来。点任意一环看它的实测值与生效时机 —— 这一屏是执行机上量出来的真值，不是说明书。哪一环塌了会直接标出来。',
     body: `<div class="card" id="rtWrap" style="padding:16px 20px">
       <div class="rt-top">
         <div class="tiny" id="rtFresh">加载中…</div>
@@ -4044,11 +4203,7 @@ ${shellPane('runtime', {
         <div id="rtDrawerBody"></div>
       </aside>
       <div id="rtBox" class="tiny rt-list">加载中…</div>
-      <p class="tiny sect-d" style="margin-top:14px">
-        说明：助手背后的引擎是第三方的封装程序，我们拿不到它最终发给模型的完整内容。
-        这里显示的是<b>平台这一侧交给它的东西</b>——足以判断「你写的规则有没有被送进去」，
-        但不等于模型收到的全部。
-      </p>
+      <p class="tiny sect-d" id="rtScope" style="margin-top:14px">说明：助手背后的引擎是第三方的封装程序，我们拿不到它最终发给模型的完整内容。这里显示的是平台这一侧交给它的东西——足以判断「你写的规则有没有被送进去」，但不等于模型收到的全部。</p>
     </div>
 <style>
 .rt-top{display:flex;align-items:baseline;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:12px}
@@ -4092,6 +4247,10 @@ ${shellPane('runtime', {
 .rt-chip.down:hover{border-color:#7c5ce7;color:#7c5ce7}
 .rt-drows{margin-top:12px;padding-top:4px;border-top:1px solid var(--line)}
 .rt-broken{margin-top:11px;padding:9px 10px;border-radius:8px;background:color-mix(in srgb,var(--accent) 6%,var(--surface));color:var(--text-2);font-size:11px;line-height:1.65}
+.rt-edit,.rt-effect{margin-top:9px;padding-left:9px;border-left:2px solid var(--line-2);color:var(--text-2);font-size:11px;line-height:1.6}
+.rt-effect{border-left-color:color-mix(in srgb,var(--accent) 45%,var(--line-2))}
+.rt-mech{margin-top:10px;color:var(--text-3);font-size:10.5px;line-height:1.6}
+.rt-node.is-mech{border-style:dashed;background:color-mix(in srgb,var(--surface) 88%,var(--bg))}
 .rt-row,.rtrow{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);align-items:baseline;flex-wrap:wrap}
 .rtrow-l{min-width:150px;opacity:.75;font-size:11px}
 .rtrow-v{flex:1;min-width:170px;font-size:13px}

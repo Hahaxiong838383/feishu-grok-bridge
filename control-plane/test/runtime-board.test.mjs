@@ -45,8 +45,11 @@ function loadPure() {
   return new Function('RT_EDGES', src + '\nreturn { rtPath, rtRelations }')
 }
 
-const NODE_RE = /\{id:'([a-z]+)',band:(\d)/g
-const EDGE_RE = /\{from:'([a-z]+)',to:'([a-z]+)'/g
+// id 用小驼峰（injectProfile / editWeb…），字符类必须含大写。
+// 2026-08-08 真踩过：只写 [a-z]+ 时 19 个节点只抠到 14 个，而下面的正例锚当时
+// 只断言「≥10」——门槛比真实数量松，于是**静默放过**。锚要绑真实数量。
+const NODE_RE = /\{id:'([a-zA-Z]+)',band:(\d)/g
+const EDGE_RE = /\{from:'([a-zA-Z]+)',to:'([a-zA-Z]+)'/g
 
 function graph() {
   const nodes = []
@@ -56,10 +59,15 @@ function graph() {
   return { nodes, edges }
 }
 
-test('抠图本身没抠空 —— 没有这条，下面每条一致性断言都会真空通过', () => {
+test('抠图抠全了 —— 用另一个独立计数对撞，不设宽松下界', () => {
   const { nodes, edges } = graph()
-  assert.ok(nodes.length >= 10, '只抠到 ' + nodes.length + ' 个节点，正则多半没对上')
-  assert.ok(edges.length >= 16, '只抠到 ' + edges.length + ' 条连线，正则多半没对上')
+  // 独立计数：数字面量里 band: / to:' 出现了多少次。它与上面的正则用的是
+  // 不同的模式，抠漏时两个数会对不上——而「>=10」这种下界对不上也照样通过。
+  const bandKeys = (DASH.match(/,band:\d/g) || []).length
+  const toKeys = (DASH.match(/,to:'[a-zA-Z]+'/g) || []).length
+  assert.equal(nodes.length, bandKeys, '节点抠漏了：正则 ' + nodes.length + ' 个 vs band: 键 ' + bandKeys + ' 个')
+  assert.equal(edges.length, toKeys, '连线抠漏了：正则 ' + edges.length + ' 条 vs to: 键 ' + toKeys + ' 条')
+  assert.ok(nodes.length >= 15, '节点总数塌到 ' + nodes.length + '，链路多半被删了一截')
 })
 
 test('每条连线的两端都是已声明的节点 —— 写错 id 的线会静默不画', () => {
@@ -90,15 +98,84 @@ test('五个阶段每个都有节点 —— 空列会渲染成一个只有标题
   }
 })
 
-test('记忆是唯一的双向环节：既喂给引擎，也被引擎写回 —— 回流分支的存在理由', () => {
-  const { edges } = graph()
+// 这一屏的价值就在于把「编辑 → 下发 → 落盘 → 装载 → 运行」整条链画出来。
+// 少任何一段，它就退回成一张「实例上有什么」的静态清单——那正是改版前的样子。
+test('五段链路各自的关键环节都在，且顺序连得上', () => {
+  const { nodes, edges } = graph()
+  const band = Object.fromEntries(nodes.map((n) => [n.id, n.band]))
+  for (const id of ['editWeb', 'editChat', 'queue', 'sync', 'injectProfile', 'injectHead', 'loadSkills', 'recall', 'writeback']) {
+    assert.ok(id in band, '缺关键环节 ' + id)
+  }
+  // 编辑 → 队列 → 取走 → 落盘：后台改的东西不经过队列就等于没画出真机制
+  assert.ok(edges.some((e) => e.from === 'editWeb' && e.to === 'queue'), '后台编辑没连到队列')
+  assert.ok(edges.some((e) => e.from === 'queue' && e.to === 'sync'), '队列没连到实例来取')
+  // 六份落盘物必须都有「谁把它放上去的」这条上游
+  for (const id of ['persona', 'agreements', 'workspace', 'rules', 'skills', 'memory']) {
+    assert.ok(edges.some((e) => e.to === id), id + ' 没有任何上游——用户看不出它是怎么来的')
+  }
+  // 装载面每个节点都必须既有落盘物喂它、又喂给引擎，否则它是个装饰
+  for (const id of ['injectProfile', 'injectHead', 'loadSkills', 'recall']) {
+    assert.ok(edges.some((e) => e.to === id), id + ' 没有上游')
+    assert.ok(edges.some((e) => e.from === id && e.to === 'engine'), id + ' 没有连到引擎')
+  }
+  // 泳道号必须单调：装载面在落盘面右边，运行面在最右
+  assert.ok(band.persona < band.injectProfile, '落盘面排在了装载面右边')
+  assert.ok(band.injectProfile < band.engine, '装载面排在了引擎右边')
+})
+
+/** 抠出某个节点对象的字面量源码（从 {id:'X',band: 到配平的右花括号）。 */
+function nodeLiteral(id) {
+  const head = DASH.indexOf("{id:'" + id + "',band:")
+  assert.notEqual(head, -1, '渲染结果里找不到节点 ' + id)
+  let depth = 0
+  for (let i = head; i < DASH.length; i++) {
+    if (DASH[i] === '{') depth++
+    else if (DASH[i] === '}') {
+      depth--
+      if (depth === 0) return DASH.slice(head, i + 1)
+    }
+  }
+  throw new Error('节点 ' + id + ' 的花括号没配平')
+}
+
+test('注入通道的文字取自服务端实测值，不在前端写死', () => {
+  // 不同引擎的注入方式完全不同（grok --rules / kimi workspace 镜像 / omp 双通道）。
+  // 前端写死任何一条，换个引擎的用户看到的就是假的。
+  //
+  // ⚠️ 断言必须**限定在该节点自己的字面量里**。第一版写成 DASH.includes('sp.via')，
+  // 把 value 改成写死字符串后测试照样全绿——因为 sp.via 在别处（rows 里）还出现。
+  // 全文包含式断言盯的是「字符串在不在」，不是「这一处保证成立」。
+  for (const [id, field] of [['injectProfile', 'sp.via'], ['injectHead', 'ch.via'], ['loadSkills', 'sk.via']]) {
+    const lit = nodeLiteral(id)
+    const m = lit.match(/\n\s*value:([^\n]*)/)
+    assert.ok(m, id + ' 没有 value 字段')
+    assert.ok(m[1].includes(field), id + ' 的 value 没用服务端的 ' + field + '，实际是: ' + m[1].trim())
+  }
+  assert.ok(DASH.includes('c.scopeNote'), '没有原样显示服务端要求必须原样显示的那句')
+})
+
+test('机制常量必须与实测读数视觉可分 —— 否则「每 10 秒」会被当成刚量出来的', () => {
+  // 固定节奏（轮询间隔）不是读数。混在一起显示，用户会以为那是实时值。
+  assert.ok(DASH.includes('mech:true'), '没有任何节点被标成机制常量')
+  assert.ok(DASH.includes('rt-node.is-mech'), '机制节点没有区别于实测节点的样式')
+  assert.ok(DASH.includes('不是刚量出来的读数'), '详情里没有说明这是固定节奏而非读数')
+})
+
+test('记忆是唯一的双向环节：经检索喂给引擎，经回写回到记忆库', () => {
+  const { nodes, edges } = graph()
+  const has = (f, t) => edges.some((e) => e.from === f && e.to === t)
+  // v1.46 起记忆不再直连引擎——中间各有一环（检索 / 回写），那才是真机制。
+  assert.ok(has('memory', 'recall') && has('recall', 'engine'), '缺「记忆 → 检索 → 引擎」这条召回链')
+  assert.ok(has('engine', 'writeback') && has('writeback', 'memory'), '缺「引擎 → 回写 → 记忆」这条学习链')
+
+  // 回流分支（rtPath 的第三个分支）只有在存在「从右往左」的边时才会被走到。
+  // 没有这条断言，删掉最后一条回流边不会有任何测试变红，而那个分支就成了死代码。
+  const band = Object.fromEntries(nodes.map((n) => [n.id, n.band]))
+  const backEdges = edges.filter((e) => band[e.to] < band[e.from])
+  assert.ok(backEdges.length >= 1, '一条回流边都没有，rtPath 的回流分支成了死代码')
   assert.ok(
-    edges.some((e) => e.from === 'memory' && e.to === 'engine'),
-    '缺「记忆 → 引擎」（召回）',
-  )
-  assert.ok(
-    edges.some((e) => e.from === 'engine' && e.to === 'memory'),
-    '缺「引擎 → 记忆」（回写）；删掉它 rtPath 的回流分支就成了死代码',
+    backEdges.some((e) => e.from === 'writeback' && e.to === 'memory'),
+    '回写没有真的从右边绕回记忆库',
   )
 })
 
