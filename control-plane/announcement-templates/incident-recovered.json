@@ -1,0 +1,10 @@
+{
+  "templateId": "incident-recovered",
+  "title": "服务已恢复",
+  "purpose": "你的助手在 {{recoveredAt}}恢复正常，本次中断持续 {{downtime}}。",
+  "expectedEffect": "中断期间发出的消息可能没有收到回复，如果有没办完的事，请重新发一次。",
+  "params": {
+    "recoveredAt": { "type": "timestamp" },
+    "downtime": { "type": "duration" }
+  }
+}

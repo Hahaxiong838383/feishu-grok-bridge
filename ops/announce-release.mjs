@@ -14,7 +14,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BOT_BEHAVIOR_CONTRACT_VERSION } from '../lib/bot-behavior-contract.mjs'
-import { MANIFEST_DIR, manifestFileName, validateManifest, toPublishPayload } from '../lib/release-manifest.mjs'
+import { MANIFEST_DIR, manifestFileName, validateManifest, toPublishPayload } from '../control-plane/lib/release-manifest.mjs'
 import { createAnnouncementPublisher } from '../lib/announcement-publisher.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')

@@ -6,7 +6,7 @@ import {
   manifestFileName,
   toPublishPayload,
   validateManifest,
-} from '../lib/release-manifest.mjs'
+} from '../control-plane/lib/release-manifest.mjs'
 
 const VERSION = '2026-08-07.1'
 

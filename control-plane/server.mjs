@@ -26,6 +26,10 @@ import { createDigestStore } from './lib/digest-store.mjs'
 import { createMemoryManageStore } from './lib/memory-manage-store.mjs'
 import { createOrphanRecoveryStore } from './lib/orphan-recovery-store.mjs'
 import { createReleaseAnnouncementStore } from './lib/release-announcement-store.mjs'
+import { createAnnouncementTemplateLoader } from './lib/announcement-template-loader.mjs'
+import { renderTemplate } from './lib/announcement-template.mjs'
+import { createIncidentWatcher, resolveIncidentGate } from './lib/incident-watcher.mjs'
+import { atomicWriteJson } from './lib/file-mutation-queue.mjs'
 import { createRuntimeMetricsStore, summarizeRuntimeStatus } from './lib/runtime-metrics-store.mjs'
 import { createFlows } from './lib/flows.mjs'
 import {
@@ -899,6 +903,35 @@ async function main() {
   // 它只影响运维通道（bridge 是出站连接，Bot 不受影响），所以永远不会由用户报障。
   const tunnelProbe = createTunnelProbe({ log })
   void tunnelProbe.start()
+
+  // 事故恢复主动通报（H-0080）：站点由不健康转健康且中断超过阈值时，给**中断期间
+  // 在该站点上的租户**发一张恢复说明。判据是 app-placement 租约——控制面本地就能算，
+  // 不依赖站点自报（站点真挂了它就报不出来了）。判定与取舍全在 lib/incident-watcher.mjs。
+  //
+  // 发布走本地 store.publish，不经 HTTP：控制面内触发的好处之一，免 token 也免传输层失败。
+  // 灰度默认 none（谁都不发），放开只能由人显式改 env——川哥 2026-08-08 定：
+  // 灰度何时结束必须他拍板，代码里不留任何自动放开路径。
+  const incidentStateFile = path.join(DATA_DIR, 'incident-watcher-state.json')
+  const announcementTemplates = createAnnouncementTemplateLoader()
+  const incidentWatcher = createIncidentWatcher({
+    appPlacements,
+    listUsers: () => store.list(),
+    publish: (payload) => releaseAnnouncements.publish(payload),
+    loadTemplate: () => announcementTemplates.load('incident-recovered'),
+    render: renderTemplate,
+    resolveGate: () => resolveIncidentGate(process.env),
+    readState: async () => {
+      try {
+        return JSON.parse(await fs.readFile(incidentStateFile, 'utf8'))
+      } catch (error) {
+        if (error?.code === 'ENOENT') return null
+        throw error
+      }
+    },
+    writeState: (next) => atomicWriteJson(incidentStateFile, next, { mode: 0o600 }),
+    log,
+  })
+  void incidentWatcher.start()
 
   tokenManager.startLoop({
     intervalMs: Number(process.env.TOKEN_SWEEP_INTERVAL_MS || 20 * 60 * 1000),

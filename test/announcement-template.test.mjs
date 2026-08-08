@@ -6,7 +6,7 @@
 // 所以这批断言的重心是：**参数是受限类型，不是字符串**。
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { validateTemplate, renderTemplate } from '../lib/announcement-template.mjs'
+import { validateTemplate, renderTemplate } from '../control-plane/lib/announcement-template.mjs'
 
 const base = () => ({
   templateId: 'incident-recovered',
