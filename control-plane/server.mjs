@@ -963,6 +963,10 @@ async function main() {
           tunnel: tunnelProbe.snapshot(),
         })
       }
+      if (req.method === 'GET' && p === '/favicon.ico') {
+        res.writeHead(204, { 'Cache-Control': 'public, max-age=86400' })
+        return res.end()
+      }
       if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
         return html(res, 200, landingPage())
       }

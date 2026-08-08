@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 import test from 'node:test'
 
 import {
@@ -52,4 +53,10 @@ test('company ontology dashboard contains authenticated API wiring and progress 
   assert.match(html, /员工私人 Bot/)
   assert.match(html, /不迁移、不切换/)
   assert.match(html, /Ontology Registry/)
+})
+
+test('control plane serves favicon without a browser console 404', async () => {
+  const server = await fs.readFile(new URL('../server.mjs', import.meta.url), 'utf8')
+  assert.match(server, /p === '\/favicon\.ico'/)
+  assert.match(server, /writeHead\(204/)
 })
