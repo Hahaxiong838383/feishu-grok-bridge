@@ -1,0 +1,18 @@
+[Unit]
+Description=Company H Engine worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/h-platform/company-agent-worker
+EnvironmentFile=/srv/h-platform/config/company-h-engine-worker.env
+ExecStart=/home/chuan/.local/node/bin/node /home/chuan/feishu-grok-bridge/company-h-engine-worker.mjs
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=default.target
