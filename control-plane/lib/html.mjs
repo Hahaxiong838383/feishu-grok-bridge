@@ -1612,7 +1612,57 @@ ${(data.unlinkedBots || []).length ? `<div class="card">
   <p class="tiny sect-d">这些 Bot 已扫码注册但还没有账号。分配一个 uid 即可激活。</p>
   ${unlinked}
 </div>` : `<div class="card"><div class="sect-t">${I.bot()} 待关联 Bot</div>
-  <p class="tiny sect-d" style="margin:0">没有待关联的 Bot——扫码开通的用户会自动成号并出现在「用户」里。</p></div>`}`,
+  <p class="tiny sect-d" style="margin:0">没有待关联的 Bot——扫码开通的用户会自动成号并出现在「用户」里。</p></div>`}
+${(() => {
+    // v1.51.0 · Owner Bot 引擎面板：owner 的 grok 出口绑定（与租户后台的
+    // 「自定义接口地址」同一套语义，落点是独立的 owner 存储）。未绑定 =
+    // 本机 SuperGrok 订阅（device OAuth），绑定后改走所填网关 + 所选模型；
+    // 解绑即回退，无第二条回退路径要维护。
+    const oe = data.ownerEndpoint || {}
+    const bound = Boolean(oe.bound)
+    const models = (oe.models || []).map((m) => m.id || m).filter(Boolean)
+    const chosen = oe.model || ''
+    const cw = Number(oe.contextWindow) || 0
+    const state = bound
+      ? `<div class="tiny" style="margin-top:6px">已绑定 <span class="mono">${escapeHtml(oe.baseUrl || '')}</span> · 读到 ${models.length} 个模型${chosen ? ' · 当前用 <span class="mono">' + escapeHtml(chosen) + '</span>' : ' · <span class="warn">还没选模型，owner Bot 的 grok 任务会报错</span>'}</div>`
+      : '<div class="tiny" style="margin-top:6px">未绑定 —— owner Bot 正在用本机 SuperGrok 订阅（device OAuth）。</div>'
+    const modelPicker = bound && models.length
+      ? `<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
+      <select onchange="oepSetModel(this.value)">
+        <option value=""${chosen ? '' : ' selected'}>请选择（必选）</option>
+        ${models.map((id) => `<option value="${escapeHtml(id)}"${chosen === id ? ' selected' : ''}>${escapeHtml(id)}</option>`).join('')}
+      </select><span class="tiny" id="oepmMsg">${chosen ? '' : '自定义接口没有默认模型，选一个 owner Bot 才能跑'}</span></div>
+    <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">上下文窗口</span>
+      <input id="oepcw2" class="in" type="text" inputmode="numeric" style="width:130px" placeholder="留空=256000" value="${cw ? String(cw) : ''}">
+      <button class="btn ghost sm" onclick="oepSetCw()">保存</button>
+      <span class="tiny" id="oepcwMsg">${cw ? '当前按 ' + cw + ' token 算自动压缩' : '未设置，按引擎兜底 256000 算'}</span></div>`
+      : ''
+    return `<div class="card">
+  <div class="sect-t">${I.bolt} Owner Bot 引擎</div>
+  <p class="tiny sect-d">你自己的 Bot（owner）的 grok 出口。绑定后 owner 任务改走该网关与所选模型（下一条消息生效）；解绑即回到本机 SuperGrok 订阅。key 加密进 vault，不落执行机磁盘。</p>
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+    <b>自定义接口地址</b>
+    ${bound ? '<span class="badge b-ok">已绑定</span>' : '<span class="badge b-mute">未绑定</span>'}
+    <button class="btn sm" onclick="oepOpen()">${bound ? '换一个' : '绑定'}</button>
+    ${bound ? '<button class="btn ghost sm" onclick="oepClear()">解绑</button>' : ''}
+  </div>
+  ${state}
+  ${modelPicker}
+  <div id="oepbox" style="display:none;margin-top:8px;width:100%;max-width:520px">
+    <div class="tiny" style="margin-bottom:6px">接口地址（必须 https，形如 <span class="mono">https://api.example.com/v1</span>，平台会请求它的 <span class="mono">/models</span> 验证并读模型列表）</div>
+    <input id="oepurl" class="in" style="width:100%" placeholder="https://api.example.com/v1" value="${escapeHtml(oe.baseUrl || '')}">
+    <div class="tiny" style="margin:8px 0 6px">API key（加密保存，不会回显）</div>
+    <input id="oepkey" class="in" type="password" style="width:100%" placeholder="粘贴 key" autocomplete="off">
+    <div class="tiny" style="margin:8px 0 6px">上下文窗口（可选，token 数）。例：grok-4.5 填 <span class="mono">500000</span>。</div>
+    <input id="oepcw" class="in" type="text" inputmode="numeric" style="width:100%" placeholder="留空 = 用引擎默认 256000" value="${cw ? String(cw) : ''}">
+    <div style="margin-top:8px;display:flex;align-items:center;gap:8px">
+      <button class="btn sm" onclick="oepSubmit()">验证并保存</button>
+      <button class="btn ghost sm" onclick="oepOpen()">取消</button>
+      <span class="tiny" id="oepmsg"></span>
+    </div>
+  </div>
+</div>`
+  })()}`,
   })}
 
 ${shellPane('recovery', {
@@ -1856,6 +1906,39 @@ async function api(path,body){
   const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})})
   if(r.status===401){location.href='/admin';throw new Error('未登录')}
   return r.json()
+}
+// v1.51.0 · Owner Bot 引擎面板（oep* 前缀，避免与租户后台 ep* 撞名）
+function oepOpen(){
+  const b=document.getElementById('oepbox')
+  b.style.display=b.style.display==='none'?'block':'none'
+  document.getElementById('oepmsg').textContent=''
+}
+async function oepSubmit(){
+  const msg=document.getElementById('oepmsg')
+  msg.textContent='验证中…（会请求该地址的 /models）'
+  const cw=document.getElementById('oepcw').value.trim()
+  const j=await api('/admin/api/owner-endpoint',{url:document.getElementById('oepurl').value.trim(),key:document.getElementById('oepkey').value,contextWindow:cw}).catch(e=>({ok:false,error:String(e&&e.message||e)}))
+  if(!j.ok){msg.textContent=j.error||'绑定失败';return}
+  msg.textContent='绑定成功，读到 '+((j.models&&j.models.length)||0)+' 个模型，刷新中…'
+  location.reload()
+}
+async function oepClear(){
+  if(!confirm('解绑后 owner Bot 回到本机 SuperGrok 订阅，确认解绑？'))return
+  const j=await api('/admin/api/owner-endpoint-clear',{}).catch(e=>({ok:false,error:String(e&&e.message||e)}))
+  if(j.ok)location.reload();else alert(j.error||'解绑失败')
+}
+async function oepSetModel(v){
+  const msg=document.getElementById('oepmMsg')
+  if(!v){msg.textContent='自定义接口没有默认模型，必须选一个';return}
+  msg.textContent='保存中…'
+  const j=await api('/admin/api/owner-endpoint-model',{model:v}).catch(e=>({ok:false,error:String(e&&e.message||e)}))
+  msg.textContent=j.ok?'已切到 '+v+'（owner 下一条消息生效）':(j.error||'保存失败')
+}
+async function oepSetCw(){
+  const msg=document.getElementById('oepcwMsg')
+  msg.textContent='保存中…'
+  const j=await api('/admin/api/owner-endpoint-context',{contextWindow:document.getElementById('oepcw2').value.trim()}).catch(e=>({ok:false,error:String(e&&e.message||e)}))
+  msg.textContent=j.ok?(j.contextWindow?'已保存，按 '+j.contextWindow+' token 算':'已清除，回引擎默认'):(j.error||'保存失败')
 }
 async function op(uid,action,extra){
   const payload={uid,action}

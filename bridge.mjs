@@ -1443,8 +1443,27 @@ async function startApp(cred, ctx, shared) {
     // resume 粘旧模型事故：trace 记 4.5、8 租户实际在 4.20 上跑了大半天）。
     // v1.50.2：端点模式下再说「xAI 通道」就是在骗人——请求实际打的是用户
     // 自己填的网关。通道这一行必须跟着绑定模式走。
-    const engineChannel = ctx.endpointMode
-      ? `自定义接口${ctx.endpointHost ? `（${ctx.endpointHost}）` : ''}`
+    // v1.51.0：owner 的端点绑定不走 /internal/users（ctx 上没有这组字段），
+    // 卡片现查控制面 meta。租户路径：局部变量=ctx 原值，语义零变化。
+    let epMode = Boolean(ctx.endpointMode)
+    let epHost = ctx.endpointHost || ''
+    let epModel = ctx.grokEndpointModel || ''
+    let epCw = Number(ctx.endpointContextWindow) || 0
+    if (ctx.kind === 'owner' && (ctx.engine || 'grok') === 'grok' && controlClient?.enabled) {
+      try {
+        const m = await controlClient.fetchOwnerEndpoint()
+        if (m?.ok && m.bound && m.model) {
+          epMode = true
+          epHost = m.host || ''
+          epModel = m.model
+          epCw = Number(m.contextWindow) || 0
+        }
+      } catch (err) {
+        log('owner endpoint meta fail', String(err?.message || err).slice(0, 120))
+      }
+    }
+    const engineChannel = epMode
+      ? `自定义接口${epHost ? `（${epHost}）` : ''}`
       : { grok: 'xAI 通道', kimi: 'Kimi Code 订阅', zhipu: '智谱订阅', minimax: 'MiniMax 订阅' }[
           ctx.engine
         ] || String(ctx.engine || 'grok')
@@ -1505,9 +1524,9 @@ async function startApp(cred, ctx, shared) {
       //   本机钉定   = 这台执行机 config.toml 的 [models] default
       //   最近实际调用 = grok 自己在 unified.jsonl 记的 model changed
       // 任何两者不同都必须显式标出来——只报一个值，说谎时没人看得见。
-      const backendModel = (ctx.endpointMode ? ctx.grokEndpointModel : ctx.grokModel) || ''
+      const backendModel = (epMode ? epModel : ctx.grokModel) || ''
       const backendLabel = backendModel
-        ? `${backendModel}（你在后台自选）`
+        ? `${backendModel}（${ctx.kind === 'owner' ? '管理台设置' : '你在后台自选'}）`
         : `${pinned || '—'}（平台默认）`
       lines.push(`- 后台设置：${backendLabel}`)
       // v1.50.6 ·「本机钉定」（config.toml 的 [models] default）**只在 device 模式
@@ -1520,12 +1539,12 @@ async function startApp(cred, ctx, shared) {
       // 拿一个**不影响结果**的值去报警，只会训练用户忽略告警——那比不显示更糟。
       // 所以端点模式下不展示它，判据也只比「后台设置 ↔ 最近实际调用」这两个
       // 真正决定与真正发生的值。
-      if (!ctx.endpointMode) lines.push(`- 本机钉定：${pinned || '（读取失败）'}`)
+      if (!epMode) lines.push(`- 本机钉定：${pinned || '（读取失败）'}`)
       lines.push(`- 最近实际调用：${actual || '暂无记录'}${whenCn}`)
-      if (ctx.endpointMode && ctx.endpointContextWindow) {
-        lines.push(`- 上下文窗口：${ctx.endpointContextWindow} token（后台设置）`)
+      if (epMode && epCw) {
+        lines.push(`- 上下文窗口：${epCw} token（后台设置）`)
       }
-      const compared = ctx.endpointMode
+      const compared = epMode
         ? [backendModel, actual].filter(Boolean)
         : [backendModel || pinned, pinned, actual].filter(Boolean)
       if (compared.length >= 2 && new Set(compared).size > 1) {
@@ -1535,7 +1554,12 @@ async function startApp(cred, ctx, shared) {
         )
       }
     }
-    lines.push('', '可在后台「对话引擎」区查看或切换模型（发「配置」获取后台入口）。')
+    lines.push(
+      '',
+      ctx.kind === 'owner'
+        ? '可在管理台「Owner Bot 引擎」区查看或切换模型。'
+        : '可在后台「对话引擎」区查看或切换模型（发「配置」获取后台入口）。',
+    )
     await sendCard(client, chatId, {
       title: '🔎 引擎与模型',
       template: 'blue',
@@ -2536,6 +2560,11 @@ async function startApp(cred, ctx, shared) {
   await runnerWorkerClient.registerApp(runnerWorkerKey, {
     engine: ctx.engine,
     uid: ctx.kind === 'user' ? ctx.uid : '',
+    // v1.51.0：runner-worker 据此给 owner（sandbox=null）也建凭据通道
+    // （uid='owner' → /internal/creds/owner，管理台绑定的自定义端点）。
+    // 只传 kind 这一个标量，不给 owner 造 sandbox——那会连带打开 model pin /
+    // scaffold / 记忆一整串 if (sandbox) 分支，违反 owner 零影响铁律。
+    kind: ctx.kind,
     sandbox,
     extraEnv: runnerExtraEnv,
     sessionMapPath: ctx.sessionMapPath,

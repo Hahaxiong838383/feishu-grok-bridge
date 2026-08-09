@@ -49,6 +49,7 @@ import {
   resolveEndpointModel,
   validateEndpointUrl,
 } from './lib/grok-endpoint.mjs'
+import { createOwnerEndpointStore } from './lib/owner-endpoint-store.mjs'
 import { ENGINES, PROVIDERS, discoverModels, sanitizeEngine, validateProviderKey } from './lib/providers.mjs'
 import {
   landSubState,
@@ -552,6 +553,12 @@ async function main() {
     `灰度=${ENDPOINT_GATE.mode}(${ENDPOINT_GATE.reason})`,
     ENDPOINT_GATE.mode === 'list' ? `名单 ${ENDPOINT_GATE.uids.length} 人` : '',
   )
+  /**
+   * v1.51.0 · Owner Bot 的端点绑定 —— 与租户链完全隔离的独立存储。
+   * 入口在管理台（admin 密码后面，不走 ENDPOINT_GATE 灰度门——owner 本人
+   * 就是管理员，给自己再设一道 env 名单没有意义）；key 进 vault 键 'owner'。
+   */
+  const ownerEndpoint = createOwnerEndpointStore(path.join(DATA_DIR, 'owner-endpoint.json'), { log })
   let botStore = null
   let registerFlows = null
   /** appId -> {flow, at}：/au 入口的节流缓存，防连点堆出一串轮询循环。 */
@@ -583,6 +590,9 @@ async function main() {
         // token 里若带了预分配 uid（旧链接 / 特殊指派）仍然优先用。
         let finalUid = uid || deriveUid(openId, appId)
         if (!/^[A-Za-z0-9_.-]{1,64}$/.test(finalUid)) return { ok: false, error: 'uid 不合法' }
+        // v1.51.0：'owner' 是 /internal/creds 的保留字（Owner Bot 端点绑定用），
+        // 派生 uid 恒为 u-<hash> 撞不上，这里防的是旧链接「预分配 uid」手滑。
+        if (finalUid === 'owner') return { ok: false, error: 'uid "owner" 是保留字' }
         /**
          * **一个 Bot（appId）只能对应一个账号。**
          *
@@ -2261,8 +2271,68 @@ async function main() {
           // 返回与 dev198 accounts 完全同构的加密条目（appSecret 仍是 {iv,tag,ct}）
           return json(res, 200, { ok: true, account: entry })
         }
+        /**
+         * v1.51.0 · owner 端点绑定的**非敏感元数据**——bridge 的「什么模型」
+         * 卡片用。与 /internal/creds/owner 分开：卡片只需要 host/model/窗口，
+         * 没必要把 API key 也搬一趟。
+         */
+        if (req.method === 'GET' && p === '/internal/owner-endpoint') {
+          const st = await ownerEndpoint.load()
+          return json(res, 200, {
+            ok: true,
+            bound: Boolean(st.bound),
+            host: st.host || '',
+            model: st.model || '',
+            contextWindow: Number(st.contextWindow) || 0,
+          })
+        }
         if (req.method === 'GET' && p.startsWith('/internal/creds/')) {
           const uid = p.slice('/internal/creds/'.length)
+          /**
+           * v1.51.0 · Owner Bot 的凭据分支 —— 在 store 查询**之前**提前返回。
+           *
+           * owner 不在 users store（进去就会被 /internal/users 下发、被同步器
+           * 当租户 App 启动），所以走独立存储。返回形状与租户端点模式逐字段
+           * 相同：执行面 makeCredentialSync 的 grok 分支一个字不用改。
+           *
+           * 未绑定 → xai:null 且**不带 needRebind**：执行面 owner 分支据此
+           * 静默 fall through 走本机 auth.json（device OAuth），行为与本功能
+           * 上线前完全一致——解绑即回退，没有第二条要维护的回退代码路径。
+           */
+          if (uid === 'owner') {
+            const st = await ownerEndpoint.load()
+            let key = ''
+            if (st.bound) {
+              try {
+                key = (await vault.read('owner'))?.xaiEndpoint?.api_key || ''
+              } catch (err) {
+                log('owner vault read error', String(err.message || err).slice(0, 120))
+                return json(res, 500, { ok: false, error: 'vault error' })
+              }
+            }
+            const ready = Boolean(st.bound && key && st.model)
+            return json(res, 200, {
+              ok: true,
+              uid: 'owner',
+              engine: 'grok',
+              // 绑了 key 但没选模型：与租户同语义——不下发凭据，让执行面
+              // 报「还没选模型」而不是放行到 grok 自己挑（会挑到图像模型）。
+              xaiNeedsModel: Boolean(st.bound && key && !st.model),
+              xai: ready
+                ? {
+                    mode: 'endpoint',
+                    access: key,
+                    base_url: st.baseUrl,
+                    model: st.model,
+                    context_window: Number(st.contextWindow) || 0,
+                    candidates: (st.models || []).map((m) => m.id || m).filter(Boolean),
+                  }
+                : null,
+              kimi: null,
+              xaiNeedRebind: false,
+              kimiNeedRebind: false,
+            })
+          }
           const user = store.get(uid)
           if (!user) return json(res, 404, { ok: false, error: 'unknown uid' })
           let cred = null
@@ -2469,6 +2539,8 @@ async function main() {
             runtimeMetrics: runtimeMetrics.view(),
             architecture: await architectureSnapshot('page-render', recoveryView),
             issueTrackerUrl: ISSUE_TRACKER_URL,
+            // v1.51.0：Owner Bot 引擎面板（当前绑定状态 + 可选模型列表）
+            ownerEndpoint: await ownerEndpoint.load(),
           }))
         }
         if (req.method === 'GET' && p === '/admin/company-ontology') {
@@ -2517,6 +2589,76 @@ async function main() {
           const result = await orphanRecovery.enqueue(orphanId, action, { confirm: String(body.confirm || '') })
           log('admin orphan op', action, orphanId.slice(0, 16), result.ok ? 'queued' : 'rejected')
           return json(res, result.ok ? 200 : 400, result)
+        }
+        /**
+         * v1.51.0 · Owner Bot 的 grok 自定义端点绑定（管理台版）。
+         *
+         * 与租户版（/api/subscribe-endpoint*）逻辑对齐——同一套 SSRF 校验、
+         * 同一套「GET /models 验活 + 拿真实模型表」、同一套「没选模型不下发」，
+         * 但落点完全隔离：元数据进 owner-endpoint.json、key 进 vault 键 'owner'，
+         * 不碰 users store（O2：租户链零接触）。鉴权靠上面统一的 isAdmin gate。
+         */
+        if (req.method === 'POST' && p === '/admin/api/owner-endpoint') {
+          const body = await readBody(req)
+          const v = await validateEndpointUrl(body.url)
+          if (!v.ok) return json(res, 400, { ok: false, error: v.error })
+          const key = String(body.key || '').trim()
+          if (!key || key.length < 8 || key.length > 512) {
+            return json(res, 400, { ok: false, error: 'API key 为空或长度不合理' })
+          }
+          const cw = normalizeContextWindow(body.contextWindow)
+          if (!cw.ok) return json(res, 400, { ok: false, error: cw.error })
+          const d = await discoverEndpointModels(v.url, key)
+          if (!d.ok) return json(res, 400, { ok: false, error: d.error })
+          await vault.merge('owner', { xaiEndpoint: { api_key: key, base_url: v.url } })
+          await ownerEndpoint.save({
+            bound: true,
+            baseUrl: v.url,
+            host: (() => {
+              try {
+                return new URL(v.url).hostname
+              } catch {
+                return ''
+              }
+            })(),
+            // 换网关后旧选的模型多半不在新池子里——清掉逼着重选，
+            // 不留「看着选着、实际跑不了」的残值（与租户版同语义）。
+            model: '',
+            contextWindow: cw.value,
+            models: d.models,
+            modelsAt: new Date().toISOString(),
+            boundAt: new Date().toISOString(),
+          })
+          log('owner endpoint bound', v.url, `models=${d.models.length}`)
+          return json(res, 200, { ok: true, models: d.models.map((m) => m.id) })
+        }
+        if (req.method === 'POST' && p === '/admin/api/owner-endpoint-model') {
+          const st = await ownerEndpoint.load()
+          if (!st.bound) return json(res, 400, { ok: false, error: '还没有绑定自定义接口地址' })
+          const body = await readBody(req)
+          const picked = resolveEndpointModel(body.model, st.models)
+          if (!picked) {
+            return json(res, 400, { ok: false, error: '请从列表里选一个模型（自定义接口没有默认模型可用）' })
+          }
+          await ownerEndpoint.update({ model: picked })
+          log('owner endpoint model', picked)
+          return json(res, 200, { ok: true, model: picked })
+        }
+        if (req.method === 'POST' && p === '/admin/api/owner-endpoint-context') {
+          const st = await ownerEndpoint.load()
+          if (!st.bound) return json(res, 400, { ok: false, error: '还没有绑定自定义接口地址' })
+          const body = await readBody(req)
+          const cw = normalizeContextWindow(body.contextWindow)
+          if (!cw.ok) return json(res, 400, { ok: false, error: cw.error })
+          await ownerEndpoint.update({ contextWindow: cw.value })
+          log('owner endpoint context window', String(cw.value || '(引擎默认)'))
+          return json(res, 200, { ok: true, contextWindow: cw.value })
+        }
+        if (req.method === 'POST' && p === '/admin/api/owner-endpoint-clear') {
+          await vault.merge('owner', { xaiEndpoint: null })
+          await ownerEndpoint.clear()
+          log('owner endpoint cleared')
+          return json(res, 200, { ok: true })
         }
         if (req.method === 'POST' && p === '/admin/api/user') {
           const body = await readBody(req)

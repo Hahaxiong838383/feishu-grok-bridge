@@ -355,3 +355,146 @@ test('易变字段 · 集合本身就是契约：漏一个字段就会重现这�
     assert.ok(VOLATILE_CTX_FIELDS.includes(k), `${k} 必须在易变字段集合里`)
   }
 })
+
+// ── v1.51.0：owner（sandbox=null）的端点凭据通道 ────────────────────────
+//
+// owner 与租户在同一个 runGrok 里分岔，四个分岔点（错误 return 的 gate、
+// grokModelPinned guard、env 注入腿、CW 写入落点）漏任何一个的症状都是
+// 「owner 第一条消息 TypeError」或「静默走了官方端点」。全部用真执行验：
+// spawn stub + 临时 HOME，跑完整的 runGrok，断言落在 spawn 收到的 env/args
+// 和磁盘上的 config.toml——不是源码字符串。
+
+import { EventEmitter } from 'node:events'
+import { PassThrough } from 'node:stream'
+
+import { createGrokRunner } from '../lib/grok-runner.mjs'
+import { createLiveSessionTracker } from '../lib/grok-session.mjs'
+
+async function runOwnerScenario(t, syncCredentials, { sandbox = null } = {}) {
+  // HOME 沙箱化：owner 路径会读写 HOME/.grok（CW 块 + 默认 bin 路径），
+  // 绝不能让测试碰到跑测试这台机的真 ~/.grok。
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'h-owner-ep-'))
+  const cwd = path.join(root, 'ws')
+  const grokHome = path.join(root, '.grok')
+  await fsp.mkdir(cwd, { recursive: true })
+  await fsp.mkdir(grokHome, { recursive: true })
+  await fsp.writeFile(path.join(grokHome, 'config.toml'), '[models]\ndefault = "grok-code-fast-1"\n')
+  const saved = {}
+  for (const k of ['HOME', 'GROK_BIN', 'XAI_API_KEY', 'GROK_MODELS_BASE_URL', 'GROK_CONTINUE_ON_MAX_TURNS', 'GROK_FORCE_MEMORY_ON_FULL']) {
+    saved[k] = process.env[k]
+    delete process.env[k]
+  }
+  process.env.HOME = root
+  process.env.GROK_BIN = path.join(root, 'grok-stub')
+  process.env.GROK_CONTINUE_ON_MAX_TURNS = '0'
+  process.env.GROK_FORCE_MEMORY_ON_FULL = '0'
+  t.after(async () => {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+    await fsp.rm(root, { recursive: true, force: true })
+  })
+  const calls = []
+  const runner = createGrokRunner({
+    spawn: (bin, args, opts) => {
+      const child = new EventEmitter()
+      child.stdout = new PassThrough()
+      child.stderr = new PassThrough()
+      child.stdio = [null, child.stdout, child.stderr]
+      child.kill = () => true
+      calls.push({ bin, args, opts })
+      queueMicrotask(() => {
+        child.stdout.end('owner-ok')
+        child.emit('close', 0)
+      })
+      return child
+    },
+    sandbox,
+    syncCredentials,
+    liveTracker: createLiveSessionTracker(),
+    archiveSessionDir: async () => ({ ok: true }),
+    log: () => {},
+  })
+  const reply = await runner.runGrok('owner 探针', {
+    sessionKey: 'owner:t',
+    chatId: 'oc_owner_test',
+    cwd,
+    mapStore: { resolveEntry: async () => ({ entry: null }), setEntry: async () => {} },
+    historyText: '',
+    sessionRuntime: null,
+    taskMode: { mode: 'full', maxTurns: 10, reason: 'test' },
+  })
+  return { reply, calls, grokHome }
+}
+
+test('owner · 端点凭据全链：env 两变量 + -m 端点模型 + CW 落盘，全程不 crash', async (t) => {
+  const { reply, calls, grokHome } = await runOwnerScenario(t, async () => ({
+    ok: true,
+    xaiApiKey: 'k-owner-test',
+    xaiBaseUrl: 'https://gw.example.com/v1',
+    xaiModel: 'gpt-5.5',
+    xaiContextWindow: 500000,
+  }))
+  assert.equal(reply, 'owner-ok', 'owner 端点模式必须跑到 spawn 并拿到输出')
+  assert.equal(calls.length, 1)
+  const { args, opts } = calls[0]
+  assert.equal(opts.env.XAI_API_KEY, 'k-owner-test', 'owner 无沙箱腿必须注入 key')
+  assert.equal(opts.env.GROK_MODELS_BASE_URL, 'https://gw.example.com/v1', 'owner 无沙箱腿必须注入端点')
+  const mIdx = args.indexOf('-m')
+  assert.ok(mIdx >= 0 && args[mIdx + 1] === 'gpt-5.5', `-m 必须是端点模型，实际 args=${args.join(' ')}`)
+  // CW 块落到 owner 的（临时）~/.grok/config.toml，且原有内容还在
+  const cfg = await fsp.readFile(path.join(grokHome, 'config.toml'), 'utf8')
+  assert.ok(cfg.includes('[model."gpt-5.5"]'), 'CW 覆盖块必须写进 owner grok home')
+  assert.ok(cfg.includes('context_window = 500000'), 'CW 值必须落盘')
+  assert.ok(cfg.includes('default = "grok-code-fast-1"'), '原 config 内容不许被覆盖块吃掉')
+  assert.ok(!cfg.includes('[endpoints]'), '绝不能写 [endpoints]——它会覆盖注入的 env 把端点废掉')
+})
+
+test('owner · 未绑定 = 静默走本机 auth.json：spawn 照跑、env 无注入、不报错文案', async (t) => {
+  const { reply, calls } = await runOwnerScenario(t, async () => ({
+    ok: false,
+    error: 'no_xai_binding',
+  }))
+  assert.equal(reply, 'owner-ok', 'owner 未绑定必须 fall through，绝不能把 grok 一刀切死')
+  assert.equal(calls.length, 1, '未绑定时 spawn 必须照跑（走本机 device OAuth）')
+  assert.equal('XAI_API_KEY' in calls[0].opts.env, false, '未绑定不得注入 key')
+  assert.equal('GROK_MODELS_BASE_URL' in calls[0].opts.env, false, '未绑定不得注入端点')
+})
+
+test('owner · 绑了没选模型：报管理台文案、不 spawn（放行会让 grok 挑到图像模型）', async (t) => {
+  const { reply, calls } = await runOwnerScenario(t, async () => ({
+    ok: false,
+    error: 'no_xai_model_selected',
+  }))
+  assert.equal(calls.length, 0, '没选模型绝不能 spawn')
+  assert.ok(reply.includes('管理台'), `owner 的文案必须指向管理台，实际：${reply}`)
+  assert.ok(!reply.includes('发「配置」'), 'owner 没有用户后台，不能给租户入口')
+})
+
+test('owner 改动的回归锚 · 租户未绑定仍必须报错拦下（老行为一个字不变）', async (t) => {
+  // 真 buildSandboxSpec 造租户形状（构造期 buildSandboxEnv 会解引用一串字段，
+  // 手捏最小对象到不了 syncCredentials 那步）
+  const troot = await fsp.mkdtemp(path.join(os.tmpdir(), 'h-tenant-anchor-'))
+  const tcwd = path.join(troot, 'workspace')
+  await fsp.mkdir(tcwd, { recursive: true })
+  t.after(() => fsp.rm(troot, { recursive: true, force: true }))
+  const { buildSandboxSpec } = await import('../lib/sandbox.mjs')
+  const tenantSandbox = buildSandboxSpec(
+    { kind: 'user', uid: 'u-tenant', engine: 'grok', cwd: tcwd, allowedRoots: [troot] },
+    {
+      runtime: 'native',
+      env: { HOME: troot },
+      grokBinHost: path.join(troot, 'grok-bin'),
+      nodeDirHost: path.join(troot, 'node'),
+      sharedHost: path.join(troot, 'shared'),
+    },
+  )
+  const { reply, calls } = await runOwnerScenario(
+    t,
+    async () => ({ ok: false, error: 'no_xai_binding' }),
+    { sandbox: tenantSandbox },
+  )
+  assert.equal(calls.length, 0, '租户未绑定必须拦在 spawn 之前')
+  assert.ok(reply.includes('未绑定 xAI SuperGrok 订阅'), `租户文案不能变，实际：${reply}`)
+})

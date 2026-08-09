@@ -927,3 +927,48 @@ test('端点地址是用户可控输入，必须转义后再进页面', () => {
   assert.ok(!page.includes('<img src=x onerror='), '用户填的地址必须转义')
   assert.match(page, /&lt;img src=x onerror=/)
 })
+
+// ── v1.51.0 · Owner Bot 引擎面板（管理台）───────────────────────────────
+test('Owner 面板 · 绑定/未绑定/未选模型三态渲染 + script 块全部可编译', () => {
+  const base = {
+    users: [], unlinkedBots: [], skills: [], orgs: [], persons: [],
+    orphanRecovery: { report: { summary: {}, orphans: [], sqliteOps: {} }, pending: [], audit: [] },
+  }
+  const bound = adminPage({
+    ...base,
+    ownerEndpoint: {
+      bound: true, baseUrl: 'https://gw.example.com/v1', host: 'gw.example.com',
+      model: 'grok-4.5', contextWindow: 500000,
+      models: [{ id: 'grok-4.5' }, { id: 'gpt-5.5' }],
+    },
+  })
+  // 面板锚（塞在非首位）：标题、四个动作函数、当前模型、上下文窗口回显
+  for (const anchor of ['oepSubmit', 'Owner Bot 引擎', 'oepSetModel', 'oepSetCw', 'oepClear', '/admin/api/owner-endpoint']) {
+    assert.ok(bound.includes(anchor), `绑定态缺锚：${anchor}`)
+  }
+  assert.match(bound, /当前用 <span class="mono">grok-4\.5/)
+  assert.ok(bound.includes('value="500000"'), '上下文窗口须回显')
+
+  const unbound = adminPage({ ...base, ownerEndpoint: { bound: false } })
+  assert.ok(unbound.includes('本机 SuperGrok 订阅'), '未绑定态必须说明当前走 device OAuth')
+  // 「解绑」两个字在 oepClear 的 confirm 文案里恒在（script 块无条件渲染），
+  // 判据必须收敛到按钮本身的 HTML 形状，否则恒红
+  assert.ok(!unbound.includes('onclick="oepClear()">解绑'), '未绑定态不该渲染解绑按钮')
+  assert.ok(bound.includes('onclick="oepClear()">解绑'), '绑定态必须有解绑按钮（正例锚）')
+
+  const noModel = adminPage({
+    ...base,
+    ownerEndpoint: { bound: true, baseUrl: 'https://gw.example.com/v1', model: '', models: [{ id: 'a' }] },
+  })
+  assert.ok(noModel.includes('还没选模型'), '绑了没选模型必须给出警示')
+
+  // 三态的每个 script 块都要能编译（oep* 是新加的，模板字符串最容易在这里静默炸）
+  for (const [name, html] of [['bound', bound], ['unbound', unbound], ['noModel', noModel]]) {
+    let n = 0
+    for (const m of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+      n += 1
+      assert.doesNotThrow(() => new Function(m[1]), `${name} 第 ${n} 个 script 块语法错误`)
+    }
+    assert.ok(n >= 1, `${name} 一个 script 块都没抠到——正则或页面结构变了`)
+  }
+})

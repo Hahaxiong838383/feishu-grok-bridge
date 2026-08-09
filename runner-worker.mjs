@@ -63,12 +63,17 @@ async function createAppExecutor(config = {}) {
   const sessionRuntime = createSessionRuntime()
   const mapStore = new SessionMapStore(String(config.sessionMapPath || path.join(ROOT, 'workspace', '.session-map.json')), { log })
   const liveTracker = createLiveSessionTracker()
-  const syncCredentials = sandbox && controlClient.enabled
+  // v1.51.0 · owner（sandbox=null）的 grok 也接凭据通道：uid 固定 'owner'，
+  // 控制面 /internal/creds/owner 返回管理台绑定的自定义端点（未绑定时
+  // xai:null，grok-runner 的 owner 分支静默 fall through 走本机 auth.json）。
+  // makeCredentialSync 的 grok 分支不读 spec，传 null 安全（kimi/omp 才用）。
+  const isOwnerGrok = !sandbox && String(config.kind || '') === 'owner' && engine === 'grok'
+  const syncCredentials = (sandbox || isOwnerGrok) && controlClient.enabled
     ? makeCredentialSync({
         client: controlClient,
         spec: sandbox,
         engine,
-        uid: String(config.uid || sandbox.uid || ''),
+        uid: isOwnerGrok ? 'owner' : String(config.uid || sandbox.uid || ''),
         log,
       })
     : null
