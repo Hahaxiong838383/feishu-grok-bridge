@@ -1,0 +1,199 @@
+async (page) => {
+  const checks = {}
+  const failures = []
+  const consoleErrors = []
+  const pageErrors = []
+  const failedResponses = []
+
+  const assert = (name, condition, detail = '') => {
+    checks[name] = { ok: Boolean(condition), detail }
+    if (!condition) failures.push(`${name}${detail ? `: ${detail}` : ''}`)
+  }
+
+  page.on('console', (message) => {
+    if (message.type() === 'error') consoleErrors.push(message.text())
+  })
+  page.on('pageerror', (error) => pageErrors.push(String(error.message || error)))
+  page.on('response', (response) => {
+    if (response.status() >= 400) failedResponses.push({ status: response.status(), url: response.url() })
+  })
+
+  await page.goto('https://ai.kidshub.cn/admin/company-ontology#architecture', { waitUntil: 'networkidle' })
+  await page.waitForSelector('#wbViewport', { state: 'visible' })
+  await page.waitForTimeout(900)
+
+  assert('architecture_default', page.url().endsWith('#architecture'))
+  assert('authenticated_page', !new URL(page.url()).pathname.endsWith('/admin'))
+  assert('architecture_tab_active', await page.locator('[data-page-tab="architecture"]').getAttribute('aria-selected') === 'true')
+  assert('overview_tab_active', await page.locator('[data-wb-mode="overview"]').getAttribute('aria-selected') === 'true')
+  assert('topology_3d_disabled', await page.locator('[data-wb-mode="topology"]').isDisabled())
+
+  const api = await page.evaluate(async () => {
+    const response = await fetch('/admin/api/company-ontology', { cache: 'no-store' })
+    return { status: response.status, body: await response.json() }
+  })
+  const status = api.body?.status
+  const topology = status?.architectureContract?.viewModes?.find((item) => item.id === 'topology-3d')
+  assert('status_api_200', api.status === 200, String(api.status))
+  assert('schema_3_3_0', status?.components?.registry?.schemaVersion === '3.3.0', String(status?.components?.registry?.schemaVersion))
+  assert('architecture_contract_ready', status?.architectureContract?.state === 'ready', String(status?.architectureContract?.state))
+  assert('topology_contract_only', topology?.availability === 'contract_only', String(topology?.availability))
+  assert('domain_connector_ready', status?.components?.domain?.state === 'ready', String(status?.components?.domain?.state))
+
+  for (const nodeId of ['domain-connector', 'operating-model', 'erp-read-model', 'market-read-model', 'product-domain', 'device', 'operations-domain', 'market-domain', 'architecture-contract']) {
+    assert(`node_${nodeId}`, await page.locator(`#wbOverview [data-wb-node="${nodeId}"]`).count() === 1)
+  }
+
+  const pointerEvents = await page.evaluate(() => ({
+    lines: getComputedStyle(document.querySelector('.wb-overview-lines')).pointerEvents,
+    band: getComputedStyle(document.querySelector('.wb-overview-band')).pointerEvents,
+    plane: getComputedStyle(document.querySelector('.wb-plane')).pointerEvents,
+    planeNode: getComputedStyle(document.querySelector('.wb-plane .wb-node')).pointerEvents,
+  }))
+  assert('lines_do_not_capture_clicks', pointerEvents.lines === 'none', pointerEvents.lines)
+  assert('bands_do_not_capture_clicks', pointerEvents.band === 'none', pointerEvents.band)
+  assert('planes_do_not_capture_clicks', pointerEvents.plane === 'none', pointerEvents.plane)
+  assert('plane_cards_capture_clicks', pointerEvents.planeNode === 'auto', pointerEvents.planeNode)
+
+  const overlapCount = await page.evaluate(() => {
+    const boxes = Array.from(document.querySelectorAll('#wbOverview .wb-node')).map((node) => {
+      const rect = node.getBoundingClientRect()
+      return { id: node.dataset.wbNode, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }
+    })
+    let overlaps = 0
+    for (let left = 0; left < boxes.length; left += 1) {
+      for (let right = left + 1; right < boxes.length; right += 1) {
+        const width = Math.min(boxes[left].right, boxes[right].right) - Math.max(boxes[left].left, boxes[right].left)
+        const height = Math.min(boxes[left].bottom, boxes[right].bottom) - Math.max(boxes[left].top, boxes[right].top)
+        if (width > 2 && height > 2) overlaps += 1
+      }
+    }
+    return overlaps
+  })
+  assert('overview_nodes_do_not_overlap', overlapCount === 0, String(overlapCount))
+
+  const viewport = page.locator('#wbViewport')
+  const viewportBox = await viewport.boundingBox()
+  const transform = () => page.locator('#wbWorld').evaluate((element) => element.style.transform)
+  const startTransform = await transform()
+  await page.mouse.move(viewportBox.x + 18, viewportBox.y + 18)
+  await page.mouse.down({ button: 'left' })
+  await page.mouse.move(viewportBox.x + 98, viewportBox.y + 78, { steps: 5 })
+  await page.mouse.up({ button: 'left' })
+  assert('left_drag_does_not_pan', await transform() === startTransform)
+
+  await page.mouse.move(viewportBox.x + 24, viewportBox.y + 24)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(viewportBox.x + 104, viewportBox.y + 84, { steps: 5 })
+  await page.mouse.up({ button: 'right' })
+  const rightDragTransform = await transform()
+  assert('right_drag_pans', rightDragTransform !== startTransform)
+
+  await viewport.hover({ position: { x: Math.round(viewportBox.width / 2), y: Math.round(viewportBox.height / 2) } })
+  const beforeTrackpadPan = await transform()
+  await page.mouse.wheel(70, 55)
+  await page.waitForTimeout(120)
+  assert('wheel_pan_changes_transform', await transform() !== beforeTrackpadPan)
+
+  const beforeScale = await page.locator('[data-wb-scale]').textContent()
+  await page.evaluate(() => {
+    const viewportElement = document.getElementById('wbViewport')
+    const rect = viewportElement.getBoundingClientRect()
+    viewportElement.dispatchEvent(new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      deltaY: -120,
+      clientX: rect.left + rect.width / 2,
+      clientY: rect.top + rect.height / 2,
+    }))
+  })
+  await page.waitForTimeout(120)
+  assert('pinch_zoom_changes_scale', await page.locator('[data-wb-scale]').textContent() !== beforeScale)
+
+  await page.locator('[data-wb-action="fit"]').click()
+  await page.locator('#wbOverview [data-wb-node="domain-connector"]').click()
+  await page.waitForTimeout(600)
+  assert('node_click_opens_drawer', await page.locator('#wbDrawer').evaluate((element) => element.classList.contains('on')))
+  assert('node_click_selects_card', await page.locator('#wbOverview [data-wb-node="domain-connector"]').evaluate((element) => element.classList.contains('selected')))
+
+  const focusDistance = await page.evaluate(() => {
+    const viewportElement = document.getElementById('wbViewport')
+    const drawer = document.getElementById('wbDrawer')
+    const selected = document.querySelector('#wbOverview [data-wb-node="domain-connector"]')
+    const viewportRect = viewportElement.getBoundingClientRect()
+    const selectedRect = selected.getBoundingClientRect()
+    const drawerWidth = drawer.classList.contains('on') ? drawer.offsetWidth + 24 : 0
+    const targetX = viewportRect.left + (viewportElement.clientWidth - drawerWidth) / 2
+    const targetY = viewportRect.top + viewportElement.clientHeight / 2
+    return Math.hypot(targetX - (selectedRect.left + selectedRect.width / 2), targetY - (selectedRect.top + selectedRect.height / 2))
+  })
+  assert('selected_node_centered_in_effective_canvas', focusDistance <= 12, String(focusDistance))
+
+  const focusedViewportBox = await viewport.boundingBox()
+  await page.mouse.move(focusedViewportBox.x + 30, focusedViewportBox.y + 30)
+  await page.mouse.down({ button: 'right' })
+  await page.mouse.move(focusedViewportBox.x + 95, focusedViewportBox.y + 85, { steps: 5 })
+  await page.mouse.up({ button: 'right' })
+  assert('manual_pan_keeps_drawer', await page.locator('#wbDrawer').evaluate((element) => element.classList.contains('on')))
+  assert('manual_pan_keeps_selection', await page.locator('#wbOverview [data-wb-node="domain-connector"]').evaluate((element) => element.classList.contains('selected')))
+  assert('manual_pan_unlocks_focus', await page.locator('[data-wb-action="focus-lock"]').getAttribute('aria-pressed') === 'false')
+
+  await page.locator('[data-wb-action="clear"]').click()
+  const search = page.locator('[data-wb-search]')
+  await search.fill('Market Signal Read Model')
+  await search.press('Enter')
+  await page.waitForTimeout(600)
+  assert('search_focuses_new_domain_node', await page.locator('#wbOverview [data-wb-node="market-read-model"]').evaluate((element) => element.classList.contains('selected')))
+
+  await page.locator('[data-wb-action="clear"]').click()
+  await page.locator('[data-wb-mode="depth"]').click()
+  await page.waitForTimeout(500)
+  assert('depth_tab_active', await page.locator('[data-wb-mode="depth"]').getAttribute('aria-selected') === 'true')
+  const planes = page.locator('#wbDepth .wb-plane')
+  assert('depth_has_z0_to_z4', await planes.count() === 5, String(await planes.count()))
+  for (let index = 0; index < await planes.count(); index += 1) {
+    const representative = planes.nth(index).locator('[data-wb-node]').first()
+    assert(`depth_plane_${index}_has_clickable_card`, await representative.count() === 1)
+    await representative.click()
+    await page.waitForTimeout(180)
+    assert(`depth_plane_${index}_opens_drawer`, await page.locator('#wbDrawer').evaluate((element) => element.classList.contains('on')))
+    await page.locator('[data-wb-action="clear"]').click()
+  }
+
+  await page.locator('[data-page-tab="runtime"]').click()
+  await page.waitForTimeout(150)
+  assert('runtime_hash', page.url().endsWith('#runtime'))
+  assert('runtime_tab_active', await page.locator('[data-page-tab="runtime"]').getAttribute('aria-selected') === 'true')
+  assert('runtime_panel_visible', await page.locator('[data-page-view="runtime"]').evaluate((element) => element.classList.contains('on')))
+  await page.locator('[data-page-tab="architecture"]').click()
+  await page.waitForTimeout(150)
+  assert('architecture_return', page.url().endsWith('#architecture'))
+
+  const overflow = await page.evaluate(() => ({
+    document: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    body: document.body.scrollWidth - document.body.clientWidth,
+  }))
+  assert('no_horizontal_overflow', overflow.document === 0 && overflow.body === 0, JSON.stringify(overflow))
+  assert('console_errors_zero', consoleErrors.length === 0, JSON.stringify(consoleErrors))
+  assert('page_errors_zero', pageErrors.length === 0, JSON.stringify(pageErrors))
+  assert('failed_responses_zero', failedResponses.length === 0, JSON.stringify(failedResponses))
+
+  const result = {
+    ok: failures.length === 0,
+    checkedAt: new Date().toISOString(),
+    url: page.url(),
+    checks,
+    metrics: {
+      overlapCount,
+      focusDistance,
+      consoleErrors: consoleErrors.length,
+      pageErrors: pageErrors.length,
+      failedResponses: failedResponses.length,
+      horizontalOverflow: overflow,
+    },
+    failures,
+  }
+  if (!result.ok) throw new Error(JSON.stringify(result))
+  return result
+}
