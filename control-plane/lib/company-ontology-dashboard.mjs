@@ -4,6 +4,7 @@ const STATUS_ENDPOINTS = Object.freeze({
   hLite: '/ontology/status/h-lite',
   registry: '/ontology/status/registry',
   workProtocol: '/ontology/status/work-protocol',
+  practiceProtocol: '/ontology/status/practice-protocol',
   knowledge: '/ontology/status/knowledge',
   action: '/ontology/status/action',
 })
@@ -83,6 +84,7 @@ export async function collectCompanyOntologyStatus({
   const hLite = upstream.hLite.payload || {}
   const registry = upstream.registry.payload || {}
   const workProtocol = upstream.workProtocol.payload || {}
+  const practiceProtocol = upstream.practiceProtocol.payload || {}
   const knowledge = upstream.knowledge.payload || {}
   const action = upstream.action.payload || {}
   const runtime = agent.runtime && typeof agent.runtime === 'object' ? agent.runtime : {}
@@ -94,6 +96,7 @@ export async function collectCompanyOntologyStatus({
   const registryActive = registry.active && typeof registry.active === 'object' ? registry.active : {}
   const registryCounts = registryLocal.counts && typeof registryLocal.counts === 'object' ? registryLocal.counts : {}
   const workCaseCounts = workProtocol.counts && typeof workProtocol.counts === 'object' ? workProtocol.counts : {}
+  const practiceCounts = practiceProtocol.counts && typeof practiceProtocol.counts === 'object' ? practiceProtocol.counts : {}
   const allowedStageTypes = new Set(['intake', 'scope', 'authority', 'context', 'evidence', 'synthesis', 'response', 'decision', 'plan', 'execution', 'verification', 'learning'])
   const allowedStageStatuses = new Set(['pending', 'active', 'completed', 'blocked', 'skipped', 'contract_only'])
   const recentCases = (Array.isArray(workProtocol.recentCases) ? workProtocol.recentCases : []).slice(0, 8).map((workCase) => ({
@@ -115,6 +118,26 @@ export async function collectCompanyOntologyStatus({
       startedAt: timestamp(stage?.startedAt),
       endedAt: timestamp(stage?.endedAt),
     })),
+  }))
+  const allowedPracticeStatuses = new Set(['decision_pending', 'plan_pending', 'execution_pending', 'verification_pending', 'learning_pending', 'learning_recorded', 'goal_verified'])
+  const recentLineages = (Array.isArray(practiceProtocol.recentLineages) ? practiceProtocol.recentLineages : []).slice(0, 8).map((lineage) => ({
+    decisionCaseId: text(lineage?.decisionCaseId, 64),
+    decisionCaseExternalKey: text(lineage?.decisionCaseExternalKey, 160),
+    questionSummary: text(lineage?.questionSummary, 500),
+    decisionStatus: text(lineage?.decisionStatus || 'pending', 40),
+    selectedAlternativeExternalKey: text(lineage?.selectedAlternativeExternalKey, 200),
+    p2ExternalKey: text(lineage?.p2ExternalKey, 200),
+    p2Title: text(lineage?.p2Title, 300),
+    taskCount: count(lineage?.taskCount, 10_000),
+    acceptedTaskCount: count(lineage?.acceptedTaskCount, 10_000),
+    actionCount: count(lineage?.actionCount, 10_000),
+    verificationCount: count(lineage?.verificationCount, 10_000),
+    learningCount: count(lineage?.learningCount, 10_000),
+    executionSuccess: lineage?.executionSuccess === true,
+    operationalSuccess: lineage?.operationalSuccess === true,
+    goalSuccess: lineage?.goalSuccess === true,
+    practiceStatus: allowedPracticeStatuses.has(lineage?.practiceStatus) ? lineage.practiceStatus : 'decision_pending',
+    updatedAt: timestamp(lineage?.updatedAt),
   }))
 
   const components = {
@@ -168,8 +191,17 @@ export async function collectCompanyOntologyStatus({
       completedCases: count(workCaseCounts.completed),
       blockedCases: count(workCaseCounts.blocked) + count(workCaseCounts.permission_denied),
       recentCases,
-      activeStages: (Array.isArray(workProtocol.activeStages) ? workProtocol.activeStages : []).filter((stage) => allowedStageTypes.has(stage)).slice(0, 7),
-      contractOnlyStages: (Array.isArray(workProtocol.contractOnlyStages) ? workProtocol.contractOnlyStages : []).filter((stage) => allowedStageTypes.has(stage)).slice(0, 5),
+      activeStages: (Array.isArray(workProtocol.activeStages) ? workProtocol.activeStages : []).filter((stage) => allowedStageTypes.has(stage)).slice(0, 12),
+      contractOnlyStages: (Array.isArray(workProtocol.contractOnlyStages) ? workProtocol.contractOnlyStages : []).filter((stage) => allowedStageTypes.has(stage)).slice(0, 12),
+    },
+    practiceProtocol: {
+      state: componentState(upstream.practiceProtocol.reachable, practiceProtocol.ok === true && practiceProtocol.status === 'active'),
+      status: text(practiceProtocol.status || upstream.practiceProtocol.error || 'unknown'),
+      protocolVersion: text(practiceProtocol.protocolVersion || 'unknown', 40),
+      ontologySchemaVersion: text(practiceProtocol.ontologySchemaVersion || 'unknown', 40),
+      goalVerified: count(practiceCounts.goal_verified),
+      learningRecorded: count(practiceCounts.learning_recorded),
+      recentLineages,
     },
     knowledge: {
       state: componentState(upstream.knowledge.reachable, knowledge.ok === true),
@@ -193,7 +225,7 @@ export async function collectCompanyOntologyStatus({
   const critical = ['foundation', 'hLite', 'agentCore', 'hEngine', 'registry', 'action']
   const readyCount = Object.values(components).filter((component) => component.state === 'ready').length
   const overallState = critical.every((key) => components[key].state === 'ready')
-    ? (components.knowledge.state === 'ready' && components.workProtocol.state === 'ready' ? 'ready' : 'degraded')
+    ? (components.knowledge.state === 'ready' && components.workProtocol.state === 'ready' && components.practiceProtocol.state === 'ready' ? 'ready' : 'degraded')
     : 'offline'
 
   return {
@@ -215,9 +247,10 @@ export async function collectCompanyOntologyStatus({
       { id: 'h-engine', label: 'H 引擎生产调用', done: components.hEngine.state === 'ready' },
       { id: 'ontology-registry', label: 'V3 Ontology Compiler / Registry', done: components.registry.state === 'ready' },
       { id: 'p0-epi', label: 'P0-EPI / 公司大脑工作协议', done: components.workProtocol.state === 'ready' },
+      { id: 'p0-dec', label: 'P0-DEC / 决策实践闭环', done: components.practiceProtocol.state === 'ready' && components.practiceProtocol.goalVerified > 0 },
       { id: 'knowledge-acl', label: '知识权限正负验收', done: components.knowledge.indexed > 0 && components.knowledge.aclBlocked === 0 },
       { id: 'canary', label: '10 人真实 Canary', done: false },
-      { id: 'p2', label: '真实 P2 闭环', done: false },
+      { id: 'p2', label: '真实 P2 闭环', done: components.practiceProtocol.goalVerified > 0 },
       { id: 'erp', label: '爱视可 ERP 接管', done: false },
       { id: 'social', label: '社媒监控接管', done: false },
     ],
@@ -235,9 +268,10 @@ export function companyOntologyDashboardPage() {
 <section class="grid"><article class="panel summary"><div class="muted">核心运行状态</div><div id="overall" class="metric">读取中</div><div id="overallNote" class="muted">正在连接 QNAP 状态通道</div></article><article class="panel summary"><div class="muted">H 引擎模型</div><div id="model" class="metric" style="font-size:21px">—</div><div id="provider" class="muted">—</div></article><article class="panel summary"><div class="muted">组织可见范围快照</div><div id="directory" class="metric">—</div><div class="muted">只读同步，不含邮箱、手机号和聊天内容</div></article>
 <article class="panel"><div class="section-title"><h2>总体架构</h2><span class="badge planned">绿色已完成 · 灰色待完成</span></div><div class="architecture"><div class="lane"><div class="lane-title">员工入口</div><div id="node-company-bot" class="node"><h3>全员飞书 Bot</h3><p>一个公司级 Agent，并发服务全员</p></div><div class="node ready-node"><h3>员工私人 Bot</h3><p>继续由原 H 平台承载，不迁移、不切换</p></div></div><div class="arrow">→</div><div class="lane"><div class="lane-title">QNAP AI 基座</div><div id="node-h-lite" class="node"><h3>H-Lite</h3><p>订阅、会话、Outbox、去重与交付</p></div><div id="node-agent-core" class="node"><h3>Company Agent Core</h3><p>上下文编译、任务编排与并发控制</p></div><div id="node-h-engine" class="node"><h3>H 引擎</h3><p>公司 Ontology 的核心 AI</p></div></div><div class="arrow">→</div><div class="lane"><div class="lane-title">Ontology 与业务系统</div><div id="node-registry" class="node"><h3>Ontology Registry</h3><p>Git 定义、版本、兼容性与运行时对账</p></div><div id="node-ontology" class="node"><h3>Ontology / Postgres</h3><p>目标、P2、任务、证据、权限和审计真源</p></div><div id="node-knowledge" class="node"><h3>Knowledge Connector</h3><p>飞书知识发现、ACL 映射与权限化检索</p></div><div id="node-action" class="node"><h3>Action Gateway</h3><p>业务写回、人审、回读和回滚边界</p></div><div class="node"><h3>ERP + 社媒监控</h3><p>下一阶段接入业务事实与市场信号</p></div></div></div></article>
 <article class="panel"><div class="section-title"><h2>运行组件</h2><span id="updated" class="muted">—</span></div><div id="components" class="cards"></div></article>
-<article class="panel"><div class="section-title"><h2>Company Brain Work Protocol</h2><span class="muted">WorkCase 时间线 · Evidence Map · Answer Basis</span></div><div id="workCases" class="cards"></div><div class="cards" style="margin-top:10px"><div class="card"><div class="card-head"><h3>Evidence Map</h3><span class="badge ready">权限化</span></div><div id="evidenceMap" class="kv"></div></div><div class="card"><div class="card-head"><h3>Answer Basis</h3><span class="badge planned">不保存隐藏思维链</span></div><div id="answerBasis" class="kv"></div></div><div class="card"><div class="card-head"><h3>后续阶段</h3><span class="badge planned">Goal 5</span></div><div class="kv"><span>Decision</span><b>灰色</b><span>Plan / Execution</span><b>灰色</b><span>Verification / Learning</span><b>灰色</b></div></div></div></article>
+<article class="panel"><div class="section-title"><h2>Company Brain Work Protocol</h2><span class="muted">WorkCase 时间线 · Evidence Map · Answer Basis</span></div><div id="workCases" class="cards"></div><div class="cards" style="margin-top:10px"><div class="card"><div class="card-head"><h3>Evidence Map</h3><span class="badge ready">权限化</span></div><div id="evidenceMap" class="kv"></div></div><div class="card"><div class="card-head"><h3>Answer Basis</h3><span class="badge planned">不保存隐藏思维链</span></div><div id="answerBasis" class="kv"></div></div><div class="card"><div class="card-head"><h3>实践阶段</h3><span id="practiceBadge" class="badge planned">读取中</span></div><div id="practiceSummary" class="kv"></div></div></div></article>
+<article class="panel"><div class="section-title"><h2>Decision Lineage</h2><span class="muted">Decision → P2 → Task → Action → Verification → Learning</span></div><div id="decisionLineages" class="cards"></div></article>
 <article class="panel"><div class="section-title"><h2>实施进展</h2><span class="muted">按生产验收口径，而非仅按代码完成</span></div><div id="milestones" class="milestones"></div></article>
-<article class="panel"><div class="section-title"><h2>当前门禁</h2></div><div class="risk">Goal 4 只激活 Intake 至可解释回答；Decision、P2、Task、Execution、Verification 和 Learning 保持灰色。10 人真实员工 Canary 延后到 Goal 4、Goal 5 大框架稳定后执行，ERP 与社媒真实写回仍关闭。</div><div class="foot">页面每 20 秒自动刷新。QNAP 没有直接暴露到公网，公网链路仅落到阿里云回环端口。</div></article></section></main>
+<article class="panel"><div class="section-title"><h2>当前门禁</h2></div><div class="risk">P0-DEC 仅允许单 DRI、单真实 P2 受控试点；10 人真实员工 Canary 继续延后，ERP 与社媒真实写回仍关闭，Learning 只能形成待审提案。</div><div class="foot">页面每 20 秒自动刷新。QNAP 没有直接暴露到公网，公网链路仅落到阿里云回环端口。</div></article></section></main>
 <script>
 const esc=(v)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const stateLabel={ready:'正常',degraded:'需关注',offline:'不可达'};
@@ -246,7 +280,8 @@ const setNode=(id,ready)=>document.getElementById(id)?.classList.toggle('ready-n
 function card(name,c,rows){return '<div class="card"><div class="card-head"><h3>'+esc(name)+'</h3><span class="state '+stateClass(c.state)+'">'+esc(stateLabel[c.state]||c.state)+'</span></div><div class="kv">'+rows.map(([k,v])=>'<span>'+esc(k)+'</span><b class="mono">'+esc(v)+'</b>').join('')+'</div></div>'}
 const stageLabel={intake:'Intake',scope:'Scope',authority:'Authority',context:'Context',evidence:'Evidence',synthesis:'Synthesis',response:'Response',decision:'Decision',plan:'Plan',execution:'Execution',verification:'Verification',learning:'Learning'};
 function renderWorkCases(c){const cases=c.workProtocol.recentCases||[];workCases.innerHTML=cases.length?cases.slice(0,3).map(w=>'<div class="card"><div class="card-head"><h3>WorkCase '+esc(w.caseId.slice(0,8))+'</h3><span class="badge '+(w.status==='completed'?'ready':'planned')+'">'+esc(w.status)+'</span></div><div class="kv"><span>模式</span><b>'+esc(w.workMode)+'</b><span>证据</span><b>'+esc(w.evidenceCount)+'</b><span>置信</span><b>'+esc(w.confidenceLevel)+'</b><span>校验</span><b>'+esc(w.responseValidationStatus)+'</b></div><div class="foot">'+w.stages.map(x=>'<span class="badge '+(x.status==='completed'?'ready':'planned')+'" style="margin:4px 4px 0 0">'+esc(stageLabel[x.stageType]||x.stageType)+'</span>').join('')+'</div></div>').join(''):'<div class="muted">暂无 WorkCase 运行记录</div>';const latest=cases[0];evidenceMap.innerHTML=latest?'<span>授权证据</span><b>'+esc(latest.evidenceCount)+'</b><span>确定性结论</span><b>'+(latest.deterministicConclusionAllowed?'允许':'阻止')+'</b><span>处理模式</span><b>'+esc(latest.processingMode)+'</b>':'<span>状态</span><b>暂无记录</b>';answerBasis.innerHTML=latest?'<span>置信等级</span><b>'+esc(latest.confidenceLevel)+'</b><span>校验状态</span><b>'+esc(latest.responseValidationStatus)+'</b><span>WorkCase</span><b>'+esc(latest.status)+'</b>':'<span>状态</span><b>暂无记录</b>'}
-async function loadStatus(){try{const r=await fetch('/admin/api/company-ontology',{cache:'no-store'});if(r.status===401){location.href='/admin';return}const d=await r.json();if(!r.ok)throw new Error(d.error||'status unavailable');const s=d.status,c=s.components;s.overall.state==='ready'?(overall.textContent='运行正常'):(overall.textContent=s.overall.state==='degraded'?'部分待完善':'链路异常');overall.className='metric '+stateClass(s.overall.state);overallNote.textContent=s.overall.readyCount+'/'+s.overall.totalCount+' 个运行组件就绪';model.textContent=c.hEngine.model;provider.textContent=c.hEngine.provider+' · '+c.hEngine.implementationProvider+' · '+c.hEngine.credentialMode;directory.textContent=s.acceptedSnapshot.departments+' 部门 / '+s.acceptedSnapshot.people+' 人';updated.textContent='更新 '+new Date(s.generatedAt).toLocaleString('zh-CN',{hour12:false});setNode('node-company-bot',c.hLite.state==='ready');setNode('node-h-lite',c.hLite.state==='ready');setNode('node-agent-core',c.agentCore.state==='ready');setNode('node-h-engine',c.hEngine.state==='ready');setNode('node-registry',c.registry.state==='ready');setNode('node-ontology',c.agentCore.databaseReady&&c.registry.state==='ready');setNode('node-knowledge',c.knowledge.state==='ready');setNode('node-action',c.action.state==='ready');components.innerHTML=[card('QNAP Foundation',c.foundation,[['状态',c.foundation.status]]),card('H-Lite / 飞书',c.hLite,[['订阅',c.hLite.subscriptionEnabled?'active':'off'],['长连接',c.hLite.feishuConnected?'connected':'offline']]),card('Agent Core',c.agentCore,[['版本',c.agentCore.contractVersion],['并发',c.agentCore.active+'/'+c.agentCore.maxConcurrency],['队列',c.agentCore.queued+'/'+c.agentCore.maxQueue]]),card('H 引擎',c.hEngine,[['模式',c.hEngine.runtimeMode],['模型',c.hEngine.model],['凭据',c.hEngine.credentialMode]]),card('Ontology Registry',c.registry,[['Schema',c.registry.schemaVersion],['定义',c.registry.contentHash],['元素',c.registry.elements]]),card('Work Protocol',c.workProtocol,[['模式',c.workProtocol.status],['Schema',c.workProtocol.ontologySchemaVersion],['完成',c.workProtocol.completedCases]]),card('Knowledge Connector',c.knowledge,[['版本',c.knowledge.version],['已索引',c.knowledge.indexed],['ACL 阻断',c.knowledge.aclBlocked]]),card('Action Gateway',c.action,[['版本',c.action.version],['数据库',c.action.databaseReady?'ready':'not-ready']])].join('');renderWorkCases(c);milestones.innerHTML=s.milestones.map(m=>'<div class="milestone"><span class="dot '+(m.done?'done':'')+'"></span><span>'+esc(m.label)+'</span><span class="badge '+(m.done?'ready':'planned')+'" style="margin-left:auto">'+(m.done?'已完成':'待完成')+'</span></div>').join('')}catch(e){overall.textContent='状态不可用';overall.className='metric offline';overallNote.textContent=String(e.message||e);}}
+function renderPractice(c){const p=c.practiceProtocol,lineages=p.recentLineages||[];practiceBadge.textContent=p.status;practiceBadge.className='badge '+(p.state==='ready'?'ready':'planned');practiceSummary.innerHTML='<span>模式</span><b>'+esc(p.status)+'</b><span>目标已验证</span><b>'+esc(p.goalVerified)+'</b><span>Learning</span><b>'+esc(p.learningRecorded+p.goalVerified)+'</b>';decisionLineages.innerHTML=lineages.length?lineages.slice(0,3).map(x=>'<div class="card"><div class="card-head"><h3>'+esc(x.p2Title||x.decisionCaseExternalKey)+'</h3><span class="badge '+(x.practiceStatus==='goal_verified'?'ready':'planned')+'">'+esc(x.practiceStatus)+'</span></div><div class="kv"><span>Decision</span><b>'+esc(x.decisionStatus)+'</b><span>Task</span><b>'+esc(x.acceptedTaskCount)+'/'+esc(x.taskCount)+'</b><span>Action</span><b>'+esc(x.actionCount)+'</b><span>Verification</span><b>'+esc(x.verificationCount)+'</b><span>Learning</span><b>'+esc(x.learningCount)+'</b><span>技术执行</span><b>'+(x.executionSuccess?'成功':'未证实')+'</b><span>业务结果</span><b>'+(x.operationalSuccess?'成功':'未证实')+'</b><span>经营目标</span><b>'+(x.goalSuccess?'达成':'未证实')+'</b></div></div>').join(''):'<div class="muted">暂无 Decision Lineage</div>'}
+async function loadStatus(){try{const r=await fetch('/admin/api/company-ontology',{cache:'no-store'});if(r.status===401){location.href='/admin';return}const d=await r.json();if(!r.ok)throw new Error(d.error||'status unavailable');const s=d.status,c=s.components;s.overall.state==='ready'?(overall.textContent='运行正常'):(overall.textContent=s.overall.state==='degraded'?'部分待完善':'链路异常');overall.className='metric '+stateClass(s.overall.state);overallNote.textContent=s.overall.readyCount+'/'+s.overall.totalCount+' 个运行组件就绪';model.textContent=c.hEngine.model;provider.textContent=c.hEngine.provider+' · '+c.hEngine.implementationProvider+' · '+c.hEngine.credentialMode;directory.textContent=s.acceptedSnapshot.departments+' 部门 / '+s.acceptedSnapshot.people+' 人';updated.textContent='更新 '+new Date(s.generatedAt).toLocaleString('zh-CN',{hour12:false});setNode('node-company-bot',c.hLite.state==='ready');setNode('node-h-lite',c.hLite.state==='ready');setNode('node-agent-core',c.agentCore.state==='ready');setNode('node-h-engine',c.hEngine.state==='ready');setNode('node-registry',c.registry.state==='ready');setNode('node-ontology',c.agentCore.databaseReady&&c.registry.state==='ready');setNode('node-knowledge',c.knowledge.state==='ready');setNode('node-action',c.action.state==='ready');components.innerHTML=[card('QNAP Foundation',c.foundation,[['状态',c.foundation.status]]),card('H-Lite / 飞书',c.hLite,[['订阅',c.hLite.subscriptionEnabled?'active':'off'],['长连接',c.hLite.feishuConnected?'connected':'offline']]),card('Agent Core',c.agentCore,[['版本',c.agentCore.contractVersion],['并发',c.agentCore.active+'/'+c.agentCore.maxConcurrency],['队列',c.agentCore.queued+'/'+c.agentCore.maxQueue]]),card('H 引擎',c.hEngine,[['模式',c.hEngine.runtimeMode],['模型',c.hEngine.model],['凭据',c.hEngine.credentialMode]]),card('Ontology Registry',c.registry,[['Schema',c.registry.schemaVersion],['定义',c.registry.contentHash],['元素',c.registry.elements]]),card('Work Protocol',c.workProtocol,[['模式',c.workProtocol.status],['Schema',c.workProtocol.ontologySchemaVersion],['完成',c.workProtocol.completedCases]]),card('Practice Protocol',c.practiceProtocol,[['模式',c.practiceProtocol.status],['Schema',c.practiceProtocol.ontologySchemaVersion],['目标验证',c.practiceProtocol.goalVerified]]),card('Knowledge Connector',c.knowledge,[['版本',c.knowledge.version],['已索引',c.knowledge.indexed],['ACL 阻断',c.knowledge.aclBlocked]]),card('Action Gateway',c.action,[['版本',c.action.version],['数据库',c.action.databaseReady?'ready':'not-ready']])].join('');renderWorkCases(c);renderPractice(c);milestones.innerHTML=s.milestones.map(m=>'<div class="milestone"><span class="dot '+(m.done?'done':'')+'"></span><span>'+esc(m.label)+'</span><span class="badge '+(m.done?'ready':'planned')+'" style="margin-left:auto">'+(m.done?'已完成':'待完成')+'</span></div>').join('')}catch(e){overall.textContent='状态不可用';overall.className='metric offline';overallNote.textContent=String(e.message||e);}}
 loadStatus();setInterval(loadStatus,20000);
 </script></body></html>`
 }

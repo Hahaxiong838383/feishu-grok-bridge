@@ -14,12 +14,13 @@ function response(payload, status = 200) {
 test('company ontology status aggregates and sanitizes production health', async () => {
   const payloads = new Map([
     ['/healthz', { status: 'ok', internalPath: '/share/private' }],
-    ['/ontology/status/agent-core', { ok: true, status: 'ready', productionReady: true, contractVersion: '2026-08-09.1', database: { ready: true, dsn: 'secret' }, runtime: { ready: true, productionReady: true, mode: 'remote', engineProvider: 'cpa-openai-compatible', model: 'grok-4.5', credentialMode: 'cpa-api-key', apiKey: 'must-not-leak' }, admission: { active: 1, queued: 2, maxConcurrency: 4, maxQueue: 32 } }],
+    ['/ontology/status/agent-core', { ok: true, status: 'ready', productionReady: true, contractVersion: '2026-08-09.2', database: { ready: true, dsn: 'secret' }, runtime: { ready: true, productionReady: true, mode: 'remote', engineProvider: 'cpa-openai-compatible', model: 'grok-4.5', credentialMode: 'cpa-api-key', apiKey: 'must-not-leak' }, admission: { active: 1, queued: 2, maxConcurrency: 4, maxQueue: 32 } }],
     ['/ontology/status/h-lite', { ok: true, status: 'active_ready', subscriptionEnabled: true, feishu: { connected: true, lastError: 'private detail' } }],
-    ['/ontology/status/registry', { ok: true, status: 'in_sync', version: '2026-08-08.1', local: { schemaVersion: '3.1.0', contentHash: '117074b5e6b0ace0d8dfdde853e313b6f7f8b09fab63789702e92515ddf3f244', counts: { object_type: 46, link_type: 24, function_type: 5, action_type: 2, policy_type: 5, constraint_type: 8 }, definition: { secret: true } }, active: { schemaVersion: '3.1.0', contentHash: '117074b5e6b0ace0d8dfdde853e313b6f7f8b09fab63789702e92515ddf3f244', sourceCommit: '72055c38c', approvedBy: 'must-not-leak', migrationPlan: { secret: true } }, database: { ready: true, password: 'secret' } }],
-    ['/ontology/status/work-protocol', { ok: true, status: 'active', protocolVersion: '1.0.0', ontologySchemaVersion: '3.1.0', counts: { completed: 2 }, secretPrompt: 'must-not-leak', recentCases: [{ caseId: '11111111-2222-4333-8444-555555555555', workMode: 'answer_query', status: 'completed', processingMode: 'active', evidenceCount: 2, confidenceLevel: 'medium', deterministicConclusionAllowed: true, responseValidationStatus: 'valid', startedAt: '2026-08-09T01:00:00Z', completedAt: '2026-08-09T01:00:01Z', requestSummary: 'must-not-leak', stages: [{ sequenceNo: 0, stageType: 'intake', status: 'completed', hiddenReasoning: 'must-not-leak' }, { sequenceNo: 7, stageType: 'decision', status: 'contract_only' }] }], activeStages: ['intake', 'scope', 'authority', 'context', 'evidence', 'synthesis', 'response'], contractOnlyStages: ['decision', 'plan', 'execution', 'verification', 'learning'] }],
+    ['/ontology/status/registry', { ok: true, status: 'in_sync', version: '2026-08-08.1', local: { schemaVersion: '3.2.0', contentHash: '117074b5e6b0ace0d8dfdde853e313b6f7f8b09fab63789702e92515ddf3f244', counts: { object_type: 48, link_type: 35, function_type: 6, action_type: 3, policy_type: 8, constraint_type: 11 }, definition: { secret: true } }, active: { schemaVersion: '3.2.0', contentHash: '117074b5e6b0ace0d8dfdde853e313b6f7f8b09fab63789702e92515ddf3f244', sourceCommit: '72055c38c', approvedBy: 'must-not-leak', migrationPlan: { secret: true } }, database: { ready: true, password: 'secret' } }],
+    ['/ontology/status/work-protocol', { ok: true, status: 'active', protocolVersion: '1.1.0', ontologySchemaVersion: '3.2.0', counts: { completed: 2 }, secretPrompt: 'must-not-leak', recentCases: [{ caseId: '11111111-2222-4333-8444-555555555555', workMode: 'decision_execution', status: 'completed', processingMode: 'active', evidenceCount: 2, confidenceLevel: 'medium', deterministicConclusionAllowed: true, responseValidationStatus: 'valid', startedAt: '2026-08-09T01:00:00Z', completedAt: '2026-08-09T01:00:01Z', requestSummary: 'must-not-leak', stages: [{ sequenceNo: 0, stageType: 'intake', status: 'completed', hiddenReasoning: 'must-not-leak' }, { sequenceNo: 7, stageType: 'decision', status: 'completed' }] }], activeStages: ['intake', 'scope', 'authority', 'context', 'evidence', 'synthesis', 'response', 'decision', 'plan', 'execution', 'verification', 'learning'], contractOnlyStages: [] }],
+    ['/ontology/status/practice-protocol', { ok: true, status: 'active', protocolVersion: '1.1.0', ontologySchemaVersion: '3.2.0', counts: { goal_verified: 1 }, internalNotes: 'must-not-leak', recentLineages: [{ decisionCaseId: 'aaaaaaaa-2222-4333-8444-555555555555', decisionCaseExternalKey: 'goal5-decision', questionSummary: 'Goal 5 是否完成', decisionStatus: 'approved', selectedAlternativeExternalKey: 'goal5-decision:alternative:1', p2ExternalKey: 'goal5-p2', p2Title: '完成 Goal 5', taskCount: 1, acceptedTaskCount: 1, actionCount: 1, verificationCount: 1, learningCount: 1, executionSuccess: true, operationalSuccess: true, goalSuccess: true, practiceStatus: 'goal_verified', updatedAt: '2026-08-09T02:00:00Z', rawEvidence: 'must-not-leak' }] }],
     ['/ontology/status/knowledge', { ok: true, status: 'live', version: '2026-08-08.2', lastRun: { at: '2026-08-08T10:00:00Z', stats: { indexed: 0, skipped: 1, failed: 0, skipReasons: { acl_unknown: 1 }, sourceUrls: ['secret'] } } }],
-    ['/ontology/status/action', { ok: true, status: 'ready', version: '2026-08-07.1', database: { ready: true, password: 'secret' } }],
+    ['/ontology/status/action', { ok: true, status: 'ready', version: '2026-08-09.2', database: { ready: true, password: 'secret' } }],
   ])
   const status = await collectCompanyOntologyStatus({
     fetchImpl: async (url) => response(payloads.get(new URL(url).pathname)),
@@ -31,13 +32,18 @@ test('company ontology status aggregates and sanitizes production health', async
   assert.equal(status.components.hEngine.provider, 'H Engine')
   assert.equal(status.components.hEngine.model, 'grok-4.5')
   assert.equal(status.components.registry.state, 'ready')
-  assert.equal(status.components.registry.elements, 90)
+  assert.equal(status.components.registry.elements, 111)
   assert.equal(status.components.registry.contentHash, '117074b5e6b0')
   assert.equal(status.components.knowledge.aclBlocked, 1)
   assert.equal(status.components.workProtocol.state, 'ready')
   assert.equal(status.components.workProtocol.recentCases[0].evidenceCount, 2)
-  assert.equal(status.components.workProtocol.recentCases[0].stages[1].status, 'contract_only')
+  assert.equal(status.components.workProtocol.recentCases[0].stages[1].status, 'completed')
+  assert.equal(status.components.practiceProtocol.state, 'ready')
+  assert.equal(status.components.practiceProtocol.goalVerified, 1)
+  assert.equal(status.components.practiceProtocol.recentLineages[0].goalSuccess, true)
   assert.equal(status.milestones.find((item) => item.id === 'p0-epi').done, true)
+  assert.equal(status.milestones.find((item) => item.id === 'p0-dec').done, true)
+  assert.equal(status.milestones.find((item) => item.id === 'p2').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'ontology-registry').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'knowledge-acl').done, false)
   const serialized = JSON.stringify(status)
@@ -61,7 +67,10 @@ test('company ontology dashboard contains authenticated API wiring and progress 
   assert.match(html, /WorkCase 时间线/)
   assert.match(html, /Evidence Map/)
   assert.match(html, /Answer Basis/)
-  assert.match(html, /Goal 5/)
+  assert.match(html, /Decision Lineage/)
+  assert.match(html, /技术执行/)
+  assert.match(html, /业务结果/)
+  assert.match(html, /经营目标/)
 })
 
 test('control plane serves favicon without a browser console 404', async () => {

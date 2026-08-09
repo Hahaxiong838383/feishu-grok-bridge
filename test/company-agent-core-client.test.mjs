@@ -80,6 +80,32 @@ test('Company Agent Core client 使用服务身份同步最小人员目录', asy
   assert.equal(received.body.people[0].displayName, '测试员工')
 })
 
+test('Company Agent Core client 保留 Decision/P2/Action/Learning 绑定字段', async (t) => {
+  const received = []
+  const server = http.createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    received.push({ url: request.url, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) })
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ ok: true, status: 'completed' }))
+  })
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const client = createCompanyAgentCoreClient({ baseUrl: await listen(server), secret: 's'.repeat(48), now: () => 1_800_000_000_000 })
+  const scope = {
+    tenantId: '11111111-1111-4111-8111-111111111111',
+    personId: 'goal5-dri',
+    requestId: 'goal5-request',
+    idempotencyKey: 'goal5-idempotency',
+  }
+  await client.compileP2({ ...scope, p2ExternalKey: 'goal5-p2', decisionExternalKey: 'goal5-decision:approved', assigneePersonIds: ['goal5-dri'] })
+  await client.proposeAction({ ...scope, targetSystem: 'feishu-demo', actionType: 'feishu_task_status_demo', decisionExternalKey: 'goal5-decision:approved', taskExternalKey: 'goal5-task', payload: { taskExternalKey: 'goal5-task', desiredStatus: 'done' } })
+  await client.recordLearning({ ...scope, decisionExternalKey: 'goal5-decision:approved', verificationId: 'verification-1', finding: 'keep levels separate', changeScope: 'process' })
+  assert.deepEqual(received[0], { url: '/v1/p2/compile', body: { p2ExternalKey: 'goal5-p2', decisionExternalKey: 'goal5-decision:approved', assigneePersonIds: ['goal5-dri'] } })
+  assert.equal(received[1].body.decisionExternalKey, 'goal5-decision:approved')
+  assert.equal(received[1].body.taskExternalKey, 'goal5-task')
+  assert.equal(received[2].body.verificationId, 'verification-1')
+})
+
 test('Company Agent Core adapter 不暴露写回能力并保留运行元数据', async () => {
   const calls = []
   const adapter = createCompanyAgentCoreAdapter({
