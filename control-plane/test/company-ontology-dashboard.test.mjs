@@ -6,6 +6,11 @@ import {
   collectCompanyOntologyStatus,
   companyOntologyDashboardPage,
 } from '../lib/company-ontology-dashboard.mjs'
+import {
+  COMPANY_WHITEBOX_EDGES,
+  COMPANY_WHITEBOX_NODES,
+  companyOntologyWhiteboxRegistry,
+} from '../lib/company-ontology-whitebox.mjs'
 
 function response(payload, status = 200) {
   return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } })
@@ -71,6 +76,50 @@ test('company ontology dashboard contains authenticated API wiring and progress 
   assert.match(html, /技术执行/)
   assert.match(html, /业务结果/)
   assert.match(html, /经营目标/)
+  assert.match(html, /Company Brain Core/)
+  assert.match(html, /2\.5D 纵深诊断/)
+  assert.match(html, /class="page-view architecture-page on" data-page-view="architecture"/)
+  assert.match(html, /class="page-view runtime-page" data-page-view="runtime"/)
+  assert.match(html, /data-page-tab="architecture"/)
+  assert.match(html, /data-page-tab="runtime"/)
+  assert.match(html, /function setDashboardView\(view\)/)
+  assert.match(html, /setDashboardView\(location\.hash==='#runtime'\?'runtime':'architecture'\)/)
+  assert.match(html, /data-wb-focus-node="company-brain"/)
+  assert.match(html, /data-wb-action="focus-lock"/)
+  assert.match(html, /function wbUnlockFocus\(\)/)
+  assert.match(html, /function wbEffectiveCenter\(\)/)
+  assert.match(html, /wbFocusSelected\(true\)/)
+  assert.match(html, /event\.ctrlKey\|\|event\.metaKey/)
+  assert.match(html, /左键点击卡片 · 双指平移 · 右键拖动画布/)
+  assert.match(html, /addEventListener\('contextmenu',function\(event\)\{event\.preventDefault\(\)\}\)/)
+  assert.match(html, /if\(event\.button!==2\)return;event\.preventDefault\(\);wbUnlockFocus\(\);WB_PAN=/)
+  assert.doesNotMatch(html, /event\.button!==0[^\n]+WB_PAN=/)
+  assert.match(html, /wbUnlockFocus\(\);WB_TRANSFORM\.x-=event\.deltaX/)
+  assert.match(html, /event\.key==='Escape'&&!viewport\.contains\(event\.target\)/)
+  assert.match(html, /\.wb-overview-lines\{[^}]+pointer-events:none/)
+  assert.match(html, /\.wb-edge-halo\{[^}]+stroke-width:10/)
+  assert.match(html, /\.wb-plane\{[^}]+pointer-events:none/)
+  assert.match(html, /\.wb-plane \.wb-node\{[^}]+pointer-events:auto/)
+  assert.match(html, /\.wb-viewport\{[^}]+cursor:default/)
+  assert.match(html, /\.wb-node\{[^}]+min-width:180px[^}]+cursor:pointer/)
+})
+
+test('company ontology whitebox registry is internally consistent', () => {
+  const registry = companyOntologyWhiteboxRegistry()
+  const nodeIds = COMPANY_WHITEBOX_NODES.map((item) => item.id)
+  const uniqueNodeIds = new Set(nodeIds)
+
+  assert.equal(uniqueNodeIds.size, nodeIds.length)
+  assert.equal(registry.focusPolicy, 'effective-viewport-center')
+  assert.equal(registry.inputPolicy, 'left-click-nodes-right-drag-canvas-trackpad-pan')
+  assert.deepEqual(registry.depthPlanes.map((plane) => plane.depth), [0, 1, 2, 3, 4])
+  assert.ok(uniqueNodeIds.has('company-brain'))
+  assert.ok(uniqueNodeIds.has('h-engine'))
+
+  for (const [from, to] of COMPANY_WHITEBOX_EDGES) {
+    assert.ok(uniqueNodeIds.has(from), `missing whitebox edge source: ${from}`)
+    assert.ok(uniqueNodeIds.has(to), `missing whitebox edge target: ${to}`)
+  }
 })
 
 test('control plane serves favicon without a browser console 404', async () => {
