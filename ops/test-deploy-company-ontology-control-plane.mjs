@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import test from 'node:test'
+
+const scriptUrl = new URL('./deploy-company-ontology-control-plane.sh', import.meta.url)
+
+test('Goal 6 发布脚本允许 h-control 穿透暂存目录且不暴露密码文件', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  assert.match(source, /chown root:h-control "\$staging_root"/)
+  assert.match(source, /chmod 750 "\$staging_root"/)
+  assert.match(source, /secret_file=\$staging_root\/admin-password/)
+  assert.match(source, /scp -q "\$secret_file" "\$HOST:\$remote_dir\/admin-password"/)
+})
+
+test('预变更失败必须清理临时密码，覆盖生产文件后才切换到回滚 trap', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  const preflightTrap = source.indexOf('trap preflight_cleanup EXIT HUP INT TERM')
+  const stagingTests = source.indexOf('sudo -u h-control node --test')
+  const backupEnv = source.indexOf('install -m 600 /srv/h-control/.env "$backup_root/h-control.env"')
+  const rollbackTrap = source.indexOf('trap rollback EXIT HUP INT TERM')
+  const firstMutation = source.indexOf('install -D -o h-control -g h-control -m 644 "$staging_app/$relative"')
+
+  assert.ok(preflightTrap > 0 && preflightTrap < stagingTests)
+  assert.ok(backupEnv > stagingTests && backupEnv < rollbackTrap)
+  assert.ok(rollbackTrap > backupEnv && rollbackTrap < firstMutation)
+  assert.match(source, /preflight_cleanup\(\)[\s\S]*cleanup_secret/)
+})
+
+test('正式重启与回滚均先归零 systemd 自动重启计数', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  const resetMatches = source.match(/systemctl reset-failed h-control/g) || []
+  assert.equal(resetMatches.length, 2)
+  assert.match(source, /systemctl reset-failed h-control\n\s*systemctl restart h-control/)
+  assert.match(source, /\[ "\$\(systemctl show h-control -p NRestarts --value\)" = 0 \]/)
+})
+
+test('发布脚本自身与安全测试必须属于评审提交一致性范围', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  assert.match(source, /LOCAL_RELEASE_FILES=\([\s\S]*ops\/deploy-company-ontology-control-plane\.sh/)
+  assert.match(source, /LOCAL_RELEASE_FILES=\([\s\S]*ops\/test-deploy-company-ontology-control-plane\.mjs/)
+  assert.match(source, /git diff --quiet "\$SOURCE_COMMIT" -- "\$\{LOCAL_RELEASE_FILES\[@\]\}"/)
+  assert.match(source, /node --test ops\/test-deploy-company-ontology-control-plane\.mjs/)
+})

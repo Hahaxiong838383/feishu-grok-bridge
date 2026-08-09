@@ -24,6 +24,16 @@ TARGET_FILES=(
   test/skill-action.test.mjs
 )
 
+LOCAL_RELEASE_FILES=(
+  control-plane
+  ops/deploy-company-ontology-control-plane.sh
+  ops/test-deploy-company-ontology-control-plane.mjs
+  ops/accept-company-ontology-whitebox.sh
+  ops/company-ontology-whitebox-acceptance.js
+  package.json
+  docs/rollbacks/2026-08-09-goal6-company-ontology-v1550.md
+)
+
 die() {
   printf 'ERROR: %s\n' "$*" >&2
   exit 1
@@ -71,7 +81,9 @@ check_local_release() {
     || die 'source commit does not include the reviewed v1.54.1 skill-fork safety baseline'
   [ "$(git show "$SOURCE_COMMIT:control-plane/lib/version.mjs" | sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p")" = "$TARGET_VERSION" ] \
     || die 'source commit does not declare the expected target version'
-  git diff --quiet "$SOURCE_COMMIT" -- control-plane || die 'control-plane working tree differs from the reviewed source commit'
+  git diff --quiet "$SOURCE_COMMIT" -- "${LOCAL_RELEASE_FILES[@]}" \
+    || die 'release working tree differs from the reviewed source commit'
+  node --test ops/test-deploy-company-ontology-control-plane.mjs >/dev/null
   node --test \
     control-plane/test/company-architecture-contract.test.mjs \
     control-plane/test/company-ontology-dashboard.test.mjs \
@@ -165,6 +177,14 @@ cleanup_secret() {
   fi
 }
 
+preflight_cleanup() {
+  status=$?
+  trap - EXIT HUP INT TERM
+  cleanup_secret
+  printf 'deployment_failed_before_mutation=true secret_cleaned=true staging=%s\n' "$staging_root" >&2
+  exit "$status"
+}
+
 rollback() {
   status=$?
   trap - EXIT HUP INT TERM
@@ -177,11 +197,14 @@ rollback() {
     fi
   done
   install -o h-control -g h-control -m 600 "$backup_root/h-control.env" /srv/h-control/.env
+  systemctl reset-failed h-control
   systemctl restart h-control
   cleanup_secret
   printf 'deployment_failed=true rollback_attempted=true backup=%s\n' "$backup_root" >&2
   exit "$status"
 }
+
+trap preflight_cleanup EXIT HUP INT TERM
 
 [ "$(systemctl is-active h-control)" = active ]
 [ "$(stat -c '%U:%G' /srv/h-control/.env)" = h-control:h-control ]
@@ -193,6 +216,8 @@ install -d -m 700 "$staging_app"
 tar -xzf "$staging_root/control-plane.tar.gz" -C "$staging_app"
 ln -s "$app_root/node_modules" "$staging_app/node_modules"
 chown -R h-control:h-control "$staging_app"
+chown root:h-control "$staging_root"
+chmod 750 "$staging_root"
 sudo -u h-control node --test \
   "$staging_app/test/company-architecture-contract.test.mjs" \
   "$staging_app/test/company-ontology-dashboard.test.mjs" \
@@ -242,6 +267,7 @@ chmod 600 /srv/h-control/.env.next
 mv /srv/h-control/.env.next /srv/h-control/.env
 sudo -u h-control test -r /srv/h-control/.env
 
+systemctl reset-failed h-control
 systemctl restart h-control
 for attempt in $(seq 1 30); do
   sleep 2
