@@ -2187,6 +2187,14 @@ async function main() {
             if (!body.sourceSha || String(body.sourceSha) !== String(source.sha256 || '')) {
               return json(res, 409, { ok: false, error: 'shared source skill changed; regenerate proposal' })
             }
+            // 2026-08-09 劫持防线：fork content 必须包含共享正文。引擎缺陷曾把
+            // 全新模板空壳当 fork 送来（30 行、无 source 正文），带原名落 L2
+            // 覆盖 L0 = 租户静默降级且 bot-assisted-fork 永不跟随上游自愈
+            // （lark-schedule-collab / lark-whiteboard-lite 真机两例）。
+            // 不含 source 正文的 content 不配叫 fork，fail fast。
+            if (!String(body.content || '').includes(String(source.content || '').trimEnd())) {
+              return json(res, 400, { ok: false, error: 'fork content must contain the shared source body' })
+            }
             origin = { type: 'bot-assisted-fork', sourceUrl: sourceKey }
           }
           const result = await skillsStore.upsertContent({

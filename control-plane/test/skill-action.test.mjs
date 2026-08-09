@@ -152,12 +152,26 @@ test('Skill Action 真路由：确认写入、后台同步、陈旧版本拒绝�
     }),
   })
   assert.equal(staleSourceResponse.status, 409)
+  // 2026-08-09 劫持防线：fork content 不含共享正文（空壳模板）必须 400 拒收。
+  // 引擎缺陷曾把全新空壳当 fork 送来，落成 L2 覆盖 L0 = 租户静默降级（真机 2 例）。
+  const hollowForkResponse = await fetch(`${control.base}/internal/skill-action`, {
+    method: 'POST', headers: auth,
+    body: JSON.stringify({
+      uid: 'u2', action: 'fork_update', proposalId: 'proposal-hollow', name: 'shared-flow',
+      sourceKey: 'shared-flow', sourceSha: shared.skill.sha256, summaryZh: '空壳不配叫 fork',
+      content: body('复制后按个人需要优化'), // 不含 shared-flow 正文 → 空壳
+    }),
+  })
+  assert.equal(hollowForkResponse.status, 400, await hollowForkResponse.text())
+
+  // 合法 fork：共享正文（**存储版**——store 入库会改写 frontmatter name，
+  // 真实链路 engine 拿到的就是存储版）原样在场 + 尾部追加个人更新段
   const validForkResponse = await fetch(`${control.base}/internal/skill-action`, {
     method: 'POST', headers: auth,
     body: JSON.stringify({
       uid: 'u2', action: 'fork_update', proposalId: 'proposal-source-current', name: 'shared-flow',
       sourceKey: 'shared-flow', sourceSha: shared.skill.sha256, summaryZh: '个人优化共享流程',
-      content: body('复制后按个人需要优化'),
+      content: `${String(shared.skill.content).trimEnd()}\n\n## 对话沉淀更新\n\n复制后按个人需要优化\n`,
     }),
   })
   assert.equal(validForkResponse.status, 200, await validForkResponse.text())

@@ -126,6 +126,35 @@ test('fork_update 提案的 targetKey 必须落个人层，展示行指向共享
   assert.match(body, /匹配到：`platform\/meeting-notes`/)
 })
 
+test('fork_update 的 content = 共享正文 + 追加段，不是全新空壳模板', () => {
+  // 2026-08-09 真机劫持根因：fork_update 曾走 buildNewSkillContent 生成 30 行
+  // 空壳（无 source 正文），带共享原名落 L2 覆盖 L0 = 租户静默降级
+  // （lark-schedule-collab / lark-whiteboard-lite 两例）。提案卡文案承诺的是
+  // 「复制共享 Skill 到个人层后更新」——content 必须真的含复制来的正文。
+  const sourceContent = '整理会议纪要并生成待办'
+  const result = analyzeSkillOpportunity({
+    tasks: [
+      { taskId: '1', prompt: '把下面三条会议事项整理成待办清单：确认方案、准备测试、记录结果', ts: '2026-08-05T03:00:00Z' },
+      { taskId: '2', prompt: '根据这些会议事项整理待办：方案确认、测试准备、结果记录', ts: '2026-08-05T02:00:00Z' },
+      { taskId: '3', prompt: '把会议内容整理成结构化待办：确认方案、准备测试、保存结果', ts: '2026-08-05T01:00:00Z' },
+    ],
+    uid: 'u1',
+    focusLatest: true,
+    skills: [{
+      key: 'platform/meeting-notes', name: 'meeting-notes', layer: 'platform', sha256: 'b'.repeat(64),
+      description: '整理会议纪要并生成待办', content: sourceContent,
+    }],
+  })
+  assert.equal(result.action, 'fork_update') // 场景锚：漂出该区间时先在这红
+  // 复制：共享正文原样在场
+  assert.ok(result.content.includes(sourceContent), 'fork content 必须包含共享正文')
+  // 更新：追加段与 pattern 标记在场
+  assert.match(result.content, /对话沉淀更新/)
+  assert.match(result.content, /h-skill-pattern:/)
+  // 不是 buildNewSkillContent 的空壳形状（「## 任务样本」是其专有段）
+  assert.ok(!result.content.includes('## 任务样本'), 'fork content 不得是全新模板空壳')
+})
+
 test('Skill Action Gateway 未确认不写；确认幂等、取消和 7 天冷却均落盘', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-skill-action-gateway-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
