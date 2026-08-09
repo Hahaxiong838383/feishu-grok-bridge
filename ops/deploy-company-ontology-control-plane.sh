@@ -6,8 +6,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST=${H_CONTROL_HOST:-aliyun-hk}
 REQUIRED_BASE_COMMIT=e113f5dc95f835158d268bb4befcc78bc4bb111d
 SOURCE_COMMIT=${H_CONTROL_SOURCE_COMMIT:-}
-CURRENT_VERSION=v1.53.0
-TARGET_VERSION=v1.55.0
+CURRENT_VERSION=v1.55.0
+TARGET_VERSION=v1.55.1
 PUBLIC_BASE_URL=${H_CONTROL_PUBLIC_BASE_URL:-https://ai.kidshub.cn}
 PASSWORD_RTF=${H_ADMIN_PASSWORD_RTF:-}
 MODE=${1:-check}
@@ -35,7 +35,7 @@ LOCAL_RELEASE_FILES=(
   ops/accept-company-ontology-whitebox.sh
   ops/company-ontology-whitebox-acceptance.js
   package.json
-  docs/rollbacks/2026-08-09-goal6-company-ontology-v1550.md
+  docs/rollbacks/2026-08-09-company-ontology-whitebox-v1551.md
 )
 
 die() {

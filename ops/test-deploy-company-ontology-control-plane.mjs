@@ -7,6 +7,9 @@ const acceptanceUrl = new URL('./company-ontology-whitebox-acceptance.js', impor
 
 test('Goal 6 发布脚本允许 h-control 穿透暂存目录且不暴露密码文件', async () => {
   const source = await readFile(scriptUrl, 'utf8')
+  assert.match(source, /^CURRENT_VERSION=v1\.55\.0$/m)
+  assert.match(source, /^TARGET_VERSION=v1\.55\.1$/m)
+  assert.match(source, /docs\/rollbacks\/2026-08-09-company-ontology-whitebox-v1551\.md/)
   assert.match(source, /chown root:h-control "\$staging_root"/)
   assert.match(source, /chmod 750 "\$staging_root"/)
   assert.match(source, /secret_file=\$staging_root\/admin-password/)
@@ -75,4 +78,9 @@ test('浏览器验收使用白盒真实选中态类名且不依赖 run-code 缺�
   assert.match(source, /edge_ports_land_on_card_boundaries/)
   assert.match(source, /edges_do_not_cross_unrelated_cards/)
   assert.match(source, /edgeGeometryAvailable/)
+})
+
+test('浏览器验收只接受 v1.55.1 架构修复版本', async () => {
+  const source = await readFile(new URL('./accept-company-ontology-whitebox.sh', import.meta.url), 'utf8')
+  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.55\.1/)
 })
