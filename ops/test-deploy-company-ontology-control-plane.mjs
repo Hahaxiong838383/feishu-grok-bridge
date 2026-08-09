@@ -72,4 +72,7 @@ test('浏览器验收使用白盒真实选中态类名且不依赖 run-code 缺�
   assert.doesNotMatch(source, /new URL\(page\.url\(\)\)/)
   assert.match(source, /search\.fill\('Market Read Model'\)/)
   assert.doesNotMatch(source, /search\.fill\('Market Signal Read Model'\)/)
+  assert.match(source, /edge_ports_land_on_card_boundaries/)
+  assert.match(source, /edges_do_not_cross_unrelated_cards/)
+  assert.match(source, /edgeGeometryAvailable/)
 })

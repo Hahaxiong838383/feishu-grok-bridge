@@ -89,6 +89,80 @@ export const COMPANY_WHITEBOX_EDGES = Object.freeze([
   ['practice', 'company-brain'],
 ])
 
+export const COMPANY_WHITEBOX_WORLD = Object.freeze({ width: 1900, height: 1100 })
+
+export const COMPANY_WHITEBOX_OVERVIEW_LAYOUT = Object.freeze({
+  'company-bot': { x: 80, y: 105, w: 200, h: 86 },
+  'goal-p2': { x: 80, y: 205, w: 200, h: 86 },
+  'h-lite': { x: 340, y: 105, w: 200, h: 86 },
+  'work-case': { x: 340, y: 205, w: 200, h: 86 },
+  'agent-core': { x: 610, y: 155, w: 220, h: 92 },
+  authority: { x: 900, y: 155, w: 220, h: 92 },
+  'domain-connector': { x: 1190, y: 155, w: 220, h: 92 },
+  'operating-model': { x: 1480, y: 155, w: 220, h: 92 },
+  'feishu-knowledge': { x: 55, y: 390, w: 200, h: 86 },
+  erp: { x: 55, y: 510, w: 200, h: 86 },
+  'erp-read-model': { x: 315, y: 510, w: 220, h: 86 },
+  social: { x: 55, y: 640, w: 200, h: 86 },
+  'market-read-model': { x: 315, y: 640, w: 220, h: 86 },
+  retrieval: { x: 605, y: 545, w: 205, h: 104 },
+  epistemic: { x: 835, y: 445, w: 205, h: 104 },
+  'ontology-kernel': { x: 1090, y: 445, w: 205, h: 104 },
+  'h-engine': { x: 960, y: 580, w: 205, h: 104 },
+  practice: { x: 835, y: 710, w: 205, h: 104 },
+  decision: { x: 1090, y: 710, w: 205, h: 104 },
+  'product-domain': { x: 610, y: 850, w: 190, h: 86 },
+  device: { x: 820, y: 850, w: 190, h: 86 },
+  'operations-domain': { x: 1030, y: 850, w: 190, h: 86 },
+  'market-domain': { x: 1240, y: 850, w: 190, h: 86 },
+  'action-gateway': { x: 1450, y: 475, w: 205, h: 108 },
+  verification: { x: 1450, y: 675, w: 205, h: 108 },
+  registry: { x: 610, y: 995, w: 220, h: 88 },
+  'postgres-qdrant': { x: 850, y: 995, w: 220, h: 88 },
+  'architecture-contract': { x: 1090, y: 995, w: 220, h: 88 },
+  'capability-governance': { x: 1330, y: 995, w: 220, h: 88 },
+  'company-brain': { x: 830, y: 348, w: 280, h: 62 },
+})
+
+const route = (from, to, tone, points) => Object.freeze({ from, to, tone, points: Object.freeze(points.map((point) => Object.freeze(point))) })
+
+export const COMPANY_WHITEBOX_OVERVIEW_ROUTES = Object.freeze([
+  route('company-bot', 'h-lite', 'blue', [[280, 148], [340, 148]]),
+  route('goal-p2', 'work-case', 'purple', [[280, 248], [340, 248]]),
+  route('h-lite', 'agent-core', 'blue', [[540, 148], [575, 148], [575, 182], [610, 182]]),
+  route('work-case', 'agent-core', 'purple', [[540, 248], [575, 248], [575, 220], [610, 220]]),
+  route('agent-core', 'authority', 'blue', [[830, 201], [900, 201]]),
+  route('authority', 'retrieval', 'blue', [[1010, 247], [1010, 315], [708, 315], [708, 545]]),
+  route('feishu-knowledge', 'retrieval', 'green', [[255, 433], [570, 433], [570, 597], [605, 597]]),
+  route('erp', 'erp-read-model', 'green', [[255, 553], [315, 553]]),
+  route('erp-read-model', 'domain-connector', 'green', [[535, 553], [575, 553], [575, 305], [1300, 305], [1300, 247]]),
+  route('social', 'market-read-model', 'green', [[255, 683], [315, 683]]),
+  route('market-read-model', 'domain-connector', 'green', [[535, 683], [585, 683], [585, 292], [1330, 292], [1330, 247]]),
+  route('domain-connector', 'operations-domain', 'green', [[1270, 247], [1270, 280], [1360, 280], [1360, 832], [1125, 832], [1125, 850]]),
+  route('domain-connector', 'market-domain', 'green', [[1340, 247], [1340, 267], [1375, 267], [1375, 842], [1335, 842], [1335, 850]]),
+  route('operations-domain', 'retrieval', 'green', [[1125, 936], [1125, 948], [575, 948], [575, 620], [605, 620]]),
+  route('market-domain', 'retrieval', 'green', [[1335, 936], [1335, 960], [587, 960], [587, 635], [605, 635]]),
+  route('retrieval', 'epistemic', 'blue', [[810, 597], [823, 597], [823, 497], [835, 497]]),
+  route('epistemic', 'ontology-kernel', 'blue', [[1040, 497], [1090, 497]]),
+  route('ontology-kernel', 'decision', 'purple', [[1192, 549], [1192, 710]]),
+  route('decision', 'practice', 'purple', [[1090, 762], [1040, 762]]),
+  route('practice', 'action-gateway', 'purple', [[937, 814], [937, 825], [1388, 825], [1388, 529], [1450, 529]]),
+  route('action-gateway', 'verification', 'purple', [[1552, 583], [1552, 675]]),
+  route('verification', 'practice', 'green', [[1655, 729], [1680, 729], [1680, 975], [812, 975], [812, 790], [835, 790]]),
+  route('product-domain', 'ontology-kernel', 'soft', [[610, 893], [565, 893], [565, 420], [1160, 420], [1160, 445]]),
+  route('device', 'ontology-kernel', 'soft', [[915, 850], [915, 830], [1320, 830], [1320, 420], [1225, 420], [1225, 445]]),
+  route('operating-model', 'company-brain', 'soft', [[1590, 247], [1590, 320], [1000, 320], [1000, 348]]),
+  route('registry', 'ontology-kernel', 'soft', [[720, 995], [720, 980], [1438, 980], [1438, 520], [1295, 520]]),
+  route('architecture-contract', 'registry', 'soft', [[1200, 995], [1200, 972], [760, 972], [760, 995]]),
+  route('capability-governance', 'architecture-contract', 'soft', [[1440, 995], [1440, 965], [1260, 965], [1260, 995]]),
+  route('postgres-qdrant', 'retrieval', 'soft', [[960, 995], [960, 968], [570, 968], [570, 610], [605, 610]]),
+  route('company-brain', 'h-engine', 'blue', [[1065, 410], [1065, 580]]),
+  route('epistemic', 'company-brain', 'soft', [[880, 445], [880, 425], [810, 425], [810, 379], [830, 379]]),
+  route('ontology-kernel', 'company-brain', 'soft', [[1245, 445], [1245, 425], [1130, 425], [1130, 379], [1110, 379]]),
+  route('decision', 'company-brain', 'soft', [[1295, 762], [1325, 762], [1325, 395], [1110, 395]]),
+  route('practice', 'company-brain', 'soft', [[835, 762], [822, 762], [822, 395], [830, 395]]),
+])
+
 export function companyOntologyWhiteboxRegistry() {
   const layers = [
     { id: 'z0-entry', label: '员工与经营入口', zDepth: 0, description: '请求、Goal、P2 与 WorkCase', visibility: 'visible' },
@@ -209,7 +283,7 @@ export function companyOntologyWhiteboxStyles() {
 .wb-viewport{position:relative;height:760px;overflow:hidden;outline:none;cursor:default;background-color:var(--bg);background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px),linear-gradient(color-mix(in srgb,var(--line) 38%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--line) 38%,transparent) 1px,transparent 1px);background-size:80px 80px,80px 80px,16px 16px,16px 16px;overscroll-behavior:contain;touch-action:none;user-select:none}
 .wb-viewport:focus-visible{box-shadow:inset 0 0 0 2px #397cf5}
 .wb-viewport.is-panning{cursor:grabbing}
-.wb-world{position:absolute;left:0;top:0;width:1900px;height:1050px;transform-origin:0 0;will-change:transform}
+.wb-world{position:absolute;left:0;top:0;width:1900px;height:1100px;transform-origin:0 0;will-change:transform}
 .wb-world.is-focusing{transition:transform .38s cubic-bezier(.16,1,.3,1)}
 .wb-mode{position:absolute;inset:0;display:none}
 .wb-mode.on{display:block}
@@ -238,12 +312,12 @@ export function companyOntologyWhiteboxStyles() {
 .wb-overview-scene{position:absolute;inset:0}
 .wb-overview-band{position:absolute;border:1px solid color-mix(in srgb,var(--line) 78%,transparent);border-radius:22px;background:color-mix(in srgb,var(--panel) 58%,transparent);z-index:1;pointer-events:none}
 .wb-overview-band.entry{left:45px;top:78px;width:1810px;height:210px}
-.wb-overview-band.sources{left:28px;top:330px;width:560px;height:560px;background:color-mix(in srgb,var(--green-bg) 25%,var(--panel))}
-.wb-overview-band.brain{left:610px;top:322px;width:690px;height:568px;border-color:color-mix(in srgb,#397cf5 28%,var(--line));background:radial-gradient(circle at 50% 47%,color-mix(in srgb,#dce9ff 72%,var(--panel)),color-mix(in srgb,var(--panel) 84%,transparent) 64%);box-shadow:0 25px 70px rgba(57,124,245,.10)}
-.wb-overview-band.action{left:1325px;top:330px;width:530px;height:560px;background:color-mix(in srgb,#eef3fb 44%,var(--panel))}
+.wb-overview-band.sources{left:28px;top:330px;width:540px;height:620px;background:color-mix(in srgb,var(--green-bg) 25%,var(--panel))}
+.wb-overview-band.brain{left:590px;top:322px;width:760px;height:628px;border-color:color-mix(in srgb,#397cf5 28%,var(--line));background:radial-gradient(circle at 62% 47%,color-mix(in srgb,#dce9ff 72%,var(--panel)),color-mix(in srgb,var(--panel) 84%,transparent) 66%);box-shadow:0 25px 70px rgba(57,124,245,.10)}
+.wb-overview-band.action{left:1375px;top:330px;width:480px;height:620px;background:color-mix(in srgb,#eef3fb 44%,var(--panel))}
 .wb-band-label{position:absolute;left:18px;top:14px;color:var(--muted);font-size:10px;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
 .wb-band-copy{position:absolute;left:18px;top:35px;color:var(--muted);font-size:9px}
-.wb-brain-title{position:absolute;left:835px;top:340px;width:250px;min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid color-mix(in srgb,#397cf5 38%,var(--line));border-radius:12px;background:color-mix(in srgb,#edf4ff 72%,var(--panel));color:var(--text);font:inherit;cursor:pointer;z-index:13;box-shadow:0 8px 24px rgba(57,124,245,.09)}
+.wb-brain-title{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;border:1px solid color-mix(in srgb,#397cf5 38%,var(--line));border-radius:12px;background:color-mix(in srgb,#edf4ff 82%,var(--panel));color:var(--text);font:inherit;cursor:pointer;z-index:13;box-shadow:0 8px 24px rgba(57,124,245,.09)}
 .wb-brain-title b{font-size:14px}.wb-brain-title span{margin-top:3px;color:var(--muted);font-size:8.5px}
 .wb-brain-title:hover{border-color:#397cf5;box-shadow:0 12px 30px rgba(57,124,245,.15)}
 .wb-brain-title:focus-visible{outline:3px solid color-mix(in srgb,#397cf5 70%,transparent);outline-offset:3px}
@@ -251,11 +325,11 @@ export function companyOntologyWhiteboxStyles() {
 .wb-domain-list{position:absolute;left:1585px;top:410px;width:225px;display:grid;gap:10px;z-index:3;pointer-events:none}
 .wb-domain{padding:13px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--panel) 88%,transparent)}
 .wb-domain b{display:block;font-size:10.5px}.wb-domain span{display:block;margin-top:4px;color:var(--muted);font-size:8.8px;line-height:1.45}
-.wb-overview-lines{position:absolute;inset:0;width:1900px;height:1050px;overflow:visible;pointer-events:none;z-index:5}
+.wb-overview-lines{position:absolute;inset:0;width:1900px;height:1100px;overflow:visible;pointer-events:none;z-index:5}
 .wb-edge-group{opacity:1;transition:opacity .2s}
 .wb-edge-halo{fill:none;stroke:color-mix(in srgb,var(--panel) 94%,transparent);stroke-width:10;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .wb-line{fill:none;stroke:color-mix(in srgb,var(--muted) 58%,transparent);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#wbArrow);vector-effect:non-scaling-stroke;transition:opacity .2s,stroke .2s,stroke-width .2s}
-.wb-line.blue{stroke:#4f7fc9}.wb-line.purple{stroke:#7659c4}.wb-line.green{stroke:#3b9369}.wb-line.soft{stroke-dasharray:6 7;opacity:.72}
+.wb-line.blue{stroke:#4f7fc9;color:#4f7fc9}.wb-line.purple{stroke:#7659c4;color:#7659c4}.wb-line.green{stroke:#3b9369;color:#3b9369}.wb-line.soft{color:color-mix(in srgb,var(--muted) 58%,transparent);stroke-dasharray:6 7;opacity:.72}
 .wb-edge-group.is-active .wb-line{stroke:#397cf5;stroke-width:3.4}.wb-edge-group.is-active .wb-edge-halo{stroke-width:13}
 .wb-edge-group.is-dim{opacity:.08}
 .wb-depth-scene{position:absolute;inset:0;overflow:hidden}
@@ -301,83 +375,22 @@ export function companyOntologyWhiteboxStyles() {
 
 export function companyOntologyWhiteboxScript() {
   const registry = JSON.stringify(companyOntologyWhiteboxRegistry()).replace(/</g, '\\u003c')
+  const world = JSON.stringify(COMPANY_WHITEBOX_WORLD)
+  const layout = JSON.stringify(COMPANY_WHITEBOX_OVERVIEW_LAYOUT).replace(/</g, '\\u003c')
+  const routes = JSON.stringify(COMPANY_WHITEBOX_OVERVIEW_ROUTES).replace(/</g, '\\u003c')
   return `
 const WB_REGISTRY=${registry};
-const WB_WORLD={width:1900,height:1050};
-const WB_OVERVIEW_LAYOUT={
-  'company-bot':{x:80,y:105,w:200,h:86},
-  'goal-p2':{x:80,y:205,w:200,h:86},
-  'h-lite':{x:340,y:105,w:200,h:86},
-  'work-case':{x:340,y:205,w:200,h:86},
-  'agent-core':{x:610,y:155,w:220,h:92},
-  'authority':{x:900,y:155,w:220,h:92},
-  'domain-connector':{x:1190,y:155,w:220,h:92},
-  'operating-model':{x:1480,y:155,w:220,h:92},
-  'feishu-knowledge':{x:55,y:385,w:200,h:86},
-  'erp':{x:55,y:495,w:200,h:86},
-  'erp-read-model':{x:315,y:495,w:220,h:86},
-  'social':{x:55,y:615,w:200,h:86},
-  'market-read-model':{x:315,y:615,w:220,h:86},
-  'retrieval':{x:650,y:505,w:200,h:96},
-  'epistemic':{x:900,y:420,w:190,h:96},
-  'ontology-kernel':{x:1125,y:420,w:190,h:96},
-  'h-engine':{x:1015,y:535,w:190,h:100},
-  'practice':{x:900,y:650,w:190,h:96},
-  'decision':{x:1125,y:650,w:190,h:96},
-  'product-domain':{x:650,y:785,w:190,h:86},
-  'device':{x:860,y:785,w:190,h:86},
-  'operations-domain':{x:1070,y:785,w:190,h:86},
-  'market-domain':{x:1280,y:785,w:190,h:86},
-  'action-gateway':{x:1385,y:455,w:200,h:104},
-  'verification':{x:1385,y:620,w:200,h:104},
-  'registry':{x:650,y:930,w:220,h:88},
-  'postgres-qdrant':{x:900,y:930,w:220,h:88},
-  'architecture-contract':{x:1150,y:930,w:220,h:88},
-  'capability-governance':{x:1400,y:930,w:220,h:88}
-};
-const WB_OVERVIEW_EDGES=[
-  {from:'company-bot',to:'h-lite',path:'M280 148 H340',tone:'blue'},
-  {from:'goal-p2',to:'work-case',path:'M280 248 H340',tone:'purple'},
-  {from:'h-lite',to:'agent-core',path:'M540 148 C575 148 575 182 610 182',tone:'blue'},
-  {from:'work-case',to:'agent-core',path:'M540 248 C575 248 575 218 610 218',tone:'purple'},
-  {from:'agent-core',to:'authority',path:'M830 201 H900',tone:'blue'},
-  {from:'authority',to:'retrieval',path:'M1010 247 V320 H750 V505',tone:'blue'},
-  {from:'feishu-knowledge',to:'retrieval',path:'M255 428 H580 V545 H650',tone:'green'},
-  {from:'erp',to:'erp-read-model',path:'M255 538 H315',tone:'green'},
-  {from:'erp-read-model',to:'domain-connector',path:'M425 495 V315 H1300 V247',tone:'green'},
-  {from:'social',to:'market-read-model',path:'M255 658 H315',tone:'green'},
-  {from:'market-read-model',to:'domain-connector',path:'M425 615 V300 H1280 V247',tone:'green'},
-  {from:'domain-connector',to:'operations-domain',path:'M1300 247 V750 H1165 V785',tone:'green'},
-  {from:'domain-connector',to:'market-domain',path:'M1325 247 V740 H1375 V785',tone:'green'},
-  {from:'operations-domain',to:'retrieval',path:'M1070 828 H630 V580 H650',tone:'green'},
-  {from:'market-domain',to:'retrieval',path:'M1280 828 H610 V600 H650',tone:'green'},
-  {from:'retrieval',to:'epistemic',path:'M850 553 H875 V468 H900',tone:'blue'},
-  {from:'epistemic',to:'ontology-kernel',path:'M1090 468 H1125',tone:'blue'},
-  {from:'ontology-kernel',to:'decision',path:'M1220 516 V650',tone:'purple'},
-  {from:'decision',to:'practice',path:'M1125 698 H1090',tone:'purple'},
-  {from:'practice',to:'action-gateway',path:'M1090 698 C1220 698 1250 507 1385 507',tone:'purple'},
-  {from:'action-gateway',to:'verification',path:'M1485 559 V620',tone:'purple'},
-  {from:'verification',to:'practice',path:'M1385 686 C1310 760 1160 760 1090 714',tone:'green'},
-  {from:'product-domain',to:'ontology-kernel',path:'M745 785 V750 H1200 V516',tone:'soft'},
-  {from:'device',to:'ontology-kernel',path:'M955 785 V735 H1210 V516',tone:'soft'},
-  {from:'operating-model',to:'company-brain',path:'M1590 247 V315 H1085 V370',tone:'soft'},
-  {from:'registry',to:'ontology-kernel',path:'M760 930 V900 H1200 V516',tone:'soft'},
-  {from:'architecture-contract',to:'registry',path:'M1150 974 H870',tone:'soft'},
-  {from:'capability-governance',to:'architecture-contract',path:'M1400 974 H1370',tone:'soft'},
-  {from:'postgres-qdrant',to:'retrieval',path:'M900 974 H600 V590 H650',tone:'soft'},
-  {from:'company-brain',to:'h-engine',path:'M960 398 V535',tone:'blue'},
-  {from:'epistemic',to:'company-brain',path:'M995 420 V398 H900',tone:'soft'},
-  {from:'ontology-kernel',to:'company-brain',path:'M1220 420 V398 H1085',tone:'soft'},
-  {from:'decision',to:'company-brain',path:'M1220 650 V635 H1085',tone:'soft'},
-  {from:'practice',to:'company-brain',path:'M995 650 V635 H850',tone:'soft'}
-];
+const WB_WORLD=${world};
+const WB_OVERVIEW_LAYOUT=${layout};
+const WB_OVERVIEW_EDGES=${routes};
 let WB_STATUS=null,WB_MODE='overview',WB_SELECTED='',WB_FOCUS_LOCKED=false,WB_PAN=null;
 const WB_TRANSFORM={x:0,y:0,scale:1};
 function wbEsc(value){return String(value==null?'':value).replace(/[&<>"']/g,function(ch){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]})}
 function wbNode(id){return WB_REGISTRY.nodes.find(function(item){return item.id===id})}
 function wbNodeMarkup(id,className,box){const item=wbNode(id);if(!item)return'';const style=box?' style="left:'+box.x+'px;top:'+box.y+'px;width:'+box.w+'px;height:'+box.h+'px"':'';return '<button type="button" class="wb-node '+(className||'')+'" data-wb-node="'+wbEsc(id)+'"'+style+' aria-label="查看 '+wbEsc(item.label)+' 详情"><span class="wb-node-head"><b>'+wbEsc(item.label)+'</b><span class="wb-build">已验收</span></span><span class="wb-node-tech">'+wbEsc(item.technicalName)+'</span><span class="wb-node-description">'+wbEsc(item.description)+'</span><span class="wb-runtime">等待实时状态</span></button>'}
-function wbEdgeMarkup(edge){return '<g class="wb-edge-group" data-wb-from="'+wbEsc(edge.from)+'" data-wb-to="'+wbEsc(edge.to)+'"><path class="wb-edge-halo" d="'+edge.path+'"></path><path class="wb-line '+wbEsc(edge.tone||'')+'" d="'+edge.path+'"></path></g>'}
-function wbBuildOverview(){const root=document.getElementById('wbOverview');if(!root)return;const nodeIds=['company-bot','goal-p2','h-lite','work-case','agent-core','authority','domain-connector','operating-model','feishu-knowledge','erp','erp-read-model','social','market-read-model','retrieval','epistemic','ontology-kernel','h-engine','practice','decision','product-domain','device','operations-domain','market-domain','action-gateway','verification','registry','postgres-qdrant','architecture-contract','capability-governance'];root.innerHTML='<div class="wb-caption"><h3>Company Brain 中枢白盒</h3><p>领域只读事实经 Domain Connector 进入证据、Ontology、决策、实践与验证闭环。</p></div><div class="wb-legend"><span>蓝：证据与上下文</span><span>紫：决策与行动</span><span>绿：事实与验证</span><span>虚线：基础设施</span></div><div class="wb-overview-scene"><div class="wb-overview-band entry"><span class="wb-band-label">Entry & Orchestration</span><span class="wb-band-copy">员工入口、经营目标、领域接入与 Agent 编排</span></div><div class="wb-overview-band sources"><span class="wb-band-label">Operational World</span><span class="wb-band-copy">公司知识、ERP 与归一化市场事实</span></div><div class="wb-overview-band brain" data-wb-focus-node="company-brain"><span class="wb-band-label">Company Brain Core</span><span class="wb-band-copy">认识 → 本体 → 决策 → 实践</span></div><div class="wb-overview-band action"><span class="wb-band-label">Practice & Physical World</span><span class="wb-band-copy">领域对象、受控行动与结果回读</span></div><svg class="wb-overview-lines" viewBox="0 0 1900 1050" aria-hidden="true"><defs><marker id="wbArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"></path></marker></defs>'+WB_OVERVIEW_EDGES.map(wbEdgeMarkup).join('')+'</svg><button type="button" class="wb-brain-title" data-wb-node="company-brain" aria-label="查看 Company Brain Core 详情"><b>Company Brain Core</b><span>Evidence + Ontology + Decision + Practice</span></button>'+nodeIds.map(function(id){return wbNodeMarkup(id,'',WB_OVERVIEW_LAYOUT[id])}).join('')+'</div>';wbBindNodes(root)}
+function wbEdgePath(points){return points.map(function(point,index){if(index===0)return'M'+point[0]+' '+point[1];const previous=points[index-1];return point[1]===previous[1]?'H'+point[0]:'V'+point[1]}).join(' ')}
+function wbEdgeMarkup(edge){const path=wbEdgePath(edge.points),route=edge.points.map(function(point){return point.join(',')}).join(' ');return '<g class="wb-edge-group" data-wb-from="'+wbEsc(edge.from)+'" data-wb-to="'+wbEsc(edge.to)+'" data-wb-route="'+wbEsc(route)+'"><path class="wb-edge-halo" d="'+path+'"></path><path class="wb-line '+wbEsc(edge.tone||'')+'" d="'+path+'"></path></g>'}
+function wbBuildOverview(){const root=document.getElementById('wbOverview');if(!root)return;const nodeIds=['company-bot','goal-p2','h-lite','work-case','agent-core','authority','domain-connector','operating-model','feishu-knowledge','erp','erp-read-model','social','market-read-model','retrieval','epistemic','ontology-kernel','h-engine','practice','decision','product-domain','device','operations-domain','market-domain','action-gateway','verification','registry','postgres-qdrant','architecture-contract','capability-governance'],brain=WB_OVERVIEW_LAYOUT['company-brain'],brainStyle='left:'+brain.x+'px;top:'+brain.y+'px;width:'+brain.w+'px;height:'+brain.h+'px';root.innerHTML='<div class="wb-caption"><h3>Company Brain 中枢白盒</h3><p>领域只读事实经 Domain Connector 进入证据、Ontology、决策、实践与验证闭环。</p></div><div class="wb-legend"><span>蓝：证据与上下文</span><span>紫：决策与行动</span><span>绿：事实与验证</span><span>虚线：基础设施</span></div><div class="wb-overview-scene"><div class="wb-overview-band entry"><span class="wb-band-label">Entry & Orchestration</span><span class="wb-band-copy">员工入口、经营目标、领域接入与 Agent 编排</span></div><div class="wb-overview-band sources"><span class="wb-band-label">Operational World</span><span class="wb-band-copy">公司知识、ERP 与归一化市场事实</span></div><div class="wb-overview-band brain" data-wb-focus-node="company-brain"><span class="wb-band-label">Company Brain Core</span><span class="wb-band-copy">认识 → 本体 → 决策 → 实践</span></div><div class="wb-overview-band action"><span class="wb-band-label">Practice & Physical World</span><span class="wb-band-copy">领域对象、受控行动与结果回读</span></div><svg class="wb-overview-lines" viewBox="0 0 '+WB_WORLD.width+' '+WB_WORLD.height+'" aria-hidden="true"><defs><marker id="wbArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="context-stroke"></path></marker></defs>'+WB_OVERVIEW_EDGES.map(wbEdgeMarkup).join('')+'</svg><button type="button" class="wb-brain-title" style="'+brainStyle+'" data-wb-node="company-brain" aria-label="查看 Company Brain Core 详情"><b>Company Brain Core</b><span>Evidence + Ontology + Decision + Practice</span></button>'+nodeIds.map(function(id){return wbNodeMarkup(id,'',WB_OVERVIEW_LAYOUT[id])}).join('')+'</div>';wbBindNodes(root)}
 function wbPlaneNodes(depth){return WB_REGISTRY.nodes.filter(function(item){return item.depth===depth&&item.id!=='company-brain'&&item.id!=='h-engine'}).slice(0,5)}
 function wbBuildDepth(){const root=document.getElementById('wbDepth');if(!root)return;let planes='';WB_REGISTRY.depthPlanes.forEach(function(plane){let body='<div class="wb-plane-label"><b>Z'+plane.depth+' · '+wbEsc(plane.label)+'</b><span>'+wbEsc(plane.description)+'</span></div>';if(plane.depth===2){body+='<button type="button" class="wb-plane-brain" data-wb-node="company-brain"><h4>Company Brain Core</h4><p>H 引擎是计算 Runtime；Evidence、Ontology、Decision 和 Practice 共同构成公司大脑。</p><div class="wb-plane-brain-grid"><span>Evidence & Epistemic</span><span>Ontology Kernel</span><span>Scenario & Decision</span><span>Practice & Learning</span></div></button>'}else{wbPlaneNodes(plane.depth).forEach(function(item){body+=wbNodeMarkup(item.id,'')})}planes+='<section class="wb-plane" data-depth="'+plane.depth+'">'+body+'</section>'});root.innerHTML='<div class="wb-caption"><h3>WorkCase 纵深诊断</h3><p>卡片与所属 Z 平面保持一致透视；左键选择，双指或右键移动观察视角。</p></div><div class="wb-legend"><span>X：业务分支</span><span>Y：责任层</span><span>Z：执行深度</span></div><div class="wb-depth-scene"><div class="wb-depth-layout"><div class="wb-depth-stack">'+planes+'</div></div><aside class="wb-trace-panel"><h4 data-wb-trace="title">当前 WorkCase</h4><p data-wb-trace="summary">等待实时 WorkCase</p><div class="wb-trace-list" data-wb-trace="stages"></div></aside></div>';wbBindNodes(root)}
 function wbComponentFor(item){if(!WB_STATUS||!item)return null;return WB_STATUS.components&&WB_STATUS.components[item.runtimeSource]||null}

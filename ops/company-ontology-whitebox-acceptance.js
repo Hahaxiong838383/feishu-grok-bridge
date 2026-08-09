@@ -74,6 +74,53 @@ async (page) => {
   })
   assert('overview_nodes_do_not_overlap', overlapCount === 0, String(overlapCount))
 
+  const routeGeometry = await page.evaluate(() => {
+    const edges = Array.from(document.querySelectorAll('#wbOverview .wb-edge-group'))
+    if (edges.some((edge) => !edge.dataset.wbRoute)) return { available: false, badPorts: [], collisions: [] }
+    const boxes = Object.fromEntries(Array.from(document.querySelectorAll('#wbOverview [data-wb-node]')).map((node) => [
+      node.dataset.wbNode,
+      { x: node.offsetLeft, y: node.offsetTop, w: node.offsetWidth, h: node.offsetHeight },
+    ]))
+    const onBoundary = ([x, y], box) => {
+      const withinX = x >= box.x && x <= box.x + box.w
+      const withinY = y >= box.y && y <= box.y + box.h
+      return (withinX && (y === box.y || y === box.y + box.h)) || (withinY && (x === box.x || x === box.x + box.w))
+    }
+    const intersects = ([startX, startY], [endX, endY], box, margin = 4) => {
+      const left = box.x - margin
+      const right = box.x + box.w + margin
+      const top = box.y - margin
+      const bottom = box.y + box.h + margin
+      if (startX === endX) {
+        return startX > left && startX < right
+          && Math.max(Math.min(startY, endY), top) < Math.min(Math.max(startY, endY), bottom)
+      }
+      if (startY === endY) {
+        return startY > top && startY < bottom
+          && Math.max(Math.min(startX, endX), left) < Math.min(Math.max(startX, endX), right)
+      }
+      return true
+    }
+    const badPorts = []
+    const collisions = []
+    for (const edge of edges) {
+      const points = edge.dataset.wbRoute.split(' ').map((point) => point.split(',').map(Number))
+      const from = edge.dataset.wbFrom
+      const to = edge.dataset.wbTo
+      if (!onBoundary(points[0], boxes[from])) badPorts.push(`${from}:${to}:source`)
+      if (!onBoundary(points.at(-1), boxes[to])) badPorts.push(`${from}:${to}:target`)
+      for (let index = 1; index < points.length; index += 1) {
+        for (const [nodeId, box] of Object.entries(boxes)) {
+          if (nodeId === from || nodeId === to) continue
+          if (intersects(points[index - 1], points[index], box)) collisions.push(`${from}:${to}:${nodeId}`)
+        }
+      }
+    }
+    return { available: true, badPorts, collisions }
+  })
+  assert('edge_ports_land_on_card_boundaries', !routeGeometry.available || routeGeometry.badPorts.length === 0, JSON.stringify(routeGeometry.badPorts))
+  assert('edges_do_not_cross_unrelated_cards', !routeGeometry.available || routeGeometry.collisions.length === 0, JSON.stringify(routeGeometry.collisions))
+
   const viewport = page.locator('#wbViewport')
   const viewportBox = await viewport.boundingBox()
   const transform = () => page.locator('#wbWorld').evaluate((element) => element.style.transform)
@@ -188,6 +235,9 @@ async (page) => {
     checks,
     metrics: {
       overlapCount,
+      edgeGeometryAvailable: routeGeometry.available,
+      edgePortFailures: routeGeometry.badPorts.length,
+      edgeCardCollisions: routeGeometry.collisions.length,
       focusDistance,
       consoleErrors: consoleErrors.length,
       pageErrors: pageErrors.length,
