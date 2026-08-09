@@ -1,0 +1,285 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+HOST=${H_CONTROL_HOST:-aliyun-hk}
+SOURCE_COMMIT=396210f2a620e2872f600865edd114e66d815cb5
+CURRENT_VERSION=v1.53.0
+TARGET_VERSION=v1.54.0
+PUBLIC_BASE_URL=${H_CONTROL_PUBLIC_BASE_URL:-https://ai.kidshub.cn}
+PASSWORD_RTF=${H_ADMIN_PASSWORD_RTF:-}
+MODE=${1:-check}
+
+TARGET_FILES=(
+  lib/company-architecture-contract.mjs
+  lib/company-ontology-dashboard.mjs
+  lib/company-ontology-whitebox.mjs
+  lib/version.mjs
+  test/company-architecture-contract.test.mjs
+  test/company-ontology-dashboard.test.mjs
+)
+
+die() {
+  printf 'ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+require_password_source() {
+  [ -n "$PASSWORD_RTF" ] || die 'H_ADMIN_PASSWORD_RTF is required'
+  [ -f "$PASSWORD_RTF" ] || die 'administrator password source file is missing'
+  command -v textutil >/dev/null || die 'textutil is required to read the RTF password source'
+}
+
+extract_password() {
+  local destination=$1
+  require_password_source
+  textutil -convert txt -stdout "$PASSWORD_RTF" | perl -CS -Mutf8 -e '
+    use strict;
+    use warnings;
+    local $/;
+    my $raw = <STDIN> // q{};
+    $raw =~ s/\r//g;
+    my @lines = grep { /\S/ } map { s/^\s+|\s+$//gr } split /\n/, $raw;
+    my @candidates = grep {
+      length($_) >= 20
+        && /[A-Za-z]/
+        && /[0-9]/
+        && /[^A-Za-z0-9]/
+        && !/\s/
+    } @lines;
+    die "administrator password source is ambiguous\n" unless @candidates == 1;
+    print $candidates[0];
+  ' >"$destination"
+  chmod 600 "$destination"
+  local length
+  length=$(wc -c <"$destination" | tr -d ' ')
+  [ "$length" -ge 20 ] || die 'administrator password candidate is too short'
+  printf 'password_source=validated candidate_length=%s\n' "$length"
+}
+
+check_local_release() {
+  cd "$REPO_ROOT"
+  git cat-file -e "$SOURCE_COMMIT^{commit}"
+  git merge-base --is-ancestor "$SOURCE_COMMIT" origin/main || die 'source commit is not pushed to origin/main'
+  [ "$(git show "$SOURCE_COMMIT:control-plane/lib/version.mjs" | sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p")" = "$TARGET_VERSION" ] \
+    || die 'source commit does not declare the expected target version'
+  git diff --quiet "$SOURCE_COMMIT" -- control-plane || die 'control-plane working tree differs from the reviewed source commit'
+  node --test \
+    control-plane/test/company-architecture-contract.test.mjs \
+    control-plane/test/company-ontology-dashboard.test.mjs \
+    control-plane/test/company-ontology-whitebox.test.mjs >/dev/null
+  node --test control-plane/test/*.test.mjs >/dev/null
+  printf 'local_release=validated source_commit=%s target_version=%s\n' "$SOURCE_COMMIT" "$TARGET_VERSION"
+}
+
+check_remote_baseline() {
+  ssh -o ConnectTimeout=12 "$HOST" bash -s -- "$CURRENT_VERSION" <<'REMOTE'
+set -euo pipefail
+expected_version=$1
+[ "$(systemctl is-active h-control)" = active ]
+[ "$(stat -c '%U:%G' /srv/h-control/.env)" = h-control:h-control ]
+[ "$(stat -c '%a' /srv/h-control/.env)" = 600 ]
+sudo -u h-control test -r /srv/h-control/.env
+actual_version=$(sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p" /srv/h-control/app/lib/version.mjs)
+[ "$actual_version" = "$expected_version" ]
+curl -fsS --max-time 10 http://127.0.0.1:18790/healthz | grep -q "\"version\":\"$expected_version\""
+printf 'remote_baseline=validated version=%s service=active env_owner=h-control:h-control env_mode=600\n' "$actual_version"
+REMOTE
+}
+
+check_public_baseline() {
+  local health admin_code
+  health=$(curl -fsS --max-time 12 "$PUBLIC_BASE_URL/healthz")
+  printf '%s' "$health" | grep -q "\"version\":\"$CURRENT_VERSION\"" || die 'public health version does not match the expected baseline'
+  admin_code=$(curl -sS --max-time 12 -o /dev/null -w '%{http_code}' "$PUBLIC_BASE_URL/admin/company-ontology")
+  [ "$admin_code" = 302 ] || die 'unauthenticated admin route no longer redirects to authentication'
+  printf 'public_baseline=validated health=200 unauthenticated_admin=302\n'
+}
+
+run_check() (
+  local secret_file archive
+  secret_file=$(mktemp /tmp/h-control-admin-password.XXXXXX)
+  archive=$(mktemp /tmp/h-control-v1540.XXXXXX.tar.gz)
+  trap 'rm -f "$secret_file" "$archive"' EXIT HUP INT TERM
+  extract_password "$secret_file"
+  check_local_release
+  check_remote_baseline
+  check_public_baseline
+  git -C "$REPO_ROOT" archive --format=tar.gz -o "$archive" "$SOURCE_COMMIT:control-plane"
+  printf 'release_archive=validated sha256=%s\n' "$(shasum -a 256 "$archive" | awk '{print $1}')"
+  printf 'change_readiness=ready restart_executed=false\n'
+)
+
+run_apply() {
+  [ "${H_CONTROL_RESTART_APPROVED:-}" = YES ] || die 'H_CONTROL_RESTART_APPROVED=YES is required'
+  [ -n "${H_CONTROL_APPROVAL_REFERENCE:-}" ] || die 'H_CONTROL_APPROVAL_REFERENCE is required'
+
+  run_check
+
+  local run_id work_dir archive secret_file remote_dir
+  run_id=$(date +%Y%m%d-%H%M%S)-goal6-v1540
+  work_dir=$(mktemp -d /tmp/h-control-v1540.XXXXXX)
+  archive=$work_dir/control-plane.tar.gz
+  secret_file=$work_dir/admin-password
+  remote_dir=/srv/h-control/staging/$run_id
+  trap 'rm -rf "$work_dir"' EXIT HUP INT TERM
+
+  extract_password "$secret_file" >/dev/null
+  git -C "$REPO_ROOT" archive --format=tar.gz -o "$archive" "$SOURCE_COMMIT:control-plane"
+  ssh "$HOST" "install -d -m 700 '$remote_dir'"
+  scp -q "$archive" "$HOST:$remote_dir/control-plane.tar.gz"
+  scp -q "$secret_file" "$HOST:$remote_dir/admin-password"
+
+  ssh "$HOST" bash -s -- "$run_id" "$CURRENT_VERSION" "$TARGET_VERSION" "$PUBLIC_BASE_URL" <<'REMOTE'
+set -euo pipefail
+run_id=$1
+current_version=$2
+target_version=$3
+public_base_url=$4
+app_root=/srv/h-control/app
+staging_root=/srv/h-control/staging/$run_id
+staging_app=$staging_root/app
+secret_file=$staging_root/admin-password
+backup_root=/srv/h-control/backups/$run_id
+target_files=(
+  lib/company-architecture-contract.mjs
+  lib/company-ontology-dashboard.mjs
+  lib/company-ontology-whitebox.mjs
+  lib/version.mjs
+  test/company-architecture-contract.test.mjs
+  test/company-ontology-dashboard.test.mjs
+)
+
+cleanup_secret() {
+  if [ -f "$secret_file" ]; then
+    if command -v shred >/dev/null 2>&1; then
+      shred -u "$secret_file"
+    else
+      size=$(wc -c <"$secret_file" | tr -d ' ')
+      [ "$size" -eq 0 ] || dd if=/dev/zero of="$secret_file" bs=1 count="$size" conv=notrunc status=none
+      rm -f "$secret_file"
+    fi
+  fi
+}
+
+rollback() {
+  status=$?
+  trap - EXIT HUP INT TERM
+  set +e
+  for relative in "${target_files[@]}"; do
+    if [ -f "$backup_root/app/$relative" ]; then
+      install -D -o h-control -g h-control -m 644 "$backup_root/app/$relative" "$app_root/$relative"
+    elif grep -Fxq "$relative" "$backup_root/missing-files.txt" 2>/dev/null; then
+      rm -f "$app_root/$relative"
+    fi
+  done
+  install -o h-control -g h-control -m 600 "$backup_root/h-control.env" /srv/h-control/.env
+  systemctl restart h-control
+  cleanup_secret
+  printf 'deployment_failed=true rollback_attempted=true backup=%s\n' "$backup_root" >&2
+  exit "$status"
+}
+
+[ "$(systemctl is-active h-control)" = active ]
+[ "$(stat -c '%U:%G' /srv/h-control/.env)" = h-control:h-control ]
+[ "$(stat -c '%a' /srv/h-control/.env)" = 600 ]
+actual_version=$(sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p" "$app_root/lib/version.mjs")
+[ "$actual_version" = "$current_version" ]
+
+install -d -m 700 "$staging_app"
+tar -xzf "$staging_root/control-plane.tar.gz" -C "$staging_app"
+ln -s "$app_root/node_modules" "$staging_app/node_modules"
+chown -R h-control:h-control "$staging_app"
+sudo -u h-control node --test \
+  "$staging_app/test/company-architecture-contract.test.mjs" \
+  "$staging_app/test/company-ontology-dashboard.test.mjs" \
+  "$staging_app/test/company-ontology-whitebox.test.mjs" >/dev/null
+sudo -u h-control bash -lc "cd '$staging_app' && node --test test/*.test.mjs" >/dev/null
+[ "$(sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p" "$staging_app/lib/version.mjs")" = "$target_version" ]
+
+install -d -m 700 "$backup_root/app/lib" "$backup_root/app/test"
+: >"$backup_root/missing-files.txt"
+for relative in "${target_files[@]}"; do
+  if [ -f "$app_root/$relative" ]; then
+    install -D -m 600 "$app_root/$relative" "$backup_root/app/$relative"
+  else
+    printf '%s\n' "$relative" >>"$backup_root/missing-files.txt"
+  fi
+done
+install -m 600 /srv/h-control/.env "$backup_root/h-control.env"
+sha256sum "$backup_root"/app/lib/* "$backup_root"/app/test/* >"$backup_root/SHA256SUMS.before" 2>/dev/null || true
+
+trap rollback EXIT HUP INT TERM
+for relative in "${target_files[@]}"; do
+  install -D -o h-control -g h-control -m 644 "$staging_app/$relative" "$app_root/$relative"
+done
+
+node - "$secret_file" <<'NODE'
+const fs = require('node:fs')
+const secretFile = process.argv[2]
+const envFile = '/srv/h-control/.env'
+const password = fs.readFileSync(secretFile, 'utf8')
+if (password.length < 20 || /[\r\n]/.test(password)) throw new Error('invalid administrator password candidate')
+const raw = fs.readFileSync(envFile, 'utf8')
+const encoded = ((password.startsWith('"') && password.endsWith('"')) || (password.startsWith("'") && password.endsWith("'")))
+  ? `"${password}"`
+  : password
+const lines = raw.split('\n')
+let replaced = false
+const next = lines.map((line) => {
+  if (!line.startsWith('ADMIN_PASSWORD=')) return line
+  replaced = true
+  return `ADMIN_PASSWORD=${encoded}`
+})
+if (!replaced) next.push(`ADMIN_PASSWORD=${encoded}`)
+fs.writeFileSync(`${envFile}.next`, next.join('\n'), { mode: 0o600 })
+NODE
+chown h-control:h-control /srv/h-control/.env.next
+chmod 600 /srv/h-control/.env.next
+mv /srv/h-control/.env.next /srv/h-control/.env
+sudo -u h-control test -r /srv/h-control/.env
+
+systemctl restart h-control
+for attempt in $(seq 1 30); do
+  sleep 2
+  if curl -fsS --max-time 5 http://127.0.0.1:18790/healthz | grep -q "\"version\":\"$target_version\""; then
+    break
+  fi
+  [ "$attempt" -lt 30 ] || exit 1
+done
+sleep 10
+[ "$(systemctl is-active h-control)" = active ]
+[ "$(systemctl show h-control -p NRestarts --value)" = 0 ]
+curl -fsS --max-time 12 "$public_base_url/healthz" | grep -q "\"version\":\"$target_version\""
+login_code=$(node -e 'const fs=require("node:fs");process.stdout.write(JSON.stringify({password:fs.readFileSync(process.argv[1],"utf8")}))' "$secret_file" \
+  | curl -sS --max-time 12 -o /dev/null -w '%{http_code}' \
+      -H 'Content-Type: application/json' \
+      --data-binary @- \
+      "$public_base_url/admin/login")
+[ "$login_code" = 200 ]
+
+cleanup_secret
+trap - EXIT HUP INT TERM
+printf 'deployment=passed version=%s backup=%s restart_count=0\n' "$target_version" "$backup_root"
+REMOTE
+
+  local password
+  password=$(cat "$secret_file")
+  security add-generic-password -a "$USER" -s kidsbench-admin-password -w "$password" -U >/dev/null
+  unset password
+  printf 'keychain=updated service=kidsbench-admin-password\n'
+  printf 'production_change=completed version=%s approval_reference=%s\n' "$TARGET_VERSION" "$H_CONTROL_APPROVAL_REFERENCE"
+}
+
+case "$MODE" in
+  check)
+    run_check
+    ;;
+  apply)
+    run_apply
+    ;;
+  *)
+    die 'usage: deploy-company-ontology-control-plane.sh <check|apply>'
+    ;;
+esac
