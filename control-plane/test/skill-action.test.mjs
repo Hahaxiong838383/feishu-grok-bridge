@@ -20,7 +20,7 @@ async function freePort() {
 }
 
 async function startControl(t, dataDir) {
-  const root = new URL('../..', import.meta.url).pathname
+  const serverPath = new URL('../server.mjs', import.meta.url).pathname
   const dir = await mkdtemp(path.join(os.tmpdir(), 'h-skill-action-route-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const stub = path.join(dir, 'stub-qrcode.mjs')
@@ -42,7 +42,7 @@ register(pathToFileURL(${JSON.stringify(resolveHook)}))
   const base = `http://127.0.0.1:${port}`
   const sessionSecret = 'test-session-secret-0123456789abcdefgh'
   const serviceToken = 'test-service-token-0123456789abcdefgh'
-  const child = spawn(process.execPath, ['--import', loader, path.join(root, 'control-plane/server.mjs')], {
+  const child = spawn(process.execPath, ['--import', loader, serverPath], {
     env: {
       ...process.env,
       HOST: '127.0.0.1', PORT: String(port), BASE_URL: base, DATA_DIR: dataDir,

@@ -17,7 +17,7 @@ async function freePort() {
 }
 
 test('更新公告内部路由真跑：鉴权、发布、按站点取件和 ACK 闭环', async () => {
-  const repoRoot = new URL('../..', import.meta.url).pathname
+  const serverPath = new URL('../server.mjs', import.meta.url).pathname
   const dir = await mkdtemp(path.join(os.tmpdir(), 'h-release-routes-'))
   const dataDir = path.join(dir, 'data')
   await mkdir(dataDir, { recursive: true })
@@ -57,7 +57,7 @@ export async function resolve(specifier, context, next) {
   const port = await freePort()
   const token = 'test-service-token-0123456789abcdefgh'
   const base = `http://127.0.0.1:${port}`
-  const child = spawn(process.execPath, ['--import', hook, path.join(repoRoot, 'control-plane/server.mjs')], {
+  const child = spawn(process.execPath, ['--import', hook, serverPath], {
     env: {
       ...process.env,
       PORT: String(port), HOST: '127.0.0.1', BASE_URL: base, DATA_DIR: dataDir,

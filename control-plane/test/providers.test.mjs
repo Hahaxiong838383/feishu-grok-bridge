@@ -147,7 +147,7 @@ test('模型状态端点只返回当前用户的白名单目录，供新用户�
  * 和「没执行」长一样）。
  */
 test('模型状态端点真跑：隔离实例发真请求，鉴权、隔离与 20 项上限都认响应体', async () => {
-  const repoRoot = new URL('../..', import.meta.url).pathname
+  const serverPath = new URL('../server.mjs', import.meta.url).pathname
   const dir = await mkdtemp(path.join(os.tmpdir(), 'h-model-state-'))
   const dataDir = path.join(dir, 'data')
   await mkdir(dataDir, { recursive: true })
@@ -201,7 +201,7 @@ export async function resolve(specifier, context, next) {
   })
   const SESSION_SECRET = 'test-session-secret-0123456789abcdefgh'
   const base = `http://127.0.0.1:${port}`
-  const child = spawn(process.execPath, ['--import', hook, path.join(repoRoot, 'control-plane/server.mjs')], {
+  const child = spawn(process.execPath, ['--import', hook, serverPath], {
     env: {
       ...process.env,
       PORT: String(port), HOST: '127.0.0.1', BASE_URL: base, DATA_DIR: dataDir,

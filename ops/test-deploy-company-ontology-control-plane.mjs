@@ -10,12 +10,14 @@ test('Goal 6 发布脚本允许 h-control 穿透暂存目录且不暴露密码�
   assert.match(source, /chmod 750 "\$staging_root"/)
   assert.match(source, /secret_file=\$staging_root\/admin-password/)
   assert.match(source, /scp -q "\$secret_file" "\$HOST:\$remote_dir\/admin-password"/)
+  assert.match(source, /cd '\$staging_app' && node --test/)
+  assert.match(source, /H_CONTROL_SUBTREE_TEST=1 node --test test\/\*\.test\.mjs/)
 })
 
 test('预变更失败必须清理临时密码，覆盖生产文件后才切换到回滚 trap', async () => {
   const source = await readFile(scriptUrl, 'utf8')
   const preflightTrap = source.indexOf('trap preflight_cleanup EXIT HUP INT TERM')
-  const stagingTests = source.indexOf('sudo -u h-control node --test')
+  const stagingTests = source.indexOf('sudo -u h-control bash -lc "cd')
   const backupEnv = source.indexOf('install -m 600 /srv/h-control/.env "$backup_root/h-control.env"')
   const rollbackTrap = source.indexOf('trap rollback EXIT HUP INT TERM')
   const firstMutation = source.indexOf('install -D -o h-control -g h-control -m 644 "$staging_app/$relative"')
@@ -40,4 +42,17 @@ test('发布脚本自身与安全测试必须属于评审提交一致性范围',
   assert.match(source, /LOCAL_RELEASE_FILES=\([\s\S]*ops\/test-deploy-company-ontology-control-plane\.mjs/)
   assert.match(source, /git diff --quiet "\$SOURCE_COMMIT" -- "\$\{LOCAL_RELEASE_FILES\[@\]\}"/)
   assert.match(source, /node --test ops\/test-deploy-company-ontology-control-plane\.mjs/)
+})
+
+test('所有为生产子树适配的测试都进入备份与回滚清单', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  for (const relative of [
+    'test/deploy-boundary.test.mjs',
+    'test/providers.test.mjs',
+    'test/release-announcement-routes.test.mjs',
+    'test/schedules.test.mjs',
+    'test/skill-action.test.mjs',
+  ]) {
+    assert.ok(source.includes(relative), `${relative} 未进入 TARGET_FILES`)
+  }
 })

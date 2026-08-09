@@ -11,7 +11,7 @@
 // 本地全绿、npm test 全过、隔离实例第一次启动就崩。单测和语法检查都发现不了它，
 // 因为在开发机上那个路径真实存在——只有部署形态才让它变成缺陷。
 import assert from 'node:assert/strict'
-import { readdir, readFile } from 'node:fs/promises'
+import { access, readdir, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -70,7 +70,12 @@ test('schedule-contract 已落在控制面子树内且仍被 Bridge 侧复用', 
   const source = await readFile(contract, 'utf8')
   assert.match(source, /export function normalizeOnceScheduleInput/)
 
-  const runner = await readFile(path.join(CONTROL_ROOT, '../lib/schedule-runner.mjs'), 'utf8')
+  const runnerPath = path.join(CONTROL_ROOT, '../lib/schedule-runner.mjs')
+  if (process.env.H_CONTROL_SUBTREE_TEST === '1') {
+    await assert.rejects(access(runnerPath), (error) => error?.code === 'ENOENT')
+    return
+  }
+  const runner = await readFile(runnerPath, 'utf8')
   assert.match(
     runner,
     /from '\.\.\/control-plane\/lib\/schedule-contract\.mjs'/,

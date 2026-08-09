@@ -94,7 +94,7 @@ test('回归锁：rail 每个导航项都必须在 H_TABS 白名单里（缺了=
 })
 
 test('一次性提醒内部端点真跑：本人 + 显式授权收件人，未授权拒绝且结果持久化', async (t) => {
-  const repoRoot = new URL('../..', import.meta.url).pathname
+  const serverPath = new URL('../server.mjs', import.meta.url).pathname
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'h-once-schedule-route-'))
   t.after(() => fs.rm(dir, { recursive: true, force: true }))
   const dataDir = path.join(dir, 'data')
@@ -143,7 +143,7 @@ export async function resolve(specifier, context, next) {
   })
   const token = 'test-service-token-0123456789abcdefgh'
   const base = `http://127.0.0.1:${port}`
-  const child = spawn(process.execPath, ['--import', hook, path.join(repoRoot, 'control-plane/server.mjs')], {
+  const child = spawn(process.execPath, ['--import', hook, serverPath], {
     env: {
       ...process.env,
       PORT: String(port), HOST: '127.0.0.1', BASE_URL: base, DATA_DIR: dataDir,

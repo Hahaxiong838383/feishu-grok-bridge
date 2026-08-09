@@ -21,6 +21,10 @@ TARGET_FILES=(
   test/company-architecture-contract.test.mjs
   test/company-ontology-dashboard.test.mjs
   test/company-ontology-whitebox.test.mjs
+  test/deploy-boundary.test.mjs
+  test/providers.test.mjs
+  test/release-announcement-routes.test.mjs
+  test/schedules.test.mjs
   test/skill-action.test.mjs
 )
 
@@ -218,11 +222,11 @@ ln -s "$app_root/node_modules" "$staging_app/node_modules"
 chown -R h-control:h-control "$staging_app"
 chown root:h-control "$staging_root"
 chmod 750 "$staging_root"
-sudo -u h-control node --test \
-  "$staging_app/test/company-architecture-contract.test.mjs" \
-  "$staging_app/test/company-ontology-dashboard.test.mjs" \
-  "$staging_app/test/company-ontology-whitebox.test.mjs" >/dev/null
-sudo -u h-control bash -lc "cd '$staging_app' && node --test test/*.test.mjs" >/dev/null
+sudo -u h-control bash -lc "cd '$staging_app' && node --test \
+  test/company-architecture-contract.test.mjs \
+  test/company-ontology-dashboard.test.mjs \
+  test/company-ontology-whitebox.test.mjs" >/dev/null
+sudo -u h-control bash -lc "cd '$staging_app' && H_CONTROL_SUBTREE_TEST=1 node --test test/*.test.mjs" >/dev/null
 [ "$(sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p" "$staging_app/lib/version.mjs")" = "$target_version" ]
 
 install -d -m 700 "$backup_root/app"
