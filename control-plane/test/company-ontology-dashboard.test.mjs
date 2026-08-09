@@ -25,6 +25,7 @@ test('company ontology status aggregates and sanitizes production health', async
     ['/ontology/status/work-protocol', { ok: true, status: 'active', protocolVersion: '1.1.0', ontologySchemaVersion: '3.2.0', counts: { completed: 2 }, secretPrompt: 'must-not-leak', recentCases: [{ caseId: '11111111-2222-4333-8444-555555555555', workMode: 'decision_execution', status: 'completed', processingMode: 'active', evidenceCount: 2, confidenceLevel: 'medium', deterministicConclusionAllowed: true, responseValidationStatus: 'valid', startedAt: '2026-08-09T01:00:00Z', completedAt: '2026-08-09T01:00:01Z', requestSummary: 'must-not-leak', stages: [{ sequenceNo: 0, stageType: 'intake', status: 'completed', hiddenReasoning: 'must-not-leak' }, { sequenceNo: 7, stageType: 'decision', status: 'completed' }] }], activeStages: ['intake', 'scope', 'authority', 'context', 'evidence', 'synthesis', 'response', 'decision', 'plan', 'execution', 'verification', 'learning'], contractOnlyStages: [] }],
     ['/ontology/status/practice-protocol', { ok: true, status: 'active', protocolVersion: '1.1.0', ontologySchemaVersion: '3.2.0', counts: { goal_verified: 1 }, internalNotes: 'must-not-leak', recentLineages: [{ decisionCaseId: 'aaaaaaaa-2222-4333-8444-555555555555', decisionCaseExternalKey: 'goal5-decision', questionSummary: 'Goal 5 是否完成', decisionStatus: 'approved', selectedAlternativeExternalKey: 'goal5-decision:alternative:1', p2ExternalKey: 'goal5-p2', p2Title: '完成 Goal 5', taskCount: 1, acceptedTaskCount: 1, actionCount: 1, verificationCount: 1, learningCount: 1, executionSuccess: true, operationalSuccess: true, goalSuccess: true, practiceStatus: 'goal_verified', updatedAt: '2026-08-09T02:00:00Z', rawEvidence: 'must-not-leak' }] }],
     ['/ontology/status/knowledge', { ok: true, status: 'live', version: '2026-08-08.2', lastRun: { at: '2026-08-08T10:00:00Z', stats: { indexed: 0, skipped: 1, failed: 0, skipReasons: { acl_unknown: 1 }, sourceUrls: ['secret'] } } }],
+    ['/ontology/status/domain', { ok: true, status: 'read_only', version: '2026-08-09.3', sources: [{ key: 'aishike-erp-m3', enabled: true, purpose: 'operations-read-model' }, { key: 'kidshub-market', enabled: true, purpose: 'market-intelligence' }], database: { sources: [{ sourceSystem: 'aishike-erp-m3', cursorPresent: true, lastSuccessAt: '2026-08-09T03:00:00Z', cursorValue: 'must-not-leak' }], counts: [{ sourceSystem: 'aishike-erp-m3', status: 'active', count: 95 }, { source_system: 'kidshub-market', status: 'active', count: 369 }] }, sourceCursor: 'must-not-leak' }],
     ['/ontology/status/action', { ok: true, status: 'ready', version: '2026-08-09.2', database: { ready: true, password: 'secret' } }],
   ])
   const status = await collectCompanyOntologyStatus({
@@ -46,13 +47,20 @@ test('company ontology status aggregates and sanitizes production health', async
   assert.equal(status.components.practiceProtocol.state, 'ready')
   assert.equal(status.components.practiceProtocol.goalVerified, 1)
   assert.equal(status.components.practiceProtocol.recentLineages[0].goalSuccess, true)
+  assert.equal(status.components.domain.state, 'ready')
+  assert.equal(status.components.domain.version, '2026-08-09.3')
+  assert.equal(status.components.domain.erpRecords, 95)
+  assert.equal(status.components.domain.marketRecords, 369)
+  assert.equal(status.architectureContract.state, 'ready')
+  assert.equal(status.architectureContract.contractVersion, '1.0.0')
+  assert.equal(status.architectureContract.viewModes.find((mode) => mode.id === 'topology-3d').availability, 'contract_only')
   assert.equal(status.milestones.find((item) => item.id === 'p0-epi').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'p0-dec').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'p2').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'ontology-registry').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'knowledge-acl').done, false)
   const serialized = JSON.stringify(status)
-  assert.doesNotMatch(serialized, /must-not-leak|private detail|sourceUrls|password|\/share\/private/)
+  assert.doesNotMatch(serialized, /must-not-leak|private detail|sourceUrls|password|\/share\/private|cursorValue|sourceCursor/i)
 })
 
 test('company ontology status fails closed on non-loopback base URL', async () => {
@@ -77,6 +85,8 @@ test('company ontology dashboard contains authenticated API wiring and progress 
   assert.match(html, /业务结果/)
   assert.match(html, /经营目标/)
   assert.match(html, /Company Brain Core/)
+  assert.match(html, /Domain Connector/)
+  assert.match(html, /真 3D · 协议就绪/)
   assert.match(html, /2\.5D 纵深诊断/)
   assert.match(html, /class="page-view architecture-page on" data-page-view="architecture"/)
   assert.match(html, /class="page-view runtime-page" data-page-view="runtime"/)
