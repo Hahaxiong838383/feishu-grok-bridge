@@ -156,6 +156,10 @@ test('上下文窗口 · 写出带引号的 [model."id"] 块，且不碰用户�
   // 带点的 key 必须加引号，不然 TOML 会解析成嵌套表 [model.grok.4.5]
   assert.match(out, /\[model\."grok-4\.5"\]/)
   assert.match(out, /context_window = 500000/)
+  // v1.51.0 · env_key 必须在：grok 每请求鉴权序 per-model > session > 全局
+  // XAI_API_KEY。没有它，本机存在 auth.json 时（owner）session token 压过
+  // 注入的 key → 拿 SuperGrok token 打用户网关 → 401（真机抓到）。
+  assert.match(out, /env_key = "XAI_API_KEY"/)
   // 用户原有的三段一字不动
   assert.match(out, /\[cli\][\s\S]*installer = "internal"/)
   assert.match(out, /screen_mode = "minimal"/)
@@ -187,18 +191,25 @@ test('上下文窗口 · 幂等：重复写不堆积，改值是替换不是追�
   assert.ok(!out.includes('grok-4.5"]'), '旧模型的覆盖块必须被剜掉')
 })
 
-test('上下文窗口 · 清空要真的删掉块（残留旧值比没有更危险）', async () => {
+test('上下文窗口 · 清空窗口删 cw 行但保 env_key；清模型才删整块', async () => {
   const h = await makeGrokHome(USER_CONFIG)
   await ensureGrokEndpointModelConfig(h.spec, { model: 'grok-4.5', contextWindow: 500000 })
   assert.match(await h.read(), /context_window/)
-  // 用户在后台清空了输入框 → 下发 0 → 磁盘上的覆盖必须消失
+  // 用户清空窗口输入框 → 下发 0 → cw 行消失，但 env_key 必须留着
+  // （鉴权与窗口是两件事：清窗口 ≠ 解绑，session 压 key 的坑还在）
   const r = await ensureGrokEndpointModelConfig(h.spec, { model: 'grok-4.5', contextWindow: 0 })
   assert.equal(r.wrote, true)
   const out = await h.read()
   assert.ok(!out.includes('context_window'), '清空后不许残留旧窗口值')
-  assert.ok(!out.includes('[model.'), '清空后不许残留空块')
+  assert.match(out, /env_key = "XAI_API_KEY"/, '端点模式下 env_key 必须常驻')
+  // 解绑（模型清空）→ 整块消失
+  const r2 = await ensureGrokEndpointModelConfig(h.spec, { model: '', contextWindow: 0 })
+  assert.equal(r2.wrote, true)
+  const out2 = await h.read()
+  assert.ok(!out2.includes('[model.'), '解绑后不许残留任何覆盖块')
+  assert.ok(!out2.includes('env_key'), '解绑后 env_key 也要消失')
   // 用户内容仍在
-  assert.match(out, /\[models\]\ndefault = "grok-4\.5"/)
+  assert.match(out2, /\[models\]\ndefault = "grok-4\.5"/)
 })
 
 test('上下文窗口 · 缺模型名或缺 config 文件时不写（不是报错，是不该写）', async () => {
