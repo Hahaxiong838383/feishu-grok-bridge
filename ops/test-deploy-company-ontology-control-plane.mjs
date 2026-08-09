@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 const scriptUrl = new URL('./deploy-company-ontology-control-plane.sh', import.meta.url)
+const acceptanceUrl = new URL('./company-ontology-whitebox-acceptance.js', import.meta.url)
 
 test('Goal 6 发布脚本允许 h-control 穿透暂存目录且不暴露密码文件', async () => {
   const source = await readFile(scriptUrl, 'utf8')
@@ -55,4 +56,20 @@ test('所有为生产子树适配的测试都进入备份与回滚清单', async
   ]) {
     assert.ok(source.includes(relative), `${relative} 未进入 TARGET_FILES`)
   }
+})
+
+test('本机工作目录清理 trap 捕获实际路径，不在 EXIT 时引用失效的局部变量', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  assert.match(source, /printf -v cleanup_command 'rm -rf -- %q' "\$work_dir"/)
+  assert.match(source, /trap "\$cleanup_command" EXIT/)
+  assert.doesNotMatch(source, /trap 'rm -rf "\$work_dir"'/)
+})
+
+test('浏览器验收使用白盒真实选中态类名且不依赖 run-code 缺失的 URL 全局', async () => {
+  const source = await readFile(acceptanceUrl, 'utf8')
+  assert.match(source, /classList\.contains\('is-selected'\)/)
+  assert.doesNotMatch(source, /classList\.contains\('selected'\)/)
+  assert.doesNotMatch(source, /new URL\(page\.url\(\)\)/)
+  assert.match(source, /search\.fill\('Market Read Model'\)/)
+  assert.doesNotMatch(source, /search\.fill\('Market Signal Read Model'\)/)
 })

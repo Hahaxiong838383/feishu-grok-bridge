@@ -140,13 +140,15 @@ run_apply() {
 
   run_check
 
-  local run_id work_dir archive secret_file remote_dir
+  local run_id work_dir cleanup_command archive secret_file remote_dir
   run_id=$(date +%Y%m%d-%H%M%S)-goal6-v1550
   work_dir=$(mktemp -d /tmp/h-control-v1550.XXXXXX)
   archive=$work_dir/control-plane.tar.gz
   secret_file=$work_dir/admin-password
   remote_dir=/srv/h-control/staging/$run_id
-  trap 'rm -rf "$work_dir"' EXIT HUP INT TERM
+  printf -v cleanup_command 'rm -rf -- %q' "$work_dir"
+  trap "$cleanup_command" EXIT
+  trap "$cleanup_command; exit 130" HUP INT TERM
 
   extract_password "$secret_file" >/dev/null
   git -C "$REPO_ROOT" archive --format=tar.gz -o "$archive" "$SOURCE_COMMIT:control-plane"

@@ -23,7 +23,8 @@ async (page) => {
   await page.waitForTimeout(900)
 
   assert('architecture_default', page.url().endsWith('#architecture'))
-  assert('authenticated_page', !new URL(page.url()).pathname.endsWith('/admin'))
+  const currentPath = page.url().replace(/^https?:\/\/[^/]+/, '').split(/[?#]/, 1)[0]
+  assert('authenticated_page', currentPath !== '/admin', currentPath)
   assert('architecture_tab_active', await page.locator('[data-page-tab="architecture"]').getAttribute('aria-selected') === 'true')
   assert('overview_tab_active', await page.locator('[data-wb-mode="overview"]').getAttribute('aria-selected') === 'true')
   assert('topology_3d_disabled', await page.locator('[data-wb-mode="topology"]').isDisabled())
@@ -116,7 +117,7 @@ async (page) => {
   await page.locator('#wbOverview [data-wb-node="domain-connector"]').click()
   await page.waitForTimeout(600)
   assert('node_click_opens_drawer', await page.locator('#wbDrawer').evaluate((element) => element.classList.contains('on')))
-  assert('node_click_selects_card', await page.locator('#wbOverview [data-wb-node="domain-connector"]').evaluate((element) => element.classList.contains('selected')))
+  assert('node_click_selects_card', await page.locator('#wbOverview [data-wb-node="domain-connector"]').evaluate((element) => element.classList.contains('is-selected')))
 
   const focusDistance = await page.evaluate(() => {
     const viewportElement = document.getElementById('wbViewport')
@@ -137,15 +138,15 @@ async (page) => {
   await page.mouse.move(focusedViewportBox.x + 95, focusedViewportBox.y + 85, { steps: 5 })
   await page.mouse.up({ button: 'right' })
   assert('manual_pan_keeps_drawer', await page.locator('#wbDrawer').evaluate((element) => element.classList.contains('on')))
-  assert('manual_pan_keeps_selection', await page.locator('#wbOverview [data-wb-node="domain-connector"]').evaluate((element) => element.classList.contains('selected')))
+  assert('manual_pan_keeps_selection', await page.locator('#wbOverview [data-wb-node="domain-connector"]').evaluate((element) => element.classList.contains('is-selected')))
   assert('manual_pan_unlocks_focus', await page.locator('[data-wb-action="focus-lock"]').getAttribute('aria-pressed') === 'false')
 
   await page.locator('[data-wb-action="clear"]').click()
   const search = page.locator('[data-wb-search]')
-  await search.fill('Market Signal Read Model')
+  await search.fill('Market Read Model')
   await search.press('Enter')
   await page.waitForTimeout(600)
-  assert('search_focuses_new_domain_node', await page.locator('#wbOverview [data-wb-node="market-read-model"]').evaluate((element) => element.classList.contains('selected')))
+  assert('search_focuses_new_domain_node', await page.locator('#wbOverview [data-wb-node="market-read-model"]').evaluate((element) => element.classList.contains('is-selected')))
 
   await page.locator('[data-wb-action="clear"]').click()
   await page.locator('[data-wb-mode="depth"]').click()
