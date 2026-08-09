@@ -24,6 +24,7 @@ test('whitebox registry is a valid 3D-ready architecture model', () => {
   assert.deepEqual(validateCompanyArchitectureModel(registry), { ok: true, errors: [] })
   assert.ok(registry.nodes.some((node) => node.id === 'domain-connector' && node.runtimeComponent === 'domain'))
   assert.ok(registry.nodes.some((node) => node.id === 'architecture-contract' && node.buildState === 'accepted'))
+  assert.ok(registry.nodes.some((node) => node.id === 'capability-governance' && node.runtimeComponent === 'capabilityGovernance' && node.buildState === 'planned'))
   assert.equal(registry.cameraState.preset, 'front')
   assert.equal('camera' in registry, false)
   for (const node of registry.nodes) {

@@ -4,20 +4,24 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST=${H_CONTROL_HOST:-aliyun-hk}
-SOURCE_COMMIT=396210f2a620e2872f600865edd114e66d815cb5
+REQUIRED_BASE_COMMIT=e113f5dc95f835158d268bb4befcc78bc4bb111d
+SOURCE_COMMIT=${H_CONTROL_SOURCE_COMMIT:-}
 CURRENT_VERSION=v1.53.0
-TARGET_VERSION=v1.54.0
+TARGET_VERSION=v1.55.0
 PUBLIC_BASE_URL=${H_CONTROL_PUBLIC_BASE_URL:-https://ai.kidshub.cn}
 PASSWORD_RTF=${H_ADMIN_PASSWORD_RTF:-}
 MODE=${1:-check}
 
 TARGET_FILES=(
+  server.mjs
   lib/company-architecture-contract.mjs
   lib/company-ontology-dashboard.mjs
   lib/company-ontology-whitebox.mjs
   lib/version.mjs
   test/company-architecture-contract.test.mjs
   test/company-ontology-dashboard.test.mjs
+  test/company-ontology-whitebox.test.mjs
+  test/skill-action.test.mjs
 )
 
 die() {
@@ -60,8 +64,11 @@ extract_password() {
 
 check_local_release() {
   cd "$REPO_ROOT"
+  [ -n "$SOURCE_COMMIT" ] || die 'H_CONTROL_SOURCE_COMMIT is required and must identify the reviewed pushed release commit'
   git cat-file -e "$SOURCE_COMMIT^{commit}"
   git merge-base --is-ancestor "$SOURCE_COMMIT" origin/main || die 'source commit is not pushed to origin/main'
+  git merge-base --is-ancestor "$REQUIRED_BASE_COMMIT" "$SOURCE_COMMIT" \
+    || die 'source commit does not include the reviewed v1.54.1 skill-fork safety baseline'
   [ "$(git show "$SOURCE_COMMIT:control-plane/lib/version.mjs" | sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p")" = "$TARGET_VERSION" ] \
     || die 'source commit does not declare the expected target version'
   git diff --quiet "$SOURCE_COMMIT" -- control-plane || die 'control-plane working tree differs from the reviewed source commit'
@@ -100,10 +107,10 @@ check_public_baseline() {
 run_check() (
   local secret_file archive
   secret_file=$(mktemp /tmp/h-control-admin-password.XXXXXX)
-  archive=$(mktemp /tmp/h-control-v1540.XXXXXX.tar.gz)
+  archive=$(mktemp /tmp/h-control-v1550.XXXXXX.tar.gz)
   trap 'rm -f "$secret_file" "$archive"' EXIT HUP INT TERM
-  extract_password "$secret_file"
   check_local_release
+  extract_password "$secret_file"
   check_remote_baseline
   check_public_baseline
   git -C "$REPO_ROOT" archive --format=tar.gz -o "$archive" "$SOURCE_COMMIT:control-plane"
@@ -118,8 +125,8 @@ run_apply() {
   run_check
 
   local run_id work_dir archive secret_file remote_dir
-  run_id=$(date +%Y%m%d-%H%M%S)-goal6-v1540
-  work_dir=$(mktemp -d /tmp/h-control-v1540.XXXXXX)
+  run_id=$(date +%Y%m%d-%H%M%S)-goal6-v1550
+  work_dir=$(mktemp -d /tmp/h-control-v1550.XXXXXX)
   archive=$work_dir/control-plane.tar.gz
   secret_file=$work_dir/admin-password
   remote_dir=/srv/h-control/staging/$run_id
@@ -131,25 +138,20 @@ run_apply() {
   scp -q "$archive" "$HOST:$remote_dir/control-plane.tar.gz"
   scp -q "$secret_file" "$HOST:$remote_dir/admin-password"
 
-  ssh "$HOST" bash -s -- "$run_id" "$CURRENT_VERSION" "$TARGET_VERSION" "$PUBLIC_BASE_URL" <<'REMOTE'
+  ssh "$HOST" bash -s -- "$run_id" "$CURRENT_VERSION" "$TARGET_VERSION" "$PUBLIC_BASE_URL" "${TARGET_FILES[@]}" <<'REMOTE'
 set -euo pipefail
 run_id=$1
 current_version=$2
 target_version=$3
 public_base_url=$4
+shift 4
 app_root=/srv/h-control/app
 staging_root=/srv/h-control/staging/$run_id
 staging_app=$staging_root/app
 secret_file=$staging_root/admin-password
 backup_root=/srv/h-control/backups/$run_id
-target_files=(
-  lib/company-architecture-contract.mjs
-  lib/company-ontology-dashboard.mjs
-  lib/company-ontology-whitebox.mjs
-  lib/version.mjs
-  test/company-architecture-contract.test.mjs
-  test/company-ontology-dashboard.test.mjs
-)
+target_files=("$@")
+[ "${#target_files[@]}" -gt 0 ]
 
 cleanup_secret() {
   if [ -f "$secret_file" ]; then
@@ -198,7 +200,7 @@ sudo -u h-control node --test \
 sudo -u h-control bash -lc "cd '$staging_app' && node --test test/*.test.mjs" >/dev/null
 [ "$(sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p" "$staging_app/lib/version.mjs")" = "$target_version" ]
 
-install -d -m 700 "$backup_root/app/lib" "$backup_root/app/test"
+install -d -m 700 "$backup_root/app"
 : >"$backup_root/missing-files.txt"
 for relative in "${target_files[@]}"; do
   if [ -f "$app_root/$relative" ]; then
@@ -208,7 +210,7 @@ for relative in "${target_files[@]}"; do
   fi
 done
 install -m 600 /srv/h-control/.env "$backup_root/h-control.env"
-sha256sum "$backup_root"/app/lib/* "$backup_root"/app/test/* >"$backup_root/SHA256SUMS.before" 2>/dev/null || true
+find "$backup_root/app" -type f -print0 | sort -z | xargs -0 sha256sum >"$backup_root/SHA256SUMS.before"
 
 trap rollback EXIT HUP INT TERM
 for relative in "${target_files[@]}"; do

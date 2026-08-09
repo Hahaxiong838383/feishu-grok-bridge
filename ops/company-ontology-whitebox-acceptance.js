@@ -39,8 +39,9 @@ async (page) => {
   assert('architecture_contract_ready', status?.architectureContract?.state === 'ready', String(status?.architectureContract?.state))
   assert('topology_contract_only', topology?.availability === 'contract_only', String(topology?.availability))
   assert('domain_connector_ready', status?.components?.domain?.state === 'ready', String(status?.components?.domain?.state))
+  assert('capability_governance_contract_only', status?.components?.capabilityGovernance?.state === 'planned' && status?.components?.capabilityGovernance?.contractVersion === '1.0.0', JSON.stringify(status?.components?.capabilityGovernance))
 
-  for (const nodeId of ['domain-connector', 'operating-model', 'erp-read-model', 'market-read-model', 'product-domain', 'device', 'operations-domain', 'market-domain', 'architecture-contract']) {
+  for (const nodeId of ['domain-connector', 'operating-model', 'erp-read-model', 'market-read-model', 'product-domain', 'device', 'operations-domain', 'market-domain', 'architecture-contract', 'capability-governance']) {
     assert(`node_${nodeId}`, await page.locator(`#wbOverview [data-wb-node="${nodeId}"]`).count() === 1)
   }
 

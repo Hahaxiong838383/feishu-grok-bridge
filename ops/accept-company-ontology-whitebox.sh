@@ -4,7 +4,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PUBLIC_BASE_URL=${H_CONTROL_PUBLIC_BASE_URL:-https://ai.kidshub.cn}
-TARGET_VERSION=${H_CONTROL_ACCEPT_VERSION:-v1.54.0}
+TARGET_VERSION=${H_CONTROL_ACCEPT_VERSION:-v1.55.0}
 PASSWORD_RTF=${H_ADMIN_PASSWORD_RTF:-}
 CODEX_HOME=${CODEX_HOME:-$HOME/.codex}
 PWCLI=${PWCLI:-$CODEX_HOME/skills/playwright/scripts/playwright_cli.sh}
