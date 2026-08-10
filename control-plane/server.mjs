@@ -1806,6 +1806,16 @@ async function main() {
               kind: ['fact', 'rule', 'decision', 'gotcha'].includes(String(pg?.kind || ''))
                 ? String(pg.kind)
                 : 'fact',
+              // H-0065 分类来源（多跳白名单：bridge 产出 → 本白名单 → dashboard 徽章。
+              // 2026-08-10 真机：漏了这跳，执行面 source=auto 落了盘、界面永远没徽章）
+              classifySource: ['auto', 'manual', 'default'].includes(String(pg?.classifySource || ''))
+                ? String(pg.classifySource)
+                : 'default',
+              classifyConfidence:
+                Number.isFinite(Number(pg?.classifyConfidence)) &&
+                Number(pg.classifyConfidence) >= 0 && Number(pg.classifyConfidence) <= 1
+                  ? Math.round(Number(pg.classifyConfidence) * 100) / 100
+                  : null,
               expiresAt: pg?.expiresAt ? String(pg.expiresAt).slice(0, 32) : null,
               autoExpire: Boolean(pg?.autoExpire),
               expired: Boolean(pg?.expired),

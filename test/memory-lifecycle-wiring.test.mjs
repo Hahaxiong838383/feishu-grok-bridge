@@ -43,3 +43,19 @@ test('用户后台提供双维分类、固定与显式到期清理控件', async
     assert.match(save, new RegExp(field))
   }
 })
+
+test('H-0065 多跳链完整：bridge 产出 → 控制面白名单 → 界面消费（漏任一跳=徽章静默消失）', async () => {
+  // 2026-08-10 真机教训：执行面 source=auto 落盘成功、UI 也写了消费，
+  // 但控制面 /internal/memory-mirror 的字段白名单没收 classifySource——
+  // 中间跳静默吃掉字段，界面永远没徽章。三跳各锁一个源码锚。
+  const mirror = await fs.readFile(new URL('../lib/memory-mirror.mjs', import.meta.url), 'utf8')
+  const server = await fs.readFile(new URL('../control-plane/server.mjs', import.meta.url), 'utf8')
+  const html = await fs.readFile(new URL('../control-plane/lib/html.mjs', import.meta.url), 'utf8')
+  assert.match(mirror, /classifySource: lifecycleEntries\[pageKey\]\?\.source/)
+  assert.match(server, /classifySource: \['auto', 'manual', 'default'\]\.includes/)
+  assert.match(server, /classifyConfidence:/)
+  assert.match(html, /classifySource==='auto'/)
+  // frontmatter 剥离：非缺省 tier 的页带 `---\ntier: …---` 头，不剥会在用户
+  // 保存时当正文写回（双重 frontmatter）
+  assert.match(mirror, /scrubSecrets\(stripAiMemoryFrontmatter\(raw\)\)/)
+})
