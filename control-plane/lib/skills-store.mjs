@@ -39,7 +39,9 @@ function stripForkNote(content) {
   const source = String(content || '')
   const frontmatter = source.match(FRONTMATTER_RE)?.[0] || ''
   const rest = source.slice(frontmatter.length)
-  const note = rest.match(/^<!--\r?\n复制自 H 平台共享 skill[\s\S]*?-->\r?\n?/)
+  // fork 与 share 两种来源注释都要能剥——剥不掉会让 pristine 判定把
+  // 「带注释的原样副本」误判成「用户改过」，跟随与撤回双双失灵。
+  const note = rest.match(/^<!--\r?\n(?:复制自 H 平台共享 skill|来自 H 平台同事分享)[\s\S]*?-->\r?\n?/)
   return note ? frontmatter + rest.slice(note[0].length) : source
 }
 
@@ -81,11 +83,21 @@ export function createSkillsStore(file, {
 } = {}) {
   // skills 用 null 原型：key 由外部可控，普通对象会把 '__proto__'/'constructor'
   // 当成「已存在的 skill」（setSummary 写 __proto__ = 进程级原型污染，审查抓出）
-  let data = { skills: Object.create(null) }
+  // shares（H-0028 指定用户分享关系）与 skills 同文件：副本与状态单次 save 原子
+  // 落盘，不会分家；记录终态后不删除（events 时间线即审计）。
+  let data = { skills: Object.create(null), shares: Object.create(null) }
   const has = (k) => Object.prototype.hasOwnProperty.call(data.skills, k)
+  const hasShare = (k) => Object.prototype.hasOwnProperty.call(data.shares, k)
 
   function storeKey(name, layer) {
     return layer.startsWith('user:') ? `${layer}/${name}` : name
+  }
+
+  /** 该源 key 是否有存活的分享关系（pending/accepted）——决定 user 层是否记历史。 */
+  function hasLiveShares(key) {
+    return Object.values(data.shares).some(
+      (s) => s.sourceKey === key && (s.status === 'pending' || s.status === 'accepted'),
+    )
   }
 
   async function load() {
@@ -98,10 +110,17 @@ export function createSkillsStore(file, {
           skills[k] = v
         }
       }
-      data = { skills }
+      const shares = Object.create(null)
+      if (raw?.shares && typeof raw.shares === 'object') {
+        for (const [k, v] of Object.entries(raw.shares)) {
+          if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
+          shares[k] = v
+        }
+      }
+      data = { skills, shares }
     } catch (err) {
       if (err.code !== 'ENOENT') throw err
-      data = { skills: Object.create(null) }
+      data = { skills: Object.create(null), shares: Object.create(null) }
     }
   }
 
@@ -140,7 +159,8 @@ export function createSkillsStore(file, {
   function refreshPristineForks(sourceKey, sourceSkill) {
     let count = 0
     for (const [forkKey, forkSkill] of Object.entries(data.skills)) {
-      if (forkSkill?.origin?.type !== 'fork' || forkSkill.origin.sourceUrl !== sourceKey) continue
+      // fork（共享层→个人）与 share（个人→指定同事，H-0028）同用 pristine 跟随
+      if (!['fork', 'share'].includes(forkSkill?.origin?.type) || forkSkill.origin.sourceUrl !== sourceKey) continue
       // 判 pristine 走 forkIsPristine（含历史版本命中），不再只信 origin.sourceSha
       // ——只信记账会让"内容曾追平过但记账落后"的 fork 永久冻结（见函数注释）。
       if (!forkIsPristine(forkSkill, sourceSkill)) continue
@@ -149,10 +169,16 @@ export function createSkillsStore(file, {
         : sourceSkill.layer.startsWith('org:')
           ? `公司部门层·${sourceSkill.layer.slice(4)}`
           : '共享'
-      const content = buildForkContent(sourceSkill, layerLabel, {
-        copiedAt: forkSkill.addedAt,
-        syncedAt: new Date().toISOString(),
-      })
+      const content = forkSkill.origin.type === 'share'
+        ? buildShareContent(sourceSkill, {
+            sharedBy: forkSkill.origin.sharedBy || '',
+            copiedAt: forkSkill.addedAt,
+            syncedAt: new Date().toISOString(),
+          })
+        : buildForkContent(sourceSkill, layerLabel, {
+            copiedAt: forkSkill.addedAt,
+            syncedAt: new Date().toISOString(),
+          })
       forkSkill.content = content
       forkSkill.sha256 = sha256Text(content)
       forkSkill.size = Buffer.byteLength(content, 'utf8')
@@ -279,8 +305,9 @@ export function createSkillsStore(file, {
       skill.updatedAt = new Date().toISOString()
     }
     // 共享层保留历史 sha：fork 的 pristine 判定要靠它（见 forkIsPristine）。
-    // 只对 platform/org 记——user 层是终点，没人 fork 它。
-    if (lay.kind !== 'user') {
+    // platform/org 恒记；user 层默认是终点——但一旦有存活的 share（H-0028），
+    // 它就是别人副本的上游，同样要记历史，否则接收方的跟随会被"记账落后"冻死。
+    if (lay.kind !== 'user' || hasLiveShares(key)) {
       const prior = Array.isArray(current?.shaHistory) ? current.shaHistory : []
       const merged = current && current.sha256 !== skill.sha256 ? [current.sha256, ...prior] : prior
       const seen = new Set()
@@ -290,7 +317,7 @@ export function createSkillsStore(file, {
       await revisionStore.capture(key, current, revisionMeta || {})
     }
     data.skills[key] = skill
-    const followedForks = current && current.sha256 !== skill.sha256 && lay.kind !== 'user'
+    const followedForks = current && current.sha256 !== skill.sha256 && (lay.kind !== 'user' || hasLiveShares(key))
       ? refreshPristineForks(key, skill)
       : 0
     await save()
@@ -462,6 +489,193 @@ export function createSkillsStore(file, {
     await save()
     log('skill removed', key)
     return { ok: true }
+  }
+
+  // ── H-0028 指定用户分享（个人 L2 → 指定同事 L2）────────────────
+  //
+  // 需求五要素落点：可见范围=share 记录的 toUid；审批=接收方 shareDecide；
+  // 版本=sourceSha + shaHistory 跟随；签名=全链 sha256；审计=记录不删 + events。
+
+  /** share 副本的来源注释（与 fork 注释同结构，stripForkNote 两种都能剥）。 */
+  function buildShareContent(src, { sharedBy = '', copiedAt = new Date().toISOString(), syncedAt = '' } = {}) {
+    const copiedLabel = new Date(copiedAt).toISOString().slice(0, 16).replace('T', ' ')
+    const syncedLabel = syncedAt
+      ? ` · 最近同步: ${new Date(syncedAt).toISOString().slice(0, 16).replace('T', ' ')}`
+      : ''
+    const note = `<!--
+来自 H 平台同事分享「${src.name}」（分享者 ${sharedBy}）
+原版 sha256: ${src.sha256.slice(0, 12)} · 接受时间: ${copiedLabel}${syncedLabel}
+这是你的个人副本：未修改时自动跟随分享者的更新，分享者撤回时会被移除；
+一旦修改正文即停止自动同步，撤回时你的修改版会被保留。
+-->
+`
+    const m = src.content.match(FRONTMATTER_RE)
+    if (m) {
+      const cut = m[0].length
+      return src.content.slice(0, cut) + note + src.content.slice(cut)
+    }
+    return note + src.content
+  }
+
+  /**
+   * 发起分享：只能分享自己的 L2；离开本人沙箱即共享语义，必须过共享隐私门
+   * （user 层入库时刻意不过这道门——风险自担只对本人成立，分享打破了它）。
+   * pending 期间幂等；终态（rejected/revoked）记录重新发起时复位为 pending，
+   * events 追加保留全史。
+   */
+  async function shareCreate({ sourceKey, toUid, sharedBy }) {
+    const src = has(sourceKey) ? data.skills[sourceKey] : null
+    if (!src) return { ok: false, error: '该 skill 不存在（可能已被移除，刷新页面）' }
+    if (src.layer !== `user:${sharedBy}`) return { ok: false, error: '只能分享你自己的个人 skill' }
+    const to = String(toUid || '').trim()
+    if (!to) return { ok: false, error: '缺少分享对象' }
+    if (to === sharedBy) return { ok: false, error: '不能分享给自己' }
+    const privacy = scanSharedSkillContent(src.content, sharedPrivacyPatterns)
+    if (!privacy.ok) {
+      return { ok: false, error: `隐私扫描未通过（分享会让内容离开你的沙箱）：${privacy.hits.join('、')}` }
+    }
+    const id = `${sharedBy}:${to}:${src.name}`
+    const now = new Date().toISOString()
+    const existing = hasShare(id) ? data.shares[id] : null
+    if (existing && existing.status === 'pending') return { ok: true, share: existing }
+    if (existing && existing.status === 'accepted') {
+      return { ok: false, error: '对方已接受过这次分享（更新会自动跟随，无需重发）' }
+    }
+    const share = existing || {
+      id,
+      sourceKey,
+      name: src.name,
+      fromUid: sharedBy,
+      toUid: to,
+      createdAt: now,
+      events: [],
+    }
+    share.status = 'pending'
+    share.sourceSha = src.sha256
+    share.events.push({ type: 'created', at: now })
+    data.shares[id] = share
+    await save()
+    log('skill share created', id, src.sha256.slice(0, 8))
+    return { ok: true, share }
+  }
+
+  function shareGet(id) {
+    return hasShare(id) ? data.shares[id] : null
+  }
+
+  /** 接收方审批：accept 建副本（同名 fail-closed，绝不遮蔽既有 skill）；reject 只流转。 */
+  async function shareDecide({ id, toUid, accept }) {
+    const share = hasShare(id) ? data.shares[id] : null
+    if (!share) return { ok: false, error: '分享不存在（可能已被撤回，刷新页面）' }
+    if (share.toUid !== toUid) return { ok: false, error: '只能处理分享给你的条目' }
+    if (share.status !== 'pending') return { ok: false, error: `该分享已处理（${share.status}）` }
+    const now = new Date().toISOString()
+    if (!accept) {
+      share.status = 'rejected'
+      share.decidedAt = now
+      share.events.push({ type: 'rejected', at: now })
+      await save()
+      log('skill share rejected', id)
+      return { ok: true, share }
+    }
+    const src = has(share.sourceKey) ? data.skills[share.sourceKey] : null
+    if (!src) return { ok: false, error: '源 skill 已被删除，该分享失效' }
+    const newKey = `user:${toUid}/${share.name}`
+    if (has(newKey)) {
+      // H-0083 教训：同名静默遮蔽是劫持通道。fail closed，提案保持 pending。
+      return { ok: false, error: `你已有同名 skill「${share.name}」，接受会互相遮蔽——先改名或移除再接受` }
+    }
+    const mine = Object.keys(data.skills).filter((k) => k.startsWith(`user:${toUid}/`))
+    if (mine.length >= MAX_USER_SKILLS) {
+      return { ok: false, error: `个人 skills 已达上限 ${MAX_USER_SKILLS} 个，先移除一些` }
+    }
+    const content = buildShareContent(src, { sharedBy: share.fromUid, copiedAt: now })
+    const buf = Buffer.from(content, 'utf8')
+    data.skills[newKey] = {
+      name: share.name,
+      url: src.url,
+      layer: `user:${toUid}`,
+      content,
+      sha256: crypto.createHash('sha256').update(buf).digest('hex'),
+      size: buf.length,
+      status: 'active',
+      description: src.description || '',
+      summaryZh: src.summaryZh || '',
+      origin: {
+        type: 'share',
+        sourceUrl: share.sourceKey,
+        sourceSha: src.sha256,
+        sharedBy: share.fromUid,
+        tracking: 'pristine',
+      },
+      createdBy: String(toUid).slice(0, 64),
+      addedAt: now,
+      installedAt: null,
+      installedSha: null,
+    }
+    share.status = 'accepted'
+    share.sourceSha = src.sha256
+    share.decidedAt = now
+    share.events.push({ type: 'accepted', at: now })
+    await save()
+    log('skill share accepted', id, '→', newKey)
+    return { ok: true, share, key: newKey }
+  }
+
+  /**
+   * 发布者撤回：pending 直接作废；accepted 时未修改副本移除（sync 随之清沙箱），
+   * 接收者改过的副本保留并断开跟随（审计标 keptModified）——不销毁别人的劳动。
+   */
+  async function shareRevoke({ id, fromUid }) {
+    const share = hasShare(id) ? data.shares[id] : null
+    if (!share) return { ok: false, error: '分享不存在' }
+    if (share.fromUid !== fromUid) return { ok: false, error: '只能撤回你自己发起的分享' }
+    if (!['pending', 'accepted'].includes(share.status)) {
+      return { ok: false, error: `该分享已结束（${share.status}）` }
+    }
+    const now = new Date().toISOString()
+    let keptModified = false
+    const copyKey = `user:${share.toUid}/${share.name}`
+    const copy = has(copyKey) ? data.skills[copyKey] : null
+    // 认领校验：只动"这次分享装出去的"副本，接收者自建的同名与他人分享的不碰
+    if (copy && copy.origin?.type === 'share' && copy.origin.sharedBy === fromUid) {
+      const src = has(share.sourceKey) ? data.skills[share.sourceKey] : null
+      const pristine = src ? forkIsPristine(copy, src) : false
+      if (pristine) {
+        delete data.skills[copyKey]
+        log('skill share copy removed', id, copyKey)
+      } else {
+        keptModified = true
+        copy.origin = { ...copy.origin, tracking: 'detached' }
+        log('skill share copy kept (modified)', id, copyKey)
+      }
+    }
+    share.status = 'revoked'
+    share.revokedAt = now
+    share.events.push({ type: 'revoked', at: now, keptModified })
+    await save()
+    return { ok: true, share, keptModified }
+  }
+
+  /** 双视角列表（不含正文）。copyPresent=接收方副本当前是否还在（诚实展示）。 */
+  function shareList({ uid }) {
+    const brief = (s) => ({
+      id: s.id,
+      name: s.name,
+      fromUid: s.fromUid,
+      toUid: s.toUid,
+      status: s.status,
+      sourceSha: s.sourceSha,
+      createdAt: s.createdAt,
+      decidedAt: s.decidedAt || null,
+      revokedAt: s.revokedAt || null,
+      copyPresent: has(`user:${s.toUid}/${s.name}`),
+    })
+    const all = Object.values(data.shares)
+    return {
+      outgoing: all.filter((s) => s.fromUid === uid).map(brief),
+      incoming: all.filter((s) => s.toUid === uid).map(brief),
+    }
   }
 
   /** org 层双审批第二步：批准后才对执行面可见。 */
@@ -727,5 +941,5 @@ export function createSkillsStore(file, {
     return { ok: true }
   }
 
-  return { load, list, get, add, addContent, upsertContent, fork, remove, markInstalled, approve, setSummary, resolveMarketUrl, resolveImportUrl, claudeSkillsCatalog, verifyClaudeSkill }
+  return { load, list, get, add, addContent, upsertContent, fork, remove, markInstalled, approve, setSummary, resolveMarketUrl, resolveImportUrl, claudeSkillsCatalog, verifyClaudeSkill, shareCreate, shareGet, shareDecide, shareRevoke, shareList }
 }

@@ -291,6 +291,8 @@ export const ARCHITECTURE_ROUTES = Object.freeze([
   route('POST', '/api/memory-op', 'memory-system', '用户后台提交记忆编辑操作。'),
   route('GET', '/api/skill-search', 'skills-system', '用户后台检索 Skills。'),
   route('GET', '/api/skill-content', 'skills-system', '用户后台读取 Skill 内容。'),
+  route('GET', '/api/skill-shares', 'skills-system', 'H-0028 分享双视角列表（收件箱 + 发出管理）。'),
+  route('GET', '/api/share-targets', 'skills-system', 'H-0028 可分享对象（同部门已激活同事）。'),
   route('GET', '/api/skill-revisions', 'skills-system', '用户后台读取自己的 Skill 版本历史。'),
   route('POST', '/api/skill', 'skills-system', '用户后台安装或管理自己的 Skill。'),
 ])

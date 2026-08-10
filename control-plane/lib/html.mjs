@@ -4268,6 +4268,7 @@ export function dashboardPage(user, extras = {}) {
 <button class="btn ghost sm" onclick="svOpen('${keyj}','${escapeHtml(s.name)}')" title="看看它让助手怎么做事">查看</button>${
             mine
               ? `<button class="btn ghost sm" onclick="editMySummary('${keyj}')">简介</button>
+<button class="btn ghost sm" onclick="shareSkill('${keyj}','${escapeHtml(s.name)}')" title="分享给同部门同事，对方确认后生效">分享</button>
 <button class="btn danger sm" onclick="rmMySkill('${keyj}')">移除</button>`
               : `<button class="btn ghost sm" onclick="forkSkill('${keyj}','${escapeHtml(s.name)}')"${shadowed ? ' disabled title="你已有同名副本"' : ''}><span class="lbl-full">复制到我的</span><span class="lbl-sm">复制</span></button>`
           }</div></td>`,
@@ -4474,7 +4475,11 @@ ${shellPane('skills', {
     title: `Skills（${allRows.length}）`,
     desc: '共享的自动可用；「复制到我的」会生成带来源注释的个人副本，可自行调整，同名时你的副本优先生效。安全扫描后约 1 分钟同步，个人层上限 50 个。',
     actions: `<button class="btn sm" onclick="mkOpen()">${I.plus} 添加</button>`,
-    body: `<div class="card" style="padding:16px 20px">${userTable}</div>`,
+    // H-0028：收件箱（同事分享待处理）在表格上方——要行动的信息不能折叠在下面；
+    // 发出管理在表格下方。两个容器都由 loadShares() 动态填充，无内容时不占位。
+    body: `<div id="shareInbox"></div>
+<div class="card" style="padding:16px 20px">${userTable}</div>
+<div id="shareOut"></div>`,
   })}
 
 ${shellPane('schedule', {
@@ -4671,12 +4676,11 @@ ${SKILL_VIEW_CSS}</style>
 
 <script>
 let pollTimer = null
-async function api(path, body) {
-  const res = await fetch(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {}),
-  })
+async function api(path, body, method) {
+  const m = method || 'POST'
+  const res = await fetch(path, m === 'GET'
+    ? undefined
+    : { method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
   if (res.status === 401) { location.href = '/'; throw new Error('未登录') }
   return res.json()
 }
@@ -4908,6 +4912,89 @@ async function forkSkill(key, name) {
   if (r.ok) location.reload()
   else alert(r.error || '复制失败')
 }
+// ── H-0028 指定用户分享 ──────────────────────────────────────
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  })
+}
+async function shareSkill(key, name) {
+  const t = await api('/api/share-targets', null, 'GET')
+  if (!t.ok) { alert(t.error || '无法读取同事列表'); return }
+  if (!t.targets.length) { alert('暂无可分享的同部门同事（部门未认领时不可分享）'); return }
+  const old = document.getElementById('shareDlg')
+  if (old) old.remove()
+  const wrap = document.createElement('div')
+  wrap.id = 'shareDlg'
+  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000;display:flex;align-items:center;justify-content:center'
+  const rows = t.targets.map(function (x) {
+    return '<label style="display:flex;gap:8px;align-items:center;padding:7px 4px;cursor:pointer"><input type="radio" name="shareTo" value="' + esc(x.uid) + '"><span>' + esc(x.name) + '</span></label>'
+  }).join('')
+  wrap.innerHTML = '<div style="background:var(--bg-1,#fff);color:inherit;border-radius:12px;max-width:340px;width:92%;padding:18px 20px;max-height:70vh;overflow:auto">'
+    + '<b>分享「' + esc(name) + '」给同事</b>'
+    + '<div class="tiny" style="margin:6px 0 10px;opacity:.75">对方在自己后台确认后生效；你更新时对方未修改的副本自动跟随，也可随时撤回。内容会先过隐私扫描。</div>'
+    + rows
+    + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">'
+    + '<button class="btn ghost sm" onclick="document.getElementById(&quot;shareDlg&quot;).remove()">取消</button>'
+    + '<button class="btn sm" id="shareGo">分享</button></div></div>'
+  document.body.appendChild(wrap)
+  document.getElementById('shareGo').onclick = async function () {
+    const sel = wrap.querySelector('input[name=shareTo]:checked')
+    if (!sel) { alert('先选一位同事'); return }
+    const r = await api('/api/skill', { action: 'share', key: key, toUid: sel.value })
+    if (r.ok) { wrap.remove(); alert('已发出，等对方确认'); loadShares() }
+    else alert(r.error || '分享失败')
+  }
+}
+async function shareDecideUi(id, accept) {
+  if (!accept && !confirm('拒绝这次分享？')) return
+  const r = await api('/api/skill', { action: 'share-decide', id: id, accept: accept })
+  if (r.ok) location.reload()
+  else alert(r.error || '操作失败')
+}
+async function shareRevokeUi(id, name) {
+  if (!confirm('撤回「' + name + '」的分享？对方未修改的副本会被移除；改过的会保留但不再跟随你的更新。')) return
+  const r = await api('/api/skill', { action: 'share-revoke', id: id })
+  if (r.ok) loadShares()
+  else alert(r.error || '撤回失败')
+}
+async function loadShares() {
+  const inbox = document.getElementById('shareInbox')
+  const out = document.getElementById('shareOut')
+  if (!inbox || !out) return
+  const r = await api('/api/skill-shares', null, 'GET')
+  if (!r.ok) return
+  const pend = (r.incoming || []).filter(function (s) { return s.status === 'pending' })
+  inbox.innerHTML = pend.length
+    ? '<div class="card" style="padding:14px 20px;margin-bottom:14px;border-left:3px solid var(--accent,#3b82f6)">'
+      + '<div class="sect-t">同事分享待确认（' + pend.length + '）</div>'
+      + pend.map(function (s) {
+        return '<div style="display:flex;gap:10px;align-items:center;padding:7px 0;flex-wrap:wrap">'
+          + '<b>' + esc(s.name) + '</b><span class="tiny" style="opacity:.75">来自 ' + esc(s.fromName) + '</span>'
+          + '<span style="flex:1"></span>'
+          + '<button class="btn sm" onclick="shareDecideUi(&quot;' + esc(s.id) + '&quot;,true)">接受</button>'
+          + '<button class="btn ghost sm" onclick="shareDecideUi(&quot;' + esc(s.id) + '&quot;,false)">拒绝</button></div>'
+      }).join('') + '</div>'
+    : ''
+  const mineOut = (r.outgoing || []).filter(function (s) { return s.status !== 'rejected' })
+  const stLabel = { pending: '待确认', accepted: '对方使用中', revoked: '已撤回' }
+  out.innerHTML = mineOut.length
+    ? '<div class="card" style="padding:14px 20px;margin-top:14px">'
+      + '<div class="sect-t">我发出的分享（' + mineOut.length + '）</div>'
+      + mineOut.map(function (s) {
+        const st = stLabel[s.status] || s.status
+        const note = s.status === 'accepted' && !s.copyPresent ? '（对方已移除副本）' : s.status === 'revoked' && s.copyPresent ? '（对方保留了修改版）' : ''
+        return '<div style="display:flex;gap:10px;align-items:center;padding:7px 0;flex-wrap:wrap">'
+          + '<b>' + esc(s.name) + '</b><span class="tiny" style="opacity:.75">给 ' + esc(s.toName) + ' · ' + esc(st) + esc(note) + '</span>'
+          + '<span style="flex:1"></span>'
+          + (s.status === 'pending' || s.status === 'accepted'
+            ? '<button class="btn ghost sm" onclick="shareRevokeUi(&quot;' + esc(s.id) + '&quot;,&quot;' + esc(s.name) + '&quot;)">撤回</button>'
+            : '')
+          + '</div>'
+      }).join('') + '</div>'
+    : ''
+}
+loadShares()
 ${SKILLS_TABLE_JS}
 ${MEMORY_JS}
 ${shellTabJs(['overview', 'memory', 'profile', 'skills', 'schedule', 'runtime'])}

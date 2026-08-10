@@ -986,3 +986,26 @@ test('H-0065：记忆新建有 AI 自动档，UI 消费 classifySource 徽章', 
   // 新建重置为自动档（空三元组），不再是钉死的 long/semantic/fact
   assert.ok(html.includes("MEM_META={lifecycle:'',cognitiveType:'',kind:''"), '新建默认必须是自动档')
 })
+
+test('H-0028：分享链三跳齐备——UI 容器/动作 → 路由 → store（漏任一跳=功能静默残缺）', async () => {
+  const { readFile } = await import('node:fs/promises')
+  // 跳 1 · UI：收件箱与发出管理容器 + 加载器 + 三个动作入口
+  assert.ok(DASH.includes('id="shareInbox"'), 'skills 面板必须有收件箱容器')
+  assert.ok(DASH.includes('id="shareOut"'), 'skills 面板必须有发出管理容器')
+  assert.ok(DASH.includes('loadShares()'), '页面必须主动加载分享状态')
+  assert.ok(DASH.includes("shareSkill('"), '自己的 skill 条目必须有分享入口')
+  assert.ok(DASH.includes("action: 'share-decide'"), '收件箱必须能接受/拒绝')
+  assert.ok(DASH.includes("action: 'share-revoke'"), '发出管理必须能撤回')
+  // 跳 2 · 路由：会话身份绑定 + 同部门范围 + 双视角列表与选人接口
+  const server = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
+  assert.ok(server.includes("body.action === 'share'"), '路由必须有 share 动作')
+  assert.ok(server.includes('只能分享给同部门同事'), '分享范围必须限同部门')
+  assert.ok(server.includes("p === '/api/skill-shares'"), '必须有双视角列表路由')
+  assert.ok(server.includes("p === '/api/share-targets'"), '必须有选人路由')
+  // 跳 3 · store：领域动作 + share 副本纳入 pristine 跟随 + 撤回走 pristine 判定
+  const store = await readFile(new URL('../lib/skills-store.mjs', import.meta.url), 'utf8')
+  assert.ok(store.includes('async function shareCreate'), 'store 必须有 shareCreate')
+  assert.ok(store.includes("['fork', 'share'].includes"), 'share 副本必须纳入 pristine 跟随')
+  assert.ok(store.includes('来自 H 平台同事分享'), 'share 注释文案必须存在且可被 stripForkNote 剥离')
+  assert.ok(/stripForkNote[\s\S]{0,400}来自 H 平台同事分享/.test(store), 'stripForkNote 必须兼容 share 注释')
+})

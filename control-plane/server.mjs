@@ -2962,6 +2962,32 @@ async function main() {
           const r = await marketSearch(url.searchParams.get('q'), log, skillsStore)
           return json(res, r.ok ? 200 : r.code, r)
         }
+        // H-0028：分享双视角列表（收件箱 + 发出管理）。显示名服务端补齐，
+        // 不把 users 全表暴露给前端。
+        if (req.method === 'GET' && p === '/api/skill-shares') {
+          const lists = skillsStore.shareList({ uid })
+          const nameOf = (u2) => {
+            const rec = store.get(u2)
+            return rec?.realName || rec?.name || u2
+          }
+          const dress = (s) => ({ ...s, fromName: nameOf(s.fromUid), toName: nameOf(s.toUid) })
+          return json(res, 200, {
+            ok: true,
+            outgoing: lists.outgoing.map(dress),
+            incoming: lists.incoming.map(dress),
+          })
+        }
+        // H-0028：可分享对象 = 同部门已激活同事（隐私保守：不暴露全员名单）。
+        if (req.method === 'GET' && p === '/api/share-targets') {
+          const mine = store.get(uid)
+          const targets = !mine?.org
+            ? []
+            : store
+                .list()
+                .filter((u2) => u2.active && u2.appId && u2.uid !== uid && u2.org === mine.org)
+                .map((u2) => ({ uid: u2.uid, name: u2.realName || u2.name || u2.uid }))
+          return json(res, 200, { ok: true, targets, orgLabel: mine?.orgLabel || '' })
+        }
         /**
          * H-P4.1 · skill 正文只读。
          *
@@ -3132,6 +3158,40 @@ async function main() {
               layerLabel: src.layer === 'platform' ? '系统全局层' : `公司部门层·${src.layer.slice(4)}`,
             })
             return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, name: r.skill.name } : r)
+          }
+          // ── H-0028 指定用户分享：发起 / 接收方审批 / 撤回 ──────────
+          // 领域校验在 store（自分享/越权/同名 fail-closed/隐私门），路由只做
+          // 会话身份绑定与分享范围（同部门）——身份一律取会话 uid，永不信 body。
+          if (body.action === 'share') {
+            const srcKey = String(body.key || '')
+            if (!srcKey.startsWith(`user:${uid}/`)) {
+              return json(res, 403, { ok: false, error: '只能分享你自己的 skill' })
+            }
+            const toUid = String(body.toUid || '').trim()
+            const target = store.get(toUid)
+            if (!target || !target.active) {
+              return json(res, 400, { ok: false, error: '分享对象不存在或未激活' })
+            }
+            if (!user.org || target.org !== user.org) {
+              return json(res, 403, { ok: false, error: '只能分享给同部门同事' })
+            }
+            const r = await skillsStore.shareCreate({ sourceKey: srcKey, toUid, sharedBy: uid })
+            if (r.ok) log('skill share create', uid, '→', toUid, srcKey)
+            return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, share: r.share } : r)
+          }
+          if (body.action === 'share-decide') {
+            const r = await skillsStore.shareDecide({
+              id: String(body.id || ''),
+              toUid: uid,
+              accept: Boolean(body.accept),
+            })
+            if (r.ok) log('skill share decide', uid, String(body.id || ''), body.accept ? 'accept' : 'reject')
+            return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, share: r.share } : r)
+          }
+          if (body.action === 'share-revoke') {
+            const r = await skillsStore.shareRevoke({ id: String(body.id || ''), fromUid: uid })
+            if (r.ok) log('skill share revoke', uid, String(body.id || ''), r.keptModified ? 'kept-modified' : 'removed')
+            return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, share: r.share, keptModified: r.keptModified } : r)
           }
           if (body.action === 'rollback') {
             const key = String(body.key || '')
