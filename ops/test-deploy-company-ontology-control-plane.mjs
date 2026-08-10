@@ -7,9 +7,9 @@ const acceptanceUrl = new URL('./company-ontology-whitebox-acceptance.js', impor
 
 test('Goal 6 发布脚本允许 h-control 穿透暂存目录且不暴露密码文件', async () => {
   const source = await readFile(scriptUrl, 'utf8')
-  assert.match(source, /^CURRENT_VERSION=v1\.56\.0$/m)
-  assert.match(source, /^TARGET_VERSION=v1\.56\.1$/m)
-  assert.match(source, /docs\/rollbacks\/2026-08-10-company-ontology-uat-fix-v1561\.md/)
+  assert.match(source, /^CURRENT_VERSION=v1\.56\.1$/m)
+  assert.match(source, /^TARGET_VERSION=v1\.56\.2$/m)
+  assert.match(source, /docs\/rollbacks\/2026-08-10-company-ontology-uat-fix-v1562\.md/)
   assert.match(source, /chown root:h-control "\$staging_root"/)
   assert.match(source, /chmod 750 "\$staging_root"/)
   assert.match(source, /secret_file=\$staging_root\/admin-password/)
@@ -103,7 +103,7 @@ test('浏览器验收覆盖 Goal 6 真值、完整组件和连线分层', async 
   assert.match(source, /runtimeTruth\.outbox === String\(status\.components\.action\.deliveryOutbox\)/)
 })
 
-test('浏览器验收只接受 v1.56.1 UAT 修复版本', async () => {
+test('浏览器验收只接受 v1.56.2 UAT 修复版本', async () => {
   const source = await readFile(new URL('./accept-company-ontology-whitebox.sh', import.meta.url), 'utf8')
-  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.56\.1/)
+  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.56\.2/)
 })

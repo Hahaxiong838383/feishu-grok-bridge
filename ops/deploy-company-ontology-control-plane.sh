@@ -6,8 +6,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST=${H_CONTROL_HOST:-aliyun-hk}
 REQUIRED_BASE_COMMIT=e113f5dc95f835158d268bb4befcc78bc4bb111d
 SOURCE_COMMIT=${H_CONTROL_SOURCE_COMMIT:-}
-CURRENT_VERSION=v1.56.0
-TARGET_VERSION=v1.56.1
+CURRENT_VERSION=v1.56.1
+TARGET_VERSION=v1.56.2
 PUBLIC_BASE_URL=${H_CONTROL_PUBLIC_BASE_URL:-https://ai.kidshub.cn}
 PASSWORD_RTF=${H_ADMIN_PASSWORD_RTF:-}
 MODE=${1:-check}
@@ -35,7 +35,7 @@ LOCAL_RELEASE_FILES=(
   ops/accept-company-ontology-whitebox.sh
   ops/company-ontology-whitebox-acceptance.js
   package.json
-  docs/rollbacks/2026-08-10-company-ontology-uat-fix-v1561.md
+  docs/rollbacks/2026-08-10-company-ontology-uat-fix-v1562.md
 )
 
 die() {
@@ -123,7 +123,7 @@ check_public_baseline() {
 run_check() (
   local secret_file archive
   secret_file=$(mktemp /tmp/h-control-admin-password.XXXXXX)
-  archive=$(mktemp /tmp/h-control-v1550.XXXXXX.tar.gz)
+  archive=$(mktemp /tmp/h-control-v1562.XXXXXX.tar.gz)
   trap 'rm -f "$secret_file" "$archive"' EXIT HUP INT TERM
   check_local_release
   extract_password "$secret_file"
@@ -141,8 +141,8 @@ run_apply() {
   run_check
 
   local run_id work_dir cleanup_command archive secret_file remote_dir
-  run_id=$(date +%Y%m%d-%H%M%S)-goal6-v1550
-  work_dir=$(mktemp -d /tmp/h-control-v1550.XXXXXX)
+  run_id=$(date +%Y%m%d-%H%M%S)-goal6-v1562
+  work_dir=$(mktemp -d /tmp/h-control-v1562.XXXXXX)
   archive=$work_dir/control-plane.tar.gz
   secret_file=$work_dir/admin-password
   remote_dir=/srv/h-control/staging/$run_id
