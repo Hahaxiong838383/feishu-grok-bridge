@@ -114,3 +114,39 @@ test('overview routes do not reuse the same visible corridor', () => {
     }
   }
 })
+
+test('overview routes keep parallel lanes visually separated', () => {
+  const segments = COMPANY_WHITEBOX_OVERVIEW_ROUTES.flatMap((edge) => edge.points.slice(1).map((end, index) => {
+    const start = edge.points[index]
+    const vertical = start[0] === end[0]
+    return {
+      edge: `${edge.from}:${edge.to}`,
+      orientation: vertical ? 'vertical' : 'horizontal',
+      fixed: vertical ? start[0] : start[1],
+      start: vertical ? Math.min(start[1], end[1]) : Math.min(start[0], end[0]),
+      end: vertical ? Math.max(start[1], end[1]) : Math.max(start[0], end[0]),
+    }
+  }))
+  for (let leftIndex = 0; leftIndex < segments.length; leftIndex += 1) {
+    const left = segments[leftIndex]
+    for (let rightIndex = leftIndex + 1; rightIndex < segments.length; rightIndex += 1) {
+      const right = segments[rightIndex]
+      if (left.edge === right.edge || left.orientation !== right.orientation) continue
+      const overlap = Math.min(left.end, right.end) - Math.max(left.start, right.start)
+      if (overlap <= 24) continue
+      assert.ok(
+        Math.abs(left.fixed - right.fixed) >= 12,
+        `${left.edge} and ${right.edge} run only ${Math.abs(left.fixed - right.fixed)}px apart for ${overlap}px`,
+      )
+    }
+  }
+})
+
+test('overview renders all halos below all colored lines so crossings stay visible', () => {
+  const script = companyOntologyWhiteboxScript()
+  assert.match(script, /function wbInstallEdgeHalos\(root\)/)
+  assert.match(script, /svg\.insertBefore\(halos,defs\?defs\.nextSibling:svg\.firstChild\)/)
+  assert.match(script, /function wbBindNodes\(root\)\{wbInstallEdgeHalos\(root\)/)
+  assert.doesNotMatch(script, /class="wb-edge-group"[^\n]+class="wb-edge-halo"/)
+  assert.match(script, /\.wb-edge-group,\.wb-edge-halo/)
+})

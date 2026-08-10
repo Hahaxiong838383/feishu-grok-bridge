@@ -89,7 +89,7 @@ export const COMPANY_WHITEBOX_EDGES = Object.freeze([
   ['practice', 'company-brain'],
 ])
 
-export const COMPANY_WHITEBOX_WORLD = Object.freeze({ width: 1900, height: 1100 })
+export const COMPANY_WHITEBOX_WORLD = Object.freeze({ width: 1900, height: 1150 })
 
 export const COMPANY_WHITEBOX_OVERVIEW_LAYOUT = Object.freeze({
   'company-bot': { x: 80, y: 105, w: 200, h: 86 },
@@ -117,10 +117,10 @@ export const COMPANY_WHITEBOX_OVERVIEW_LAYOUT = Object.freeze({
   'market-domain': { x: 1240, y: 850, w: 190, h: 86 },
   'action-gateway': { x: 1450, y: 475, w: 205, h: 108 },
   verification: { x: 1450, y: 675, w: 205, h: 108 },
-  registry: { x: 610, y: 995, w: 220, h: 88 },
-  'postgres-qdrant': { x: 850, y: 995, w: 220, h: 88 },
-  'architecture-contract': { x: 1090, y: 995, w: 220, h: 88 },
-  'capability-governance': { x: 1330, y: 995, w: 220, h: 88 },
+  registry: { x: 610, y: 1055, w: 220, h: 88 },
+  'postgres-qdrant': { x: 850, y: 1055, w: 220, h: 88 },
+  'architecture-contract': { x: 1090, y: 1055, w: 220, h: 88 },
+  'capability-governance': { x: 1330, y: 1055, w: 220, h: 88 },
   'company-brain': { x: 830, y: 348, w: 280, h: 62 },
 })
 
@@ -132,35 +132,35 @@ export const COMPANY_WHITEBOX_OVERVIEW_ROUTES = Object.freeze([
   route('h-lite', 'agent-core', 'blue', [[540, 148], [575, 148], [575, 182], [610, 182]]),
   route('work-case', 'agent-core', 'purple', [[540, 248], [575, 248], [575, 220], [610, 220]]),
   route('agent-core', 'authority', 'blue', [[830, 201], [900, 201]]),
-  route('authority', 'retrieval', 'blue', [[1010, 247], [1010, 315], [708, 315], [708, 545]]),
-  route('feishu-knowledge', 'retrieval', 'green', [[255, 433], [570, 433], [570, 597], [605, 597]]),
+  route('authority', 'retrieval', 'blue', [[1010, 247], [1010, 330], [708, 330], [708, 545]]),
+  route('feishu-knowledge', 'retrieval', 'green', [[255, 433], [540, 433], [540, 597], [605, 597]]),
   route('erp', 'erp-read-model', 'green', [[255, 553], [315, 553]]),
-  route('erp-read-model', 'domain-connector', 'green', [[535, 553], [575, 553], [575, 305], [1300, 305], [1300, 247]]),
+  route('erp-read-model', 'domain-connector', 'green', [[535, 553], [575, 553], [575, 290], [1300, 290], [1300, 247]]),
   route('social', 'market-read-model', 'green', [[255, 683], [315, 683]]),
-  route('market-read-model', 'domain-connector', 'green', [[535, 683], [585, 683], [585, 292], [1330, 292], [1330, 247]]),
-  route('domain-connector', 'operations-domain', 'green', [[1270, 247], [1270, 280], [1360, 280], [1360, 832], [1125, 832], [1125, 850]]),
-  route('domain-connector', 'market-domain', 'green', [[1340, 247], [1340, 267], [1375, 267], [1375, 842], [1335, 842], [1335, 850]]),
-  route('operations-domain', 'retrieval', 'green', [[1125, 936], [1125, 948], [575, 948], [575, 620], [605, 620]]),
-  route('market-domain', 'retrieval', 'green', [[1335, 936], [1335, 960], [587, 960], [587, 635], [605, 635]]),
-  route('retrieval', 'epistemic', 'blue', [[810, 597], [823, 597], [823, 497], [835, 497]]),
+  route('market-read-model', 'domain-connector', 'green', [[535, 683], [590, 683], [590, 305], [1330, 305], [1330, 247]]),
+  route('domain-connector', 'operations-domain', 'green', [[1270, 247], [1270, 260], [1360, 260], [1360, 834], [1125, 834], [1125, 850]]),
+  route('domain-connector', 'market-domain', 'green', [[1410, 247], [1410, 340], [1740, 340], [1740, 893], [1430, 893]]),
+  route('operations-domain', 'retrieval', 'green', [[1125, 936], [1125, 945], [545, 945], [545, 620], [605, 620]]),
+  route('market-domain', 'retrieval', 'green', [[1335, 936], [1335, 960], [575, 960], [575, 635], [605, 635]]),
+  route('retrieval', 'epistemic', 'blue', [[810, 597], [830, 597], [830, 497], [835, 497]]),
   route('epistemic', 'ontology-kernel', 'blue', [[1040, 497], [1090, 497]]),
   route('ontology-kernel', 'decision', 'purple', [[1192, 549], [1192, 710]]),
   route('decision', 'practice', 'purple', [[1090, 762], [1040, 762]]),
-  route('practice', 'action-gateway', 'purple', [[937, 814], [937, 825], [1388, 825], [1388, 529], [1450, 529]]),
+  route('practice', 'action-gateway', 'purple', [[937, 814], [937, 820], [1388, 820], [1388, 550], [1450, 550]]),
   route('action-gateway', 'verification', 'purple', [[1552, 583], [1552, 675]]),
-  route('verification', 'practice', 'green', [[1655, 729], [1680, 729], [1680, 975], [812, 975], [812, 790], [835, 790]]),
-  route('product-domain', 'ontology-kernel', 'soft', [[610, 893], [565, 893], [565, 420], [1160, 420], [1160, 445]]),
-  route('device', 'ontology-kernel', 'soft', [[915, 850], [915, 830], [1320, 830], [1320, 420], [1225, 420], [1225, 445]]),
+  route('verification', 'practice', 'green', [[1655, 729], [1680, 729], [1680, 978], [812, 978], [812, 790], [835, 790]]),
+  route('product-domain', 'ontology-kernel', 'soft', [[610, 893], [560, 893], [560, 430], [1160, 430], [1160, 445]]),
+  route('device', 'ontology-kernel', 'soft', [[915, 850], [915, 846], [1320, 846], [1320, 420], [1225, 420], [1225, 445]]),
   route('operating-model', 'company-brain', 'soft', [[1590, 247], [1590, 320], [1000, 320], [1000, 348]]),
-  route('registry', 'ontology-kernel', 'soft', [[720, 995], [720, 980], [1438, 980], [1438, 520], [1295, 520]]),
-  route('architecture-contract', 'registry', 'soft', [[1200, 995], [1200, 972], [760, 972], [760, 995]]),
-  route('capability-governance', 'architecture-contract', 'soft', [[1440, 995], [1440, 965], [1260, 965], [1260, 995]]),
-  route('postgres-qdrant', 'retrieval', 'soft', [[960, 995], [960, 968], [570, 968], [570, 610], [605, 610]]),
+  route('registry', 'ontology-kernel', 'soft', [[720, 1055], [720, 1048], [1435, 1048], [1435, 520], [1295, 520]]),
+  route('architecture-contract', 'registry', 'soft', [[1200, 1055], [1200, 1014], [760, 1014], [760, 1055]]),
+  route('capability-governance', 'architecture-contract', 'soft', [[1500, 1055], [1500, 996], [1280, 996], [1280, 1055]]),
+  route('postgres-qdrant', 'retrieval', 'soft', [[960, 1055], [960, 1032], [602, 1032], [602, 610], [605, 610]]),
   route('company-brain', 'h-engine', 'blue', [[1065, 410], [1065, 580]]),
-  route('epistemic', 'company-brain', 'soft', [[880, 445], [880, 425], [810, 425], [810, 379], [830, 379]]),
-  route('ontology-kernel', 'company-brain', 'soft', [[1245, 445], [1245, 425], [1130, 425], [1130, 379], [1110, 379]]),
-  route('decision', 'company-brain', 'soft', [[1295, 762], [1325, 762], [1325, 395], [1110, 395]]),
-  route('practice', 'company-brain', 'soft', [[835, 762], [822, 762], [822, 395], [830, 395]]),
+  route('epistemic', 'company-brain', 'soft', [[880, 445], [880, 418], [800, 418], [800, 379], [830, 379]]),
+  route('ontology-kernel', 'company-brain', 'soft', [[1245, 445], [1245, 405], [1130, 405], [1130, 379], [1110, 379]]),
+  route('decision', 'company-brain', 'soft', [[1295, 762], [1375, 762], [1375, 390], [1110, 390]]),
+  route('practice', 'company-brain', 'soft', [[835, 762], [815, 762], [815, 395], [830, 395]]),
 ])
 
 export function companyOntologyWhiteboxRegistry() {
@@ -283,7 +283,7 @@ export function companyOntologyWhiteboxStyles() {
 .wb-viewport{position:relative;height:760px;overflow:hidden;outline:none;cursor:default;background-color:var(--bg);background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px),linear-gradient(color-mix(in srgb,var(--line) 38%,transparent) 1px,transparent 1px),linear-gradient(90deg,color-mix(in srgb,var(--line) 38%,transparent) 1px,transparent 1px);background-size:80px 80px,80px 80px,16px 16px,16px 16px;overscroll-behavior:contain;touch-action:none;user-select:none}
 .wb-viewport:focus-visible{box-shadow:inset 0 0 0 2px #397cf5}
 .wb-viewport.is-panning{cursor:grabbing}
-.wb-world{position:absolute;left:0;top:0;width:1900px;height:1100px;transform-origin:0 0;will-change:transform}
+.wb-world{position:absolute;left:0;top:0;width:1900px;height:1150px;transform-origin:0 0;will-change:transform}
 .wb-world.is-focusing{transition:transform .38s cubic-bezier(.16,1,.3,1)}
 .wb-mode{position:absolute;inset:0;display:none}
 .wb-mode.on{display:block}
@@ -325,13 +325,14 @@ export function companyOntologyWhiteboxStyles() {
 .wb-domain-list{position:absolute;left:1585px;top:410px;width:225px;display:grid;gap:10px;z-index:3;pointer-events:none}
 .wb-domain{padding:13px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--panel) 88%,transparent)}
 .wb-domain b{display:block;font-size:10.5px}.wb-domain span{display:block;margin-top:4px;color:var(--muted);font-size:8.8px;line-height:1.45}
-.wb-overview-lines{position:absolute;inset:0;width:1900px;height:1100px;overflow:visible;pointer-events:none;z-index:5}
+.wb-overview-lines{position:absolute;inset:0;width:1900px;height:1150px;overflow:visible;pointer-events:none;z-index:5}
 .wb-edge-group{opacity:1;transition:opacity .2s}
 .wb-edge-halo{fill:none;stroke:color-mix(in srgb,var(--panel) 94%,transparent);stroke-width:10;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .wb-line{fill:none;stroke:color-mix(in srgb,var(--muted) 58%,transparent);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;marker-end:url(#wbArrow);vector-effect:non-scaling-stroke;transition:opacity .2s,stroke .2s,stroke-width .2s}
 .wb-line.blue{stroke:#4f7fc9;color:#4f7fc9}.wb-line.purple{stroke:#7659c4;color:#7659c4}.wb-line.green{stroke:#3b9369;color:#3b9369}.wb-line.soft{color:color-mix(in srgb,var(--muted) 58%,transparent);stroke-dasharray:6 7;opacity:.72}
-.wb-edge-group.is-active .wb-line{stroke:#397cf5;stroke-width:3.4}.wb-edge-group.is-active .wb-edge-halo{stroke-width:13}
+.wb-edge-group.is-active .wb-line{stroke:#397cf5;stroke-width:3.4}.wb-edge-halo.is-active{stroke-width:13}
 .wb-edge-group.is-dim{opacity:.08}
+.wb-edge-halo.is-dim{opacity:.08}
 .wb-depth-scene{position:absolute;inset:0;overflow:hidden}
 .wb-depth-layout{position:absolute;left:52px;top:105px;width:1210px;height:735px}
 .wb-depth-stack{position:absolute;left:10px;top:0;width:1080px;height:710px}
@@ -389,7 +390,8 @@ function wbEsc(value){return String(value==null?'':value).replace(/[&<>"']/g,fun
 function wbNode(id){return WB_REGISTRY.nodes.find(function(item){return item.id===id})}
 function wbNodeMarkup(id,className,box){const item=wbNode(id);if(!item)return'';const style=box?' style="left:'+box.x+'px;top:'+box.y+'px;width:'+box.w+'px;height:'+box.h+'px"':'';return '<button type="button" class="wb-node '+(className||'')+'" data-wb-node="'+wbEsc(id)+'"'+style+' aria-label="查看 '+wbEsc(item.label)+' 详情"><span class="wb-node-head"><b>'+wbEsc(item.label)+'</b><span class="wb-build">已验收</span></span><span class="wb-node-tech">'+wbEsc(item.technicalName)+'</span><span class="wb-node-description">'+wbEsc(item.description)+'</span><span class="wb-runtime">等待实时状态</span></button>'}
 function wbEdgePath(points){return points.map(function(point,index){if(index===0)return'M'+point[0]+' '+point[1];const previous=points[index-1];return point[1]===previous[1]?'H'+point[0]:'V'+point[1]}).join(' ')}
-function wbEdgeMarkup(edge){const path=wbEdgePath(edge.points),route=edge.points.map(function(point){return point.join(',')}).join(' ');return '<g class="wb-edge-group" data-wb-from="'+wbEsc(edge.from)+'" data-wb-to="'+wbEsc(edge.to)+'" data-wb-route="'+wbEsc(route)+'"><path class="wb-edge-halo" d="'+path+'"></path><path class="wb-line '+wbEsc(edge.tone||'')+'" d="'+path+'"></path></g>'}
+function wbEdgeMarkup(edge){const path=wbEdgePath(edge.points),route=edge.points.map(function(point){return point.join(',')}).join(' ');return '<g class="wb-edge-group" data-wb-from="'+wbEsc(edge.from)+'" data-wb-to="'+wbEsc(edge.to)+'" data-wb-route="'+wbEsc(route)+'"><path class="wb-line '+wbEsc(edge.tone||'')+'" d="'+path+'"></path></g>'}
+function wbInstallEdgeHalos(root){const svg=root.querySelector('.wb-overview-lines');if(!svg||svg.querySelector('.wb-edge-halo'))return;const defs=svg.querySelector('defs'),halos=document.createDocumentFragment();svg.querySelectorAll('.wb-edge-group').forEach(function(group){const line=group.querySelector('.wb-line');if(!line)return;const halo=line.cloneNode(false);halo.setAttribute('class','wb-edge-halo');halo.dataset.wbFrom=group.dataset.wbFrom;halo.dataset.wbTo=group.dataset.wbTo;halos.appendChild(halo)});svg.insertBefore(halos,defs?defs.nextSibling:svg.firstChild)}
 function wbBuildOverview(){const root=document.getElementById('wbOverview');if(!root)return;const nodeIds=['company-bot','goal-p2','h-lite','work-case','agent-core','authority','domain-connector','operating-model','feishu-knowledge','erp','erp-read-model','social','market-read-model','retrieval','epistemic','ontology-kernel','h-engine','practice','decision','product-domain','device','operations-domain','market-domain','action-gateway','verification','registry','postgres-qdrant','architecture-contract','capability-governance'],brain=WB_OVERVIEW_LAYOUT['company-brain'],brainStyle='left:'+brain.x+'px;top:'+brain.y+'px;width:'+brain.w+'px;height:'+brain.h+'px';root.innerHTML='<div class="wb-caption"><h3>Company Brain 中枢白盒</h3><p>领域只读事实经 Domain Connector 进入证据、Ontology、决策、实践与验证闭环。</p></div><div class="wb-legend"><span>蓝：证据与上下文</span><span>紫：决策与行动</span><span>绿：事实与验证</span><span>虚线：基础设施</span></div><div class="wb-overview-scene"><div class="wb-overview-band entry"><span class="wb-band-label">Entry & Orchestration</span><span class="wb-band-copy">员工入口、经营目标、领域接入与 Agent 编排</span></div><div class="wb-overview-band sources"><span class="wb-band-label">Operational World</span><span class="wb-band-copy">公司知识、ERP 与归一化市场事实</span></div><div class="wb-overview-band brain" data-wb-focus-node="company-brain"><span class="wb-band-label">Company Brain Core</span><span class="wb-band-copy">认识 → 本体 → 决策 → 实践</span></div><div class="wb-overview-band action"><span class="wb-band-label">Practice & Physical World</span><span class="wb-band-copy">领域对象、受控行动与结果回读</span></div><svg class="wb-overview-lines" viewBox="0 0 '+WB_WORLD.width+' '+WB_WORLD.height+'" aria-hidden="true"><defs><marker id="wbArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10z" fill="context-stroke"></path></marker></defs>'+WB_OVERVIEW_EDGES.map(wbEdgeMarkup).join('')+'</svg><button type="button" class="wb-brain-title" style="'+brainStyle+'" data-wb-node="company-brain" aria-label="查看 Company Brain Core 详情"><b>Company Brain Core</b><span>Evidence + Ontology + Decision + Practice</span></button>'+nodeIds.map(function(id){return wbNodeMarkup(id,'',WB_OVERVIEW_LAYOUT[id])}).join('')+'</div>';wbBindNodes(root)}
 function wbPlaneNodes(depth){return WB_REGISTRY.nodes.filter(function(item){return item.depth===depth&&item.id!=='company-brain'&&item.id!=='h-engine'}).slice(0,5)}
 function wbBuildDepth(){const root=document.getElementById('wbDepth');if(!root)return;let planes='';WB_REGISTRY.depthPlanes.forEach(function(plane){let body='<div class="wb-plane-label"><b>Z'+plane.depth+' · '+wbEsc(plane.label)+'</b><span>'+wbEsc(plane.description)+'</span></div>';if(plane.depth===2){body+='<button type="button" class="wb-plane-brain" data-wb-node="company-brain"><h4>Company Brain Core</h4><p>H 引擎是计算 Runtime；Evidence、Ontology、Decision 和 Practice 共同构成公司大脑。</p><div class="wb-plane-brain-grid"><span>Evidence & Epistemic</span><span>Ontology Kernel</span><span>Scenario & Decision</span><span>Practice & Learning</span></div></button>'}else{wbPlaneNodes(plane.depth).forEach(function(item){body+=wbNodeMarkup(item.id,'')})}planes+='<section class="wb-plane" data-depth="'+plane.depth+'">'+body+'</section>'});root.innerHTML='<div class="wb-caption"><h3>WorkCase 纵深诊断</h3><p>卡片与所属 Z 平面保持一致透视；左键选择，双指或右键移动观察视角。</p></div><div class="wb-legend"><span>X：业务分支</span><span>Y：责任层</span><span>Z：执行深度</span></div><div class="wb-depth-scene"><div class="wb-depth-layout"><div class="wb-depth-stack">'+planes+'</div></div><aside class="wb-trace-panel"><h4 data-wb-trace="title">当前 WorkCase</h4><p data-wb-trace="summary">等待实时 WorkCase</p><div class="wb-trace-list" data-wb-trace="stages"></div></aside></div>';wbBindNodes(root)}
@@ -419,8 +421,8 @@ function wbFacts(item){
 }
 function wbRelations(id){const result=[];WB_REGISTRY.edges.forEach(function(edge){if(edge.to===id)result.push({id:edge.from,prefix:'↑'});if(edge.from===id)result.push({id:edge.to,prefix:'↓'})});return result}
 function wbOpenDetail(id){const item=wbNode(id);if(!item)return;WB_SELECTED=id;WB_FOCUS_LOCKED=true;const drawer=document.getElementById('wbDrawer');drawer.classList.add('on');const set=function(name,value){const element=drawer.querySelector('[data-wb-detail="'+name+'"]');if(element)element.textContent=value};set('label',item.label);set('technicalName',item.technicalName);set('description',item.description);const build=drawer.querySelector('[data-wb-detail="build"]'),runtime=drawer.querySelector('[data-wb-detail="runtime"]'),done=wbBuildDone(item),state=wbRuntimeState(item);build.textContent=done?'已真实验收':'待完成';build.className='wb-badge '+(done?'accepted':'planned');runtime.textContent=wbRuntimeLabel(item);runtime.className='wb-badge runtime '+state;drawer.querySelector('[data-wb-detail="facts"]').innerHTML=wbFacts(item).map(function(pair){return'<dt>'+wbEsc(pair[0])+'</dt><dd>'+wbEsc(pair[1])+'</dd>'}).join('');drawer.querySelector('[data-wb-detail="relations"]').innerHTML=wbRelations(id).map(function(relation){const target=wbNode(relation.id);return'<button type="button" class="wb-relation" data-wb-related="'+wbEsc(relation.id)+'">'+relation.prefix+' '+wbEsc(target?target.label:relation.id)+'</button>'}).join('');drawer.querySelectorAll('[data-wb-related]').forEach(function(button){button.onclick=function(){wbOpenDetail(button.dataset.wbRelated)}});wbSyncFocusControl();wbApplySelection();requestAnimationFrame(function(){setTimeout(wbFocusSelected,30)})}
-function wbApplySelection(){const relations=new Set();if(WB_SELECTED){wbRelations(WB_SELECTED).forEach(function(relation){relations.add(relation.id)})}document.querySelectorAll('[data-wb-node],[data-wb-focus-node]').forEach(function(element){const id=element.dataset.wbNode||element.dataset.wbFocusNode;element.classList.toggle('is-selected',id===WB_SELECTED);element.classList.toggle('is-related',Boolean(WB_SELECTED&&relations.has(id)));element.classList.toggle('is-dim',Boolean(WB_SELECTED&&id!==WB_SELECTED&&!relations.has(id)))});document.querySelectorAll('.wb-edge-group').forEach(function(edge){const active=WB_SELECTED&&(edge.dataset.wbFrom===WB_SELECTED||edge.dataset.wbTo===WB_SELECTED);edge.classList.toggle('is-active',Boolean(active));edge.classList.toggle('is-dim',Boolean(WB_SELECTED&&!active))});document.querySelectorAll('.wb-plane').forEach(function(plane){if(WB_MODE!=='depth'||!WB_SELECTED){plane.classList.remove('is-dim');return}const selected=wbNode(WB_SELECTED),depth=selected&&selected.depth;plane.classList.toggle('is-dim',Number(plane.dataset.depth)!==Number(depth));plane.classList.toggle('is-active',Number(plane.dataset.depth)===Number(depth))})}
-function wbBindNodes(root){root.querySelectorAll('[data-wb-node]').forEach(function(element){const id=element.dataset.wbNode;element.addEventListener('click',function(event){if(event.button!==0)return;event.stopPropagation();wbOpenDetail(id)});element.addEventListener('dblclick',function(event){event.preventDefault();event.stopPropagation();wbOpenDetail(id)})});wbUpdateNodeStates()}
+function wbApplySelection(){const relations=new Set();if(WB_SELECTED){wbRelations(WB_SELECTED).forEach(function(relation){relations.add(relation.id)})}document.querySelectorAll('[data-wb-node],[data-wb-focus-node]').forEach(function(element){const id=element.dataset.wbNode||element.dataset.wbFocusNode;element.classList.toggle('is-selected',id===WB_SELECTED);element.classList.toggle('is-related',Boolean(WB_SELECTED&&relations.has(id)));element.classList.toggle('is-dim',Boolean(WB_SELECTED&&id!==WB_SELECTED&&!relations.has(id)))});document.querySelectorAll('.wb-edge-group,.wb-edge-halo').forEach(function(edge){const active=WB_SELECTED&&(edge.dataset.wbFrom===WB_SELECTED||edge.dataset.wbTo===WB_SELECTED);edge.classList.toggle('is-active',Boolean(active));edge.classList.toggle('is-dim',Boolean(WB_SELECTED&&!active))});document.querySelectorAll('.wb-plane').forEach(function(plane){if(WB_MODE!=='depth'||!WB_SELECTED){plane.classList.remove('is-dim');return}const selected=wbNode(WB_SELECTED),depth=selected&&selected.depth;plane.classList.toggle('is-dim',Number(plane.dataset.depth)!==Number(depth));plane.classList.toggle('is-active',Number(plane.dataset.depth)===Number(depth))})}
+function wbBindNodes(root){wbInstallEdgeHalos(root);root.querySelectorAll('[data-wb-node]').forEach(function(element){const id=element.dataset.wbNode;element.addEventListener('click',function(event){if(event.button!==0)return;event.stopPropagation();wbOpenDetail(id)});element.addEventListener('dblclick',function(event){event.preventDefault();event.stopPropagation();wbOpenDetail(id)})});wbUpdateNodeStates()}
 function wbSyncFocusControl(){const button=document.querySelector('[data-wb-action="focus-lock"]'),enabled=Boolean(WB_SELECTED);if(!button)return;button.disabled=!enabled;button.classList.toggle('on',WB_FOCUS_LOCKED);button.setAttribute('aria-pressed',String(WB_FOCUS_LOCKED));button.textContent=!enabled?'选择节点后聚焦':WB_FOCUS_LOCKED?'焦点已锁定':'重新居中'}
 function wbUnlockFocus(){if(!WB_FOCUS_LOCKED)return;WB_FOCUS_LOCKED=false;wbSyncFocusControl()}
 function wbApplyTransform(focus){const world=document.getElementById('wbWorld');if(!world)return;world.classList.toggle('is-focusing',Boolean(focus));world.style.transform='translate('+WB_TRANSFORM.x+'px,'+WB_TRANSFORM.y+'px) scale('+WB_TRANSFORM.scale+')';const scale=document.querySelector('[data-wb-scale]');if(scale)scale.textContent=Math.round(WB_TRANSFORM.scale*100)+'%';if(focus)setTimeout(function(){world.classList.remove('is-focusing')},420)}

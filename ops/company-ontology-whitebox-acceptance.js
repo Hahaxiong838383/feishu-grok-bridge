@@ -37,9 +37,18 @@ async (page) => {
   const topology = status?.architectureContract?.viewModes?.find((item) => item.id === 'topology-3d')
   assert('status_api_200', api.status === 200, String(api.status))
   assert('schema_3_3_0', status?.components?.registry?.schemaVersion === '3.3.0', String(status?.components?.registry?.schemaVersion))
+  assert('registry_in_sync', status?.components?.registry?.status === 'in_sync', String(status?.components?.registry?.status))
+  assert('agent_core_version', status?.components?.agentCore?.contractVersion === '2026-08-10.1', String(status?.components?.agentCore?.contractVersion))
   assert('architecture_contract_ready', status?.architectureContract?.state === 'ready', String(status?.architectureContract?.state))
   assert('topology_contract_only', topology?.availability === 'contract_only', String(topology?.availability))
   assert('domain_connector_ready', status?.components?.domain?.state === 'ready', String(status?.components?.domain?.state))
+  assert('domain_connector_version', status?.components?.domain?.version === '2026-08-10.1', String(status?.components?.domain?.version))
+  assert('erp_read_model_95', status?.components?.domain?.erpRecords === 95, String(status?.components?.domain?.erpRecords))
+  assert('operations_read_model_38', status?.components?.domain?.operationsRecords === 38, String(status?.components?.domain?.operationsRecords))
+  assert('device_read_model_57', status?.components?.domain?.deviceRecords === 57, String(status?.components?.domain?.deviceRecords))
+  assert('market_read_model_369', status?.components?.domain?.marketRecords === 369, String(status?.components?.domain?.marketRecords))
+  assert('action_intents_zero', status?.components?.action?.actionIntents === 0, String(status?.components?.action?.actionIntents))
+  assert('delivery_outbox_zero', status?.components?.action?.deliveryOutbox === 0, String(status?.components?.action?.deliveryOutbox))
   assert('capability_governance_contract_only', status?.components?.capabilityGovernance?.state === 'planned' && status?.components?.capabilityGovernance?.contractVersion === '1.0.0', JSON.stringify(status?.components?.capabilityGovernance))
 
   for (const nodeId of ['domain-connector', 'operating-model', 'erp-read-model', 'market-read-model', 'product-domain', 'device', 'operations-domain', 'market-domain', 'architecture-contract', 'capability-governance']) {
@@ -73,6 +82,20 @@ async (page) => {
     return overlaps
   })
   assert('overview_nodes_do_not_overlap', overlapCount === 0, String(overlapCount))
+
+  const edgeLayering = await page.evaluate(() => {
+    const svg = document.querySelector('#wbOverview .wb-overview-lines')
+    const children = Array.from(svg?.children || [])
+    const haloIndexes = children.map((child, index) => child.classList?.contains('wb-edge-halo') ? index : -1).filter((index) => index >= 0)
+    const lineIndexes = children.map((child, index) => child.classList?.contains('wb-edge-group') ? index : -1).filter((index) => index >= 0)
+    return {
+      halos: haloIndexes.length,
+      lines: lineIndexes.length,
+      halosBeforeLines: haloIndexes.length > 0 && lineIndexes.length > 0 && Math.max(...haloIndexes) < Math.min(...lineIndexes),
+    }
+  })
+  assert('edge_halo_count_matches_lines', edgeLayering.halos === edgeLayering.lines && edgeLayering.lines > 0, JSON.stringify(edgeLayering))
+  assert('edge_halos_render_below_all_colored_lines', edgeLayering.halosBeforeLines, JSON.stringify(edgeLayering))
 
   const routeGeometry = await page.evaluate(() => {
     const edges = Array.from(document.querySelectorAll('#wbOverview .wb-edge-group'))
@@ -215,6 +238,34 @@ async (page) => {
   assert('runtime_hash', page.url().endsWith('#runtime'))
   assert('runtime_tab_active', await page.locator('[data-page-tab="runtime"]').getAttribute('aria-selected') === 'true')
   assert('runtime_panel_visible', await page.locator('[data-page-view="runtime"]').evaluate((element) => element.classList.contains('on')))
+  await page.waitForFunction(() => document.querySelectorAll('#components .card').length === 11)
+  const runtimeTruth = await page.evaluate(() => ({
+    schema: document.getElementById('truthSchema')?.textContent,
+    registry: document.getElementById('truthRegistry')?.textContent,
+    agent: document.getElementById('truthAgent')?.textContent,
+    domain: document.getElementById('truthDomain')?.textContent,
+    erp: document.getElementById('truthErp')?.textContent,
+    erpSplit: document.getElementById('truthErpSplit')?.textContent,
+    market: document.getElementById('truthMarket')?.textContent,
+    actionIntent: document.getElementById('truthActionIntent')?.textContent,
+    outbox: document.getElementById('truthOutbox')?.textContent,
+    writebackClosed: Array.from(document.querySelectorAll('.truth-card .kv')).some((item) => item.textContent.includes('写回关闭') && item.textContent.includes('closed')),
+    componentTitles: Array.from(document.querySelectorAll('#components .card h3')).map((item) => item.textContent.trim()),
+  }))
+  assert('runtime_truth_schema', runtimeTruth.schema === '3.3.0', runtimeTruth.schema)
+  assert('runtime_truth_registry', runtimeTruth.registry === 'in_sync', runtimeTruth.registry)
+  assert('runtime_truth_agent', runtimeTruth.agent === '2026-08-10.1', runtimeTruth.agent)
+  assert('runtime_truth_domain', runtimeTruth.domain === '2026-08-10.1 / read_only', runtimeTruth.domain)
+  assert('runtime_truth_erp', runtimeTruth.erp === '95', runtimeTruth.erp)
+  assert('runtime_truth_operations_device', runtimeTruth.erpSplit === '38 / 57', runtimeTruth.erpSplit)
+  assert('runtime_truth_market', runtimeTruth.market === '369', runtimeTruth.market)
+  assert('runtime_truth_action_intent', runtimeTruth.actionIntent === '0', runtimeTruth.actionIntent)
+  assert('runtime_truth_outbox', runtimeTruth.outbox === '0', runtimeTruth.outbox)
+  assert('runtime_truth_writeback_closed', runtimeTruth.writebackClosed)
+  assert('runtime_has_11_component_cards', runtimeTruth.componentTitles.length === 11, JSON.stringify(runtimeTruth.componentTitles))
+  for (const title of ['QNAP Foundation', 'H-Lite / 飞书', 'Agent Core', 'H 引擎', 'Ontology Registry', '能力治理', 'Work Protocol', 'Practice Protocol', 'Knowledge Connector', 'Domain Connector', 'Action Gateway']) {
+    assert(`runtime_component_${title}`, runtimeTruth.componentTitles.includes(title), JSON.stringify(runtimeTruth.componentTitles))
+  }
   await page.locator('[data-page-tab="architecture"]').click()
   await page.waitForTimeout(150)
   assert('architecture_return', page.url().endsWith('#architecture'))
@@ -235,6 +286,9 @@ async (page) => {
     checks,
     metrics: {
       overlapCount,
+      edgeHaloCount: edgeLayering.halos,
+      edgeLineCount: edgeLayering.lines,
+      edgeHalosBeforeLines: edgeLayering.halosBeforeLines,
       edgeGeometryAvailable: routeGeometry.available,
       edgePortFailures: routeGeometry.badPorts.length,
       edgeCardCollisions: routeGeometry.collisions.length,
@@ -243,6 +297,7 @@ async (page) => {
       pageErrors: pageErrors.length,
       failedResponses: failedResponses.length,
       horizontalOverflow: overflow,
+      runtimeComponentCards: runtimeTruth.componentTitles.length,
     },
     failures,
   }

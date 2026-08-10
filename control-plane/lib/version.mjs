@@ -10,4 +10,4 @@
 export const H_VERSION = 'v1.56.1'
 
 /** 版本变更时手动更新（构建期没有 CI 注入，硬编码比假装自动更诚实）。 */
-export const H_RELEASED_AT = '2026-08-09'
+export const H_RELEASED_AT = '2026-08-10'

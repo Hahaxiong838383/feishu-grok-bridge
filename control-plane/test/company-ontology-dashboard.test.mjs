@@ -23,9 +23,9 @@ test('company ontology status aggregates and sanitizes production health', async
     ['/ontology/status/h-lite', { ok: true, status: 'active_ready', subscriptionEnabled: true, feishu: { connected: true, lastError: 'private detail' } }],
     ['/ontology/status/registry', { ok: true, status: 'in_sync', version: '2026-08-08.1', local: { schemaVersion: '3.2.0', contentHash: '117074b5e6b0ace0d8dfdde853e313b6f7f8b09fab63789702e92515ddf3f244', counts: { object_type: 48, link_type: 35, function_type: 6, action_type: 3, policy_type: 8, constraint_type: 11 }, definition: { secret: true } }, active: { schemaVersion: '3.2.0', contentHash: '117074b5e6b0ace0d8dfdde853e313b6f7f8b09fab63789702e92515ddf3f244', sourceCommit: '72055c38c', approvedBy: 'must-not-leak', migrationPlan: { secret: true } }, database: { ready: true, password: 'secret' } }],
     ['/ontology/status/work-protocol', { ok: true, status: 'active', protocolVersion: '1.1.0', ontologySchemaVersion: '3.2.0', counts: { completed: 2 }, secretPrompt: 'must-not-leak', recentCases: [{ caseId: '11111111-2222-4333-8444-555555555555', workMode: 'decision_execution', status: 'completed', processingMode: 'active', evidenceCount: 2, confidenceLevel: 'medium', deterministicConclusionAllowed: true, responseValidationStatus: 'valid', startedAt: '2026-08-09T01:00:00Z', completedAt: '2026-08-09T01:00:01Z', requestSummary: 'must-not-leak', stages: [{ sequenceNo: 0, stageType: 'intake', status: 'completed', hiddenReasoning: 'must-not-leak' }, { sequenceNo: 7, stageType: 'decision', status: 'completed' }] }], activeStages: ['intake', 'scope', 'authority', 'context', 'evidence', 'synthesis', 'response', 'decision', 'plan', 'execution', 'verification', 'learning'], contractOnlyStages: [] }],
-    ['/ontology/status/practice-protocol', { ok: true, status: 'active', protocolVersion: '1.1.0', ontologySchemaVersion: '3.2.0', counts: { goal_verified: 1 }, internalNotes: 'must-not-leak', recentLineages: [{ decisionCaseId: 'aaaaaaaa-2222-4333-8444-555555555555', decisionCaseExternalKey: 'goal5-decision', questionSummary: 'Goal 5 是否完成', decisionStatus: 'approved', selectedAlternativeExternalKey: 'goal5-decision:alternative:1', p2ExternalKey: 'goal5-p2', p2Title: '完成 Goal 5', taskCount: 1, acceptedTaskCount: 1, actionCount: 1, verificationCount: 1, learningCount: 1, executionSuccess: true, operationalSuccess: true, goalSuccess: true, practiceStatus: 'goal_verified', updatedAt: '2026-08-09T02:00:00Z', rawEvidence: 'must-not-leak' }] }],
-    ['/ontology/status/knowledge', { ok: true, status: 'live', version: '2026-08-08.2', lastRun: { at: '2026-08-08T10:00:00Z', stats: { indexed: 0, skipped: 1, failed: 0, skipReasons: { acl_unknown: 1 }, sourceUrls: ['secret'] } } }],
-    ['/ontology/status/domain', { ok: true, status: 'read_only', version: '2026-08-09.3', sources: [{ key: 'aishike-erp-m3', enabled: true, purpose: 'operations-read-model' }, { key: 'kidshub-market', enabled: true, purpose: 'market-intelligence' }], database: { sources: [{ sourceSystem: 'aishike-erp-m3', cursorPresent: true, lastSuccessAt: '2026-08-09T03:00:00Z', cursorValue: 'must-not-leak' }], counts: [{ sourceSystem: 'aishike-erp-m3', status: 'active', count: 95 }, { source_system: 'kidshub-market', status: 'active', count: 369 }] }, sourceCursor: 'must-not-leak' }],
+    ['/ontology/status/practice-protocol', { ok: true, status: 'active', protocolVersion: '1.1.0', ontologySchemaVersion: '3.2.0', counts: { goal_verified: 1 }, operationalCounts: { actionIntents: 0, deliveryOutbox: 0 }, internalNotes: 'must-not-leak', recentLineages: [{ decisionCaseId: 'aaaaaaaa-2222-4333-8444-555555555555', decisionCaseExternalKey: 'goal5-decision', questionSummary: 'Goal 5 是否完成', decisionStatus: 'approved', selectedAlternativeExternalKey: 'goal5-decision:alternative:1', p2ExternalKey: 'goal5-p2', p2Title: '完成 Goal 5', taskCount: 1, acceptedTaskCount: 1, actionCount: 1, verificationCount: 1, learningCount: 1, executionSuccess: true, operationalSuccess: true, goalSuccess: true, practiceStatus: 'goal_verified', updatedAt: '2026-08-09T02:00:00Z', rawEvidence: 'must-not-leak' }] }],
+    ['/ontology/status/knowledge', { ok: true, status: 'live', version: '2026-08-08.3', lastRun: { at: '2026-08-08T10:00:00Z', stats: { indexed: 0, skipped: 1, failed: 0, skipReasons: { acl_unknown: 1 }, sourceUrls: ['secret'] } } }],
+    ['/ontology/status/domain', { ok: true, status: 'read_only', version: '2026-08-09.3', sources: [{ key: 'aishike-erp-m3', enabled: true, purpose: 'operations-read-model' }, { key: 'kidshub-market', enabled: true, purpose: 'market-intelligence' }], database: { sources: [{ sourceSystem: 'aishike-erp-m3', cursorPresent: true, lastSuccessAt: '2026-08-09T03:00:00Z', cursorValue: 'must-not-leak' }], counts: [{ sourceSystem: 'aishike-erp-m3', status: 'active', count: 95 }, { source_system: 'kidshub-market', status: 'active', count: 369 }], objectTypeCounts: [{ objectType: 'domain.operations.Order', count: 38 }, { object_type: 'domain.device.Device', count: 57 }] }, sourceCursor: 'must-not-leak' }],
     ['/ontology/status/action', { ok: true, status: 'ready', version: '2026-08-09.2', database: { ready: true, password: 'secret' } }],
   ])
   const status = await collectCompanyOntologyStatus({
@@ -46,11 +46,17 @@ test('company ontology status aggregates and sanitizes production health', async
   assert.equal(status.components.workProtocol.recentCases[0].stages[1].status, 'completed')
   assert.equal(status.components.practiceProtocol.state, 'ready')
   assert.equal(status.components.practiceProtocol.goalVerified, 1)
+  assert.equal(status.components.practiceProtocol.actionIntents, 0)
+  assert.equal(status.components.practiceProtocol.deliveryOutbox, 0)
   assert.equal(status.components.practiceProtocol.recentLineages[0].goalSuccess, true)
   assert.equal(status.components.domain.state, 'ready')
   assert.equal(status.components.domain.version, '2026-08-09.3')
   assert.equal(status.components.domain.erpRecords, 95)
+  assert.equal(status.components.domain.operationsRecords, 38)
+  assert.equal(status.components.domain.deviceRecords, 57)
   assert.equal(status.components.domain.marketRecords, 369)
+  assert.equal(status.components.action.actionIntents, 0)
+  assert.equal(status.components.action.deliveryOutbox, 0)
   assert.equal(status.components.capabilityGovernance.state, 'planned')
   assert.equal(status.components.capabilityGovernance.contractVersion, '1.0.0')
   assert.equal(status.components.capabilityGovernance.corePersonalShadowDenied, true)
@@ -62,7 +68,7 @@ test('company ontology status aggregates and sanitizes production health', async
   assert.equal(status.milestones.find((item) => item.id === 'p0-dec').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'p2').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'ontology-registry').done, true)
-  assert.equal(status.milestones.find((item) => item.id === 'knowledge-acl').done, false)
+  assert.equal(status.milestones.find((item) => item.id === 'knowledge-acl').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'capability-governance').done, false)
   const serialized = JSON.stringify(status)
   assert.doesNotMatch(serialized, /must-not-leak|private detail|sourceUrls|password|\/share\/private|cursorValue|sourceCursor/i)
@@ -90,6 +96,16 @@ test('company ontology dashboard contains authenticated API wiring and progress 
   assert.match(html, /业务结果/)
   assert.match(html, /经营目标/)
   assert.match(html, /Company Brain Core/)
+  assert.match(html, /Goal 6 验收真值/)
+  assert.match(html, /Schema/)
+  assert.match(html, /Registry/)
+  assert.match(html, /Agent Core/)
+  assert.match(html, /ERP Read Model/)
+  assert.match(html, /Operations \/ Device/)
+  assert.match(html, /Market Read Model/)
+  assert.match(html, /ActionIntent/)
+  assert.match(html, /Delivery Outbox/)
+  assert.match(html, /写回关闭/)
   assert.match(html, /Domain Connector/)
   assert.match(html, /能力治理/)
   assert.match(html, /Capability Release \/ Binding \/ Override/)
@@ -119,6 +135,9 @@ test('company ontology dashboard contains authenticated API wiring and progress 
   assert.match(html, /\.wb-plane \.wb-node\{[^}]+pointer-events:auto/)
   assert.match(html, /\.wb-viewport\{[^}]+cursor:default/)
   assert.match(html, /\.wb-node\{[^}]+min-width:180px[^}]+cursor:pointer/)
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1])
+  assert.ok(scripts.length > 0)
+  for (const script of scripts) assert.doesNotThrow(() => new Function(script))
 })
 
 test('company ontology whitebox registry is internally consistent', () => {
