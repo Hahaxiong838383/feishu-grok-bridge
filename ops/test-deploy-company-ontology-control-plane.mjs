@@ -10,6 +10,7 @@ test('Task 6-R 发布脚本允许 h-control 穿透暂存目录且不暴露密码
   assert.match(source, /^CURRENT_VERSION=\$\{H_CONTROL_CURRENT_VERSION:-v1\.58\.1\}$/m)
   assert.match(source, /^TARGET_VERSION=\$\{H_CONTROL_TARGET_VERSION:-\}$/m)
   assert.match(source, /docs\/rollbacks\/2026-08-10-release-provenance-guard-v1570\.md/)
+  assert.match(source, /docs\/rollbacks\/2026-08-10-h-control-v1582-release\.md/)
   assert.match(source, /chown root:h-control "\$staging_root"/)
   assert.match(source, /chmod 750 "\$staging_root"/)
   assert.match(source, /secret_file=\$staging_root\/admin-password/)
@@ -127,7 +128,7 @@ test('浏览器验收覆盖 Goal 6 真值、发布溯源、完整组件和连线
   assert.match(source, /runtimeTruth\.outbox === String\(status\.components\.action\.deliveryOutbox\)/)
 })
 
-test('浏览器验收默认对齐当前 v1.58.1 生产基线', async () => {
+test('浏览器验收默认对齐待发布 v1.58.2', async () => {
   const source = await readFile(new URL('./accept-company-ontology-whitebox.sh', import.meta.url), 'utf8')
-  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.58\.1/)
+  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.58\.2/)
 })

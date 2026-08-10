@@ -4268,7 +4268,7 @@ export function dashboardPage(user, extras = {}) {
 <button class="btn ghost sm" onclick="svOpen('${keyj}','${escapeHtml(s.name)}')" title="看看它让助手怎么做事">查看</button>${
             mine
               ? `<button class="btn ghost sm" onclick="editMySummary('${keyj}')">简介</button>
-<button class="btn ghost sm" onclick="shareSkill('${keyj}','${escapeHtml(s.name)}')" title="分享给同部门同事，对方确认后生效">分享</button>
+<button class="btn ghost sm" onclick="shareSkill('${keyj}','${escapeHtml(s.name)}')" title="分享给公司同事，对方确认后生效">分享</button>
 <button class="btn danger sm" onclick="rmMySkill('${keyj}')">移除</button>`
               : `<button class="btn ghost sm" onclick="forkSkill('${keyj}','${escapeHtml(s.name)}')"${shadowed ? ' disabled title="你已有同名副本"' : ''}><span class="lbl-full">复制到我的</span><span class="lbl-sm">复制</span></button>`
           }</div></td>`,

@@ -3159,7 +3159,7 @@ async function main() {
           }
           // ── H-0028 指定用户分享：发起 / 接收方审批 / 撤回 ──────────
           // 领域校验在 store（自分享/越权/同名 fail-closed/隐私门），路由只做
-          // 会话身份绑定与分享范围（同部门）——身份一律取会话 uid，永不信 body。
+          // 会话身份绑定与全员分享范围——身份一律取会话 uid，永不信 body。
           if (body.action === 'share') {
             const srcKey = String(body.key || '')
             if (!srcKey.startsWith(`user:${uid}/`)) {

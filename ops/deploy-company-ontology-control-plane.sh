@@ -23,6 +23,7 @@ LOCAL_RELEASE_FILES=(
   ops/company-ontology-whitebox-acceptance.js
   package.json
   docs/rollbacks/2026-08-10-release-provenance-guard-v1570.md
+  docs/rollbacks/2026-08-10-h-control-v1582-release.md
 )
 
 die() {

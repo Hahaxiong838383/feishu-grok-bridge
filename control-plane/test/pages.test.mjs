@@ -994,9 +994,11 @@ test('H-0028：分享链三跳齐备——UI 容器/动作 → 路由 → store�
   assert.ok(DASH.includes('id="shareOut"'), 'skills 面板必须有发出管理容器')
   assert.ok(DASH.includes('loadShares()'), '页面必须主动加载分享状态')
   assert.ok(DASH.includes("shareSkill('"), '自己的 skill 条目必须有分享入口')
+  assert.ok(DASH.includes('分享给公司同事，对方确认后生效'), '分享入口必须展示全员范围语义')
+  assert.ok(!DASH.includes('分享给同部门同事'), '页面不许残留旧的同部门范围文案')
   assert.ok(DASH.includes("action: 'share-decide'"), '收件箱必须能接受/拒绝')
   assert.ok(DASH.includes("action: 'share-revoke'"), '发出管理必须能撤回')
-  // 跳 2 · 路由：会话身份绑定 + 同部门范围 + 双视角列表与选人接口
+  // 跳 2 · 路由：会话身份绑定 + 全员范围 + 双视角列表与选人接口
   const server = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
   assert.ok(server.includes("body.action === 'share'"), '路由必须有 share 动作')
   // v1.58.1 川哥拍板全员可分享：不得再出现部门收窄，且目标必须校验已激活
@@ -1004,6 +1006,9 @@ test('H-0028：分享链三跳齐备——UI 容器/动作 → 路由 → store�
   assert.ok(server.includes('分享对象不存在或未激活'), '分享目标必须校验存在且已激活')
   assert.ok(server.includes("p === '/api/skill-shares'"), '必须有双视角列表路由')
   assert.ok(server.includes("p === '/api/share-targets'"), '必须有选人路由')
+  const registry = await readFile(new URL('../lib/architecture-registry.mjs', import.meta.url), 'utf8')
+  assert.ok(registry.includes('可分享对象（全员已激活用户）'), '白盒架构登记必须与全员范围一致')
+  assert.ok(!registry.includes('可分享对象（同部门已激活同事）'), '白盒架构登记不许残留旧范围')
   // 跳 3 · store：领域动作 + share 副本纳入 pristine 跟随 + 撤回走 pristine 判定
   const store = await readFile(new URL('../lib/skills-store.mjs', import.meta.url), 'utf8')
   assert.ok(store.includes('async function shareCreate'), 'store 必须有 shareCreate')
