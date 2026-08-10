@@ -54,3 +54,10 @@ test('补签验收证明服务没有重启', async () => {
   assert.match(source, /health\.release\?\.fileSetHash!==fileSetHash/)
   assert.match(source, /restart_executed=false/)
 })
+
+test('补签本地清理 trap 捕获真实路径，不在函数返回后引用失效局部变量', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  assert.match(source, /printf -v cleanup_command 'rm -rf -- %q' "\$work_dir"/)
+  assert.match(source, /trap "\$cleanup_command" EXIT/)
+  assert.doesNotMatch(source, /trap 'rm -rf "\$work_dir"'/)
+})

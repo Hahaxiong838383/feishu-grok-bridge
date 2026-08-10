@@ -144,9 +144,11 @@ check_public_health() {
 }
 
 run_check() (
-  local work_dir release_id manifest
+  local work_dir cleanup_command release_id manifest
   work_dir=$(mktemp -d /tmp/h-control-attest-check.XXXXXX)
-  trap 'rm -rf "$work_dir"' EXIT HUP INT TERM
+  printf -v cleanup_command 'rm -rf -- %q' "$work_dir"
+  trap "$cleanup_command" EXIT
+  trap "$cleanup_command; exit 130" HUP INT TERM
   validate_commits
   node --test ops/test-attest-current-h-control-release.mjs >/dev/null
   node --test control-plane/test/runtime-release-provenance.test.mjs >/dev/null
@@ -162,9 +164,11 @@ run_attest() {
   [ -n "${H_CONTROL_APPROVAL_REFERENCE:-}" ] || die 'H_CONTROL_APPROVAL_REFERENCE is required'
   run_check
 
-  local work_dir release_id manifest encoded
+  local work_dir cleanup_command release_id manifest encoded
   work_dir=$(mktemp -d /tmp/h-control-attest-apply.XXXXXX)
-  trap 'rm -rf "$work_dir"' EXIT HUP INT TERM
+  printf -v cleanup_command 'rm -rf -- %q' "$work_dir"
+  trap "$cleanup_command" EXIT
+  trap "$cleanup_command; exit 130" HUP INT TERM
   validate_commits >/dev/null
   release_id=$(date +%Y%m%d-%H%M%S)-adopt-v1581
   manifest=$(build_manifest "$work_dir" "$release_id")
