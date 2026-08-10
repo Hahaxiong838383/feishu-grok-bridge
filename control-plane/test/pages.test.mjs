@@ -1015,4 +1015,11 @@ test('H-0028：分享链三跳齐备——UI 容器/动作 → 路由 → store�
   assert.ok(store.includes("['fork', 'share'].includes"), 'share 副本必须纳入 pristine 跟随')
   assert.ok(store.includes('来自 H 平台同事分享'), 'share 注释文案必须存在且可被 stripForkNote 剥离')
   assert.ok(/stripForkNote[\s\S]{0,400}来自 H 平台同事分享/.test(store), 'stripForkNote 必须兼容 share 注释')
+  // 跳 4 · H-0086 接收方 Bot 提醒链：store 清单/回报 → internal 路由 → 架构登记
+  assert.ok(store.includes('function shareNotifyPending'), 'store 必须有待提醒清单')
+  assert.ok(store.includes('async function shareMarkNotified'), 'store 必须有送达回报')
+  assert.ok(server.includes("p === '/internal/share-pending'"), '执行面拉取路由必须存在')
+  assert.ok(server.includes("p === '/internal/share-notified'"), '执行面回报路由必须存在')
+  assert.ok(registry.includes('分享待提醒清单'), '白盒架构登记必须含分享提醒拉取路由')
+  assert.ok(registry.includes('分享提醒送达回报'), '白盒架构登记必须含分享提醒回报路由')
 })

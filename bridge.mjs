@@ -5926,6 +5926,61 @@ async function main() {
   }
 
   /**
+   * H-0086 · Skill 分享提醒卡（2026-08-10）。
+   *
+   * H-0028 分享创建后接收方唯一可见面是网页后台——不主动推的话，pending
+   * 分享就静默躺到有人恰好打开后台为止。B2 模式：控制面出待提醒清单
+   * （已过滤到 active+appId+openId 可送达的），这里用**接收方自己的 Bot**
+   * 发卡并回报去重；发失败不回报，下轮自动重试。
+   *
+   * 按钮用 `/go/<token>` 7 天免登链接（issueAutoLogin）——卡片会在聊天
+   * 记录里躺很久，一次性 magic link 必坏。拿不到链接时降级发无按钮卡，
+   * 正文教用户发「配置」进后台（信息本身比按钮重要）。
+   */
+  async function pushShareInviteCards() {
+    if (!controlClient?.enabled) return
+    let data
+    try {
+      data = await controlClient.fetchSharePending()
+    } catch (e) {
+      log('share-push fetch fail', String(e.message || e).slice(0, 100))
+      return
+    }
+    for (const item of data?.pending || []) {
+      const h = handles.find((x) => x.appId === item.appId)
+      if (!h?.client) continue
+      try {
+        let dash = ''
+        try {
+          dash = (await controlClient.issueAutoLogin(item.toUid))?.url || ''
+        } catch {
+          /* 没有后台链接也发——分享这件事本身必须让对方知道 */
+        }
+        await sender.sendActionCard(
+          h.client,
+          item.openId,
+          {
+            title: '📬 收到一个 Skill 分享',
+            template: 'blue',
+            body: [
+              `**${item.fromName}** 分享了 Skill「**${item.name}**」给你。`,
+              '',
+              '到后台确认后它才会开始为你的助手工作——确认前不会有任何变化。',
+              ...(dash ? [] : ['', '发「**配置**」打开后台即可确认。']),
+            ].join('\n'),
+            buttons: dash ? [{ text: '去后台确认', url: dash }] : [],
+          },
+          'open_id',
+        )
+        await controlClient.markShareNotified(item.id)
+        log('share invite card sent', `to=${item.toUid}`, item.name)
+      } catch (e) {
+        log('share invite card fail', item.id, String(e.message || e).slice(0, 100))
+      }
+    }
+  }
+
+  /**
    * H-P6 · 主动推补授权卡片（2026-07-26）。
    *
    * 背景：平台新增权限或事件订阅后，**存量用户必须自己重扫一次确认**才生效
@@ -6081,6 +6136,20 @@ async function main() {
       )
     }, Number(process.env.REBIND_PUSH_INTERVAL_MS || 30 * 60 * 1000))
     rebindTimer.unref?.()
+  }
+
+  // H-0086：分享提醒要快——对方发完分享往往正在等着说「你去确认下」。
+  // 60s 与 skills 同步同频；启动 15s 后先跑一轮，重启不吞在途提醒。
+  if (controlClient?.enabled && process.env.H_SHARE_PUSH !== '0') {
+    const runSharePush = () => {
+      pushShareInviteCards().catch((e) =>
+        log('share-push error', String(e.message || e).slice(0, 100)),
+      )
+    }
+    const shareTimer = setInterval(runSharePush, Number(process.env.H_SHARE_PUSH_INTERVAL_MS || 60_000))
+    shareTimer.unref?.()
+    const shareKick = setTimeout(runSharePush, 15_000)
+    shareKick.unref?.()
   }
 
   // F3 · 用户定时任务调度器（语义见 lib/schedule-runner.mjs 文件头）。

@@ -552,6 +552,8 @@ export function createSkillsStore(file, {
     }
     share.status = 'pending'
     share.sourceSha = src.sha256
+    // 被拒后重新发起 = 新一轮邀请，接收方 Bot 要再提醒一次
+    delete share.notifiedAt
     share.events.push({ type: 'created', at: now })
     data.shares[id] = share
     await save()
@@ -561,6 +563,21 @@ export function createSkillsStore(file, {
 
   function shareGet(id) {
     return hasShare(id) ? data.shares[id] : null
+  }
+
+  /** H-0086：待提醒清单——pending 且接收方 Bot 还没发过飞书卡片的分享。 */
+  function shareNotifyPending() {
+    return Object.values(data.shares).filter((s) => s.status === 'pending' && !s.notifiedAt)
+  }
+
+  /** 执行面发卡成功后回报；标记进 events 留审计，下轮不再列入待提醒。 */
+  async function shareMarkNotified(id) {
+    const share = hasShare(id) ? data.shares[id] : null
+    if (!share) return { ok: false, error: '分享不存在' }
+    share.notifiedAt = new Date().toISOString()
+    share.events.push({ type: 'notified', at: share.notifiedAt })
+    await save()
+    return { ok: true }
   }
 
   /** 接收方审批：accept 建副本（同名 fail-closed，绝不遮蔽既有 skill）；reject 只流转。 */
@@ -941,5 +958,5 @@ export function createSkillsStore(file, {
     return { ok: true }
   }
 
-  return { load, list, get, add, addContent, upsertContent, fork, remove, markInstalled, approve, setSummary, resolveMarketUrl, resolveImportUrl, claudeSkillsCatalog, verifyClaudeSkill, shareCreate, shareGet, shareDecide, shareRevoke, shareList }
+  return { load, list, get, add, addContent, upsertContent, fork, remove, markInstalled, approve, setSummary, resolveMarketUrl, resolveImportUrl, claudeSkillsCatalog, verifyClaudeSkill, shareCreate, shareGet, shareDecide, shareRevoke, shareList, shareNotifyPending, shareMarkNotified }
 }

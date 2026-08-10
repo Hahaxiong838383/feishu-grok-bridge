@@ -211,3 +211,43 @@ test('shareList 双视角 + 重启后分享关系仍在（同文件原子持久�
   assert.equal(store2.shareGet(share.id)?.status, 'accepted', '重启后状态要还在')
   assert.ok(store2.get('user:u-bob/my-notes'), '重启后副本要还在')
 })
+
+// ── H-0086 接收方 Bot 提醒（待通知清单 + 送达回报去重）─────
+
+test('shareNotifyPending：新分享入列 → 回报后出列且 events 落 notified', async () => {
+  const { store } = freshStore()
+  await seedOwnerSkill(store)
+  const { share } = await store.shareCreate({ sourceKey: 'user:u-alice/my-notes', toUid: 'u-bob', sharedBy: 'u-alice' })
+  assert.equal(store.shareNotifyPending().length, 1, '新建 pending 分享必须进待提醒清单')
+  const r = await store.shareMarkNotified(share.id)
+  assert.equal(r.ok, true)
+  assert.equal(store.shareNotifyPending().length, 0, '回报后不得再列（防重复骚扰）')
+  const events = store.shareGet(share.id).events.map((e) => e.type)
+  assert.ok(events.includes('notified'), '送达要进 events 审计时间线')
+})
+
+test('shareNotifyPending 只列 pending：接受/拒绝后的分享不再提醒', async () => {
+  const { store } = freshStore()
+  await seedOwnerSkill(store)
+  const { share } = await store.shareCreate({ sourceKey: 'user:u-alice/my-notes', toUid: 'u-bob', sharedBy: 'u-alice' })
+  await store.shareDecide({ id: share.id, toUid: 'u-bob', accept: true })
+  assert.equal(store.shareNotifyPending().length, 0, 'accepted 分享不在待提醒清单')
+})
+
+test('被拒后重新发起 = 新一轮邀请：notifiedAt 清除，重新入待提醒清单', async () => {
+  const { store } = freshStore()
+  await seedOwnerSkill(store)
+  const { share } = await store.shareCreate({ sourceKey: 'user:u-alice/my-notes', toUid: 'u-bob', sharedBy: 'u-alice' })
+  await store.shareMarkNotified(share.id)
+  await store.shareDecide({ id: share.id, toUid: 'u-bob', accept: false })
+  const again = await store.shareCreate({ sourceKey: 'user:u-alice/my-notes', toUid: 'u-bob', sharedBy: 'u-alice' })
+  assert.equal(again.ok, true, '被拒后允许重新发起')
+  assert.equal(store.shareNotifyPending().length, 1, '重新发起必须再次提醒接收方')
+})
+
+test('shareMarkNotified：不存在的 id → ok:false 不写入', async () => {
+  const { store } = freshStore()
+  await store.load()
+  const r = await store.shareMarkNotified('u-x:u-y:nope')
+  assert.equal(r.ok, false)
+})

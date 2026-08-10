@@ -276,6 +276,8 @@ export const ARCHITECTURE_ROUTES = Object.freeze([
   route('POST', '/internal/skill-action', 'skills-system', '用户确认后创建、更新或复制个人 Skill。'),
   route('GET', '/internal/skill-ref', 'skills-system', '执行站点读取单个 Skill 附属文件。'),
   route('POST', '/internal/skill-refs-put', 'skills-system', '执行站点写入 Skill 附属文件。'),
+  route('GET', '/internal/share-pending', 'skills-system', 'H-0086 分享待提醒清单（接收方 Bot 发卡用）。'),
+  route('POST', '/internal/share-notified', 'skills-system', 'H-0086 分享提醒送达回报（去重标记）。'),
   route('GET', '/admin/api/orphans', 'recovery', '管理台读取恢复项。'),
   route('POST', '/admin/api/orphan', 'recovery', '管理台提交恢复决策。'),
   route('GET', '/admin/api/runtime', 'observability', '管理台读取站点性能。'),

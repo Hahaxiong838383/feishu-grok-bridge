@@ -2121,6 +2121,31 @@ async function main() {
           }
           return json(res, 200, { ok: true })
         }
+        if (req.method === 'GET' && p === '/internal/share-pending') {
+          // H-0086：H-0028 分享创建后，接收方 Bot 主动发提醒卡（B2 模式：
+          // 控制面出清单，执行面发卡回报）。只返回接收方可送达（active +
+          // appId + openId 齐全）的条目——执行面拿到的都是能直接发的。
+          const pending = []
+          for (const share of skillsStore.shareNotifyPending()) {
+            const to = store.get(share.toUid)
+            if (!to?.active || !to.appId || !to.openId) continue
+            const from = store.get(share.fromUid)
+            pending.push({
+              id: share.id,
+              name: share.name,
+              fromUid: share.fromUid,
+              fromName: from?.realName || from?.name || share.fromUid,
+              toUid: share.toUid,
+              appId: to.appId,
+              openId: to.openId,
+            })
+          }
+          return json(res, 200, { ok: true, pending })
+        }
+        if (req.method === 'POST' && p === '/internal/share-notified') {
+          const body = await readBody(req)
+          return json(res, 200, await skillsStore.shareMarkNotified(String(body.id || '')))
+        }
         if (req.method === 'GET' && p === '/internal/skills') {
           // 执行面同步器：只给元数据（sha 变了才拉正文，省流量）。
           // org 层 pending（双审批未批）不下发。key 是跨层唯一句柄。
