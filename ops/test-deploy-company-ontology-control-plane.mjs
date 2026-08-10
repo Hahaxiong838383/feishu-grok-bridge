@@ -7,8 +7,8 @@ const acceptanceUrl = new URL('./company-ontology-whitebox-acceptance.js', impor
 
 test('Task 6-R 发布脚本允许 h-control 穿透暂存目录且不暴露密码文件', async () => {
   const source = await readFile(scriptUrl, 'utf8')
-  assert.match(source, /^CURRENT_VERSION=v1\.56\.2$/m)
-  assert.match(source, /^TARGET_VERSION=v1\.57\.0$/m)
+  assert.match(source, /^CURRENT_VERSION=\$\{H_CONTROL_CURRENT_VERSION:-v1\.58\.1\}$/m)
+  assert.match(source, /^TARGET_VERSION=\$\{H_CONTROL_TARGET_VERSION:-\}$/m)
   assert.match(source, /docs\/rollbacks\/2026-08-10-release-provenance-guard-v1570\.md/)
   assert.match(source, /chown root:h-control "\$staging_root"/)
   assert.match(source, /chmod 750 "\$staging_root"/)
@@ -20,8 +20,13 @@ test('Task 6-R 发布脚本允许 h-control 穿透暂存目录且不暴露密码
 
 test('发布 Manifest 必须从暂存发布文件生成并纳入安装、备份和回滚', async () => {
   const source = await readFile(scriptUrl, 'utf8')
-  assert.match(source, /PROVENANCE_FILES=\([\s\S]*lib\/runtime-release-provenance\.mjs/)
-  assert.match(source, /TARGET_FILES=\([\s\S]*runtime-release-provenance\.json/)
+  assert.match(source, /TARGET_FILES=\(runtime-release-provenance\.json\)/)
+  assert.match(source, /PROVENANCE_FILES=\(\)/)
+  assert.match(source, /control-plane\/lib/)
+  assert.match(source, /control-plane\/announcement-templates/)
+  assert.match(source, /control-plane\/builtin-skills/)
+  assert.match(source, /TARGET_FILES\+=\("\$relative"\)/)
+  assert.match(source, /PROVENANCE_FILES\+=\("\$relative"\)/)
   assert.match(source, /buildRuntimeReleaseProvenanceManifest/)
   assert.match(source, /appRoot,\n\s*files,\n\s*sourceCommit,\n\s*releaseId,\n\s*version/)
   assert.match(source, /expected_file_set_hash=/)
@@ -61,18 +66,17 @@ test('发布脚本自身与安全测试必须属于评审提交一致性范围',
   assert.match(source, /node --test ops\/test-deploy-company-ontology-control-plane\.mjs/)
 })
 
-test('所有为生产子树适配的测试都进入备份与回滚清单', async () => {
+test('完整控制面测试只在暂存目录运行，生产覆盖清单只包含运行时文件', async () => {
   const source = await readFile(scriptUrl, 'utf8')
-  for (const relative of [
-    'test/deploy-boundary.test.mjs',
-    'test/providers.test.mjs',
-    'test/release-announcement-routes.test.mjs',
-    'test/schedules.test.mjs',
-    'test/skill-action.test.mjs',
-    'test/runtime-release-provenance.test.mjs',
-  ]) {
-    assert.ok(source.includes(relative), `${relative} 未进入 TARGET_FILES`)
-  }
+  assert.match(source, /H_CONTROL_SUBTREE_TEST=1 node --test test\/\*\.test\.mjs/)
+  assert.match(source, /\^control-plane\\\/lib\\\/\.\*\\\.mjs\$/)
+  assert.doesNotMatch(source, /TARGET_FILES=\([\s\S]*test\/pages\.test\.mjs/)
+  assert.match(source, /release runtime file list exceeds provenance schema limit/)
+})
+
+test('同版本发布必须改走零重启补签，禁止重复重启', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  assert.match(source, /target version equals current production; use attest-current-h-control-release\.sh instead of restarting/)
 })
 
 test('本机工作目录清理 trap 捕获实际路径，不在 EXIT 时引用失效的局部变量', async () => {
@@ -123,7 +127,7 @@ test('浏览器验收覆盖 Goal 6 真值、发布溯源、完整组件和连线
   assert.match(source, /runtimeTruth\.outbox === String\(status\.components\.action\.deliveryOutbox\)/)
 })
 
-test('浏览器验收只接受 v1.57.0 发布溯源版本', async () => {
+test('浏览器验收默认对齐当前 v1.58.1 生产基线', async () => {
   const source = await readFile(new URL('./accept-company-ontology-whitebox.sh', import.meta.url), 'utf8')
-  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.57\.0/)
+  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.58\.1/)
 })

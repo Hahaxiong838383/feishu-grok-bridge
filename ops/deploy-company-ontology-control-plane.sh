@@ -6,39 +6,14 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST=${H_CONTROL_HOST:-aliyun-hk}
 REQUIRED_BASE_COMMIT=e113f5dc95f835158d268bb4befcc78bc4bb111d
 SOURCE_COMMIT=${H_CONTROL_SOURCE_COMMIT:-}
-CURRENT_VERSION=v1.56.2
-TARGET_VERSION=v1.57.0
+CURRENT_VERSION=${H_CONTROL_CURRENT_VERSION:-v1.58.1}
+TARGET_VERSION=${H_CONTROL_TARGET_VERSION:-}
 PUBLIC_BASE_URL=${H_CONTROL_PUBLIC_BASE_URL:-https://ai.kidshub.cn}
 PASSWORD_RTF=${H_ADMIN_PASSWORD_RTF:-}
 MODE=${1:-check}
 
-TARGET_FILES=(
-  server.mjs
-  runtime-release-provenance.json
-  lib/company-architecture-contract.mjs
-  lib/company-ontology-dashboard.mjs
-  lib/company-ontology-whitebox.mjs
-  lib/runtime-release-provenance.mjs
-  lib/version.mjs
-  test/company-architecture-contract.test.mjs
-  test/company-ontology-dashboard.test.mjs
-  test/company-ontology-whitebox.test.mjs
-  test/runtime-release-provenance.test.mjs
-  test/deploy-boundary.test.mjs
-  test/providers.test.mjs
-  test/release-announcement-routes.test.mjs
-  test/schedules.test.mjs
-  test/skill-action.test.mjs
-)
-
-PROVENANCE_FILES=(
-  server.mjs
-  lib/company-architecture-contract.mjs
-  lib/company-ontology-dashboard.mjs
-  lib/company-ontology-whitebox.mjs
-  lib/runtime-release-provenance.mjs
-  lib/version.mjs
-)
+TARGET_FILES=()
+PROVENANCE_FILES=()
 
 LOCAL_RELEASE_FILES=(
   control-plane
@@ -53,6 +28,50 @@ LOCAL_RELEASE_FILES=(
 die() {
   printf 'ERROR: %s\n' "$*" >&2
   exit 1
+}
+
+prepare_release_metadata() {
+  cd "$REPO_ROOT"
+  [ -n "$SOURCE_COMMIT" ] || die 'H_CONTROL_SOURCE_COMMIT is required and must identify the reviewed pushed release commit'
+  SOURCE_COMMIT=$(git rev-parse "$SOURCE_COMMIT^{commit}")
+  local declared_version
+  declared_version=$(git show "$SOURCE_COMMIT:control-plane/lib/version.mjs" \
+    | sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p")
+  [ -n "$declared_version" ] || die 'source commit does not declare an H version'
+  if [ -n "$TARGET_VERSION" ]; then
+    [ "$TARGET_VERSION" = "$declared_version" ] || die 'configured target version differs from source commit'
+  else
+    TARGET_VERSION=$declared_version
+  fi
+  [ "$TARGET_VERSION" != "$CURRENT_VERSION" ] \
+    || die 'target version equals current production; use attest-current-h-control-release.sh instead of restarting'
+
+  TARGET_FILES=(runtime-release-provenance.json)
+  PROVENANCE_FILES=()
+  while IFS= read -r relative; do
+    [ -n "$relative" ] || continue
+    TARGET_FILES+=("$relative")
+    PROVENANCE_FILES+=("$relative")
+  done < <(
+    git ls-tree -r --name-only "$SOURCE_COMMIT" -- \
+      control-plane/server.mjs \
+      control-plane/lib \
+      control-plane/announcement-templates \
+      control-plane/builtin-skills \
+      control-plane/package.json \
+      | awk '
+        /^control-plane\/server\.mjs$/ ||
+        /^control-plane\/lib\/.*\.mjs$/ ||
+        /^control-plane\/announcement-templates\/.*\.json$/ ||
+        /^control-plane\/builtin-skills\/.*\/SKILL\.md$/ ||
+        /^control-plane\/package\.json$/ {
+          sub(/^control-plane\//, "")
+          print
+        }
+      '
+  )
+  [ "${#PROVENANCE_FILES[@]}" -gt 0 ] || die 'release runtime file list is empty'
+  [ "${#PROVENANCE_FILES[@]}" -le 256 ] || die 'release runtime file list exceeds provenance schema limit'
 }
 
 require_password_source() {
@@ -90,13 +109,10 @@ extract_password() {
 
 check_local_release() {
   cd "$REPO_ROOT"
-  [ -n "$SOURCE_COMMIT" ] || die 'H_CONTROL_SOURCE_COMMIT is required and must identify the reviewed pushed release commit'
-  git cat-file -e "$SOURCE_COMMIT^{commit}"
+  prepare_release_metadata
   git merge-base --is-ancestor "$SOURCE_COMMIT" origin/main || die 'source commit is not pushed to origin/main'
   git merge-base --is-ancestor "$REQUIRED_BASE_COMMIT" "$SOURCE_COMMIT" \
     || die 'source commit does not include the reviewed v1.54.1 skill-fork safety baseline'
-  [ "$(git show "$SOURCE_COMMIT:control-plane/lib/version.mjs" | sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p")" = "$TARGET_VERSION" ] \
-    || die 'source commit does not declare the expected target version'
   git diff --quiet "$SOURCE_COMMIT" -- "${LOCAL_RELEASE_FILES[@]}" \
     || die 'release working tree differs from the reviewed source commit'
   node --test ops/test-deploy-company-ontology-control-plane.mjs >/dev/null
@@ -135,7 +151,7 @@ check_public_baseline() {
 run_check() (
   local secret_file archive
   secret_file=$(mktemp /tmp/h-control-admin-password.XXXXXX)
-  archive=$(mktemp /tmp/h-control-v1570.XXXXXX.tar.gz)
+  archive=$(mktemp /tmp/h-control-release.XXXXXX.tar.gz)
   trap 'rm -f "$secret_file" "$archive"' EXIT HUP INT TERM
   check_local_release
   extract_password "$secret_file"
@@ -152,9 +168,11 @@ run_apply() {
 
   run_check
 
+  prepare_release_metadata
+
   local run_id work_dir cleanup_command archive secret_file remote_dir
-  run_id=$(date +%Y%m%d-%H%M%S)-task6-r-v1570
-  work_dir=$(mktemp -d /tmp/h-control-v1570.XXXXXX)
+  run_id=$(date +%Y%m%d-%H%M%S)-h-control-${TARGET_VERSION#v}
+  work_dir=$(mktemp -d /tmp/h-control-release.XXXXXX)
   archive=$work_dir/control-plane.tar.gz
   secret_file=$work_dir/admin-password
   remote_dir=/srv/h-control/staging/$run_id
