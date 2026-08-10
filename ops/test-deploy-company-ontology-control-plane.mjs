@@ -89,8 +89,8 @@ test('浏览器验收覆盖 Goal 6 真值、完整组件和连线分层', async 
     'operations_read_model_38',
     'device_read_model_57',
     'market_read_model_369',
-    'action_intents_zero',
-    'delivery_outbox_zero',
+    'action_intents_exposed',
+    'delivery_outbox_exposed',
     'edge_halos_render_below_all_colored_lines',
     'runtime_has_11_component_cards',
     'runtime_truth_writeback_closed',
@@ -99,6 +99,8 @@ test('浏览器验收覆盖 Goal 6 真值、完整组件和连线分层', async 
   }
   assert.match(source, /document\.querySelectorAll\('#components \.card'\)\.length === 11/)
   assert.match(source, /Math\.max\(\.\.\.haloIndexes\) < Math\.min\(\.\.\.lineIndexes\)/)
+  assert.match(source, /runtimeTruth\.actionIntent === String\(status\.components\.action\.actionIntents\)/)
+  assert.match(source, /runtimeTruth\.outbox === String\(status\.components\.action\.deliveryOutbox\)/)
 })
 
 test('浏览器验收只接受 v1.56.1 UAT 修复版本', async () => {

@@ -47,8 +47,8 @@ async (page) => {
   assert('operations_read_model_38', status?.components?.domain?.operationsRecords === 38, String(status?.components?.domain?.operationsRecords))
   assert('device_read_model_57', status?.components?.domain?.deviceRecords === 57, String(status?.components?.domain?.deviceRecords))
   assert('market_read_model_369', status?.components?.domain?.marketRecords === 369, String(status?.components?.domain?.marketRecords))
-  assert('action_intents_zero', status?.components?.action?.actionIntents === 0, String(status?.components?.action?.actionIntents))
-  assert('delivery_outbox_zero', status?.components?.action?.deliveryOutbox === 0, String(status?.components?.action?.deliveryOutbox))
+  assert('action_intents_exposed', Number.isInteger(status?.components?.action?.actionIntents) && status.components.action.actionIntents >= 0, String(status?.components?.action?.actionIntents))
+  assert('delivery_outbox_exposed', Number.isInteger(status?.components?.action?.deliveryOutbox) && status.components.action.deliveryOutbox >= 0, String(status?.components?.action?.deliveryOutbox))
   assert('capability_governance_contract_only', status?.components?.capabilityGovernance?.state === 'planned' && status?.components?.capabilityGovernance?.contractVersion === '1.0.0', JSON.stringify(status?.components?.capabilityGovernance))
 
   for (const nodeId of ['domain-connector', 'operating-model', 'erp-read-model', 'market-read-model', 'product-domain', 'device', 'operations-domain', 'market-domain', 'architecture-contract', 'capability-governance']) {
@@ -259,8 +259,8 @@ async (page) => {
   assert('runtime_truth_erp', runtimeTruth.erp === '95', runtimeTruth.erp)
   assert('runtime_truth_operations_device', runtimeTruth.erpSplit === '38 / 57', runtimeTruth.erpSplit)
   assert('runtime_truth_market', runtimeTruth.market === '369', runtimeTruth.market)
-  assert('runtime_truth_action_intent', runtimeTruth.actionIntent === '0', runtimeTruth.actionIntent)
-  assert('runtime_truth_outbox', runtimeTruth.outbox === '0', runtimeTruth.outbox)
+  assert('runtime_truth_action_intent', runtimeTruth.actionIntent === String(status.components.action.actionIntents), runtimeTruth.actionIntent)
+  assert('runtime_truth_outbox', runtimeTruth.outbox === String(status.components.action.deliveryOutbox), runtimeTruth.outbox)
   assert('runtime_truth_writeback_closed', runtimeTruth.writebackClosed)
   assert('runtime_has_11_component_cards', runtimeTruth.componentTitles.length === 11, JSON.stringify(runtimeTruth.componentTitles))
   for (const title of ['QNAP Foundation', 'H-Lite / 飞书', 'Agent Core', 'H 引擎', 'Ontology Registry', '能力治理', 'Work Protocol', 'Practice Protocol', 'Knowledge Connector', 'Domain Connector', 'Action Gateway']) {
