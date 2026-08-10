@@ -5952,7 +5952,10 @@ async function main() {
       try {
         let dash = ''
         try {
-          dash = (await controlClient.issueAutoLogin(item.toUid))?.url || ''
+          // ?to=skills：/go 的封闭白名单深链，302 落 /dashboard#skills——
+          // 确认动作在 Skills 面板，落总览还得让人自己找一跳（川哥真机反馈）。
+          const go = (await controlClient.issueAutoLogin(item.toUid))?.url || ''
+          dash = go ? `${go}?to=skills` : ''
         } catch {
           /* 没有后台链接也发——分享这件事本身必须让对方知道 */
         }
