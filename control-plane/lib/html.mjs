@@ -3932,12 +3932,19 @@ function memMetaRender(){
   const LIFE=[['short','短期'],['mid','中期'],['long','长期']]
   const COG=[['episodic','情景'],['semantic','语义']]
   const KIND=[['fact','事实'],['rule','规则'],['decision','决策'],['gotcha','踩坑']]
+  // H-0065：新建时默认「自动」档（三个分类字段都空 = 保存后由 AI 判断，
+  // 结果带 AI 分类徽章，随时可改）。编辑既有记忆不提供自动档——显式提交
+  // 即人工确认，自动路径从此不再覆盖。
+  const autoOn = MEM_DRAFT && !MEM_META.lifecycle && !MEM_META.cognitiveType && !MEM_META.kind
+  if(MEM_DRAFT){
+    box.append(opt('AI 自动', autoOn, ()=>{ MEM_META.lifecycle=''; MEM_META.cognitiveType=''; MEM_META.kind=''; memMetaRender() }, '保存后由 AI 判断保留期/类型/类别，拿不准时会用保守默认；之后随时可手动改'))
+  }
   box.append(memEl('span','mlb','保留'))
-  LIFE.forEach(([v,l])=>box.append(opt(l, MEM_META.lifecycle===v, ()=>{ MEM_META.lifecycle=v; memMetaRender() }, '这条记忆保留多久')))
+  LIFE.forEach(([v,l])=>box.append(opt(l, MEM_META.lifecycle===v, ()=>{ MEM_META.lifecycle=v; if(MEM_DRAFT){ MEM_META.cognitiveType=MEM_META.cognitiveType||'semantic'; MEM_META.kind=MEM_META.kind||'fact' } memMetaRender() }, '这条记忆保留多久')))
   box.append(memEl('span','mlb','类型'))
-  COG.forEach(([v,l])=>box.append(opt(l, MEM_META.cognitiveType===v, ()=>{ MEM_META.cognitiveType=v; memMetaRender() }, '情景=具体经历；语义=一般知识')))
+  COG.forEach(([v,l])=>box.append(opt(l, MEM_META.cognitiveType===v, ()=>{ MEM_META.cognitiveType=v; if(MEM_DRAFT){ MEM_META.lifecycle=MEM_META.lifecycle||'long'; MEM_META.kind=MEM_META.kind||'fact' } memMetaRender() }, '情景=具体经历；语义=一般知识')))
   box.append(memEl('span','mlb','类别'))
-  KIND.forEach(([v,l])=>box.append(opt(l, MEM_META.kind===v, ()=>{ MEM_META.kind=v; memMetaRender() })))
+  KIND.forEach(([v,l])=>box.append(opt(l, MEM_META.kind===v, ()=>{ MEM_META.kind=v; if(MEM_DRAFT){ MEM_META.lifecycle=MEM_META.lifecycle||'long'; MEM_META.cognitiveType=MEM_META.cognitiveType||'semantic' } memMetaRender() })))
   box.append(memEl('span','mlb',''))
   box.append(opt('固定不清理', MEM_META.pinned, ()=>{ MEM_META.pinned=!MEM_META.pinned; memMetaRender() }, '固定后不参与自动清理'))
   const expOn = MEM_META.expOpen
@@ -3959,6 +3966,14 @@ function memPick(i){
   const db = document.getElementById('memDTbadges'); db.replaceChildren()
   if(p.pinned) db.append(memEl('span','badge b-pend','固定'))
   if(p.expired) db.append(memEl('span','badge b-warn','已到期'))
+  // H-0065 分类来源徽章：AI 分的标出来（带置信度），让「谁定的分类」可见
+  if(p.classifySource==='auto'){
+    const b=memEl('span','badge b-ok','AI 分类')
+    if(p.classifyConfidence!=null) b.title='AI 自动分类，置信度 '+Math.round(p.classifyConfidence*100)+'%；改动任一分类项即转为手动'
+    db.append(b)
+  } else if(p.classifySource==='manual'){
+    db.append(memEl('span','badge','手动分类'))
+  }
   document.getElementById('memPath').textContent =
     (p.note ? p.note+'  —  ' : '') + (/\\/sessions\\//.test(p.path||'') ? '会话存档 · 自动生成' : '记忆条目')
     + (p.updatedAt ? (' · 更新于 '+hAgo(p.updatedAt)) : '')
@@ -3999,11 +4014,11 @@ function memNew(){
   document.getElementById('memDTbadges').replaceChildren()
   document.getElementById('memPath').textContent='新建一条由你主动维护的长期记忆；保存后会写入当前 Bot 的隔离记忆库。'
   const ta=document.getElementById('memBody'); ta.value=''; ta.disabled=false
-  MEM_META={lifecycle:'long',cognitiveType:'semantic',kind:'fact',pinned:false,expOpen:false}
+  MEM_META={lifecycle:'',cognitiveType:'',kind:'',pinned:false,expOpen:false}
   document.getElementById('memAutoExpire').checked=false
   document.getElementById('memExpires').value=''
   document.getElementById('memExpRow').style.display='none'
-  document.getElementById('memRuntimeMeta').textContent='创建后，助手会在后续任务中按语义召回这条内容。'
+  document.getElementById('memRuntimeMeta').textContent='创建后，助手会在后续任务中按语义召回这条内容。不选分类时由 AI 自动判断，保存后可随时修改。'
   document.getElementById('memSrc').textContent='default/main · 安全路径由平台生成'
   document.getElementById('memSaveBtn').textContent='创建记忆'
   document.getElementById('memSaveBtn').disabled=false
@@ -4051,7 +4066,16 @@ async function memSave(){
     if(!content.trim()){ alert('请填写要记住的内容'); return }
     let createdPath=''
     const expected='# '+title+'\\n\\n'+content.trim()+'\\n'
-    const ok=await memOp({action:'create',title,content,pinned,tier,lifecycle,cognitiveType,memoryKind,expiresAt,autoExpire},{
+    // H-0065 自动档：三个分类字段都空 → 一个都不提交（tier 也不带），
+    // 执行面据「无显式字段」触发 AI 分类。带上任何一个都算人工定档。
+    const createPayload={action:'create',title,content,pinned,expiresAt,autoExpire}
+    if(lifecycle||cognitiveType||memoryKind){
+      createPayload.tier=tier
+      if(lifecycle) createPayload.lifecycle=lifecycle
+      if(cognitiveType) createPayload.cognitiveType=cognitiveType
+      if(memoryKind) createPayload.memoryKind=memoryKind
+    }
+    const ok=await memOp(createPayload,{
       label:'创建记忆',
       onQueued:(d)=>{ createdPath=d.path||'' },
       verify:(mirror)=>Boolean(createdPath&&(mirror&&mirror.pages||[]).some(x=>x.path===createdPath&&memTextEqual(x.content,expected))),

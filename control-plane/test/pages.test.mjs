@@ -972,3 +972,17 @@ test('Owner 面板 · 绑定/未绑定/未选模型三态渲染 + script 块全�
     assert.ok(n >= 1, `${name} 一个 script 块都没抠到——正则或页面结构变了`)
   }
 })
+
+test('H-0065：记忆新建有 AI 自动档，UI 消费 classifySource 徽章', () => {
+  const html = dashboardPage(DASH)
+  // 自动档按钮在场（仅新建 draft 显示的逻辑在运行时，源码形状先锁住）
+  assert.ok(html.includes("opt('AI 自动'"), '新建记忆必须提供 AI 自动分类档')
+  // 自动档提交时三个分类字段与 tier 条件携带——否则执行面永远收到显式值，
+  // 自动分类一次都不会触发（沉默失效，界面看不出来）
+  assert.ok(html.includes('if(lifecycle||cognitiveType||memoryKind)'), 'create 必须条件携带分类字段')
+  // 徽章消费 mirror 带出的 classifySource——消费缺失=分类了但用户永远看不见来源
+  assert.ok(html.includes("classifySource==='auto'"), '详情页必须消费 classifySource 渲染 AI 分类徽章')
+  assert.ok(html.includes('classifyConfidence'), '徽章 tooltip 必须带置信度')
+  // 新建重置为自动档（空三元组），不再是钉死的 long/semantic/fact
+  assert.ok(html.includes("MEM_META={lifecycle:'',cognitiveType:'',kind:''"), '新建默认必须是自动档')
+})

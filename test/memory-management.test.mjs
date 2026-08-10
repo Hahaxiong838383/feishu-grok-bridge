@@ -231,3 +231,140 @@ test('新建记忆操作复用租户执行面写入链，并同步 Grok 原生�
     globalThis.fetch = originalFetch
   }
 })
+
+// ── H-0065 自动分类 ──────────────────────────────────────────────
+
+function mcpStub(calls = []) {
+  // applyMemoryOps 的 mem 走 HTTP MCP；测试里拦全局 fetch 即可
+  const original = globalThis.fetch
+  globalThis.fetch = async (_url, options) => {
+    const payload = JSON.parse(options.body)
+    calls.push({ name: payload.params.name, args: payload.params.arguments })
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { content: [{ text: JSON.stringify({ ok: true }) }] } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }
+  return () => { globalThis.fetch = original }
+}
+
+test('H-0065：create 无显式分类 → 分类器建议落 store，source=auto', async () => {
+  const uid = 'auto-classify-user'
+  await fs.mkdir(path.join(usersRoot, uid, '.grok', 'memory'), { recursive: true })
+  const restore = mcpStub()
+  const classify = async () => ({ ok: true, lifecycle: 'mid', cognitiveType: 'episodic', kind: 'decision', confidence: 0.85, reason: '拍板' })
+  try {
+    const results = await applyMemoryOps(uid, [{
+      id: 'a1', kind: 'create', path: 'grok/manual/2026-08-09/auto1.md',
+      workspace: 'default', project: 'main', content: '# 决定\n\n就这样定了。\n',
+      pinned: false, expiresAt: null,
+    }], { port: 1, token: 't' }, { classify })
+    assert.deepEqual(results, [{ id: 'a1', ok: true }])
+  } finally {
+    restore()
+  }
+  const { createMemoryLifecycleStore } = await import('../lib/memory-lifecycle.mjs')
+  const store = createMemoryLifecycleStore({ root: memoryRoot })
+  const entry = await store.get(uid, { workspace: 'default', project: 'main', path: 'grok/manual/2026-08-09/auto1.md' })
+  assert.equal(entry.lifecycle, 'mid')
+  assert.equal(entry.kind, 'decision')
+  assert.equal(entry.source, 'auto')
+  assert.equal(entry.confidence, 0.85)
+})
+
+test('H-0065：显式分类字段 → source=manual；后续无字段编辑不得覆盖 manual', async () => {
+  const uid = 'manual-classify-user'
+  await fs.mkdir(path.join(usersRoot, uid, '.grok', 'memory'), { recursive: true })
+  const { createMemoryLifecycleStore } = await import('../lib/memory-lifecycle.mjs')
+  const store = createMemoryLifecycleStore({ root: memoryRoot })
+  const pageRef = { workspace: 'default', project: 'main', path: 'grok/manual/2026-08-09/m1.md' }
+  const restore = mcpStub()
+  let classifierCalls = 0
+  const classify = async () => { classifierCalls += 1; return { ok: true, lifecycle: 'short', cognitiveType: 'episodic', kind: 'fact', confidence: 0.99, reason: 'x' } }
+  try {
+    await applyMemoryOps(uid, [{
+      id: 'm1', kind: 'create', path: pageRef.path, workspace: 'default', project: 'main',
+      content: '# 规则\n\n以后都用中文。\n', lifecycle: 'long', cognitiveType: 'semantic', memoryKind: 'rule',
+      pinned: false, expiresAt: null,
+    }], { port: 1, token: 't' }, { classify })
+    assert.equal(classifierCalls, 0, '显式分类时绝不调分类器')
+    let entry = await store.get(uid, pageRef)
+    assert.equal(entry.source, 'manual')
+    assert.equal(entry.lifecycle, 'long')
+
+    // 编辑正文、不带分类字段：manual 沿用，分类器仍不得被调
+    await applyMemoryOps(uid, [{
+      id: 'm2', kind: 'edit', path: pageRef.path, workspace: 'default', project: 'main',
+      content: '# 规则\n\n以后都用中文（含代码注释）。\n', pinned: false, expiresAt: null,
+    }], { port: 1, token: 't' }, { classify })
+    assert.equal(classifierCalls, 0, 'manual 页编辑不得触发自动分类覆盖')
+    entry = await store.get(uid, pageRef)
+    assert.equal(entry.source, 'manual')
+    assert.equal(entry.lifecycle, 'long', '人工值必须原样保留')
+  } finally {
+    restore()
+  }
+})
+
+test('H-0065：分类器不可用（null）→ 落保守默认 long，source=default 不伪装 auto', async () => {
+  const uid = 'fallback-classify-user'
+  await fs.mkdir(path.join(usersRoot, uid, '.grok', 'memory'), { recursive: true })
+  const restore = mcpStub()
+  try {
+    await applyMemoryOps(uid, [{
+      id: 'f1', kind: 'create', path: 'grok/manual/2026-08-09/f1.md',
+      workspace: 'default', project: 'main', content: '# 内容\n\n随便写点。\n',
+      pinned: false, expiresAt: null,
+    }], { port: 1, token: 't' }, { classify: async () => null })
+  } finally {
+    restore()
+  }
+  const { createMemoryLifecycleStore } = await import('../lib/memory-lifecycle.mjs')
+  const store = createMemoryLifecycleStore({ root: memoryRoot })
+  const entry = await store.get(uid, { workspace: 'default', project: 'main', path: 'grok/manual/2026-08-09/f1.md' })
+  assert.equal(entry.lifecycle, 'long', '兜底必须保守（宁长勿短）')
+  assert.equal(entry.source, 'default')
+  assert.equal(entry.confidence, undefined)
+})
+
+test('H-0065：补标只动 default 页、尊重限量与 3 次尝试上限', async () => {
+  const uid = 'backfill-user'
+  const { createMemoryLifecycleStore, memoryPageKey } = await import('../lib/memory-lifecycle.mjs')
+  const { classifyUnlabeledPages } = await import('../lib/memory-mirror.mjs')
+  const store = createMemoryLifecycleStore({ root: memoryRoot })
+  const mkPage = (p, classifySource) => ({ workspace: 'default', project: 'main', path: p, classifySource, tier: 'semantic', content: `# ${p}\n\n内容。\n` })
+  // 页1 无条目（待补）；页2 manual（跳过）；页3 已试满 3 次（跳过）；页4 待补但超限量
+  await store.set(uid, { workspace: 'default', project: 'main', path: 'p2.md' }, { lifecycle: 'long' }, 'semantic', { source: 'manual' })
+  await store.set(uid, { workspace: 'default', project: 'main', path: 'p3.md' }, {}, 'semantic', { source: 'default', classifyAttempts: 3 })
+  const mirror = { pages: [mkPage('p1.md', 'default'), mkPage('p2.md', 'manual'), mkPage('p3.md', 'default'), mkPage('p4.md', 'default')] }
+  const seen = []
+  const classify = async (text) => { seen.push(text); return { ok: true, lifecycle: 'long', cognitiveType: 'semantic', kind: 'fact', confidence: 0.9, reason: 'x' } }
+  const r = await classifyUnlabeledPages(uid, mirror, { limit: 1, classify })
+  assert.equal(r.classified, 1)
+  assert.equal(seen.length, 1, '限量=1 只允许一次分类调用')
+  assert.match(seen[0], /p1\.md/, '必须先补第一个待补页')
+  const e1 = await store.get(uid, { workspace: 'default', project: 'main', path: 'p1.md' })
+  assert.equal(e1.source, 'auto')
+  const e2 = await store.get(uid, { workspace: 'default', project: 'main', path: 'p2.md' })
+  assert.equal(e2.source, 'manual', 'manual 页绝不被补标触碰')
+  const e3 = await store.get(uid, { workspace: 'default', project: 'main', path: 'p3.md' })
+  assert.equal(e3.source, 'default', '试满 3 次的页保持终态')
+  void memoryPageKey
+})
+
+test('H-0065：补标失败记 attempts，三轮后停手不再烧 LLM', async () => {
+  const uid = 'backfill-attempts-user'
+  const { createMemoryLifecycleStore } = await import('../lib/memory-lifecycle.mjs')
+  const { classifyUnlabeledPages } = await import('../lib/memory-mirror.mjs')
+  const store = createMemoryLifecycleStore({ root: memoryRoot })
+  const mirror = { pages: [{ workspace: 'default', project: 'main', path: 'bad.md', classifySource: 'default', tier: 'semantic', content: '# bad\n' }] }
+  let calls = 0
+  const classify = async () => { calls += 1; return null }
+  for (let round = 0; round < 5; round += 1) {
+    await classifyUnlabeledPages(uid, mirror, { limit: 3, classify })
+  }
+  assert.equal(calls, 3, '3 次尝试后必须停，实际调用 ' + calls)
+  const entry = await store.get(uid, { workspace: 'default', project: 'main', path: 'bad.md' })
+  assert.equal(entry.classifyAttempts, 3)
+  assert.equal(entry.source, 'default')
+})

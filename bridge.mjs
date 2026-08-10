@@ -108,7 +108,7 @@ import { createMemoryRefreshScheduler } from './lib/memory-refresh.mjs'
 import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { buildContextReport } from './lib/context-report.mjs'
-import { applyMemoryOps, buildMirror, mirrorHash, sweepExpiredMemory } from './lib/memory-mirror.mjs'
+import { applyMemoryOps, buildMirror, classifyUnlabeledPages, mirrorHash, sweepExpiredMemory } from './lib/memory-mirror.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
@@ -332,6 +332,12 @@ async function pushMirror(uid, org) {
           await memCtl.pushMemoryMirror(uid, m)
           mirrorSent.set(uid, h)
           log('memory mirror pushed', uid, `pages=${m.totals.pages}`, `soul=${m.soul ? m.soul.length : 0}B`)
+        }
+        // H-0065 同步链补标：给还没分类来源的页补自动分类。fire-and-forget——
+        // 分类 LLM 最坏 30s/页，绝不拖住镜像与上下文推送；函数自带 uid 重入锁
+        // 与每页 3 次尝试上限。H_MEMORY_AUTO_CLASSIFY=0 熔断。
+        if (process.env.H_MEMORY_AUTO_CLASSIFY !== '0') {
+          void classifyUnlabeledPages(uid, m, { log }).catch(() => {})
         }
       }
     } catch (e) {

@@ -1,0 +1,14 @@
+{
+  "contractVersion": "2026-08-09.1",
+  "announcements": [
+    {
+      "announcementId": "release-20260809-memory-auto-classify",
+      "title": "记忆分类交给 AI 自动打理",
+      "purpose": "在后台新建记忆可以不选分类了：保留期、类型、类别默认由 AI 自动判断；已有的未分类记忆也会在后台逐步自动补上标签。",
+      "expectedEffect": "记忆库默认有序：AI 分好的会带「AI 分类」标签和置信度，你随时可改；你手动改过的分类 AI 永不覆盖。AI 拿不准时会保守多留（宁可多存，不误删）。",
+      "actionText": "去看看我的记忆",
+      "actionUrl": "https://ai.kidshub.cn/dashboard",
+      "audience": {}
+    }
+  ]
+}

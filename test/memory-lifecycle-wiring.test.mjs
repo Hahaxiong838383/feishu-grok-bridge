@@ -7,7 +7,8 @@ test('执行面镜像、编辑与定时清理均接入 lifecycle sidecar', async
   const bridge = await fs.readFile(new URL('../bridge.mjs', import.meta.url), 'utf8')
   assert.match(mirror, /createMemoryLifecycleStore/)
   assert.match(mirror, /lifecycleToTier\(lifecycle\.lifecycle\)/)
-  assert.match(mirror, /await lifecycleStore\.set\(uid, page, lifecycle, tier\)/)
+  // H-0065 起 set 第 5 参带分类来源（source/confidence），wiring 断言随签名走
+  assert.match(mirror, /await lifecycleStore\.set\(uid, page, lifecycle, tier, extra\)/)
   assert.match(mirror, /export async function sweepExpiredMemory/)
   assert.match(bridge, /H_MEMORY_LIFECYCLE/)
   assert.match(bridge, /sweepExpiredMemory\(uid, mem/)
