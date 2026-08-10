@@ -2977,16 +2977,14 @@ async function main() {
             incoming: lists.incoming.map(dress),
           })
         }
-        // H-0028：可分享对象 = 同部门已激活同事（隐私保守：不暴露全员名单）。
+        // H-0028：可分享对象 = 全员已激活用户（v1.58.1 川哥拍板放开；姓名在
+        // 公司通讯录本就互见，安全防护在接收方确认/隐私门/同名拒绝三道门）。
         if (req.method === 'GET' && p === '/api/share-targets') {
-          const mine = store.get(uid)
-          const targets = !mine?.org
-            ? []
-            : store
-                .list()
-                .filter((u2) => u2.active && u2.appId && u2.uid !== uid && u2.org === mine.org)
-                .map((u2) => ({ uid: u2.uid, name: u2.realName || u2.name || u2.uid }))
-          return json(res, 200, { ok: true, targets, orgLabel: mine?.orgLabel || '' })
+          const targets = store
+            .list()
+            .filter((u2) => u2.active && u2.appId && u2.uid !== uid)
+            .map((u2) => ({ uid: u2.uid, name: u2.realName || u2.name || u2.uid, orgLabel: u2.orgLabel || '' }))
+          return json(res, 200, { ok: true, targets })
         }
         /**
          * H-P4.1 · skill 正文只读。
@@ -3172,9 +3170,8 @@ async function main() {
             if (!target || !target.active) {
               return json(res, 400, { ok: false, error: '分享对象不存在或未激活' })
             }
-            if (!user.org || target.org !== user.org) {
-              return json(res, 403, { ok: false, error: '只能分享给同部门同事' })
-            }
+            // v1.58.1 川哥拍板：全员可分享（12 人团队跨部门协作是常态）。
+            // 防护在接收方确认 + 隐私门 + 同名拒绝三道门，不靠收窄选人范围。
             const r = await skillsStore.shareCreate({ sourceKey: srcKey, toUid, sharedBy: uid })
             if (r.ok) log('skill share create', uid, '→', toUid, srcKey)
             return json(res, r.ok ? 200 : 400, r.ok ? { ok: true, share: r.share } : r)

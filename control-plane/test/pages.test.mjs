@@ -999,7 +999,9 @@ test('H-0028：分享链三跳齐备——UI 容器/动作 → 路由 → store�
   // 跳 2 · 路由：会话身份绑定 + 同部门范围 + 双视角列表与选人接口
   const server = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
   assert.ok(server.includes("body.action === 'share'"), '路由必须有 share 动作')
-  assert.ok(server.includes('只能分享给同部门同事'), '分享范围必须限同部门')
+  // v1.58.1 川哥拍板全员可分享：不得再出现部门收窄，且目标必须校验已激活
+  assert.ok(!server.includes('只能分享给同部门同事'), '分享范围已放开全员，不许残留部门收窄')
+  assert.ok(server.includes('分享对象不存在或未激活'), '分享目标必须校验存在且已激活')
   assert.ok(server.includes("p === '/api/skill-shares'"), '必须有双视角列表路由')
   assert.ok(server.includes("p === '/api/share-targets'"), '必须有选人路由')
   // 跳 3 · store：领域动作 + share 副本纳入 pristine 跟随 + 撤回走 pristine 判定

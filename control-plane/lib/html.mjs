@@ -4921,14 +4921,15 @@ function esc(s) {
 async function shareSkill(key, name) {
   const t = await api('/api/share-targets', null, 'GET')
   if (!t.ok) { alert(t.error || '无法读取同事列表'); return }
-  if (!t.targets.length) { alert('暂无可分享的同部门同事（部门未认领时不可分享）'); return }
+  if (!t.targets.length) { alert('暂无其他已激活用户可分享'); return }
   const old = document.getElementById('shareDlg')
   if (old) old.remove()
   const wrap = document.createElement('div')
   wrap.id = 'shareDlg'
   wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000;display:flex;align-items:center;justify-content:center'
   const rows = t.targets.map(function (x) {
-    return '<label style="display:flex;gap:8px;align-items:center;padding:7px 4px;cursor:pointer"><input type="radio" name="shareTo" value="' + esc(x.uid) + '"><span>' + esc(x.name) + '</span></label>'
+    const dept = x.orgLabel ? '<span class="tiny" style="opacity:.6;margin-left:auto">' + esc(x.orgLabel) + '</span>' : ''
+    return '<label style="display:flex;gap:8px;align-items:center;padding:7px 4px;cursor:pointer"><input type="radio" name="shareTo" value="' + esc(x.uid) + '"><span>' + esc(x.name) + '</span>' + dept + '</label>'
   }).join('')
   wrap.innerHTML = '<div style="background:var(--bg-1,#fff);color:inherit;border-radius:12px;max-width:340px;width:92%;padding:18px 20px;max-height:70vh;overflow:auto">'
     + '<b>分享「' + esc(name) + '」给同事</b>'
