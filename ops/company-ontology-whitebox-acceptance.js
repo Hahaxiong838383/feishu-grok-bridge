@@ -35,7 +35,17 @@ async (page) => {
   })
   const status = api.body?.status
   const topology = status?.architectureContract?.viewModes?.find((item) => item.id === 'topology-3d')
+  const publicHealth = await page.evaluate(async () => {
+    const response = await fetch('/healthz', { cache: 'no-store' })
+    return { status: response.status, body: await response.json() }
+  })
   assert('status_api_200', api.status === 200, String(api.status))
+  assert('public_health_200', publicHealth.status === 200, String(publicHealth.status))
+  assert('release_provenance_in_sync', status?.components?.controlPlaneRelease?.state === 'in_sync', JSON.stringify(status?.components?.controlPlaneRelease))
+  assert('health_release_provenance_in_sync', publicHealth.body?.release?.state === 'in_sync', JSON.stringify(publicHealth.body?.release))
+  assert('release_source_commit_full', /^[a-f0-9]{40}$/.test(status?.components?.controlPlaneRelease?.sourceCommit || ''), String(status?.components?.controlPlaneRelease?.sourceCommit))
+  assert('release_file_set_hash_full', /^[a-f0-9]{64}$/.test(status?.components?.controlPlaneRelease?.fileSetHash || ''), String(status?.components?.controlPlaneRelease?.fileSetHash))
+  assert('release_files_match', status?.components?.controlPlaneRelease?.trackedFiles >= 6 && status?.components?.controlPlaneRelease?.mismatchCount === 0, JSON.stringify(status?.components?.controlPlaneRelease))
   assert('schema_3_3_0', status?.components?.registry?.schemaVersion === '3.3.0', String(status?.components?.registry?.schemaVersion))
   assert('registry_in_sync', status?.components?.registry?.status === 'in_sync', String(status?.components?.registry?.status))
   assert('agent_core_version', status?.components?.agentCore?.contractVersion === '2026-08-10.2', String(status?.components?.agentCore?.contractVersion))
@@ -238,7 +248,7 @@ async (page) => {
   assert('runtime_hash', page.url().endsWith('#runtime'))
   assert('runtime_tab_active', await page.locator('[data-page-tab="runtime"]').getAttribute('aria-selected') === 'true')
   assert('runtime_panel_visible', await page.locator('[data-page-view="runtime"]').evaluate((element) => element.classList.contains('on')))
-  await page.waitForFunction(() => document.querySelectorAll('#components .card').length === 11)
+  await page.waitForFunction(() => document.querySelectorAll('#components .card').length === 12)
   const runtimeTruth = await page.evaluate(() => ({
     schema: document.getElementById('truthSchema')?.textContent,
     registry: document.getElementById('truthRegistry')?.textContent,
@@ -262,7 +272,8 @@ async (page) => {
   assert('runtime_truth_action_intent', runtimeTruth.actionIntent === String(status.components.action.actionIntents), runtimeTruth.actionIntent)
   assert('runtime_truth_outbox', runtimeTruth.outbox === String(status.components.action.deliveryOutbox), runtimeTruth.outbox)
   assert('runtime_truth_writeback_closed', runtimeTruth.writebackClosed)
-  assert('runtime_has_11_component_cards', runtimeTruth.componentTitles.length === 11, JSON.stringify(runtimeTruth.componentTitles))
+  assert('runtime_has_12_component_cards', runtimeTruth.componentTitles.length === 12, JSON.stringify(runtimeTruth.componentTitles))
+  assert('runtime_has_release_provenance_card', runtimeTruth.componentTitles.includes('H 控制面发布'), JSON.stringify(runtimeTruth.componentTitles))
   for (const title of ['QNAP Foundation', 'H-Lite / 飞书', 'Agent Core', 'H 引擎', 'Ontology Registry', '能力治理', 'Work Protocol', 'Practice Protocol', 'Knowledge Connector', 'Domain Connector', 'Action Gateway']) {
     assert(`runtime_component_${title}`, runtimeTruth.componentTitles.includes(title), JSON.stringify(runtimeTruth.componentTitles))
   }

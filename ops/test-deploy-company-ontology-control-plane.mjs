@@ -5,17 +5,30 @@ import test from 'node:test'
 const scriptUrl = new URL('./deploy-company-ontology-control-plane.sh', import.meta.url)
 const acceptanceUrl = new URL('./company-ontology-whitebox-acceptance.js', import.meta.url)
 
-test('Goal 6 发布脚本允许 h-control 穿透暂存目录且不暴露密码文件', async () => {
+test('Task 6-R 发布脚本允许 h-control 穿透暂存目录且不暴露密码文件', async () => {
   const source = await readFile(scriptUrl, 'utf8')
-  assert.match(source, /^CURRENT_VERSION=v1\.56\.1$/m)
-  assert.match(source, /^TARGET_VERSION=v1\.56\.2$/m)
-  assert.match(source, /docs\/rollbacks\/2026-08-10-company-ontology-uat-fix-v1562\.md/)
+  assert.match(source, /^CURRENT_VERSION=v1\.56\.2$/m)
+  assert.match(source, /^TARGET_VERSION=v1\.57\.0$/m)
+  assert.match(source, /docs\/rollbacks\/2026-08-10-release-provenance-guard-v1570\.md/)
   assert.match(source, /chown root:h-control "\$staging_root"/)
   assert.match(source, /chmod 750 "\$staging_root"/)
   assert.match(source, /secret_file=\$staging_root\/admin-password/)
   assert.match(source, /scp -q "\$secret_file" "\$HOST:\$remote_dir\/admin-password"/)
   assert.match(source, /cd '\$staging_app' && node --test/)
   assert.match(source, /H_CONTROL_SUBTREE_TEST=1 node --test test\/\*\.test\.mjs/)
+})
+
+test('发布 Manifest 必须从暂存发布文件生成并纳入安装、备份和回滚', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  assert.match(source, /PROVENANCE_FILES=\([\s\S]*lib\/runtime-release-provenance\.mjs/)
+  assert.match(source, /TARGET_FILES=\([\s\S]*runtime-release-provenance\.json/)
+  assert.match(source, /buildRuntimeReleaseProvenanceManifest/)
+  assert.match(source, /appRoot,\n\s*files,\n\s*sourceCommit,\n\s*releaseId,\n\s*version/)
+  assert.match(source, /expected_file_set_hash=/)
+  assert.match(source, /health\.release\?\.state!=="in_sync"/)
+  assert.match(source, /health\.release\?\.sourceCommit!==sourceCommit/)
+  assert.match(source, /health\.release\?\.fileSetHash!==fileSetHash/)
+  assert.match(source, /health\.release\?\.mismatchCount!==0/)
 })
 
 test('预变更失败必须清理临时密码，覆盖生产文件后才切换到回滚 trap', async () => {
@@ -56,6 +69,7 @@ test('所有为生产子树适配的测试都进入备份与回滚清单', async
     'test/release-announcement-routes.test.mjs',
     'test/schedules.test.mjs',
     'test/skill-action.test.mjs',
+    'test/runtime-release-provenance.test.mjs',
   ]) {
     assert.ok(source.includes(relative), `${relative} 未进入 TARGET_FILES`)
   }
@@ -80,7 +94,7 @@ test('浏览器验收使用白盒真实选中态类名且不依赖 run-code 缺�
   assert.match(source, /edgeGeometryAvailable/)
 })
 
-test('浏览器验收覆盖 Goal 6 真值、完整组件和连线分层', async () => {
+test('浏览器验收覆盖 Goal 6 真值、发布溯源、完整组件和连线分层', async () => {
   const source = await readFile(acceptanceUrl, 'utf8')
   for (const assertion of [
     'agent_core_version',
@@ -92,18 +106,24 @@ test('浏览器验收覆盖 Goal 6 真值、完整组件和连线分层', async 
     'action_intents_exposed',
     'delivery_outbox_exposed',
     'edge_halos_render_below_all_colored_lines',
-    'runtime_has_11_component_cards',
+    'release_provenance_in_sync',
+    'health_release_provenance_in_sync',
+    'release_source_commit_full',
+    'release_file_set_hash_full',
+    'release_files_match',
+    'runtime_has_12_component_cards',
+    'runtime_has_release_provenance_card',
     'runtime_truth_writeback_closed',
   ]) {
     assert.match(source, new RegExp(assertion))
   }
-  assert.match(source, /document\.querySelectorAll\('#components \.card'\)\.length === 11/)
+  assert.match(source, /document\.querySelectorAll\('#components \.card'\)\.length === 12/)
   assert.match(source, /Math\.max\(\.\.\.haloIndexes\) < Math\.min\(\.\.\.lineIndexes\)/)
   assert.match(source, /runtimeTruth\.actionIntent === String\(status\.components\.action\.actionIntents\)/)
   assert.match(source, /runtimeTruth\.outbox === String\(status\.components\.action\.deliveryOutbox\)/)
 })
 
-test('浏览器验收只接受 v1.56.2 UAT 修复版本', async () => {
+test('浏览器验收只接受 v1.57.0 发布溯源版本', async () => {
   const source = await readFile(new URL('./accept-company-ontology-whitebox.sh', import.meta.url), 'utf8')
-  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.56\.2/)
+  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.57\.0/)
 })

@@ -84,6 +84,7 @@ export async function collectCompanyOntologyStatus({
   fetchImpl = fetch,
   timeoutMs = 2500,
   now = () => new Date(),
+  releaseProvenance = null,
 } = {}) {
   const target = statusBaseUrl(baseUrl)
   const entries = await Promise.all(Object.entries(STATUS_ENDPOINTS).map(async ([key, endpoint]) => [
@@ -165,6 +166,15 @@ export async function collectCompanyOntologyStatus({
     practiceStatus: allowedPracticeStatuses.has(lineage?.practiceStatus) ? lineage.practiceStatus : 'decision_pending',
     updatedAt: timestamp(lineage?.updatedAt),
   }))
+  const releaseState = ['in_sync', 'drifted', 'unverified'].includes(releaseProvenance?.state)
+    ? releaseProvenance.state
+    : 'unverified'
+  const releaseSourceCommit = /^[a-f0-9]{40}$/.test(String(releaseProvenance?.sourceCommit || ''))
+    ? String(releaseProvenance.sourceCommit)
+    : null
+  const releaseFileSetHash = /^[a-f0-9]{64}$/.test(String(releaseProvenance?.fileSetHash || ''))
+    ? String(releaseProvenance.fileSetHash)
+    : null
 
   const components = {
     foundation: {
@@ -196,6 +206,15 @@ export async function collectCompanyOntologyStatus({
       implementationProvider: text(runtime.engineProvider || runtime.provider || 'unknown', 60),
       model: text(runtime.model || 'unknown', 80),
       credentialMode: text(runtime.credentialMode || 'unknown', 60),
+    },
+    controlPlaneRelease: {
+      sourceCommit: releaseState === 'unverified' ? null : releaseSourceCommit,
+      releaseId: releaseState === 'unverified' ? null : text(releaseProvenance?.releaseId, 128),
+      fileSetHash: releaseState === 'unverified' ? null : releaseFileSetHash,
+      state: releaseState,
+      trackedFiles: count(releaseProvenance?.trackedFiles, 256),
+      mismatchCount: count(releaseProvenance?.mismatchCount, 256),
+      checkedAt: timestamp(releaseProvenance?.checkedAt),
     },
     registry: {
       state: componentState(
@@ -277,9 +296,14 @@ export async function collectCompanyOntologyStatus({
   }
 
   const critical = ['foundation', 'hLite', 'agentCore', 'hEngine', 'registry', 'domain', 'action']
-  const readyCount = Object.values(components).filter((component) => component.state === 'ready').length
+  const readyCount = Object.values(components).filter((component) => ['ready', 'in_sync'].includes(component.state)).length
   const overallState = critical.every((key) => components[key].state === 'ready')
-    ? (components.knowledge.state === 'ready' && components.workProtocol.state === 'ready' && components.practiceProtocol.state === 'ready' ? 'ready' : 'degraded')
+    ? (components.knowledge.state === 'ready'
+        && components.workProtocol.state === 'ready'
+        && components.practiceProtocol.state === 'ready'
+        && components.controlPlaneRelease.state === 'in_sync'
+      ? 'ready'
+      : 'degraded')
     : 'offline'
   const architectureModel = companyOntologyWhiteboxRegistry()
   const architectureValidation = validateCompanyArchitectureModel(architectureModel)
@@ -312,6 +336,7 @@ export async function collectCompanyOntologyStatus({
       { id: 'company-bot', label: '全员飞书 Bot', done: components.hLite.state === 'ready' },
       { id: 'directory', label: '通讯录只读同步', done: true },
       { id: 'h-engine', label: 'H 引擎生产调用', done: components.hEngine.state === 'ready' },
+      { id: 'release-provenance', label: 'H 控制面发布溯源', done: components.controlPlaneRelease.state === 'in_sync' },
       { id: 'ontology-registry', label: 'V3 Ontology Compiler / Registry', done: components.registry.state === 'ready' },
       { id: 'p0-epi', label: 'P0-EPI / 公司大脑工作协议', done: components.workProtocol.state === 'ready' },
       { id: 'p0-dec', label: 'P0-DEC / 决策实践闭环', done: components.practiceProtocol.state === 'ready' && components.practiceProtocol.goalVerified > 0 },
@@ -355,14 +380,54 @@ ${whiteboxScript}
 function setDashboardView(view){const next=view==='runtime'?'runtime':'architecture';document.querySelectorAll('[data-page-view]').forEach(function(panel){panel.classList.toggle('on',panel.dataset.pageView===next)});document.querySelectorAll('[data-page-tab]').forEach(function(button){const on=button.dataset.pageTab===next;button.classList.toggle('on',on);button.setAttribute('aria-selected',String(on))});document.body.classList.toggle('architecture-active',next==='architecture');if(location.hash!=='#'+next)history.replaceState(null,'','#'+next);if(next==='architecture')requestAnimationFrame(wbFit)}
 document.querySelectorAll('[data-page-tab]').forEach(function(button){button.onclick=function(){setDashboardView(button.dataset.pageTab)}});setDashboardView(location.hash==='#runtime'?'runtime':'architecture');
 const esc=(v)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const stateLabel={ready:'正常',degraded:'需关注',offline:'不可达'};
-const stateClass=(s)=>s==='ready'?'ready':s==='degraded'?'degraded':'offline';
+const stateLabel={ready:'正常',degraded:'需关注',offline:'不可达',in_sync:'已对账',drifted:'源码漂移',unverified:'未验证'};
+const stateClass=(s)=>s==='ready'||s==='in_sync'?'ready':s==='degraded'||s==='drifted'||s==='unverified'?'degraded':'offline';
 const setNode=(id,ready)=>document.getElementById(id)?.classList.toggle('ready-node',Boolean(ready));
 function card(name,c,rows){return '<div class="card"><div class="card-head"><h3>'+esc(name)+'</h3><span class="state '+stateClass(c.state)+'">'+esc(stateLabel[c.state]||c.state)+'</span></div><div class="kv">'+rows.map(([k,v])=>'<span>'+esc(k)+'</span><b class="mono">'+esc(v)+'</b>').join('')+'</div></div>'}
 const stageLabel={intake:'Intake',scope:'Scope',authority:'Authority',context:'Context',evidence:'Evidence',synthesis:'Synthesis',response:'Response',decision:'Decision',plan:'Plan',execution:'Execution',verification:'Verification',learning:'Learning'};
 function renderWorkCases(c){const cases=c.workProtocol.recentCases||[];workCases.innerHTML=cases.length?cases.slice(0,3).map(w=>'<div class="card"><div class="card-head"><h3>WorkCase '+esc(w.caseId.slice(0,8))+'</h3><span class="badge '+(w.status==='completed'?'ready':'planned')+'">'+esc(w.status)+'</span></div><div class="kv"><span>模式</span><b>'+esc(w.workMode)+'</b><span>证据</span><b>'+esc(w.evidenceCount)+'</b><span>置信</span><b>'+esc(w.confidenceLevel)+'</b><span>校验</span><b>'+esc(w.responseValidationStatus)+'</b></div><div class="foot">'+w.stages.map(x=>'<span class="badge '+(x.status==='completed'?'ready':'planned')+'" style="margin:4px 4px 0 0">'+esc(stageLabel[x.stageType]||x.stageType)+'</span>').join('')+'</div></div>').join(''):'<div class="muted">暂无 WorkCase 运行记录</div>';const latest=cases[0];evidenceMap.innerHTML=latest?'<span>授权证据</span><b>'+esc(latest.evidenceCount)+'</b><span>确定性结论</span><b>'+(latest.deterministicConclusionAllowed?'允许':'阻止')+'</b><span>处理模式</span><b>'+esc(latest.processingMode)+'</b>':'<span>状态</span><b>暂无记录</b>';answerBasis.innerHTML=latest?'<span>置信等级</span><b>'+esc(latest.confidenceLevel)+'</b><span>校验状态</span><b>'+esc(latest.responseValidationStatus)+'</b><span>WorkCase</span><b>'+esc(latest.status)+'</b>':'<span>状态</span><b>暂无记录</b>'}
 function renderPractice(c){const p=c.practiceProtocol,lineages=p.recentLineages||[];practiceBadge.textContent=p.status;practiceBadge.className='badge '+(p.state==='ready'?'ready':'planned');practiceSummary.innerHTML='<span>模式</span><b>'+esc(p.status)+'</b><span>目标已验证</span><b>'+esc(p.goalVerified)+'</b><span>Learning</span><b>'+esc(p.learningRecorded+p.goalVerified)+'</b>';decisionLineages.innerHTML=lineages.length?lineages.slice(0,3).map(x=>'<div class="card"><div class="card-head"><h3>'+esc(x.p2Title||x.decisionCaseExternalKey)+'</h3><span class="badge '+(x.practiceStatus==='goal_verified'?'ready':'planned')+'">'+esc(x.practiceStatus)+'</span></div><div class="kv"><span>Decision</span><b>'+esc(x.decisionStatus)+'</b><span>Task</span><b>'+esc(x.acceptedTaskCount)+'/'+esc(x.taskCount)+'</b><span>Action</span><b>'+esc(x.actionCount)+'</b><span>Verification</span><b>'+esc(x.verificationCount)+'</b><span>Learning</span><b>'+esc(x.learningCount)+'</b><span>技术执行</span><b>'+(x.executionSuccess?'成功':'未证实')+'</b><span>业务结果</span><b>'+(x.operationalSuccess?'成功':'未证实')+'</b><span>经营目标</span><b>'+(x.goalSuccess?'达成':'未证实')+'</b></div></div>').join(''):'<div class="muted">暂无 Decision Lineage</div>'}
-async function loadStatus(){try{const r=await fetch('/admin/api/company-ontology',{cache:'no-store'});if(r.status===401){location.href='/admin';return}const d=await r.json();if(!r.ok)throw new Error(d.error||'status unavailable');const s=d.status,c=s.components;WB_STATUS=s;wbUpdateNodeStates();s.overall.state==='ready'?(overall.textContent='运行正常'):(overall.textContent=s.overall.state==='degraded'?'部分待完善':'链路异常');overall.className='metric '+stateClass(s.overall.state);overallNote.textContent=s.overall.readyCount+'/'+s.overall.totalCount+' 个运行组件就绪';model.textContent=c.hEngine.model;provider.textContent=c.hEngine.provider+' · '+c.hEngine.implementationProvider+' · '+c.hEngine.credentialMode;directory.textContent=s.acceptedSnapshot.departments+' 部门 / '+s.acceptedSnapshot.people+' 人';truthSchema.textContent=c.registry.schemaVersion;truthRegistry.textContent=c.registry.status;truthAgent.textContent=c.agentCore.contractVersion;truthDomain.textContent=c.domain.version+' / '+c.domain.status;truthErp.textContent=c.domain.erpRecords;truthErpSplit.textContent=c.domain.operationsRecords+' / '+c.domain.deviceRecords;truthMarket.textContent=c.domain.marketRecords;truthActionIntent.textContent=c.action.actionIntents;truthOutbox.textContent=c.action.deliveryOutbox;updated.textContent='更新 '+new Date(s.generatedAt).toLocaleString('zh-CN',{hour12:false});setNode('node-company-bot',c.hLite.state==='ready');setNode('node-h-lite',c.hLite.state==='ready');setNode('node-agent-core',c.agentCore.state==='ready');setNode('node-h-engine',c.hEngine.state==='ready');setNode('node-registry',c.registry.state==='ready');setNode('node-ontology',c.agentCore.databaseReady&&c.registry.state==='ready');setNode('node-knowledge',c.knowledge.state==='ready');setNode('node-action',c.action.state==='ready');components.innerHTML=[card('QNAP Foundation',c.foundation,[['状态',c.foundation.status]]),card('H-Lite / 飞书',c.hLite,[['订阅',c.hLite.subscriptionEnabled?'active':'off'],['长连接',c.hLite.feishuConnected?'connected':'offline']]),card('Agent Core',c.agentCore,[['版本',c.agentCore.contractVersion],['数据库',c.agentCore.databaseReady?'ready':'not-ready'],['并发',c.agentCore.active+'/'+c.agentCore.maxConcurrency],['队列',c.agentCore.queued+'/'+c.agentCore.maxQueue]]),card('H 引擎',c.hEngine,[['模式',c.hEngine.runtimeMode],['模型',c.hEngine.model],['凭据',c.hEngine.credentialMode]]),card('Ontology Registry',c.registry,[['状态',c.registry.status],['Schema',c.registry.schemaVersion],['定义',c.registry.contentHash],['元素',c.registry.elements]]),card('能力治理',c.capabilityGovernance,[['契约',c.capabilityGovernance.contractVersion],['对象',c.capabilityGovernance.governedObjects],['发布通道',c.capabilityGovernance.releaseChannels]]),card('Work Protocol',c.workProtocol,[['模式',c.workProtocol.status],['Schema',c.workProtocol.ontologySchemaVersion],['完成',c.workProtocol.completedCases],['阻断',c.workProtocol.blockedCases]]),card('Practice Protocol',c.practiceProtocol,[['模式',c.practiceProtocol.status],['Schema',c.practiceProtocol.ontologySchemaVersion],['目标验证',c.practiceProtocol.goalVerified],['Learning',c.practiceProtocol.learningRecorded]]),card('Knowledge Connector',c.knowledge,[['版本',c.knowledge.version],['状态',c.knowledge.status],['已索引',c.knowledge.indexed],['跳过',c.knowledge.skipped],['失败',c.knowledge.failed],['ACL 阻断',c.knowledge.aclBlocked]]),card('Domain Connector',c.domain,[['版本',c.domain.version],['模式',c.domain.status],['ERP 记录',c.domain.erpRecords],['Operations',c.domain.operationsRecords],['Device',c.domain.deviceRecords],['市场记录',c.domain.marketRecords]]),card('Action Gateway',c.action,[['版本',c.action.version],['数据库',c.action.databaseReady?'ready':'not-ready'],['ActionIntent',c.action.actionIntents],['Delivery Outbox',c.action.deliveryOutbox]])].join('');renderWorkCases(c);renderPractice(c);milestones.innerHTML=s.milestones.map(m=>'<div class="milestone"><span class="dot '+(m.done?'done':'')+'"></span><span>'+esc(m.label)+'</span><span class="badge '+(m.done?'ready':'planned')+'" style="margin-left:auto">'+(m.done?'已完成':'待完成')+'</span></div>').join('')}catch(e){overall.textContent='状态不可用';overall.className='metric offline';overallNote.textContent=String(e.message||e);}}
+async function loadStatus(){
+  try{
+    const r=await fetch('/admin/api/company-ontology',{cache:'no-store'});
+    if(r.status===401){location.href='/admin';return}
+    const d=await r.json();
+    if(!r.ok)throw new Error(d.error||'status unavailable');
+    const s=d.status,c=s.components;
+    WB_STATUS=s;wbUpdateNodeStates();
+    s.overall.state==='ready'?(overall.textContent='运行正常'):(overall.textContent=s.overall.state==='degraded'?'部分待完善':'链路异常');
+    overall.className='metric '+stateClass(s.overall.state);
+    overallNote.textContent=s.overall.readyCount+'/'+s.overall.totalCount+' 个运行组件就绪';
+    model.textContent=c.hEngine.model;
+    provider.textContent=c.hEngine.provider+' · '+c.hEngine.implementationProvider+' · '+c.hEngine.credentialMode;
+    directory.textContent=s.acceptedSnapshot.departments+' 部门 / '+s.acceptedSnapshot.people+' 人';
+    truthSchema.textContent=c.registry.schemaVersion;truthRegistry.textContent=c.registry.status;truthAgent.textContent=c.agentCore.contractVersion;
+    truthDomain.textContent=c.domain.version+' / '+c.domain.status;truthErp.textContent=c.domain.erpRecords;
+    truthErpSplit.textContent=c.domain.operationsRecords+' / '+c.domain.deviceRecords;truthMarket.textContent=c.domain.marketRecords;
+    truthActionIntent.textContent=c.action.actionIntents;truthOutbox.textContent=c.action.deliveryOutbox;
+    updated.textContent='更新 '+new Date(s.generatedAt).toLocaleString('zh-CN',{hour12:false});
+    setNode('node-company-bot',c.hLite.state==='ready');setNode('node-h-lite',c.hLite.state==='ready');
+    setNode('node-agent-core',c.agentCore.state==='ready');setNode('node-h-engine',c.hEngine.state==='ready');
+    setNode('node-registry',c.registry.state==='ready');setNode('node-ontology',c.agentCore.databaseReady&&c.registry.state==='ready');
+    setNode('node-knowledge',c.knowledge.state==='ready');setNode('node-action',c.action.state==='ready');
+    components.innerHTML=[
+      card('QNAP Foundation',c.foundation,[['状态',c.foundation.status]]),
+      card('H-Lite / 飞书',c.hLite,[['订阅',c.hLite.subscriptionEnabled?'active':'off'],['长连接',c.hLite.feishuConnected?'connected':'offline']]),
+      card('Agent Core',c.agentCore,[['版本',c.agentCore.contractVersion],['数据库',c.agentCore.databaseReady?'ready':'not-ready'],['并发',c.agentCore.active+'/'+c.agentCore.maxConcurrency],['队列',c.agentCore.queued+'/'+c.agentCore.maxQueue]]),
+      card('H 引擎',c.hEngine,[['模式',c.hEngine.runtimeMode],['模型',c.hEngine.model],['凭据',c.hEngine.credentialMode]]),
+      card('H 控制面发布',c.controlPlaneRelease,[['Source Commit',c.controlPlaneRelease.sourceCommit?.slice(0,12)||'unverified'],['发布批次',c.controlPlaneRelease.releaseId||'unverified'],['文件集合',c.controlPlaneRelease.fileSetHash?.slice(0,12)||'unverified'],['跟踪文件',c.controlPlaneRelease.trackedFiles],['不一致',c.controlPlaneRelease.mismatchCount]]),
+      card('Ontology Registry',c.registry,[['状态',c.registry.status],['Schema',c.registry.schemaVersion],['定义',c.registry.contentHash],['元素',c.registry.elements]]),
+      card('能力治理',c.capabilityGovernance,[['契约',c.capabilityGovernance.contractVersion],['对象',c.capabilityGovernance.governedObjects],['发布通道',c.capabilityGovernance.releaseChannels]]),
+      card('Work Protocol',c.workProtocol,[['模式',c.workProtocol.status],['Schema',c.workProtocol.ontologySchemaVersion],['完成',c.workProtocol.completedCases],['阻断',c.workProtocol.blockedCases]]),
+      card('Practice Protocol',c.practiceProtocol,[['模式',c.practiceProtocol.status],['Schema',c.practiceProtocol.ontologySchemaVersion],['目标验证',c.practiceProtocol.goalVerified],['Learning',c.practiceProtocol.learningRecorded]]),
+      card('Knowledge Connector',c.knowledge,[['版本',c.knowledge.version],['状态',c.knowledge.status],['已索引',c.knowledge.indexed],['跳过',c.knowledge.skipped],['失败',c.knowledge.failed],['ACL 阻断',c.knowledge.aclBlocked]]),
+      card('Domain Connector',c.domain,[['版本',c.domain.version],['模式',c.domain.status],['ERP 记录',c.domain.erpRecords],['Operations',c.domain.operationsRecords],['Device',c.domain.deviceRecords],['市场记录',c.domain.marketRecords]]),
+      card('Action Gateway',c.action,[['版本',c.action.version],['数据库',c.action.databaseReady?'ready':'not-ready'],['ActionIntent',c.action.actionIntents],['Delivery Outbox',c.action.deliveryOutbox]])
+    ].join('');
+    renderWorkCases(c);renderPractice(c);
+    milestones.innerHTML=s.milestones.map(m=>'<div class="milestone"><span class="dot '+(m.done?'done':'')+'"></span><span>'+esc(m.label)+'</span><span class="badge '+(m.done?'ready':'planned')+'" style="margin-left:auto">'+(m.done?'已完成':'待完成')+'</span></div>').join('')
+  }catch(e){overall.textContent='状态不可用';overall.className='metric offline';overallNote.textContent=String(e.message||e)}
+}
 loadStatus();setInterval(loadStatus,20000);
 </script></body></html>`
 }

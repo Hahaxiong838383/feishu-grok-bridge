@@ -31,12 +31,24 @@ test('company ontology status aggregates and sanitizes production health', async
   const status = await collectCompanyOntologyStatus({
     fetchImpl: async (url) => response(payloads.get(new URL(url).pathname)),
     now: () => new Date('2026-08-08T10:30:00Z'),
+    releaseProvenance: {
+      sourceCommit: 'a'.repeat(40),
+      releaseId: '20260810-170000-task6-r',
+      fileSetHash: 'b'.repeat(64),
+      state: 'in_sync',
+      trackedFiles: 6,
+      mismatchCount: 0,
+      checkedAt: '2026-08-10T09:00:00Z',
+    },
   })
 
   assert.equal(status.ok, true)
   assert.equal(status.overall.state, 'ready')
   assert.equal(status.components.hEngine.provider, 'H Engine')
   assert.equal(status.components.hEngine.model, 'grok-4.5')
+  assert.equal(status.components.controlPlaneRelease.state, 'in_sync')
+  assert.equal(status.components.controlPlaneRelease.sourceCommit, 'a'.repeat(40))
+  assert.equal(status.overall.totalCount, 12)
   assert.equal(status.components.registry.state, 'ready')
   assert.equal(status.components.registry.elements, 111)
   assert.equal(status.components.registry.contentHash, '117074b5e6b0')
@@ -67,11 +79,42 @@ test('company ontology status aggregates and sanitizes production health', async
   assert.equal(status.milestones.find((item) => item.id === 'p0-epi').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'p0-dec').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'p2').done, true)
+  assert.equal(status.milestones.find((item) => item.id === 'release-provenance').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'ontology-registry').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'knowledge-acl').done, true)
   assert.equal(status.milestones.find((item) => item.id === 'capability-governance').done, false)
   const serialized = JSON.stringify(status)
   assert.doesNotMatch(serialized, /must-not-leak|private detail|sourceUrls|password|\/share\/private|cursorValue|sourceCursor/i)
+})
+
+test('release provenance drift degrades the dashboard without reporting the company brain offline', async () => {
+  const payloads = new Map([
+    ['/healthz', { status: 'ok' }],
+    ['/ontology/status/agent-core', { ok: true, status: 'ready', productionReady: true, database: { ready: true }, runtime: { ready: true, productionReady: true }, admission: {} }],
+    ['/ontology/status/h-lite', { ok: true, status: 'active_ready', subscriptionEnabled: true, feishu: { connected: true } }],
+    ['/ontology/status/registry', { ok: true, status: 'in_sync', local: { schemaVersion: '3.3.0', contentHash: 'a' }, active: { schemaVersion: '3.3.0', contentHash: 'a' } }],
+    ['/ontology/status/work-protocol', { ok: true, status: 'active' }],
+    ['/ontology/status/practice-protocol', { ok: true, status: 'active' }],
+    ['/ontology/status/knowledge', { ok: true, status: 'live' }],
+    ['/ontology/status/domain', { ok: true, status: 'read_only', sources: [{ key: 'erp', enabled: true }, { key: 'market', enabled: true }] }],
+    ['/ontology/status/action', { ok: true, status: 'ready', database: { ready: true } }],
+  ])
+  const status = await collectCompanyOntologyStatus({
+    fetchImpl: async (url) => response(payloads.get(new URL(url).pathname)),
+    releaseProvenance: {
+      sourceCommit: 'a'.repeat(40),
+      releaseId: '20260810-170000-task6-r',
+      fileSetHash: 'b'.repeat(64),
+      state: 'drifted',
+      trackedFiles: 6,
+      mismatchCount: 1,
+      checkedAt: '2026-08-10T09:00:00Z',
+    },
+  })
+
+  assert.equal(status.ok, true)
+  assert.equal(status.overall.state, 'degraded')
+  assert.equal(status.components.controlPlaneRelease.state, 'drifted')
 })
 
 test('company ontology status fails closed on non-loopback base URL', async () => {
@@ -96,6 +139,8 @@ test('company ontology dashboard contains authenticated API wiring and progress 
   assert.match(html, /业务结果/)
   assert.match(html, /经营目标/)
   assert.match(html, /Company Brain Core/)
+  assert.match(html, /H 控制面发布/)
+  assert.match(html, /Source Commit/)
   assert.match(html, /Goal 6 验收真值/)
   assert.match(html, /Schema/)
   assert.match(html, /Registry/)

@@ -31,6 +31,7 @@ import { renderTemplate } from './lib/announcement-template.mjs'
 import { createIncidentWatcher, resolveIncidentGate } from './lib/incident-watcher.mjs'
 import { atomicWriteJson } from './lib/file-mutation-queue.mjs'
 import { createRuntimeMetricsStore, summarizeRuntimeStatus } from './lib/runtime-metrics-store.mjs'
+import { createRuntimeReleaseProvenanceInspector } from './lib/runtime-release-provenance.mjs'
 import { createFlows } from './lib/flows.mjs'
 import {
   adminLoginPage,
@@ -972,6 +973,7 @@ async function main() {
   })
 
   const startedAt = new Date().toISOString()
+  const releaseProvenance = createRuntimeReleaseProvenanceInspector({ appRoot: __dirname })
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'local'}`)
@@ -979,6 +981,7 @@ async function main() {
     try {
       // ── public ────────────────────────────────────────────
       if (req.method === 'GET' && p === '/healthz') {
+        const release = await releaseProvenance.inspect()
         return json(res, 200, {
           ok: true,
           service: 'h-control',
@@ -991,6 +994,7 @@ async function main() {
           magicPending: sessions.pendingCount(),
           tokenManager: tokenManager.status,
           tunnel: tunnelProbe.snapshot(),
+          release,
         })
       }
       if (req.method === 'GET' && p === '/favicon.ico') {
@@ -2571,7 +2575,9 @@ async function main() {
         if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })
         if (req.method === 'GET' && p === '/admin/api/company-ontology') {
           try {
-            const status = await collectCompanyOntologyStatus()
+            const status = await collectCompanyOntologyStatus({
+              releaseProvenance: await releaseProvenance.inspect(),
+            })
             return json(res, status.ok ? 200 : 503, { ok: status.ok, status })
           } catch (error) {
             log('company ontology status error', String(error?.message || error).slice(0, 120))

@@ -6,26 +6,38 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST=${H_CONTROL_HOST:-aliyun-hk}
 REQUIRED_BASE_COMMIT=e113f5dc95f835158d268bb4befcc78bc4bb111d
 SOURCE_COMMIT=${H_CONTROL_SOURCE_COMMIT:-}
-CURRENT_VERSION=v1.56.1
-TARGET_VERSION=v1.56.2
+CURRENT_VERSION=v1.56.2
+TARGET_VERSION=v1.57.0
 PUBLIC_BASE_URL=${H_CONTROL_PUBLIC_BASE_URL:-https://ai.kidshub.cn}
 PASSWORD_RTF=${H_ADMIN_PASSWORD_RTF:-}
 MODE=${1:-check}
 
 TARGET_FILES=(
   server.mjs
+  runtime-release-provenance.json
   lib/company-architecture-contract.mjs
   lib/company-ontology-dashboard.mjs
   lib/company-ontology-whitebox.mjs
+  lib/runtime-release-provenance.mjs
   lib/version.mjs
   test/company-architecture-contract.test.mjs
   test/company-ontology-dashboard.test.mjs
   test/company-ontology-whitebox.test.mjs
+  test/runtime-release-provenance.test.mjs
   test/deploy-boundary.test.mjs
   test/providers.test.mjs
   test/release-announcement-routes.test.mjs
   test/schedules.test.mjs
   test/skill-action.test.mjs
+)
+
+PROVENANCE_FILES=(
+  server.mjs
+  lib/company-architecture-contract.mjs
+  lib/company-ontology-dashboard.mjs
+  lib/company-ontology-whitebox.mjs
+  lib/runtime-release-provenance.mjs
+  lib/version.mjs
 )
 
 LOCAL_RELEASE_FILES=(
@@ -35,7 +47,7 @@ LOCAL_RELEASE_FILES=(
   ops/accept-company-ontology-whitebox.sh
   ops/company-ontology-whitebox-acceptance.js
   package.json
-  docs/rollbacks/2026-08-10-company-ontology-uat-fix-v1562.md
+  docs/rollbacks/2026-08-10-release-provenance-guard-v1570.md
 )
 
 die() {
@@ -123,7 +135,7 @@ check_public_baseline() {
 run_check() (
   local secret_file archive
   secret_file=$(mktemp /tmp/h-control-admin-password.XXXXXX)
-  archive=$(mktemp /tmp/h-control-v1562.XXXXXX.tar.gz)
+  archive=$(mktemp /tmp/h-control-v1570.XXXXXX.tar.gz)
   trap 'rm -f "$secret_file" "$archive"' EXIT HUP INT TERM
   check_local_release
   extract_password "$secret_file"
@@ -141,8 +153,8 @@ run_apply() {
   run_check
 
   local run_id work_dir cleanup_command archive secret_file remote_dir
-  run_id=$(date +%Y%m%d-%H%M%S)-goal6-v1562
-  work_dir=$(mktemp -d /tmp/h-control-v1562.XXXXXX)
+  run_id=$(date +%Y%m%d-%H%M%S)-task6-r-v1570
+  work_dir=$(mktemp -d /tmp/h-control-v1570.XXXXXX)
   archive=$work_dir/control-plane.tar.gz
   secret_file=$work_dir/admin-password
   remote_dir=/srv/h-control/staging/$run_id
@@ -156,20 +168,30 @@ run_apply() {
   scp -q "$archive" "$HOST:$remote_dir/control-plane.tar.gz"
   scp -q "$secret_file" "$HOST:$remote_dir/admin-password"
 
-  ssh "$HOST" bash -s -- "$run_id" "$CURRENT_VERSION" "$TARGET_VERSION" "$PUBLIC_BASE_URL" "${TARGET_FILES[@]}" <<'REMOTE'
+  ssh "$HOST" bash -s -- \
+    "$run_id" "$CURRENT_VERSION" "$TARGET_VERSION" "$PUBLIC_BASE_URL" "$SOURCE_COMMIT" "${#TARGET_FILES[@]}" \
+    "${TARGET_FILES[@]}" "${PROVENANCE_FILES[@]}" <<'REMOTE'
 set -euo pipefail
 run_id=$1
 current_version=$2
 target_version=$3
 public_base_url=$4
-shift 4
+source_commit=$5
+target_count=$6
+shift 6
 app_root=/srv/h-control/app
 staging_root=/srv/h-control/staging/$run_id
 staging_app=$staging_root/app
 secret_file=$staging_root/admin-password
 backup_root=/srv/h-control/backups/$run_id
-target_files=("$@")
+target_files=()
+for ((index=0; index<target_count; index+=1)); do
+  target_files+=("$1")
+  shift
+done
+provenance_files=("$@")
 [ "${#target_files[@]}" -gt 0 ]
+[ "${#provenance_files[@]}" -gt 0 ]
 
 cleanup_secret() {
   if [ -f "$secret_file" ]; then
@@ -220,6 +242,30 @@ actual_version=$(sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p" "$app_roo
 
 install -d -m 700 "$staging_app"
 tar -xzf "$staging_root/control-plane.tar.gz" -C "$staging_app"
+node --input-type=module - "$staging_app" "$source_commit" "$run_id" "$target_version" "${provenance_files[@]}" <<'NODE'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const [appRoot, sourceCommit, releaseId, version, ...files] = process.argv.slice(2)
+const moduleUrl = pathToFileURL(path.join(appRoot, 'lib/runtime-release-provenance.mjs')).href
+const {
+  RUNTIME_RELEASE_PROVENANCE_FILE,
+  buildRuntimeReleaseProvenanceManifest,
+} = await import(moduleUrl)
+const manifest = await buildRuntimeReleaseProvenanceManifest({
+  appRoot,
+  files,
+  sourceCommit,
+  releaseId,
+  version,
+})
+await fs.writeFile(
+  path.join(appRoot, RUNTIME_RELEASE_PROVENANCE_FILE),
+  `${JSON.stringify(manifest, null, 2)}\n`,
+  { mode: 0o644 },
+)
+NODE
 ln -s "$app_root/node_modules" "$staging_app/node_modules"
 chown -R h-control:h-control "$staging_app"
 chown root:h-control "$staging_root"
@@ -227,9 +273,12 @@ chmod 750 "$staging_root"
 sudo -u h-control bash -lc "cd '$staging_app' && node --test \
   test/company-architecture-contract.test.mjs \
   test/company-ontology-dashboard.test.mjs \
-  test/company-ontology-whitebox.test.mjs" >/dev/null
+  test/company-ontology-whitebox.test.mjs \
+  test/runtime-release-provenance.test.mjs" >/dev/null
 sudo -u h-control bash -lc "cd '$staging_app' && H_CONTROL_SUBTREE_TEST=1 node --test test/*.test.mjs" >/dev/null
 [ "$(sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p" "$staging_app/lib/version.mjs")" = "$target_version" ]
+expected_file_set_hash=$(node -e 'const fs=require("node:fs");process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1],"utf8")).fileSetHash)' "$staging_app/runtime-release-provenance.json")
+[ "${#expected_file_set_hash}" -eq 64 ]
 
 install -d -m 700 "$backup_root/app"
 : >"$backup_root/missing-files.txt"
@@ -277,7 +326,13 @@ systemctl reset-failed h-control
 systemctl restart h-control
 for attempt in $(seq 1 30); do
   sleep 2
-  if curl -fsS --max-time 5 http://127.0.0.1:18790/healthz | grep -q "\"version\":\"$target_version\""; then
+  if curl -fsS --max-time 5 http://127.0.0.1:18790/healthz \
+    | node -e '
+      const fs=require("node:fs")
+      const health=JSON.parse(fs.readFileSync(0,"utf8"))
+      const [version,sourceCommit,fileSetHash]=process.argv.slice(1)
+      if (health.version!==version || health.release?.state!=="in_sync" || health.release?.sourceCommit!==sourceCommit || health.release?.fileSetHash!==fileSetHash || health.release?.mismatchCount!==0) process.exit(1)
+    ' "$target_version" "$source_commit" "$expected_file_set_hash"; then
     break
   fi
   [ "$attempt" -lt 30 ] || exit 1
@@ -285,7 +340,13 @@ done
 sleep 10
 [ "$(systemctl is-active h-control)" = active ]
 [ "$(systemctl show h-control -p NRestarts --value)" = 0 ]
-curl -fsS --max-time 12 "$public_base_url/healthz" | grep -q "\"version\":\"$target_version\""
+curl -fsS --max-time 12 "$public_base_url/healthz" \
+  | node -e '
+    const fs=require("node:fs")
+    const health=JSON.parse(fs.readFileSync(0,"utf8"))
+    const [version,sourceCommit,fileSetHash]=process.argv.slice(1)
+    if (health.version!==version || health.release?.state!=="in_sync" || health.release?.sourceCommit!==sourceCommit || health.release?.fileSetHash!==fileSetHash || health.release?.mismatchCount!==0) process.exit(1)
+  ' "$target_version" "$source_commit" "$expected_file_set_hash"
 login_code=$(node -e 'const fs=require("node:fs");process.stdout.write(JSON.stringify({password:fs.readFileSync(process.argv[1],"utf8")}))' "$secret_file" \
   | curl -sS --max-time 12 -o /dev/null -w '%{http_code}' \
       -H 'Content-Type: application/json' \
@@ -295,7 +356,8 @@ login_code=$(node -e 'const fs=require("node:fs");process.stdout.write(JSON.stri
 
 cleanup_secret
 trap - EXIT HUP INT TERM
-printf 'deployment=passed version=%s backup=%s restart_count=0\n' "$target_version" "$backup_root"
+printf 'deployment=passed version=%s source_commit=%s file_set_hash=%s backup=%s restart_count=0\n' \
+  "$target_version" "$source_commit" "$expected_file_set_hash" "$backup_root"
 REMOTE
 
   local password
