@@ -109,6 +109,27 @@ test('wiring：助手页含一键复制与安全提示', () => {
   assert.ok(!/\\n/.test(scriptBody.slice(0, 600)), '内联 script 禁写 \\n 字面量（模板字符串会断行导致整块静默失效）')
 })
 
+test('渲染契约：页面 JSON 为紧凑单行、可逆 parse、双通道齐备（2026-08-11 飞书导入框拒收美化格式）', async () => {
+  const { scopeImportHelperPage } = await import('../lib/html.mjs')
+  const importJson = { scopes: { tenant: ['aa:bb', 'cc:dd:readonly'], user: ['ee:ff'] } }
+  const page = scopeImportHelperPage({
+    id: 'a'.repeat(32),
+    appId: 'cli_demo1',
+    importJson,
+    summary: '演示',
+    missingCount: 1,
+    consoleUrl: 'https://open.feishu.cn/app/cli_demo1/auth',
+  })
+  const pre = /<pre id="sj"[^>]*>([\s\S]*?)<\/pre>/.exec(page)?.[1] || ''
+  const text = pre.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+  assert.ok(!text.includes('\n'), '导入 JSON 必须是单行紧凑格式——飞书导入框对多行美化版报「格式错误」')
+  assert.deepEqual(JSON.parse(text), importJson, '页面文本 parse 后必须与源等价（复制即所得）')
+  assert.ok(page.includes('white-space:pre-wrap'), '单行长串必须折行显示，否则横向滚 30K 字符')
+  assert.ok(page.includes('function dlj()') && page.includes('lark-import-cli_demo1.json'), '下载 .json 兜底通道必须存在')
+  const dlBody = page.split('function dlj()')[1] || ''
+  assert.ok(!/\\n/.test(dlBody.slice(0, 400)), 'dlj 内联 script 禁写 \\n 字面量')
+})
+
 test('wiring：architecture registry 登记内部端点（公开参数页与 /go /au 同例不登记）', () => {
   assert.ok(registrySrc.includes("'/internal/scope-import'"))
   // 参数路由 drift 对账抽不到（只认 `p === '...'`），登记了反而恒报 critical

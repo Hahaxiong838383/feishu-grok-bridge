@@ -331,7 +331,11 @@ export function errorPage(msg) {
  * + Range 选区，不拼含换行的字符串。
  */
 export function scopeImportHelperPage(entry) {
-  const json = JSON.stringify(entry.importJson, null, 2)
+  // 紧凑单行——飞书后台导入框对带缩进/换行的美化 JSON 报「格式错误」
+  //（2026-08-11 川哥真机：美化版粘贴被拒，紧凑版参考文件可导入；内容集合一致、
+  // 页面复制链路已实测无损，差异变量只剩格式）。展示与复制必须同一份：
+  // fallback 的选区复制走 DOM，两路径不一致=隐患。
+  const json = JSON.stringify(entry.importJson)
   const count = entry.missingCount || entry.importJson.scopes.user.length
   const consoleBtn = entry.consoleUrl
     ? `<a class="btn ghost" href="${escapeHtml(entry.consoleUrl)}" target="_blank" rel="noopener">打开飞书权限页 ↗</a>`
@@ -344,15 +348,16 @@ export function scopeImportHelperPage(entry) {
 <ol class="muted" style="margin:14px 0 0;padding-left:20px;line-height:1.9">
 <li>点「打开飞书权限页」（需要用<b>创建这个应用的飞书账号</b>登录）</li>
 <li>页面右上角 → 批量导入/导出权限 → <b>导出</b>，先留一份现状备份</li>
-<li>点「<b>导入</b>」→ 回本页点「一键复制 JSON」→ 粘贴进导入框 → 下一步</li>
+<li>点「<b>导入</b>」→ 回本页点「一键复制 JSON」→ 粘贴进导入框 → 下一步；若粘贴仍提示格式问题，改点「下载 .json 文件」用导入框的<b>选择文件</b>方式上传</li>
 <li>提交后等企业管理员审批通过，回到飞书对 Bot 说一声，它会重新试</li>
 </ol>
 <div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 0">
 <button class="btn" id="cpb" onclick="cpj()">一键复制 JSON</button>
+<button class="btn ghost" id="dlb" onclick="dlj()">下载 .json 文件</button>
 ${consoleBtn}
 </div>
-<pre id="sj" class="mono" style="margin:14px 0 0;padding:14px;background:var(--bg);border:1px solid var(--line-2);border-radius:9px;font-size:12px;line-height:1.55;white-space:pre;overflow:auto;max-height:440px">${escapeHtml(json)}</pre>
-<p class="tiny" style="margin:12px 0 0">这份清单已排除人事、薪酬、考勤、门禁等不该给的权限——<b>别在后台用「全选」</b>。本页链接 7 天内有效，可重复打开。</p>
+<pre id="sj" class="mono" style="margin:14px 0 0;padding:14px;background:var(--bg);border:1px solid var(--line-2);border-radius:9px;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-all;overflow:auto;max-height:440px">${escapeHtml(json)}</pre>
+<p class="tiny" style="margin:12px 0 0">内容为单行紧凑 JSON（飞书导入框只认这种，勿手动美化）。清单已排除人事、薪酬、考勤、门禁等不该给的权限——<b>别在后台用「全选」</b>。本页链接 7 天内有效，可重复打开。</p>
 </div>
 <script>
 function cpj(){
@@ -366,6 +371,14 @@ function cpj(){
     s.removeAllRanges()
   }
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok,fb)}else{fb()}
+}
+function dlj(){
+  var t=document.getElementById('sj').textContent
+  var a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([t],{type:'application/json'}))
+  a.download='lark-import-${escapeHtml(String(entry.appId || 'scopes'))}.json'
+  document.body.appendChild(a);a.click();a.remove()
+  setTimeout(function(){URL.revokeObjectURL(a.href)},4000)
 }
 </script>`,
   )
