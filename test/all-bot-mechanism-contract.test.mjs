@@ -320,3 +320,17 @@ test('命令分发引用的本地函数，其作用域必须包含引用点', as
     `这些函数定义在兄弟作用域，命令分支调用它们会 ReferenceError：${offenders.join(', ')}`,
   )
 })
+
+test('授权后续跑信箱：缺权发卡存闭包，AUTH 完成式消息取出续跑（2026-08-11 测试 bot「已授权你继续」只收到状态卡实锤）', async () => {
+  const source = await fs.readFile(bridgeUrl, 'utf8')
+  // 信箱三件套：声明 / 发卡时压入 / flow 成功续跑时清除（防双跑）
+  assert.match(source, /const pendingAuthRetry = new Map\(\)/)
+  assert.match(source, /pendingAuthRetry\.set\(chatId, \{ retry: onAuthorized, at: Date\.now\(\) \}\)/)
+  assert.match(source, /pendingAuthRetry\.delete\(chatId\) \/\/ flow 路径续跑了/)
+  // AUTH 代答的完成式分流：命中即取信箱续跑，且 24h TTL
+  assert.match(source, /已授权\|授权好了\|授权完成\|继续/)
+  assert.match(source, /正在续跑刚才被权限拦住的任务/)
+  assert.match(source, /24 \* 3600 \* 1000/)
+  // 调用点必须把消息文本穿进 handleAuthCommand（否则完成式判定永远空转）
+  assert.match(source, /handleAuthCommand\(client, chatId, cleaned\)/)
+})

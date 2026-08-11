@@ -1617,7 +1617,26 @@ async function startApp(cred, ctx, shared) {
     }).catch((err) => log('model card fail', String(err?.message || err).slice(0, 120)))
   }
 
-  async function handleAuthCommand(client, chatId) {
+  async function handleAuthCommand(client, chatId, text = '') {
+    // 「已授权，你继续」类完成式：状态卡照答，但答完必须把被缺权拦住的原任务
+    // 接上（2026-08-11 测试 bot 真机：用户授权完说继续，只收到状态卡，任务死在
+    // 半路）。重试闭包在信箱里；过期(24h)只清不跑。
+    const wantsResume = /已授权|授权好了|授权完成|继续/.test(String(text || ''))
+    const pending = pendingAuthRetry.get(chatId)
+    if (pending && wantsResume) {
+      pendingAuthRetry.delete(chatId)
+      if (Date.now() - pending.at < 24 * 3600 * 1000) {
+        await sendCard(client, chatId, {
+          title: '▶️ 正在续跑刚才被权限拦住的任务',
+          template: 'green',
+          body: '收到。正在自动重新执行上一个因权限中断的任务，不用重新发送；如果权限仍有缺口，会再收到精确的申请卡。',
+        }).catch(() => {})
+        void Promise.resolve()
+          .then(() => pending.retry('飞书权限授权'))
+          .catch((e) => log('auth resume retry fail', `uid=${ctx.uid}`, String(e?.message || e).slice(0, 120)))
+        return
+      }
+    }
     if (ctx.kind !== 'user' || !controlClient?.enabled) {
       await sendText(client, chatId, '这个账号没有平台授权状态可查。').catch(() => {})
       return
@@ -1927,6 +1946,12 @@ async function startApp(cred, ctx, shared) {
    * @returns {boolean} 是否确实是权限问题（是则调用方不用再发通用报错）
    */
   const permNotifiedAt = new Map()
+  // 授权后续跑信箱（2026-08-11）：console 缺口场景不起 device flow、没有
+  // onComplete 回调——用户在后台导入+审批完成后说「已授权，你继续」，网关
+  // 代答只回了状态卡，原任务断在半路（测试 bot 真机实锤）。缺权失败时把
+  // 重试闭包存这里，AUTH 代答命中完成式消息时取出续跑。内存态：重启丢失
+  // = 退化为用户重发，可接受；取用时校验 24h TTL 防陈旧任务复活。
+  const pendingAuthRetry = new Map() // chatId -> { retry, at }
   async function maybeSendPermissionCard(client, chatId, err, { onAuthorized } = {}) {
     try {
       const cls = classifyThrown(err)
@@ -1947,6 +1972,7 @@ async function startApp(cred, ctx, shared) {
             onComplete: async ({ ok }) => {
               permNotifiedAt.delete(key)
               if (ok) {
+                pendingAuthRetry.delete(chatId) // flow 路径续跑了，信箱同一闭包必须清（防「继续」双跑）
                 await sendCard(client, chatId, {
                   title: '✅ 飞书权限已生效，正在自动续跑',
                   template: 'green',
@@ -1977,6 +2003,11 @@ async function startApp(cred, ctx, shared) {
         userAuthUrl,
       })
       if (!card) return false
+      // 无论走 flow 还是 consoleOnly，都把重试闭包压进信箱——flow 成功续跑时
+      // 会清掉；console 路径（后台导入+审批）这是唯一的续跑通路。
+      if (typeof onAuthorized === 'function') {
+        pendingAuthRetry.set(chatId, { retry: onAuthorized, at: Date.now() })
+      }
       const messageId = await sendActionCard(client, chatId, card)
       // 应用侧就没配的权限，点这张授权卡是拿不到的（2026-07-31 某租户连点三轮）。
       // 单独发一条把「为什么点了没用 + 去哪改 + 粘什么」说清楚，不改授权卡本身。
@@ -3508,7 +3539,7 @@ async function startApp(cred, ctx, shared) {
             return 'ok'
           }
           if (hit === 'auth') {
-            await handleAuthCommand(client, chatId)
+            await handleAuthCommand(client, chatId, cleaned)
             await dedupe.commit(messageId)
             return 'ok'
           }
