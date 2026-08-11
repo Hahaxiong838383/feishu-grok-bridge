@@ -237,3 +237,44 @@ test('管理类命令（auth status）走 exec，无 rc 行', async () => {
   assert.equal(r.code, 0)
   assert.ok(!/\trc=/.test(r.log), '管理类不捕获，不该有 rc 行')
 })
+
+// ── tenant-only 只读白名单（2026-08-11 · 杨平绩效案）──────────────────
+// 绩效族仅支持 tenant_access_token；user 身份必败且触发授权死循环。
+// 放行=三重条件全中；其余 --as bot 一律照拦。
+
+test('绩效 query 类 api --as bot 放行：POST review_templates/query', async () => {
+  const r = await runWrapper(['api', 'POST', '/open-apis/performance/v2/review_templates/query', '--as', 'bot', '--json'], { stdout: '{"ok":true}\n' })
+  assert.equal(r.code, 0)
+  assert.match(r.invoked, /performance\/v2\/review_templates\/query/, '真 CLI 必须被调到')
+})
+
+test('绩效 query 类 api --as bot 放行：GET activity/query 带 query string', async () => {
+  const r = await runWrapper(['api', 'GET', '/open-apis/performance/v2/activity/query?page_size=5', '--as', 'bot', '--json'], { stdout: '{"ok":true}\n' })
+  assert.equal(r.code, 0)
+  assert.ok(r.invoked.length > 0)
+})
+
+test('绩效写类路径 --as bot 仍拦：路径含 write', async () => {
+  const r = await runWrapper(['api', 'POST', '/open-apis/performance/v2/review_datas/write', '--as', 'bot', '--json'])
+  assert.equal(r.code, 1)
+  assert.match(r.log, /\(blocked:identity-bot\)/)
+  assert.equal(r.invoked, '', '写类绝不能透传')
+})
+
+test('非 performance 域 api --as bot 仍拦', async () => {
+  const r = await runWrapper(['api', 'GET', '/open-apis/im/v1/messages', '--as', 'bot', '--json'])
+  assert.equal(r.code, 1)
+  assert.equal(r.invoked, '')
+})
+
+test('非 api 子命令 --as bot 仍拦：auth scopes', async () => {
+  const r = await runWrapper(['auth', 'scopes', '--as', 'bot', '--json'])
+  assert.equal(r.code, 1)
+  assert.equal(r.invoked, '')
+})
+
+test('performance 末段非查询动词仍拦：semesters（无动词裸资源）', async () => {
+  const r = await runWrapper(['api', 'GET', '/open-apis/performance/v2/semesters', '--as', 'bot', '--json'])
+  assert.equal(r.code, 1)
+  assert.equal(r.invoked, '')
+})

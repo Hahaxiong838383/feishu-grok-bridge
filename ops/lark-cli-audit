@@ -179,8 +179,35 @@ _res=''
 # 身份硬约束判定（P2a）。--help 一律放行——查帮助不是执行。
 _blocked=''
 if [ "$_strict_on" = 1 ] && [ "$_hashelp" = 0 ]; then
-  # ① 任何命令显式 --as bot
-  [ "$_asval" = "bot" ] && _blocked='identity-bot'
+  # ① 任何命令显式 --as bot——唯一例外：tenant-only 只读接口白名单（2026-08-11）。
+  #    绩效 performance 族接口仅支持 tenant_access_token（飞书不收 user token），
+  #    强制 user 身份=必败→触发授权卡→授权成功→再败，死循环（杨平案实锤）。
+  #    放行三重条件：api 子命令 + /open-apis/performance/ 前缀 + 末段是查询动词；
+  #    路径含写类动词一票否决。bot 身份用的是该租户自己 App 的 tenant token，
+  #    scope 仍需管理员在开发者后台审批开通——这道人工门不受本白名单影响。
+  if [ "$_asval" = "bot" ]; then
+    _tro=0
+    if [ "${1:-}" = "api" ]; then
+      _apipath=''
+      for _a in "$@"; do
+        case "$_a" in /open-apis/*) _apipath="$_a"; break ;; esac
+      done
+      _apipath="${_apipath%%\?*}"
+      case "$_apipath" in
+        /open-apis/performance/*)
+          case "$_apipath" in
+            *write*|*create*|*update*|*delete*|*import*|*upload*) ;;
+            *)
+              case "${_apipath##*/}" in
+                query|search|list|get|batch_query|batch_get) _tro=1 ;;
+              esac
+              ;;
+          esac
+          ;;
+      esac
+    fi
+    [ "$_tro" = 1 ] || _blocked='identity-bot'
+  fi
   # ② config strict-mode / default-as 带修改参数（无参 = 查看，放行）
   if [ "${1:-}" = "config" ]; then
     case "${2:-}" in
@@ -221,7 +248,7 @@ fi
 # 只给行为性出口（换用户身份 / 触发授权 / 找管理员），不给措辞性出口。
 if [ -n "$_blocked" ]; then
   if [ "$_blocked" = "identity-bot" ]; then
-    _bmsg='平台身份约束：该账号的所有飞书操作必须以用户本人身份执行，bot 身份不可用。去掉 --as bot 重新执行（默认即用户身份）。若因用户身份缺权限而想换身份：不要换身份，改为正常执行让平台发授权卡，用户授权后任务会自动续跑。'
+    _bmsg='平台身份约束：该账号的飞书操作必须以用户本人身份执行，bot 身份不可用。唯一例外：仅支持租户身份的只读查询接口（如绩效 performance 族的 query/get 类 api 调用）可直接 --as bot。其余场景去掉 --as bot 重新执行（默认即用户身份）；若因用户身份缺权限而想换身份：不要换身份，改为正常执行让平台发授权卡，用户授权后任务会自动续跑。'
   else
     _bmsg='平台身份策略（strict-mode / default-as）由平台统一管理，会话内禁止修改，当前策略固定为「仅用户身份」。继续用用户身份完成任务；确有调整需要时请在回复里告知用户联系平台管理员。'
   fi
