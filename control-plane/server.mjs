@@ -88,6 +88,7 @@ import {
   companyOntologyDashboardPage,
 } from './lib/company-ontology-dashboard.mjs'
 import {
+  newDailySchedule,
   newOnceSchedule,
   publicSchedule,
   scheduleDefinitionHashInput,
@@ -1500,6 +1501,26 @@ async function main() {
             const activeCount = store.listSchedules(uid).filter((schedule) =>
               schedule.enabled !== false && !['delivered', 'failed', 'missed', 'cancelled'].includes(schedule.status),
             ).length
+            // H-0094：daily 走 saveSchedule 的 upsert-by-name——同名覆盖更新不算
+            // 新增名额，只有新名字才受 5 上限；once 保持原语义。
+            if (String(body.kind || 'once') === 'daily') {
+              let daily
+              try {
+                daily = newDailySchedule(body)
+              } catch (error) {
+                return json(res, 400, { ok: false, error: String(error?.message || error).slice(0, 160) })
+              }
+              const existed = store.listSchedules(uid).some((schedule) =>
+                schedule.kind !== 'once' && schedule.name === daily.name &&
+                schedule.enabled !== false && !['cancelled'].includes(schedule.status || ''),
+              )
+              if (!existed && activeCount >= 5) {
+                return json(res, 400, { ok: false, error: '每人最多 5 个启用中的定时任务' })
+              }
+              const saved = await store.saveSchedule(uid, daily)
+              log('daily schedule saved', `uid=${uid}`, saved.name, saved.hhmm, existed ? 'updated' : 'created')
+              return json(res, 200, { ok: true, schedule: publicSchedule(saved) })
+            }
             if (activeCount >= 5) return json(res, 400, { ok: false, error: '每人最多 5 个启用中的定时任务' })
             let schedule
             try {
@@ -1522,8 +1543,9 @@ async function main() {
             const id = String(body.id || '').trim()
             const current = store.listSchedules(uid).find((schedule) => schedule.id === id)
             if (!current) return json(res, 404, { ok: false, error: '提醒不存在' })
-            if (current.kind !== 'once') return json(res, 400, { ok: false, error: '该接口只取消一次性提醒' })
-            if (['delivered', 'failed', 'missed'].includes(current.status)) {
+            // H-0094：daily 也可按 id 取消（无终态语义，直接置 cancelled；
+            // 同名重建即复活——saveSchedule 的 upsert 会用新 def 覆盖旧状态）。
+            if (current.kind === 'once' && ['delivered', 'failed', 'missed'].includes(current.status)) {
               return json(res, 409, { ok: false, error: `提醒已是终态：${current.status}` })
             }
             const schedule = await store.updateScheduleById(uid, id, {
@@ -1531,7 +1553,7 @@ async function main() {
               enabled: false,
               cancelledAt: new Date().toISOString(),
             })
-            log('once schedule cancelled', `uid=${uid}`, id)
+            log('schedule cancelled', `uid=${uid}`, `kind=${current.kind === 'once' ? 'once' : 'daily'}`, id)
             return json(res, 200, { ok: true, schedule: publicSchedule(schedule) })
           }
           return json(res, 400, { ok: false, error: '未知 schedule action' })

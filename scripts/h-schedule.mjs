@@ -59,20 +59,32 @@ async function main() {
     let content = String(args.content || '')
     if (args['content-file']) content = await fs.readFile(args['content-file'], 'utf8')
     pathname = '/v1/schedules/create'
-    body = {
-      name: args.name || '一次提醒',
-      runAt: args['run-at'],
-      timezone: args.timezone || 'Asia/Shanghai',
-      recipient: args.recipient || 'self',
-      content,
+    if (args['daily-at'] && args['run-at']) {
+      throw new Error('--run-at（一次性）与 --daily-at（每日）只能选一个')
     }
+    body = args['daily-at']
+      ? {
+          kind: 'daily',
+          name: args.name || '每日任务',
+          hhmm: args['daily-at'],
+          timezone: args.timezone || 'Asia/Shanghai',
+          recipient: args.recipient || 'self',
+          content,
+        }
+      : {
+          name: args.name || '一次提醒',
+          runAt: args['run-at'],
+          timezone: args.timezone || 'Asia/Shanghai',
+          recipient: args.recipient || 'self',
+          content,
+        }
   } else if (command === 'list') {
     pathname = '/v1/schedules/list'
   } else if (command === 'cancel') {
     pathname = '/v1/schedules/cancel'
     body = { id: args.id }
   } else {
-    throw new Error('用法: h-schedule create|list|cancel')
+    throw new Error('用法: h-schedule create --run-at <ISO+时区>|--daily-at <HH:MM> --name <名> --content <内容> ｜ h-schedule list ｜ h-schedule cancel --id <编号>')
   }
 
   const result = await callGateway(socketPath, pathname, body)

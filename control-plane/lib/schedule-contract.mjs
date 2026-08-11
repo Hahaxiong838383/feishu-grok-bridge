@@ -60,6 +60,55 @@ export function normalizeOnceScheduleInput(input = {}, { nowMs = Date.now() } = 
   }
 }
 
+const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
+
+/**
+ * H-0094（2026-08-12）：daily 任务此前只有执行语义没有 bot 侧创建面——租户 bot
+ * 被迫用引擎自带 scheduled task（进程退出即灭，「定时任务又丢了」死循环）。
+ * daily 用 store.saveSchedule 的 upsert-by-name 语义：同名=覆盖更新（改时间/
+ * 改内容重建同名即可）。recipient 先只放本人——once 的跨用户授权体系是按
+ * 单次触达设计的，daily 长期任务的跨用户语义（对方能否取消、离职回收）没
+ * 想清楚之前不开这个口。
+ */
+export function normalizeDailyScheduleInput(input = {}) {
+  const name = String(input.name || '每日任务').trim()
+  if (!NAME_RE.test(name)) throw new Error('任务名 1-20 字（中英文/数字/-_）')
+
+  const prompt = String(input.prompt ?? input.content ?? '').trim()
+  if (!prompt || prompt.length > 2000) throw new Error('任务内容 1-2000 字')
+
+  const hhmm = String(input.hhmm || '').trim()
+  if (!HHMM_RE.test(hhmm)) throw new Error('hhmm 必须是 HH:MM（24 小时制）')
+
+  const recipient = String(input.recipient || 'self').trim()
+  if (recipient !== 'self') throw new Error('每日任务目前只支持发给本人（recipient=self）')
+
+  return {
+    kind: 'daily',
+    name,
+    prompt,
+    hhmm,
+    timezone: validateTimezone(input.timezone),
+    recipient: 'self',
+    sendAs: 'bot',
+    actionType: 'proactive_task',
+    enabled: true,
+    status: 'active',
+  }
+}
+
+export function newDailySchedule(input = {}, opts = {}) {
+  const normalized = normalizeDailyScheduleInput(input)
+  const nowIso = new Date(opts.nowMs ?? Date.now()).toISOString()
+  return {
+    id: `daily-${crypto.randomUUID()}`,
+    ...normalized,
+    createdBy: 'agent_tool',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  }
+}
+
 export function newOnceSchedule(input = {}, opts = {}) {
   const normalized = normalizeOnceScheduleInput(input, opts)
   const nowIso = new Date(opts.nowMs ?? Date.now()).toISOString()

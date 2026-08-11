@@ -246,4 +246,79 @@ export async function resolve(specifier, context, next) {
   })
   assert.equal(duplicate.status, 200)
   assert.equal(duplicate.body.idempotent, true)
+
+  // —— H-0094：daily 任务的 bot 侧创建面（kind=daily → saveSchedule upsert）——
+  const daily = await call('/internal/schedule-action', {
+    uid: 'u-owner', action: 'create', kind: 'daily', name: '晨报', hhmm: '09:00',
+    timezone: 'Asia/Shanghai', recipient: 'self', content: '生成今日晨报',
+  })
+  assert.equal(daily.status, 200, JSON.stringify(daily.body))
+  assert.match(daily.body.schedule.id, /^daily-/)
+  assert.equal(daily.body.schedule.kind, 'daily')
+  assert.equal(daily.body.schedule.hhmm, '09:00')
+  assert.equal(daily.body.schedule.status, 'active')
+
+  const dailyUpdated = await call('/internal/schedule-action', {
+    uid: 'u-owner', action: 'create', kind: 'daily', name: '晨报', hhmm: '09:30',
+    timezone: 'Asia/Shanghai', recipient: 'self', content: '生成今日晨报（改点）',
+  })
+  assert.equal(dailyUpdated.status, 200, JSON.stringify(dailyUpdated.body))
+  assert.equal(dailyUpdated.body.schedule.hhmm, '09:30', '同名 daily 必须 upsert 覆盖')
+  const ownerList = await call('/internal/schedule-action', { uid: 'u-owner', action: 'list' })
+  assert.equal(
+    ownerList.body.schedules.filter((schedule) => schedule.kind === 'daily' && schedule.name === '晨报').length,
+    1,
+    '同名 daily 不得堆出第二条',
+  )
+
+  const badHhmm = await call('/internal/schedule-action', {
+    uid: 'u-owner', action: 'create', kind: 'daily', name: '坏点', hhmm: '25:00',
+    recipient: 'self', content: 'x',
+  })
+  assert.equal(badHhmm.status, 400)
+  assert.match(badHhmm.body.error, /HH:MM/)
+
+  const dailyCross = await call('/internal/schedule-action', {
+    uid: 'u-owner', action: 'create', kind: 'daily', name: '跨人晨报', hhmm: '09:00',
+    recipient: '川哥', content: 'x',
+  })
+  assert.equal(dailyCross.status, 400, 'daily 暂不支持跨用户，必须拒绝')
+
+  const dailyDefs = await call('/internal/schedules')
+  const dailyDef = dailyDefs.body.schedules.find((schedule) => schedule.id === dailyUpdated.body.schedule.id)
+  assert.ok(dailyDef, 'daily 必须进执行面下发')
+  assert.equal(dailyDef.kind, 'daily')
+  assert.equal(dailyDef.hhmm, '09:30')
+  assert.equal(dailyDef.actionType, 'proactive_task')
+  assert.ok(dailyDef.defHash, 'daily 缺 defHash')
+
+  const dailyCancelled = await call('/internal/schedule-action', {
+    uid: 'u-owner', action: 'cancel', id: dailyUpdated.body.schedule.id,
+  })
+  assert.equal(dailyCancelled.status, 200, 'daily 必须能按 id 取消')
+  assert.equal(dailyCancelled.body.schedule.status, 'cancelled')
+
+  const dailyRevived = await call('/internal/schedule-action', {
+    uid: 'u-owner', action: 'create', kind: 'daily', name: '晨报', hhmm: '08:30',
+    recipient: 'self', content: '重挂晨报',
+  })
+  assert.equal(dailyRevived.status, 200)
+  assert.equal(dailyRevived.body.schedule.status, 'active', '取消后同名重建必须复活')
+})
+
+// —— H-0094：daily 契约纯函数 ——
+test('契约：normalizeDailyScheduleInput 正/负向', async () => {
+  const { normalizeDailyScheduleInput, newDailySchedule } = await import('../lib/schedule-contract.mjs')
+  const ok = normalizeDailyScheduleInput({ name: '晨报', hhmm: '09:00', content: '做晨报' })
+  assert.equal(ok.kind, 'daily')
+  assert.equal(ok.actionType, 'proactive_task')
+  assert.equal(ok.status, 'active')
+  assert.equal(ok.recipient, 'self')
+  assert.throws(() => normalizeDailyScheduleInput({ name: '晨报', hhmm: '9:00', content: 'x' }), /HH:MM/)
+  assert.throws(() => normalizeDailyScheduleInput({ name: '晨报', hhmm: '09:00', content: '' }), /1-2000/)
+  assert.throws(() => normalizeDailyScheduleInput({ name: '晨报', hhmm: '09:00', content: 'x', recipient: '别人' }), /本人/)
+  assert.throws(() => normalizeDailyScheduleInput({ name: 'x'.repeat(21), hhmm: '09:00', content: 'x' }), /1-20/)
+  const def = newDailySchedule({ name: '晨报', hhmm: '09:00', content: '做晨报' })
+  assert.match(def.id, /^daily-/)
+  assert.equal(def.createdBy, 'agent_tool')
 })
