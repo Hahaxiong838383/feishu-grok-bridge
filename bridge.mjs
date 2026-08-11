@@ -4047,12 +4047,12 @@ async function startApp(cred, ctx, shared) {
                   title: bt(taskBadge, '📥 已入队'),
                   template: 'turquoise',
                   body: [
-                    `当前会话忙碌，任务已排队 **#${pos}**。`,
+                    `手头正忙，这条排在 **#${pos}**，忙完就开工。`,
                     batch.texts.length > 1
-                      ? `（已合并 ${batch.texts.length} 条连发消息）`
+                      ? `（你连发的 ${batch.texts.length} 条我合并成一件事了）`
                       : '',
                     '',
-                    `预览：${mergedBody.slice(0, 200)}${mergedBody.length > 200 ? '…' : ''}`,
+                    `要做的事：${mergedBody.slice(0, 200)}${mergedBody.length > 200 ? '…' : ''}`,
                   ]
                     .filter(Boolean)
                     .join('\n'),
@@ -4060,7 +4060,7 @@ async function startApp(cred, ctx, shared) {
                   sendText(
                     client,
                     taskChatId,
-                    `📥 已入队 #${pos}${batch.texts.length > 1 ? `（合并${batch.texts.length}条）` : ''}`,
+                    `📥 排在 #${pos}，忙完就开工${batch.texts.length > 1 ? `（合并${batch.texts.length}条）` : ''}`,
                   ),
                 )
               }
@@ -4111,11 +4111,10 @@ async function startApp(cred, ctx, shared) {
                     title: bt(taskBadge, `⏳ ${bgHandle ? `后台 #${bgHandle} ` : ''}执行中 · ${min} 分钟`),
                     template: 'wathet',
                     body: [
-                      `心跳 **#${beat}** · 仍在跑 grok`,
-                      `身份 ${taskBadge || '默认'} · session: \`${sessionKey.slice(0, 36)}…\``,
-                      d.children ? `子进程: ${d.children}` : '',
+                      `还在跑，第 **${min}** 分钟了，有结果马上发你。`,
+                      d.children ? `（后台 ${d.children} 个子任务在干活）` : '',
                       '',
-                      bgHandle ? `已转后台 · 发「停 #${bgHandle}」可中止。` : '说「停」或 `/stop` 可中止。',
+                      bgHandle ? `已转后台 · 想叫停就发「停 #${bgHandle}」。` : '想叫停就说「停」或 `/stop`。',
                     ]
                       .filter(Boolean)
                       .join('\n'),
@@ -4123,7 +4122,7 @@ async function startApp(cred, ctx, shared) {
                     sendText(
                       client,
                       taskChatId,
-                      `⏳ 仍在执行… ${min} 分钟（#${beat}）`,
+                      `⏳ 还在跑，第 ${min} 分钟了（心跳 #${beat}）`,
                     ),
                   )
                 }, 60_000)
@@ -4277,17 +4276,23 @@ async function startApp(cred, ctx, shared) {
                         })
                       : null
 
-                  // Quicksilver 感知延迟：先发「开始」卡，scaffold/history 并行准备
+                  // Quicksilver 感知延迟：先发「开始」卡，scaffold/history 并行准备。
+                  // 2026-08-11 活人感改版：任务在前，cwd/模式/session 等技术元数据
+                  // 压成尾部小注（诊断仍用得上，别再当正文怼给用户）。
                   const startBody = [
-                    taskBadge ? `**身份** ${taskBadge}` : '',
-                    `**cwd** \`${taskCwd}\``,
-                    `**模式** ${taskMode.mode} · max_turns=${taskMode.maxTurns}`,
-                    `**session** \`${sessionKey.slice(0, 42)}…\``,
-                    batch.texts.length > 1 ? `**合并** ${batch.texts.length} 条消息` : '',
-                    meta.mediaFiles?.length ? `**附件** ${meta.mediaFiles.length} 个` : '',
-                    '',
-                    '**任务**',
+                    '**接到，这就干：**',
                     taskPreview,
+                    batch.texts.length > 1 ? `（你连发的 ${batch.texts.length} 条我合并成一件事了）` : '',
+                    meta.mediaFiles?.length ? `（带 ${meta.mediaFiles.length} 个附件）` : '',
+                    '',
+                    [
+                      taskBadge ? `身份 ${taskBadge}` : '',
+                      `${taskMode.mode}/${taskMode.maxTurns}`,
+                      `cwd \`${taskCwd}\``,
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                    `session \`${sessionKey.slice(0, 42)}…\``,
                   ]
                     .filter(Boolean)
                     .join('\n')
@@ -4299,14 +4304,14 @@ async function startApp(cred, ctx, shared) {
                   const startCardP = streaming
                     ? Promise.resolve()
                     : sendCard(client, taskChatId, {
-                        title: bt(taskBadge, '🚀 开始执行'),
+                        title: bt(taskBadge, '🚀 开工'),
                         template: 'wathet',
                         body: startBody,
                       }).catch(() =>
                         sendText(
                           client,
                           taskChatId,
-                          `🚀 开始执行\ncwd: ${taskCwd}\nmode: ${taskMode.mode}/${taskMode.maxTurns}\n任务: ${taskPreview}`,
+                          `🚀 开工：${taskPreview}\n（${taskMode.mode}/${taskMode.maxTurns} · cwd ${taskCwd}）`,
                         ),
                       )
 
@@ -4576,7 +4581,7 @@ async function startApp(cred, ctx, shared) {
                       backgroundHandle: bgHandle,
                       sealPayload: {
                         heading: bt(taskBadge, `✅ 完成 · 后台 #${bgHandle} · ${sec}s`),
-                        body: '任务已完成，结果见下方新消息 ⬇️',
+                        body: '跑完了，结果在下面这条 ⬇️',
                       },
                       inlinePayload: {
                         heading: bt(taskBadge, `✅ 完成 · ${sec}s`),

@@ -368,3 +368,69 @@ test('H-0065：补标失败记 attempts，三轮后停手不再烧 LLM', async (
   assert.equal(entry.classifyAttempts, 3)
   assert.equal(entry.source, 'default')
 })
+
+// —— 2026-08-11 话术活人感：SOUL「说话风格」节级增量迁移（契约 2026-08-11.4）——
+// 验收基准是川哥原话：「不能直接覆盖已自定义 soul 的用户，应该是增量更新，
+// 保留自定义的部分」。
+
+const OLD_SPEECH_SECTION = `## 说话风格
+- 结论先行：第一句就给答案或结果，细节放后面。
+- 简洁直接，不寒暄、不铺垫、不复述我的问题。
+- 长内容用短列表或表格，不要大段散文。
+- 不确定就说不确定，不要编。`
+
+test('已自定义 SOUL：说话风格节仍是旧模板 → 只换这一节，自定义全保留', async () => {
+  const uid = 'soul-speech-incremental'
+  await fs.mkdir(path.join(usersRoot, uid), { recursive: true })
+  const customized = `# 我的助手人格（SOUL.md）
+
+## 怎么称呼我
+- 称呼我：南鸽
+- 我使用的语言：中文。
+
+${OLD_SPEECH_SECTION}
+
+## 我的项目黑话
+- 「上会」= 周三评审会，别解释成开董事会。
+
+## 做事偏好
+- 改完东西自己先验证一遍（跑一下、读回来看看），失败就自己再试。
+`
+  await fs.writeFile(path.join(usersRoot, uid, 'SOUL.md'), customized)
+  const { migrated } = await ensureProfileScaffold(uid)
+  assert.ok(migrated.includes('soul-speech'), '节级迁移必须上报，实际 ' + migrated.join(','))
+  const after = await fs.readFile(path.join(usersRoot, uid, 'SOUL.md'), 'utf8')
+  assert.ok(after.includes('像靠谱同事在飞书里回消息'), '新语气节要进来')
+  assert.ok(after.includes('禁客服腔与模板句'), '反模板禁令要进来')
+  assert.ok(!after.includes('不复述我的问题'), '旧模板句要被替换掉')
+  assert.ok(after.includes('称呼我：南鸽'), '用户改过的称呼必须保留')
+  assert.ok(after.includes('「上会」= 周三评审会'), '用户自定义节必须保留')
+  assert.ok(after.includes('改完东西自己先验证一遍'), '未动的其它节必须保留')
+  // 幂等：再跑一遍不许再动
+  const second = await ensureProfileScaffold(uid)
+  assert.ok(!second.migrated.includes('soul-speech'), '重复跑必须 no-op')
+  const again = await fs.readFile(path.join(usersRoot, uid, 'SOUL.md'), 'utf8')
+  assert.equal(again, after, '幂等：内容逐字节不变')
+})
+
+test('用户改过说话风格节 → 人的决定优先，整节一个字不碰', async () => {
+  const uid = 'soul-speech-user-owned'
+  await fs.mkdir(path.join(usersRoot, uid), { recursive: true })
+  const owned = `# 我的助手人格（SOUL.md）
+
+## 怎么称呼我
+- 称呼我：老板
+
+## 说话风格
+- 一律正式书面语，称「您」，汇报用固定三段式。
+
+## 做事偏好
+- 多步任务连续做完再报，不要每步都停下来问我。
+`
+  await fs.writeFile(path.join(usersRoot, uid, 'SOUL.md'), owned)
+  const { migrated } = await ensureProfileScaffold(uid)
+  assert.ok(!migrated.includes('soul-speech'), '用户自写的语气节禁止迁移')
+  const after = await fs.readFile(path.join(usersRoot, uid, 'SOUL.md'), 'utf8')
+  assert.ok(after.includes('一律正式书面语，称「您」，汇报用固定三段式。'), '用户语气主张必须原样保留')
+  assert.ok(!after.includes('像靠谱同事'), '不得往用户自写节里塞平台措辞')
+})
