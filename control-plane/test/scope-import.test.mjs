@@ -109,7 +109,7 @@ test('wiring：助手页含一键复制与安全提示', () => {
   assert.ok(!/\\n/.test(scriptBody.slice(0, 600)), '内联 script 禁写 \\n 字面量（模板字符串会断行导致整块静默失效）')
 })
 
-test('渲染契约：页面 JSON 为紧凑单行、可逆 parse、双通道齐备（2026-08-11 飞书导入框拒收美化格式）', async () => {
+test('渲染契约：页面 JSON 与已验证可导入的参考格式逐字节同构（2 空格缩进美化+尾换行）、可逆 parse、双通道齐备', async () => {
   const { scopeImportHelperPage } = await import('../lib/html.mjs')
   const importJson = { scopes: { tenant: ['aa:bb', 'cc:dd:readonly'], user: ['ee:ff'] } }
   const page = scopeImportHelperPage({
@@ -122,9 +122,13 @@ test('渲染契约：页面 JSON 为紧凑单行、可逆 parse、双通道齐�
   })
   const pre = /<pre id="sj"[^>]*>([\s\S]*?)<\/pre>/.exec(page)?.[1] || ''
   const text = pre.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
-  assert.ok(!text.includes('\n'), '导入 JSON 必须是单行紧凑格式——飞书导入框对多行美化版报「格式错误」')
+  // 基准=川哥亲测可导入的参考文件的格式特征（2026-08-11 教训：格式判断只认
+  // 原始字节——曾凭字节数÷项数心算推断参考文件是「紧凑单行」，实为美化多行）
+  assert.ok(text.startsWith('{\n  "scopes": {\n'), '必须是 2 空格缩进美化格式（与参考文件同构）')
+  assert.ok(text.includes('\n      "aa:bb",\n'), 'scope 行必须 6 空格缩进（三层嵌套 × 2 空格）')
+  assert.ok(text.endsWith('}\n'), '必须带尾换行（参考文件如此）')
   assert.deepEqual(JSON.parse(text), importJson, '页面文本 parse 后必须与源等价（复制即所得）')
-  assert.ok(page.includes('white-space:pre-wrap'), '单行长串必须折行显示，否则横向滚 30K 字符')
+  assert.equal(text, `${JSON.stringify(importJson, null, 2)}\n`, '整体=JSON.stringify(x,null,2)+尾换行，逐字节锁定')
   assert.ok(page.includes('function dlj()') && page.includes('lark-import-cli_demo1.json'), '下载 .json 兜底通道必须存在')
   const dlBody = page.split('function dlj()')[1] || ''
   assert.ok(!/\\n/.test(dlBody.slice(0, 400)), 'dlj 内联 script 禁写 \\n 字面量')

@@ -331,11 +331,12 @@ export function errorPage(msg) {
  * + Range 选区，不拼含换行的字符串。
  */
 export function scopeImportHelperPage(entry) {
-  // 紧凑单行——飞书后台导入框对带缩进/换行的美化 JSON 报「格式错误」
-  //（2026-08-11 川哥真机：美化版粘贴被拒，紧凑版参考文件可导入；内容集合一致、
-  // 页面复制链路已实测无损，差异变量只剩格式）。展示与复制必须同一份：
-  // fallback 的选区复制走 DOM，两路径不一致=隐患。
-  const json = JSON.stringify(entry.importJson)
+  // 与川哥亲测可导入的参考文件（飞书全量权限-lark-import-full-safe.json）
+  // **逐字节同构**：2 空格缩进美化 + 尾换行。2026-08-11 教训：曾凭
+  // 「字节数÷项数」心算推断参考文件是紧凑单行并改成紧凑——看原始字节后
+  // 发现参考文件就是美化多行，紧凑反而制造不一致。格式判断只认原始字节，
+  // 不认派生数字。展示与复制必须同一份：fallback 选区复制走 DOM。
+  const json = `${JSON.stringify(entry.importJson, null, 2)}\n`
   const count = entry.missingCount || entry.importJson.scopes.user.length
   const consoleBtn = entry.consoleUrl
     ? `<a class="btn ghost" href="${escapeHtml(entry.consoleUrl)}" target="_blank" rel="noopener">打开飞书权限页 ↗</a>`
@@ -356,8 +357,8 @@ export function scopeImportHelperPage(entry) {
 <button class="btn ghost" id="dlb" onclick="dlj()">下载 .json 文件</button>
 ${consoleBtn}
 </div>
-<pre id="sj" class="mono" style="margin:14px 0 0;padding:14px;background:var(--bg);border:1px solid var(--line-2);border-radius:9px;font-size:12px;line-height:1.55;white-space:pre-wrap;word-break:break-all;overflow:auto;max-height:440px">${escapeHtml(json)}</pre>
-<p class="tiny" style="margin:12px 0 0">内容为单行紧凑 JSON（飞书导入框只认这种，勿手动美化）。清单已排除人事、薪酬、考勤、门禁等不该给的权限——<b>别在后台用「全选」</b>。本页链接 7 天内有效，可重复打开。</p>
+<pre id="sj" class="mono" style="margin:14px 0 0;padding:14px;background:var(--bg);border:1px solid var(--line-2);border-radius:9px;font-size:12px;line-height:1.55;white-space:pre;overflow:auto;max-height:440px">${escapeHtml(json)}</pre>
+<p class="tiny" style="margin:12px 0 0">格式与飞书官方批量导入模板一致（标准缩进 JSON），复制或下载后请勿改动。清单已排除人事、薪酬、考勤、门禁等不该给的权限——<b>别在后台用「全选」</b>。本页链接 7 天内有效，可重复打开。</p>
 </div>
 <script>
 function cpj(){
