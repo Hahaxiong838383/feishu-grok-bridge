@@ -799,12 +799,14 @@ async function startApp(cred, ctx, shared) {
       },
     })
     await sendActionCard(client, chatId, {
-      title: '🔐 补发飞书授权卡',
+      title: flow.consoleOnly ? '🔐 权限缺口说明' : '🔐 补发飞书授权卡',
       template: 'orange',
-      body: '上面那条回复说会给你发授权卡，但平台这一轮其实没发出去。这是按你当前权限缺口补的一张，点按钮完成授权后原任务会自动续跑。',
+      body: flow.consoleOnly
+        ? '你当前的权限缺口全部是应用侧未开通的权限——需要管理员在开发者后台批量导入并审批，用户授权解决不了（所以这次不再发授权按钮）。导入方法见下面的引导。'
+        : '上面那条回复说会给你发授权卡，但平台这一轮其实没发出去。这是按你当前权限缺口补的一张，点按钮完成授权后原任务会自动续跑。',
       buttons: flow.url ? [{ text: '授权当前机器人', url: flow.url, primary: true }] : [],
     }).catch(() =>
-      sendText(client, chatId, flow.url ? `补发授权链接：${flow.url}` : '补发授权卡失败，请稍后重试。'),
+      sendText(client, chatId, flow.url ? `补发授权链接：${flow.url}` : '权限缺口需管理员在开发者后台导入开通，见引导消息。'),
     )
     await deliverConsoleGuidance(chatId, flow.guidance || null)
     log(

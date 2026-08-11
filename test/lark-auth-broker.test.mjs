@@ -187,3 +187,103 @@ test('复用旧授权流也要落盘，否则点三次卡只看得到一条请�
   // 两个事件名不共享前缀，grep 统计发卡次数才不会把复用算进去
   assert.ok(!logs.some((x) => x.startsWith('lark auth request reused')), '复用事件名不得与请求前缀重叠')
 })
+
+// ── 纯 console 缺口分流（2026-08-11 · 授权死循环修复）────────────────
+// token 有效+无可重授权项+应用侧有缺口+recommend 模式 → 不起 device flow。
+// 反复要求用户授权「授权解决不了的缺口」= 测试 bot 一下午三轮 flow completed
+// 而 missing=272 纹丝不动。
+
+function probeResult(overrides = {}) {
+  return {
+    tokenStatus: 'valid',
+    grantableByReauth: [],
+    missingInApp: ['aa:bb', 'cc:dd'],
+    blockedByScopes: [],
+    appId: 'cli_x',
+    consoleUrl: null,
+    ...overrides,
+  }
+}
+
+function flowStub(calls) {
+  return async ({ args }) => {
+    calls.push(args)
+    if (args.includes('--no-wait')) {
+      return JSON.stringify({
+        device_code: 'device-code',
+        expires_in: 600,
+        verification_url: 'https://accounts.feishu.cn/oauth/v1/device/verify?flow_id=f&user_code=A-B',
+      })
+    }
+    return '{}'
+  }
+}
+
+test('consoleOnly：纯 console 缺口 + recommend → 不起流、url 空、带引导', async () => {
+  const calls = []
+  const broker = createLarkAuthBroker({
+    now: () => 1_000,
+    run: flowStub(calls),
+    probeScopes: async () => probeResult(),
+  })
+  const flow = await broker.start({ uid: 'u1', userRoot: '/tmp/u1', recommend: true, onComplete: () => {} })
+  assert.equal(flow.consoleOnly, true)
+  assert.equal(flow.url, '')
+  assert.equal(calls.length, 0, 'device flow 绝不能启动（run 零调用）')
+  assert.ok(flow.guidance, '必须带 console 引导')
+})
+
+test('有可重授权项时照常起流（授权真的有用）', async () => {
+  const calls = []
+  const broker = createLarkAuthBroker({
+    now: () => 1_000,
+    run: flowStub(calls),
+    probeScopes: async () => probeResult({ grantableByReauth: ['ee:ff'] }),
+  })
+  const flow = await broker.start({ uid: 'u2', userRoot: '/tmp/u2', recommend: true, onComplete: () => {} })
+  assert.equal(flow.consoleOnly, undefined)
+  assert.match(flow.url, /^https:/)
+  assert.ok(calls.length >= 1)
+})
+
+test('token 失效时照常起流', async () => {
+  const calls = []
+  const broker = createLarkAuthBroker({
+    now: () => 1_000,
+    run: flowStub(calls),
+    probeScopes: async () => probeResult({ tokenStatus: 'expired' }),
+  })
+  const flow = await broker.start({ uid: 'u3', userRoot: '/tmp/u3', recommend: true, onComplete: () => {} })
+  assert.match(flow.url, /^https:/)
+})
+
+test('探测抛错时 fail-open 照常起流（保留 2026-07-31 决策）', async () => {
+  const calls = []
+  const broker = createLarkAuthBroker({
+    now: () => 1_000,
+    run: flowStub(calls),
+    probeScopes: async () => { throw new Error('probe down') },
+  })
+  const flow = await broker.start({ uid: 'u4', userRoot: '/tmp/u4', recommend: true, onComplete: () => {} })
+  assert.match(flow.url, /^https:/)
+})
+
+test('调用方显式点名 scopes（exact 模式）不分流——reauth 链不受影响', async () => {
+  const calls = []
+  const broker = createLarkAuthBroker({
+    now: () => 1_000,
+    run: flowStub(calls),
+    probeScopes: async () => probeResult(),
+  })
+  const flow = await broker.start({ uid: 'u5', userRoot: '/tmp/u5', scopes: ['aa:bb'], onComplete: () => {} })
+  assert.match(flow.url, /^https:/)
+})
+
+test('基线不得含已知无效 scope（飞书导入框「该权限不存在」实锤名单）', async () => {
+  const fs = await import('node:fs/promises')
+  const raw = await fs.readFile(new URL('../ops/data/lark-scope-baseline.json', import.meta.url), 'utf8')
+  const KNOWN_BAD = ['im:message.group_bot_msg:readonly']
+  for (const bad of KNOWN_BAD) {
+    assert.ok(!raw.includes(`"${bad}"`), `基线含已知无效 scope：${bad}`)
+  }
+})
