@@ -248,8 +248,10 @@ test('拆分边界落在域上——一个域不许被劈成两半', () => {
 
 test('通道标记必须和真实体积一致——两个方向都不许错', () => {
   // 标错任一方向都会出事：
-  //   没标却超了 → JSON 进卡片被切碎，粘贴过去是残缺配置
+  //   没标却超了 → JSON 被 sendText 按 3500 切碎，粘贴过去是残缺配置
   //   标了却没超 → 白白让用户去下载附件，明明贴一下就行
+  // 门槛是 3400（盯 sendText 的 3500 切块留余量），不是 sendCard 的 9000——
+  // 2026-08-11 真机：门槛曾是 8000，7174 字符的 JSON 切成 3 条后全部废掉。
   const cases = [
     MISSING,
     ['calendar:calendar.event:create'],
@@ -261,11 +263,21 @@ test('通道标记必须和真实体积一致——两个方向都不许错', ()
     assert.ok(g.importJson, 'JSON 任何情况下都要给')
     const chars = JSON.stringify(g.importJson, null, 2).length
     if (g.deliverAsFile) {
-      assert.ok(chars > 8000, `${missing.length} 项才 ${chars} 字符，装得下却标了走文件`)
+      assert.ok(chars > 3400, `${missing.length} 项才 ${chars} 字符，装得下却标了走文件`)
     } else {
-      assert.ok(chars <= 8000, `${missing.length} 项 ${chars} 字符超了卡容量却没标走文件`)
+      assert.ok(chars <= 3400, `${missing.length} 项 ${chars} 字符超了单条文本容量却没标走文件`)
     }
   }
+})
+
+test('单条文本门槛必须低于 sendText 的 3500 切块线（防回归到 8000）', () => {
+  // 5100 字节左右的缺口：旧门槛(8000)判「装得下」走 sendText 被切成两条，
+  // 新门槛(3400)必须判走文件。这条测试锁的就是那次生产事故的形态。
+  const missing = Array.from({ length: 110 }, (_, i) => `contact:resource${i}:readonly`)
+  const g = buildGuidance({ uid: 'u-x', appId: APP, missingInApp: missing })
+  const chars = JSON.stringify(g.importJson, null, 2).length
+  assert.ok(chars > 3400 && chars < 8000, `构造尺寸失效：${chars} 字符不在 3400–8000 死亡区间`)
+  assert.equal(g.deliverAsFile, true, '3400–8000 区间的 JSON 必须走文件，走 sendText 会被 3500 切块')
 })
 
 test('被挡住时的文案要先讲清「我连缺什么都查不到」', () => {

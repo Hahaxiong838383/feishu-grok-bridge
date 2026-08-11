@@ -318,6 +318,59 @@ export function errorPage(msg) {
   )
 }
 
+/**
+ * 权限批量导入助手页（2026-08-11）。
+ *
+ * 引导卡按钮的落点：完整导入 JSON + 浏览器一键复制 + 直达飞书权限页。
+ * 存在的理由：JSON 走飞书消息复制不可靠（sendText 3500 切块 / 卡片框选 /
+ * 文件下载摩擦），网页 clipboard 是唯一 100% 可控的复制通道。
+ * 免登录：不可猜 id 即 capability；内容只有 scope 名清单，无敏感载荷。
+ *
+ * ⚠️ 内联 script 禁写 `\n` 字面量（模板字符串会先解析成真实换行，输出的
+ * JS 字符串字面量断行 → 整个 script 静默不执行）。复制逻辑全程 textContent
+ * + Range 选区，不拼含换行的字符串。
+ */
+export function scopeImportHelperPage(entry) {
+  const json = JSON.stringify(entry.importJson, null, 2)
+  const count = entry.missingCount || entry.importJson.scopes.user.length
+  const consoleBtn = entry.consoleUrl
+    ? `<a class="btn ghost" href="${escapeHtml(entry.consoleUrl)}" target="_blank" rel="noopener">打开飞书权限页 ↗</a>`
+    : ''
+  return page(
+    '权限批量导入助手',
+    `<div class="panel fade" style="margin-top:28px">
+<h1>权限批量导入助手</h1>
+<p class="muted" style="margin:8px 0 0">应用 <span class="mono">${escapeHtml(entry.appId || '?')}</span> 缺 <b>${count}</b> 项权限${entry.summary ? `：${escapeHtml(entry.summary)}` : ''}</p>
+<ol class="muted" style="margin:14px 0 0;padding-left:20px;line-height:1.9">
+<li>点「打开飞书权限页」（需要用<b>创建这个应用的飞书账号</b>登录）</li>
+<li>页面右上角 → 批量导入/导出权限 → <b>导出</b>，先留一份现状备份</li>
+<li>点「<b>导入</b>」→ 回本页点「一键复制 JSON」→ 粘贴进导入框 → 下一步</li>
+<li>提交后等企业管理员审批通过，回到飞书对 Bot 说一声，它会重新试</li>
+</ol>
+<div style="display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 0">
+<button class="btn" id="cpb" onclick="cpj()">一键复制 JSON</button>
+${consoleBtn}
+</div>
+<pre id="sj" class="mono" style="margin:14px 0 0;padding:14px;background:var(--bg);border:1px solid var(--line-2);border-radius:9px;font-size:12px;line-height:1.55;white-space:pre;overflow:auto;max-height:440px">${escapeHtml(json)}</pre>
+<p class="tiny" style="margin:12px 0 0">这份清单已排除人事、薪酬、考勤、门禁等不该给的权限——<b>别在后台用「全选」</b>。本页链接 7 天内有效，可重复打开。</p>
+</div>
+<script>
+function cpj(){
+  var t=document.getElementById('sj').textContent
+  var b=document.getElementById('cpb')
+  function ok(){b.textContent='已复制 ✓';setTimeout(function(){b.textContent='一键复制 JSON'},2200)}
+  function fb(){
+    var r=document.createRange();r.selectNodeContents(document.getElementById('sj'))
+    var s=getSelection();s.removeAllRanges();s.addRange(r)
+    try{document.execCommand('copy');ok()}catch(e){b.textContent='复制失败，请长按/全选手动复制'}
+    s.removeAllRanges()
+  }
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok,fb)}else{fb()}
+}
+</script>`,
+  )
+}
+
 export function adminLoginPage(err) {
   return page(
     '管理员登录 · H 平台',

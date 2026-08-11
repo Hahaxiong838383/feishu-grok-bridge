@@ -197,7 +197,9 @@ test('三条授权路径都必须发权限引导，不能只建不发', async ()
   // 卡片只承载「为什么/去哪/几步」，JSON **一律单独送**：贴在卡片代码块里
   // 只能框选，手机端几乎选不准；单独一条消息长按即可整条复制。
   // 四条缺一不可，否则用户拿不到可用的 JSON：
-  assert.match(source, /const body = renderGuidanceText\(guidance\)/, '卡片 body 只放文案')
+  //（2026-08-11 起 body 允许追加「导入助手」按钮提示行，但基底仍必须是
+  //  renderGuidanceText，JSON 绝不进卡。）
+  assert.match(source, /const body =\s+renderGuidanceText\(guidance\)/, '卡片 body 只放文案')
   assert.doesNotMatch(
     source,
     /```json\\n\$\{JSON\.stringify\(guidance\.importJson/,

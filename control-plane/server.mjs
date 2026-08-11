@@ -40,7 +40,9 @@ import {
   errorPage,
   landingPage,
   registerPage,
+  scopeImportHelperPage,
 } from './lib/html.mjs'
+import { createScopeImportStore } from './lib/scope-import-store.mjs'
 import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
 import {
   discoverEndpointModels,
@@ -709,6 +711,8 @@ async function main() {
   // D2 skills 市场：管理台装/删，执行面同步器拉取（内容已在控制面过安全门）
   // H-P3.2：执行面推来的记忆摘要（纯元数据，一 uid 一文件，600）
   const memoryDigests = createDigestStore(path.join(DATA_DIR, 'memory-digests'), { log })
+  // 权限导入助手（2026-08-11）：执行面暂存缺口 JSON 换网页 URL，用户一键复制
+  const scopeImports = createScopeImportStore(path.join(DATA_DIR, 'scope-imports'), { log })
   // H-P1：全文镜像 + 操作队列（用户后台记忆管理；隐私姿态变化见 memory-manage-store.mjs）
   const memoryManage = createMemoryManageStore(path.join(DATA_DIR, 'memory-manage'), { log })
   const orphanRecovery = createOrphanRecoveryStore(path.join(DATA_DIR, 'orphan-recovery'), { log })
@@ -1030,6 +1034,17 @@ async function main() {
           'Set-Cookie': sessions.issueCookie(goUid),
           Location: `/dashboard${frag}`,
         })
+      }
+
+      // 权限批量导入助手（2026-08-11）：引导卡「一键复制导入 JSON」按钮的落点。
+      // 免登录——不可猜 id（128-bit hex）即 capability，内容只有 scope 名清单
+      // 与 appId，无任何凭据/身份载荷；TTL 7 天由 store 把关。
+      if (req.method === 'GET' && p.startsWith('/import-helper/')) {
+        const entry = await scopeImports.get(p.slice('/import-helper/'.length))
+        if (!entry) {
+          return html(res, 404, errorPage('链接已过期或不存在，回飞书让 Bot 重新触发一次权限引导'))
+        }
+        return html(res, 200, scopeImportHelperPage(entry))
       }
 
       // 补授权卡片按钮的落点（H-P6，2026-07-26）。
@@ -2145,6 +2160,22 @@ async function main() {
         if (req.method === 'POST' && p === '/internal/share-notified') {
           const body = await readBody(req)
           return json(res, 200, await skillsStore.shareMarkNotified(String(body.id || '')))
+        }
+        if (req.method === 'POST' && p === '/internal/scope-import') {
+          // 权限导入助手：执行面把缺口 JSON 暂存过来，换回网页 URL 放进引导卡
+          // 按钮。JSON 最大见过 38KB（415 项），readBody 默认 64KB 不够余量，
+          // 显式放到 128KB。
+          const body = await readBody(req, 128 * 1024)
+          const r = await scopeImports.put({
+            uid: body.uid,
+            appId: body.appId,
+            importJson: body.importJson,
+            consoleUrl: body.consoleUrl,
+            summary: body.summary,
+            missingCount: body.missingCount,
+          })
+          if (!r.ok) return json(res, 400, r)
+          return json(res, 200, { ok: true, id: r.id, url: `${BASE_URL}/import-helper/${r.id}` })
         }
         if (req.method === 'GET' && p === '/internal/skills') {
           // 执行面同步器：只给元数据（sha 变了才拉正文，省流量）。

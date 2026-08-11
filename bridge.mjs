@@ -650,13 +650,53 @@ async function startApp(cred, ctx, shared) {
       // 长按就能整条复制。装不下的则走文件。无论哪种，内容都一字不减
       //（曾经的兜底是让用户「后台全选」，那会勾上 corehr/payroll/acs 等
       //  11 个禁止域，等于先开一个隐私风险窗口再让巡检收拾）。
-      const body = renderGuidanceText(guidance)
-      await sendCard(
-        client,
-        receiveId,
-        { title: '🔧 这些权限要先在开发者后台开通', template: 'orange', body },
-        receiveIdType,
-      )
+      //
+      // 2026-08-11 起再加一条**网页通道**：JSON 暂存到控制面换助手页 URL，
+      // 卡片按钮点开一键复制。飞书消息里的复制受尽形态之苦（sendText 3500
+      // 切块 / 折叠 / 框选），浏览器 clipboard 是唯一 100% 可靠的。
+      // 拿不到 URL 照旧发卡——助手页是增强，不是引导的前置依赖。
+      let helperUrl = ''
+      if (guidance.importJson && controlClient?.enabled) {
+        try {
+          const r = await controlClient.createScopeImportHelper({
+            uid: larkAuthTarget?.uid || '',
+            appId: guidance.appId || '',
+            importJson: guidance.importJson,
+            consoleUrl: guidance.url || '',
+            summary: guidance.summary || '',
+            missingCount: guidance.missingCount || 0,
+          })
+          if (typeof r?.url === 'string') helperUrl = r.url
+        } catch (e) {
+          log('scope import helper fail', `uid=${larkAuthTarget?.uid}`, String(e?.message || e).slice(0, 120))
+        }
+      }
+      const body =
+        renderGuidanceText(guidance) +
+        (helperUrl ? '\n\n最省事的方式：点下面「**打开导入助手**」，网页里一键复制完整 JSON。' : '')
+      if (helperUrl) {
+        await sendActionCard(
+          client,
+          receiveId,
+          {
+            title: '🔧 这些权限要先在开发者后台开通',
+            template: 'orange',
+            body,
+            buttons: [
+              { text: '打开导入助手', url: helperUrl, primary: true },
+              ...(guidance.url ? [{ text: '打开权限页', url: guidance.url }] : []),
+            ],
+          },
+          receiveIdType,
+        )
+      } else {
+        await sendCard(
+          client,
+          receiveId,
+          { title: '🔧 这些权限要先在开发者后台开通', template: 'orange', body },
+          receiveIdType,
+        )
+      }
       log(
         'lark console guidance sent',
         `uid=${larkAuthTarget?.uid}`,
@@ -664,6 +704,7 @@ async function startApp(cred, ctx, shared) {
         `domains=${guidance.domainCount}`,
         `asFile=${guidance.deliverAsFile ? 1 : 0}`,
         `json=${guidance.jsonChars}`,
+        `helper=${helperUrl ? 1 : 0}`,
       )
       if (guidance.importJson) {
         await deliverGuidanceJson(receiveId, guidance, receiveIdType)
