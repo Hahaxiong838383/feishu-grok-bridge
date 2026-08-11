@@ -5502,6 +5502,7 @@ async function main() {
       maxParallel: parallelPolicy.effectiveMax(),
       extra: {
         executionSite,
+        parallelPolicy: parallelPolicy.snapshot(),
         version: deployVersion(deployMeta),
         deploy: deployMeta,
         behaviorContractVersion: BOT_BEHAVIOR_CONTRACT_VERSION,

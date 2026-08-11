@@ -91,4 +91,8 @@ test('bridge wiring：旧常量形态死绝，三个租约点全走 effectiveMax
   // shared 解构 + 字面量两侧都传 parallelPolicy（漏一侧 = startApp 内 ReferenceError）
   const sharedRefs = src.match(/^    parallelPolicy,$/gm) || []
   assert.ok(sharedRefs.length >= 2, `shared 两侧应各有 parallelPolicy，实际 ${sharedRefs.length}`)
+
+  // healthz 必须暴露公式快照（perTenant/cap/tenants/effectiveMax）——容量的观测口
+  assert.match(src, /parallelPolicy: parallelPolicy\.snapshot\(\)/)
+  assert.match(src, /maxParallel: parallelPolicy\.effectiveMax\(\)/)
 })
