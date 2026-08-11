@@ -22,6 +22,7 @@ import * as Lark from '@larksuiteoapi/node-sdk'
 
 import { acquireAppLock, defaultLockPath, releaseAppLock } from './lib/app-lock.mjs'
 import { createAppPlacementLease, shouldUseAppPlacement } from './lib/app-placement.mjs'
+import { createParallelPolicy } from './lib/parallel-policy.mjs'
 import { createSafeLarkLogger, installSafeProcessHandlers, safeFormat } from './lib/safe-logger.mjs'
 import {
   buildAllowSet,
@@ -530,7 +531,7 @@ async function startApp(cred, ctx, shared) {
     inboundDebounce,
     sessionQueue,
     foregroundYields,
-    maxParallel,
+    parallelPolicy,
     debounceMs,
     healthPort,
     appCount,
@@ -1034,7 +1035,7 @@ async function startApp(cred, ctx, shared) {
           const recoverySessionKey = `orphan-recovery:${identity}:${randomUUID()}`
           const lease = await foregroundYields.open(`${cred.appId}:${recoverySessionKey}`, {
             yieldable: false,
-            maxActive: maxParallel,
+            maxActive: parallelPolicy.effectiveMax(),
             appKey: cred.appId,
             sessionKey: recoverySessionKey,
             engine: replayRecord.engine || ctx.engine,
@@ -1393,7 +1394,7 @@ async function startApp(cred, ctx, shared) {
       `AI cwd：\`${cwdForRole('ai', { root: ROOT, defaultCwd })}\``,
       `max_turns=${process.env.GROK_MAX_TURNS || 40}（短问 ${process.env.GROK_SHORT_MAX_TURNS || 8}）`,
       `timeout=${process.env.GROK_TIMEOUT_MS || 600000}ms · debounce=${debounceMs}ms`,
-      `parallel=${maxParallel} · health=:${healthPort || 'off'}`,
+      `parallel=${parallelPolicy.effectiveMax()}/${parallelPolicy.cap} · health=:${healthPort || 'off'}`,
     ].join('\n')
   }
 
@@ -2621,7 +2622,7 @@ async function startApp(cred, ctx, shared) {
     root: process.env.H_RUNNER_RPC_ROOT || path.join(ROOT, 'workspace', '.runner-rpc'),
     eventStore: durableEventStore,
     worker: runnerAdapter,
-    maxPending: Number(process.env.H_RUNNER_RPC_MAX_PENDING || Math.max(8, maxParallel * 4)),
+    maxPending: Number(process.env.H_RUNNER_RPC_MAX_PENDING || Math.max(8, parallelPolicy.cap * 4)),
     timeoutMs: Number(process.env.H_RUNNER_RPC_TIMEOUT_MS || 40 * 60_000),
     log,
   })
@@ -2806,7 +2807,7 @@ async function startApp(cred, ctx, shared) {
     })
     const lease = await foregroundYields.open(`${cred.appId}:${proactiveSessionKey}`, {
       yieldable: false,
-      maxActive: maxParallel,
+      maxActive: parallelPolicy.effectiveMax(),
       appKey: cred.appId,
       engine: ctx.engine,
       sessionKey: proactiveSessionKey,
@@ -3996,7 +3997,7 @@ async function startApp(cred, ctx, shared) {
               const yieldControlKey = `${cred.appId}:${sessionKey}`
               const canStartConcurrent =
                 (meta.chatType || chatType) === 'p2p' &&
-                foregroundYields.activeCount() < maxParallel
+                foregroundYields.activeCount() < parallelPolicy.effectiveMax()
               const forcedYield = canStartConcurrent
                 ? foregroundYields.request(yieldControlKey, 'new_task')
                 : false
@@ -4004,7 +4005,7 @@ async function startApp(cred, ctx, shared) {
                 log(
                   'foreground yield requested',
                   `active=${foregroundYields.activeCount()}`,
-                  `max=${maxParallel}`,
+                  `max=${parallelPolicy.effectiveMax()}`,
                   `sk=${sessionKey.slice(0, 40)}`,
                 )
               } else if (busy || qDepth > 0) {
@@ -4036,7 +4037,7 @@ async function startApp(cred, ctx, shared) {
                 const yieldMs = bgYieldMsFor(ctx, meta.chatType || chatType)
                 const yieldLease = await foregroundYields.open(yieldControlKey, {
                   yieldable: yieldMs > 0,
-                  maxActive: maxParallel,
+                  maxActive: parallelPolicy.effectiveMax(),
                   appKey: cred.appId,
                   sessionKey,
                   engine: ctx.engine,
@@ -5054,7 +5055,7 @@ async function startApp(cred, ctx, shared) {
       const healthHandle = healthRef.handle
       log(
         'WS started — agent mode ready',
-        `parallel=${maxParallel}`,
+        `parallel=${parallelPolicy.effectiveMax()}/${parallelPolicy.cap}`,
         `group_scope=${groupSessionScope()}`,
         `debounce=${debounceMs}ms`,
         healthHandle?.port ? `health=:${healthHandle.port}` : 'health=off',
@@ -5149,10 +5150,20 @@ async function main() {
   }
 
   // ─── 跨 App 共享单例（dedupe / 发送限速 / 全局并发闸门）───
-  const maxParallel = Number(process.env.GROK_MAX_PARALLEL || 3)
+  // handles 声明提前：parallelPolicy 的 countTenants 闭包数它，const TDZ 要求
+  // 声明先于闭包首次执行（首次求值在 App 启动后，但别赌调用时序）。
+  const handles = []
+  // 动态并发（2026-08-11 拍板）：总名额 = 租户数 × GROK_PARALLEL_PER_TENANT(默认 3)，
+  // 夹在 [perTenant, GROK_MAX_PARALLEL(默认 30)]。租户 = handles 的 unique uid
+  //（owner ctx 无 uid 按 appId 计一户）。分配靠 fair scheduler 加权公平，非硬配额。
+  const parallelPolicy = createParallelPolicy({
+    perTenant: Number(process.env.GROK_PARALLEL_PER_TENANT || 3),
+    cap: Number(process.env.GROK_MAX_PARALLEL || 30),
+    countTenants: () => new Set(handles.map((h) => h.ctx?.uid || h.appId)).size,
+  })
   const queueIntakeParallel = Math.max(
-    maxParallel,
-    Number(process.env.GROK_QUEUE_INTAKE_PARALLEL || Math.max(16, maxParallel * 8)),
+    parallelPolicy.cap,
+    Number(process.env.GROK_QUEUE_INTAKE_PARALLEL || Math.max(16, parallelPolicy.cap * 8)),
   )
   const queueTimeoutMs = Number(process.env.GROK_QUEUE_TIMEOUT_MS || 0)
   // Quicksilver: 默认 300ms（原 600），连发仍合并；INBOUND_DEBOUNCE_MS=0 关闭
@@ -5235,7 +5246,7 @@ async function main() {
 
   const sessionRuntime = createSessionRuntime()
   const foregroundYields = createForegroundYieldController({
-    maxActive: maxParallel,
+    maxActive: parallelPolicy.cap,
     appWeights: parseWeightMap(process.env.H_SCHEDULER_APP_WEIGHTS),
     engineWeights: parseWeightMap(process.env.H_SCHEDULER_ENGINE_WEIGHTS),
     log,
@@ -5371,7 +5382,7 @@ async function main() {
     inboundDebounce,
     sessionQueue,
     foregroundYields,
-    maxParallel,
+    parallelPolicy,
     debounceMs,
     healthPort,
     appCount: apps.length,
@@ -5390,8 +5401,6 @@ async function main() {
     appPlacement,
     sendOwnerAlert,
   }
-
-  const handles = []
 
   /**
    * 给管理员（owner Bot 绑定人）发一张摘要/告警卡。与隧道告警同一条通路：
@@ -5490,7 +5499,7 @@ async function main() {
       sessionQueue,
       sessionRuntime,
       liveGrokSessions: Number(runnerWorkerClient.snapshot().active || 0),
-      maxParallel,
+      maxParallel: parallelPolicy.effectiveMax(),
       extra: {
         executionSite,
         version: deployVersion(deployMeta),

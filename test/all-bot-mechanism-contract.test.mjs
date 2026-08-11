@@ -136,7 +136,7 @@ test('新会话按钮和纯文本命令共用真实 CLI 初始化链', async () 
 
 test('同会话新任务在容量允许时立即触发前台转后台，而不是固定等待 120 秒', async () => {
   const source = await fs.readFile(bridgeUrl, 'utf8')
-  assert.match(source, /foregroundYields\.activeCount\(\) < maxParallel/)
+  assert.match(source, /foregroundYields\.activeCount\(\) < parallelPolicy\.effectiveMax\(\)/)
   assert.match(source, /foregroundYields\.request\(yieldControlKey, 'new_task'\)/)
   assert.match(source, /appKey: cred\.appId/)
   assert.match(source, /engine: ctx\.engine/)
