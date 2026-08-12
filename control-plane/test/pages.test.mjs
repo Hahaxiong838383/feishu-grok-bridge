@@ -1023,3 +1023,38 @@ test('H-0028：分享链三跳齐备——UI 容器/动作 → 路由 → store�
   assert.ok(registry.includes('分享待提醒清单'), '白盒架构登记必须含分享提醒拉取路由')
   assert.ok(registry.includes('分享提醒送达回报'), '白盒架构登记必须含分享提醒回报路由')
 })
+
+// ── v1.62.0 · 对话引擎区「线路」切换控件的渲染条件 ────────────────────
+// 双份配置都在才渲染；只有一份 = 没得切，不给入口。灰度关着整段消失。
+test('线路切换 · 双凭据+灰度开 → 渲染控件；缺任一 → 不渲染', () => {
+  const base = { uid: 'u1', engine: 'xai', appId: 'cli_1', xai: {}, kimi: {} }
+  const eb = (over) => ({
+    mySkills: [],
+    sharedSkills: [],
+    endpointBinding: {
+      allowed: true,
+      mode: 'endpoint',
+      baseUrl: 'https://api.example.com/v1',
+      models: ['grok-4.5'],
+      current: 'grok-4.5',
+      contextWindow: 0,
+      hasSubCreds: true,
+      hasEndpointCreds: true,
+      ...over,
+    },
+  })
+  const both = dashboardPage(base, eb({}))
+  assert.match(both, /name="xaichannel"/)
+  assert.match(both, /switchChannel\('subscription'\)/)
+  assert.match(both, /已保存 · 未启用|已绑定/) // 绑定区徽章存在
+  // 只有端点、没订阅凭据 → 不渲染切换
+  assert.doesNotMatch(dashboardPage(base, eb({ hasSubCreds: false })), /name="xaichannel"/)
+  // 只有订阅、没端点凭据 → 不渲染切换
+  assert.doesNotMatch(dashboardPage(base, eb({ hasEndpointCreds: false })), /name="xaichannel"/)
+  // 灰度关 → 整段不渲染
+  assert.doesNotMatch(dashboardPage(base, eb({ allowed: false })), /name="xaichannel"/)
+  // 第三态徽章：mode 空但端点配置在 → 「已保存 · 未启用」
+  const savedState = dashboardPage(base, eb({ mode: '' }))
+  assert.match(savedState, /已保存 · 未启用/)
+  assert.match(savedState, /一键切回/)
+})

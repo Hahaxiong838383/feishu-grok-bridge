@@ -328,3 +328,30 @@ export function resolveEndpointModel(picked, models) {
   if (!want) return null
   return list.includes(want) ? want : null
 }
+
+/**
+ * v1.62.0 · 订阅 ⇄ 自定义接口 一键切换的判定。
+ *
+ * 语义拍板（川哥 2026-08-12）：切换**只改 `mode` 指针**，两边的凭据与端点配置
+ * （baseUrl / models / contextWindow / 已选模型）一律原地保留——「切回订阅」
+ * 不再等于「解绑重填」。凭据是否真的在，以 vault 合并读为准，不信 subState
+ * 的展示字段（bound 两种绑定都会写 true，分不出是谁的）。
+ */
+export function resolveChannelSwitch({ target, creds, subState }) {
+  if (target === 'endpoint') {
+    if (!creds?.xaiEndpoint?.api_key || !creds?.xaiEndpoint?.base_url) {
+      return { ok: false, error: '还没有保存过自定义接口，请先在「自定义接口地址」里绑定' }
+    }
+    if (!((subState?.models || []).length)) {
+      return { ok: false, error: '自定义接口的模型列表为空，请重新绑定一次' }
+    }
+    return { ok: true, fields: { mode: 'endpoint' } }
+  }
+  if (target === 'subscription') {
+    if (!creds?.xai) {
+      return { ok: false, error: '还没有绑定 grok 订阅，请先在订阅绑定里完成授权' }
+    }
+    return { ok: true, fields: { mode: '' } }
+  }
+  return { ok: false, error: '不认识的切换目标' }
+}

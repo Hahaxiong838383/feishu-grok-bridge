@@ -259,3 +259,46 @@ test('上下文窗口 · 空值合法（= 用引擎兜底），非法值必须�
   assert.deepEqual(normalizeContextWindow('1000'), { ok: true, value: 1000 })
   assert.deepEqual(normalizeContextWindow(' 262144 '), { ok: true, value: 262144 })
 })
+
+// ── v1.62.0 · 订阅 ⇄ 自定义接口 一键切换 ─────────────────────────────
+// 守护重点：切换**只改 mode**——fields 里出现任何别的键（baseUrl/models/…）
+// 都算破坏「配置双保留」拍板。负向每条都配一个必须放行的正例锚。
+
+import { resolveChannelSwitch } from '../lib/grok-endpoint.mjs'
+
+const FULL_CREDS = {
+  xai: { refresh_token: 'r', access_token: 'a' },
+  xaiEndpoint: { api_key: 'k'.repeat(12), base_url: 'https://api.example.com/v1' },
+}
+const EP_STATE = { mode: '', models: [{ id: 'grok-4.5' }], baseUrl: 'https://api.example.com/v1' }
+
+test('切换 · 双凭据在场时两个方向都放行，且 fields 只含 mode', () => {
+  const toEp = resolveChannelSwitch({ target: 'endpoint', creds: FULL_CREDS, subState: EP_STATE })
+  assert.equal(toEp.ok, true)
+  assert.deepEqual(toEp.fields, { mode: 'endpoint' }) // 只有 mode——多一个键都不行
+  const toSub = resolveChannelSwitch({ target: 'subscription', creds: FULL_CREDS, subState: { ...EP_STATE, mode: 'endpoint' } })
+  assert.equal(toSub.ok, true)
+  assert.deepEqual(toSub.fields, { mode: '' })
+})
+
+test('切换 · 缺对应凭据必须拒绝（解绑过端点 / 从没绑过订阅）', () => {
+  // 端点凭据被 clear 置 null → 切端点拒绝
+  const noEp = resolveChannelSwitch({
+    target: 'endpoint',
+    creds: { xai: FULL_CREDS.xai, xaiEndpoint: null },
+    subState: EP_STATE,
+  })
+  assert.equal(noEp.ok, false)
+  assert.match(noEp.error, /先在「自定义接口地址」里绑定/)
+  // 端点模型列表为空（旧数据被清）→ 也拒绝，不许切进一个跑不了的状态
+  const noModels = resolveChannelSwitch({ target: 'endpoint', creds: FULL_CREDS, subState: { mode: '', models: [] } })
+  assert.equal(noModels.ok, false)
+  // 订阅凭据不存在 → 切订阅拒绝
+  const noSub = resolveChannelSwitch({ target: 'subscription', creds: { xaiEndpoint: FULL_CREDS.xaiEndpoint }, subState: EP_STATE })
+  assert.equal(noSub.ok, false)
+  assert.match(noSub.error, /还没有绑定 grok 订阅/)
+  // 未知目标
+  assert.equal(resolveChannelSwitch({ target: 'both', creds: FULL_CREDS, subState: EP_STATE }).ok, false)
+  // 正例锚：同样的 creds/subState 在合法 target 下必须放行
+  assert.equal(resolveChannelSwitch({ target: 'subscription', creds: FULL_CREDS, subState: EP_STATE }).ok, true)
+})

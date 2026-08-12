@@ -49,6 +49,7 @@ import {
   discoverEndpointModels,
   endpointBindingAllowed,
   normalizeContextWindow,
+  resolveChannelSwitch,
   resolveEndpointGate,
   resolveEndpointModel,
   validateEndpointUrl,
@@ -2976,6 +2977,10 @@ async function main() {
         const agents = person ? store.agentsOfPerson(person.personId) : []
         // Phase C1：绑定状态 person 真源（孤账号回退 user 级），UI 只认这份
         const subs = Object.fromEntries(ENGINES.map((id) => [id, subStateFor(store, user, id)]))
+        // v1.62.0 · 线路切换控件要知道「两份凭据是否都真的在」。subState 的
+        // bound 两种绑定都写 true 分不出是谁的，所以按 vault 合并读取证——
+        // 只出布尔，凭据内容绝不进页面。
+        const xaiCreds = await readMergedCreds(vault, user).catch(() => null)
         return html(
           res,
           200,
@@ -3004,6 +3009,9 @@ async function main() {
               models: (subs.xai?.models || []).map((m) => m.id || m).filter(Boolean),
               current: user.grokEndpointModel || '',
               contextWindow: Number(subs.xai?.contextWindow) || 0,
+              // v1.62.0：线路切换控件的渲染条件（双份凭据都在才显示）
+              hasSubCreds: Boolean(xaiCreds?.xai),
+              hasEndpointCreds: Boolean(xaiCreds?.xaiEndpoint?.api_key),
             },
           }),
         )
@@ -3509,6 +3517,25 @@ async function main() {
           await landSubState({ store }, uid, 'xai', { contextWindow: cw.value })
           log('grok endpoint context window', `uid=${uid}`, String(cw.value || '(引擎默认)'))
           return json(res, 200, { ok: true, contextWindow: cw.value })
+        }
+        /**
+         * v1.62.0 · 订阅 ⇄ 自定义接口 一键切换（对话引擎区的「线路」控件）。
+         * 只改 subState.mode 指针，两边凭据与端点配置全保留——与「解绑」
+         * （清凭据）是两个动作。凭据在不在以 vault 合并读为准。
+         */
+        if (req.method === 'POST' && p === '/api/subscribe-endpoint-mode') {
+          if (!endpointBindingAllowed(ENDPOINT_GATE, uid)) {
+            return json(res, 403, { ok: false, error: '这个功能还在灰度中，暂未对你开放' })
+          }
+          const body = await readBody(req)
+          const target = String(body.target || '').trim()
+          const creds = await readMergedCreds(vault, user).catch(() => null)
+          const st = subStateFor(store, user, 'xai')
+          const v = resolveChannelSwitch({ target, creds, subState: st })
+          if (!v.ok) return json(res, 400, { ok: false, error: v.error })
+          await landSubState({ store }, uid, 'xai', v.fields)
+          log('grok channel switch', `uid=${uid}`, `target=${target}`)
+          return json(res, 200, { ok: true, mode: v.fields.mode })
         }
         /** 解绑自定义端点：清凭据 + 回到未绑定态（原有的 OAuth 绑定不受影响）。 */
         if (req.method === 'POST' && p === '/api/subscribe-endpoint-clear') {

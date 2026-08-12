@@ -4421,16 +4421,20 @@ ${shellPane('overview', {
       const eb = extras.endpointBinding || {}
       if (!eb.allowed) return ''
       const bound = eb.mode === 'endpoint'
+      // v1.62.0 · 第三态：配置保存着但当前走订阅（线路切换只改指针不清凭据）
+      const saved = !bound && Boolean(eb.hasEndpointCreds)
       const modelCount = (eb.models || []).length
       const state = bound
         ? `<div class="tiny" style="margin-top:6px">已绑定 <span class="mono">${escapeHtml(eb.baseUrl)}</span> · 读到 ${modelCount} 个模型${eb.current ? ' · 当前用 <span class="mono">' + escapeHtml(eb.current) + '</span>' : ' · <span class="warn">还没选模型，助手暂时跑不了</span>'}</div>`
-        : ''
+        : saved
+          ? `<div class="tiny" style="margin-top:6px">配置保留着（<span class="mono">${escapeHtml(eb.baseUrl)}</span>），当前走订阅；可在下方「对话引擎」一键切回</div>`
+          : ''
       return `<div class="row" style="align-items:flex-start;flex-direction:column">
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <b>自定义接口地址</b>
-        ${bound ? '<span class="badge b-ok">已绑定</span>' : '<span class="badge b-mute">未绑定</span>'}
-        <button class="btn sm" onclick="epOpen()">${bound ? '换一个' : '绑定'}</button>
-        ${bound ? '<button class="btn ghost sm" onclick="epClear()">解绑</button>' : ''}
+        ${bound ? '<span class="badge b-ok">已绑定</span>' : saved ? '<span class="badge b-mute">已保存 · 未启用</span>' : '<span class="badge b-mute">未绑定</span>'}
+        <button class="btn sm" onclick="epOpen()">${bound || saved ? '换一个' : '绑定'}</button>
+        ${bound || saved ? '<button class="btn ghost sm" onclick="epClear()">解绑</button>' : ''}
       </div>
       <div class="tiny" style="margin-top:4px">把 grok 指向任意 OpenAI 兼容的接口，用你自己的额度。绑定后必须自己选一个模型——自定义接口没有默认模型。</div>
       ${state}
@@ -4461,6 +4465,23 @@ ${shellPane('overview', {
         )
         .join('\n      ')}
     </div>
+    ${(() => {
+      // v1.62.0 · grok 线路一键切换（订阅 ⇄ 自定义接口）。只在**两份配置都在**
+      // 时渲染——只有一份时没得切，入口噪音比没有入口更糟。切换只改指针，
+      // 凭据双方保留（与上方「解绑」是两个动作）。
+      const eb = extras.endpointBinding || {}
+      if (engine !== 'xai' || !eb.allowed) return ''
+      if (!(eb.hasSubCreds && eb.hasEndpointCreds)) return ''
+      const onEndpoint = eb.mode === 'endpoint'
+      return `<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <span class="tiny">线路</span>
+      <div class="radio" style="margin:0">
+        <label><input type="radio" name="xaichannel" ${onEndpoint ? '' : 'checked'} onchange="switchChannel('subscription')"><span>订阅版</span></label>
+        <label><input type="radio" name="xaichannel" ${onEndpoint ? 'checked' : ''} onchange="switchChannel('endpoint')"><span>自定义接口</span></label>
+      </div>
+      <span class="tiny" id="chMsg"></span>
+    </div>`
+    })()}
     ${(() => {
       // P0b（2026-08-03）· grok（xai 订阅型）模型选择：列表来自 Bot 上报的
       // models_cache（CLI 每任务自己刷新——grok-4.6 上线后自动出现，平台零维护）。
@@ -4795,12 +4816,26 @@ async function epSubmit() {
   } catch (e) { msg.textContent = '网络错误：' + e.message }
 }
 async function epClear() {
-  if (!confirm('解绑后助手会回到原来的订阅绑定方式。确定？')) return
+  if (!confirm('解绑会清掉保存的接口地址和 key，助手回到订阅绑定方式。只是想临时切回订阅的话，用下方「对话引擎」里的线路切换即可。确定解绑？')) return
   try {
     const r = await api('/api/subscribe-endpoint-clear', {})
     if (r.ok) location.reload()
     else alert(r.error || '解绑失败')
   } catch (e) { alert('网络错误：' + e.message) }
+}
+async function switchChannel(target) {
+  const el = document.getElementById('chMsg')
+  el.textContent = '正在切换…'
+  try {
+    const r = await api('/api/subscribe-endpoint-mode', { target: target })
+    if (r.ok) {
+      el.textContent = '已切换，约 20 秒生效'
+      setTimeout(function () { location.reload() }, 900)
+    } else {
+      el.textContent = r.error || '切换失败'
+      setTimeout(function () { location.reload() }, 1600)
+    }
+  } catch (e) { el.textContent = '网络错误：' + e.message }
 }
 async function setEndpointModel(m) {
   const el = document.getElementById('epmMsg')
