@@ -18,12 +18,57 @@ test('lark-cli 用户授权错误不再把内部 JSON 和路径发给用户', ()
 })
 
 test('Kimi provider 401 不再误导用户反复重新绑定', () => {
-  const out = presentTaskFailure('provider.auth_error: 401 The API Key appears to be invalid')
+  // 2026-08-12 起判据认引擎前缀：不带前缀的 401 不再默认算 Kimi（见下面的中性文案用例）
+  const out = presentTaskFailure('kimi exit 1: provider.auth_error: 401 The API Key appears to be invalid')
   assert.equal(out.kind, 'provider_auth')
   assert.equal(out.includePartial, false)
+  assert.match(out.body, /Kimi/)
   assert.match(out.body, /直接重试原任务/)
   assert.match(out.body, /明确显示“需重绑”/)
   assert.doesNotMatch(out.body, /凭据已失效/)
+})
+
+test('grok 自定义接口 401 按 grok 线路出文案，不再冒充 Kimi', () => {
+  // 2026-08-12 Kathy 实例真实样本：CPA 网关侧换了 key，她 vault 里的旧 key 被拒
+  const out = presentTaskFailure(
+    'grok exit 1: Internal error: "Unauthorized (401) from [redacted-url] Invalid API key\n  Model: grok-4.5\n  Auth: ApiKey"',
+  )
+  assert.equal(out.kind, 'provider_auth')
+  assert.equal(out.includePartial, false)
+  assert.match(out.body, /自定义接口地址/)
+  assert.match(out.body, /重新填/)
+  assert.doesNotMatch(out.body, /Kimi/i)
+})
+
+test('显式 context.engine 优先于文本前缀', () => {
+  const out = presentTaskFailure('provider.auth_error: 401', '', { engine: 'grok' })
+  assert.equal(out.kind, 'provider_auth')
+  assert.match(out.body, /Grok/)
+  assert.doesNotMatch(out.body, /Kimi/i)
+})
+
+test('认不出引擎的 401 用中性文案，不点名任何一家', () => {
+  const out = presentTaskFailure('provider.auth_error: 401 The API Key appears to be invalid')
+  assert.equal(out.kind, 'provider_auth')
+  assert.match(out.body, /直接重试原任务/)
+  assert.doesNotMatch(out.body, /Kimi|Grok/i)
+})
+
+test('grok 订阅额度耗尽给专属提示，不再落进 401 或会话冲突家族', () => {
+  // 2026-08-12 杨平实例真实形态：403 personal-team-blocked:spending-limit
+  const out = presentTaskFailure(
+    'grok exit 1: Internal error: {"error":{"code":403,"message":"personal-team-blocked:spending-limit"}}',
+  )
+  assert.equal(out.kind, 'provider_quota')
+  assert.equal(out.includePartial, false)
+  assert.match(out.body, /额度已用完/)
+  assert.match(out.body, /平台配置无需变动/)
+  assert.doesNotMatch(out.body, /Kimi/i)
+})
+
+test('额度耗尽优先于 401：同一条报错里两个码并存时不误判成鉴权', () => {
+  const out = presentTaskFailure('grok exit 1: 401 unauthorized after 403 personal-team-blocked:spending-limit')
+  assert.equal(out.kind, 'provider_quota')
 })
 
 test('Grok 会话占用不向用户泄露内部 session ID', () => {
