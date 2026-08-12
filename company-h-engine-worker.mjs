@@ -6,7 +6,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-export const COMPANY_H_ENGINE_WORKER_VERSION = '2026-08-08.3'
+export const COMPANY_H_ENGINE_WORKER_VERSION = '2026-08-12.1'
 
 function required(value, name, minLength = 1) {
   const text = String(value || '').trim()
@@ -85,6 +85,76 @@ function authenticate({ headers, body, config, now }) {
   return timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
 }
 
+function nonNegativeInteger(value) {
+  const parsed = Number(value)
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : null
+}
+
+function firstInteger(...values) {
+  for (const value of values) {
+    const parsed = nonNegativeInteger(value)
+    if (parsed !== null) return parsed
+  }
+  return null
+}
+
+function parseUsage(payload) {
+  const response = payload?.response && typeof payload.response === 'object' ? payload.response : null
+  const usage = payload?.usage && typeof payload.usage === 'object'
+    ? payload.usage
+    : response?.usage && typeof response.usage === 'object' ? response.usage : null
+  if (!usage || payload?.usage_is_incomplete === true || payload?.usageIsIncomplete === true
+    || usage.usage_is_incomplete === true || usage.usageIsIncomplete === true) {
+    throw Object.assign(new Error('Grok usage readback is missing or incomplete'), { code: 'runtime_usage_readback_missing' })
+  }
+
+  let promptTokens = firstInteger(usage.prompt_tokens, usage.promptTokens)
+  if (promptTokens === null) {
+    const inputTokens = firstInteger(usage.input_tokens, usage.inputTokens)
+    const cacheReadTokens = firstInteger(usage.cache_read_input_tokens, usage.cacheReadInputTokens) ?? 0
+    const cacheCreationTokens = firstInteger(usage.cache_creation_input_tokens, usage.cacheCreationInputTokens) ?? 0
+    if (inputTokens !== null) promptTokens = inputTokens + cacheReadTokens + cacheCreationTokens
+  }
+  const completionTokens = firstInteger(
+    usage.completion_tokens,
+    usage.completionTokens,
+    usage.output_tokens,
+    usage.outputTokens,
+  )
+  const reportedTotal = firstInteger(usage.total_tokens, usage.totalTokens)
+  if (promptTokens === null || completionTokens === null) {
+    throw Object.assign(new Error('Grok usage token fields are missing'), { code: 'runtime_usage_readback_missing' })
+  }
+  const totalTokens = reportedTotal ?? promptTokens + completionTokens
+  if (totalTokens !== promptTokens + completionTokens) {
+    throw Object.assign(new Error('Grok usage token total is inconsistent'), { code: 'runtime_usage_readback_invalid' })
+  }
+
+  const explicitCostMicros = firstInteger(usage.estimated_cost_micros, usage.estimatedCostMicros)
+  const costTicks = firstInteger(payload?.total_cost_usd_ticks, payload?.totalCostUsdTicks)
+  return {
+    promptTokens,
+    completionTokens,
+    totalTokens,
+    estimatedCostMicros: explicitCostMicros ?? (costTicks === null ? 0 : Math.ceil(costTicks / 10_000)),
+  }
+}
+
+function parseGrokResult(stdout) {
+  let payload
+  try {
+    payload = JSON.parse(String(stdout || '').trim())
+  } catch {
+    throw Object.assign(new Error('Grok returned invalid JSON'), { code: 'runtime_failed' })
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || payload.type === 'error') {
+    throw Object.assign(new Error('Grok returned an error result'), { code: 'runtime_failed' })
+  }
+  const reply = String(payload.text ?? payload.response?.text ?? payload.response?.output_text ?? '').trim()
+  if (!reply) throw Object.assign(new Error('Grok returned an empty reply'), { code: 'runtime_failed' })
+  return { reply, usage: parseUsage(payload) }
+}
+
 async function runtimeReady(config) {
   if (!(await exists(config.grokBin, fsConstants.X_OK))) return { ready: false, reason: 'grok_bin_missing' }
   const credentialMode = config.credentialMode || 'existing-h-platform-oauth'
@@ -117,7 +187,7 @@ function runGrok({ prompt, config, spawnFn = spawn }) {
       '--no-subagents',
       '--permission-mode', 'dontAsk',
       '--max-turns', '1',
-      '--output-format', 'plain',
+      '--output-format', 'json',
       '--prompt-file', promptFile,
     ]
     if (config.grokModel) args.unshift('--model', config.grokModel)
@@ -175,7 +245,11 @@ function runGrok({ prompt, config, spawnFn = spawn }) {
         settle(Object.assign(new Error(`Grok exited with code ${code}: ${stderr.toString('utf8').slice(-300)}`), { code: 'runtime_failed' }))
         return
       }
-      settle(null, stdout.toString('utf8').trim())
+      try {
+        settle(null, parseGrokResult(stdout.toString('utf8')))
+      } catch (error) {
+        settle(error)
+      }
     })
   })
 }
@@ -214,16 +288,17 @@ export function createCompanyHEngineWorker({ config, spawnFn = spawn, now = () =
       }
       active += 1
       try {
-        const reply = await runGrok({ prompt, config, spawnFn })
+        const result = await runGrok({ prompt, config, spawnFn })
         json(response, 200, {
           ok: true,
           status: 'completed',
-          reply,
+          reply: result.reply,
           runtime: {
             credentialMode: config.credentialMode || 'existing-h-platform-oauth',
             provider: config.provider || 'xai-oauth',
             model: config.model || null,
             workerVersion: COMPANY_H_ENGINE_WORKER_VERSION,
+            usage: result.usage,
           },
         })
       } finally {
