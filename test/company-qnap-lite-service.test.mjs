@@ -11,6 +11,7 @@ import { runGoal7AuthorityCanary } from '../ops/goal7-authority-canary.mjs'
 
 test('H-Lite 镜像允许非 root 运行用户读取应用源码', async () => {
   const dockerfile = await fs.readFile(new URL('../deploy/company-qnap-lite/Dockerfile', import.meta.url), 'utf8')
+  assert.match(dockerfile, /node:22\.19\.0-bookworm-slim@sha256:[a-f0-9]{64}/)
   assert.match(dockerfile, /chmod -R a\+rX \/app/)
   assert.match(dockerfile, /USER 10002:10002/)
 })
