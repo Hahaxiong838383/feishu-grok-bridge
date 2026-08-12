@@ -13,6 +13,7 @@ import {
   latestDailySlot,
   scheduledPrompt,
 } from '../lib/schedule-runner.mjs'
+import { boundedRequestId } from '../lib/runner-rpc.mjs'
 
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-sched-'))
 
@@ -419,4 +420,43 @@ test('一次性提醒熔断关闭时不触发，且不影响每日任务定义',
   nowRef.t = fixedNow('2026-08-06T12:02:01+08:00')
   await scheduler.tickOnce()
   assert.equal(sent, 1, '关闭一次性提醒不应关闭每日任务')
+})
+
+test('daily 的 RPC 请求键跨天必须不同（2026-08-12 晨报冻结事故的生产者侧锚）', async () => {
+  // 真实长度样本：uid 12 字符 + defHash 40 hex → taskId 前缀恰好 ≥50。
+  // 旧链路 bridge 对 requestUuid slice(0,50) 把时间戳切光 → 跨天同键 →
+  // runner-rpc 已完成重放 → 每条 daily 只有第一天真跑。
+  const nowRef = { t: fixedNow('2026-08-12T08:59:00+08:00') }
+  const captured = []
+  const stateFile = path.join(tmp, 'state-requuid.json')
+  const def = DEF({ uid: 'u-01481f4a32', defHash: 'df88838f54fec4769966b38ab545d05cd6181428' })
+  const scheduler = createScheduler({
+    fetchDefs: async () => ({ ok: true, schedules: [def] }),
+    getHandle: () => ({
+      client: {},
+      health: { connected: true },
+      runProactiveTask: async (options) => {
+        captured.push(String(options.requestUuid || ''))
+        return { messageId: 'om_requuid' }
+      },
+    }),
+    sendCard: async () => assert.fail('daily 走统一主动入口，调度器不得直接发卡'),
+    stateFile,
+    now: () => nowRef.t,
+    log: () => {},
+  })
+  await scheduler.tickOnce()
+  nowRef.t = fixedNow('2026-08-12T09:01:00+08:00')
+  await scheduler.tickOnce()
+  nowRef.t = fixedNow('2026-08-13T08:59:00+08:00')
+  await scheduler.tickOnce()
+  nowRef.t = fixedNow('2026-08-13T09:01:00+08:00')
+  await scheduler.tickOnce()
+  assert.equal(captured.length, 2, '两天必须各触发一次')
+  // 死亡区间锚：原始键在旧 slice(0,50) 行为下确实碰撞——样本失真时这行先红
+  assert.equal(captured[0].slice(0, 50), captured[1].slice(0, 50))
+  assert.notEqual(captured[0], captured[1], '原始键必须带跨天差异（时间戳）')
+  // 与消费端复合：bridge 用 boundedRequestId 限长后，跨天仍必须异键
+  assert.notEqual(boundedRequestId(captured[0]), boundedRequestId(captured[1]))
+  assert.ok(boundedRequestId(captured[0]).length <= 50)
 })
