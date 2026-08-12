@@ -17,6 +17,7 @@ COPY ops/goal7-authority-canary.mjs ./ops/
 RUN groupadd --system --gid 10002 hlite \
   && useradd --system --uid 10002 --gid hlite --home-dir /var/lib/h-lite hlite \
   && mkdir -p /var/lib/h-lite/state \
+  && chmod -R a+rX /app \
   && chown -R hlite:hlite /var/lib/h-lite
 
 USER 10002:10002
