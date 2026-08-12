@@ -78,3 +78,17 @@ workspace/plans/*-bitable.md
 workspace/plans/kidshub-ai-loop-children.md
 workspace/plans/feishu-migration-conventions.md
 workspace/plans/org-424-smart-enrich.md
+
+# ===== 运行态与一次性验收产物 [2026-08-12] =====
+# 起因:这四类每次都以未跟踪身份出现在 git status 里,和「真的未提交的工作」
+# 长得一样,诱导下一个 agent 顺手 git add。挡住它们，让 status 只说真话。
+# playwright CLI 页面快照(浏览器工具运行态)
+.playwright-cli/
+# 截图与白盒验收产物(时间戳命名的一次性证据)。
+# ⚠️ 需要长期留档的验收证据请另行归档,别指望 git —— 这里一律不入库。
+/output/
+# soak / 验收运行结果(一次性)
+workspace/.acceptance/
+# python 字节码缓存。原有规则只写了 workspace/**,ops/ 与 deploy/ 下的漏网;
+# 改成全仓通用,免得下次在第三个目录冒出来又要补一条。
+__pycache__/
