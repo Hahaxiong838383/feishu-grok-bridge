@@ -4,7 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { createRunnerRpc, createRunnerRpcWorker } from '../lib/runner-rpc.mjs'
+import { boundedRequestId, createRunnerRpc, createRunnerRpcWorker } from '../lib/runner-rpc.mjs'
 import { estimateRunnerRpcTimeoutMs } from '../lib/runner-timeout.mjs'
 
 test('Runner RPC 经过 durable request/ack/result，重复 requestId 不重复执行', async () => {
@@ -239,4 +239,63 @@ test('Grok RPC 租约覆盖首轮和全部自动续跑，固定 40 分钟不再�
     if (previous === undefined) delete process.env.GROK_CONTINUE_ON_MAX_TURNS
     else process.env.GROK_CONTINUE_ON_MAX_TURNS = previous
   }
+})
+
+// ---------- boundedRequestId：2026-08-12 晨报冻结事故的防再犯 ----------
+// 事故形态：fireDaily 的 taskId=sched-<uid≤32>-<defHash≤32>-<时间戳>，前缀恰好
+// ≥50，旧 slice(0,50) 把时间戳整段切掉 → 跨天同 requestId → call() 已完成重放
+// 把首日结果当缓存天天送（杨平晨报 8-07 首跑后连播 6 天）。
+// 样本必须用真实长度（uid 12 字符、defHash 40 hex），并先锚定「旧行为确实碰撞」，
+// 防止样本失真后测试恒绿（判据要落在死亡区间里，不是随便两个长串）。
+
+const DEATH_UID = 'u-01481f4a32'
+const DEATH_DEFHASH = 'df88838f54fec4769966b38ab545d05cd6181428'
+const dailyTaskId = (ts) =>
+  `sched-${String(DEATH_UID).slice(0, 32)}-${String(DEATH_DEFHASH).slice(0, 32)}-${ts}`.slice(0, 128)
+
+test('boundedRequestId：daily 跨天异键（旧 slice 行为在同一样本上必碰撞）', () => {
+  const dayOne = dailyTaskId(1786496429364)
+  const dayTwo = dailyTaskId(1786582829364)
+  // 死亡区间锚：这组样本在旧行为下就是同一个键——样本若失真，这行先红
+  assert.equal(dayOne.slice(0, 50), dayTwo.slice(0, 50))
+  const k1 = boundedRequestId(dayOne)
+  const k2 = boundedRequestId(dayTwo)
+  assert.notEqual(k1, k2, '跨天必须生成不同请求键')
+  assert.ok(k1.length <= 50 && k2.length <= 50)
+  assert.equal(k1, boundedRequestId(dayOne), '同串必须稳定同键（重启容灾重放语义）')
+})
+
+test('boundedRequestId：短键原样透传、空值返回空串', () => {
+  assert.equal(boundedRequestId('sched-once-11111111222244448888555555555555'), 'sched-once-11111111222244448888555555555555')
+  const uuid = '123e4567-e89b-42d3-a456-426614174000'
+  assert.equal(boundedRequestId(uuid), uuid)
+  assert.equal(boundedRequestId(''), '')
+  assert.equal(boundedRequestId(null), '')
+})
+
+test('boundedRequestId：验收探针长 requestId 下不同 probe 异键（旧行为同样碰撞）', () => {
+  const requestId = 'fairness-acceptance-20260812-round-001-full-suite'
+  const raw1 = `accept-${requestId}-probe-1`
+  const raw2 = `accept-${requestId}-probe-2`
+  assert.equal(raw1.slice(0, 50), raw2.slice(0, 50))
+  assert.notEqual(boundedRequestId(raw1), boundedRequestId(raw2))
+})
+
+test('daily 跨天经 boundedRequestId 后不再命中重放缓存，重启后同天仍重放', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-daily-'))
+  let calls = 0
+  const adapter = {
+    runText: async () => { calls += 1; return `第${calls}天的真实结果` },
+    run: async () => ({}), resume: async () => ({}), cancel: () => ({ ok: true }), lifecycle: () => null, progress: () => null,
+  }
+  const rpc = createRunnerRpc({ root, worker: createRunnerRpcWorker({ adapter }) })
+  const d1 = await rpc.call('scope', { requestId: boundedRequestId(dailyTaskId(1786496429364)), taskId: 't1', method: 'runText', args: { prompt: '晨报' } })
+  const d2 = await rpc.call('scope', { requestId: boundedRequestId(dailyTaskId(1786582829364)), taskId: 't2', method: 'runText', args: { prompt: '晨报' } })
+  assert.equal(d1, '第1天的真实结果')
+  assert.equal(d2, '第2天的真实结果', '第二天必须真跑，不得重放首日缓存')
+  assert.equal(calls, 2)
+  // 同一天（同串）重放语义必须保留：bridge 重启后同请求不得重跑
+  const d2Replay = await rpc.call('scope', { requestId: boundedRequestId(dailyTaskId(1786582829364)), taskId: 't2', method: 'runText', args: { prompt: '晨报' } })
+  assert.equal(d2Replay, '第2天的真实结果')
+  assert.equal(calls, 2, '同串重放不得触发第三次执行')
 })

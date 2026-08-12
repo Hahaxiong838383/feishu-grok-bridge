@@ -150,7 +150,7 @@ import { runWithSelfBackgroundGuard } from './lib/self-background-guard.mjs'
 import { createTaskSessionLog } from './lib/task-session-log.mjs'
 import { createDeliveryOutbox } from './lib/delivery-outbox.mjs'
 import { createRecoveryPlanner } from './lib/recovery-planner.mjs'
-import { createRunnerRpc } from './lib/runner-rpc.mjs'
+import { boundedRequestId, createRunnerRpc } from './lib/runner-rpc.mjs'
 import { createRunnerWorkerClient } from './lib/runner-worker-ipc.mjs'
 import { estimateRunnerRpcTimeoutMs } from './lib/runner-timeout.mjs'
 import { createOrphanRecoveryCoordinator } from './lib/orphan-recovery-coordinator.mjs'
@@ -2826,7 +2826,9 @@ async function startApp(cred, ctx, shared) {
     const normalizedReceiveId = String(receiveId || '').trim()
     if (!normalizedPrompt || !normalizedReceiveId) throw new Error('proactive task requires prompt and receiveId')
     const normalizedTaskId = String(taskId || randomUUID()).slice(0, 128)
-    const normalizedRequestUuid = String(requestUuid || randomUUID()).slice(0, 50)
+    // 不能 slice(0,50)：fireDaily 传来的 taskId 前缀恰好 ≥50，时间戳被切掉后
+    // 跨天同键 → runner-rpc 容灾层重放首日缓存（2026-08-12 晨报冻结事故）。
+    const normalizedRequestUuid = boundedRequestId(requestUuid) || randomUUID()
     const proactiveSessionKey = String(sessionKey || `${source}:${normalizedTaskId}`).slice(0, 256)
     const taskMode = classifyMode(normalizedPrompt, { hasMedia: false })
     const taskJournal = await taskSessionLog.accept({
