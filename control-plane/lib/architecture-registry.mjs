@@ -286,6 +286,8 @@ export const ARCHITECTURE_ROUTES = Object.freeze([
   route('GET', '/admin/api/runtime', 'observability', '管理台读取站点性能。'),
   route('GET', '/admin/api/architecture', 'control-plane', '管理台读取实时架构快照。'),
   route('GET', '/admin/api/architecture/events', 'control-plane', '管理台订阅架构 SSE。'),
+  route('GET', '/admin/api/company-ontology/approvals', 'control-plane', '管理台读取 Ontology 工程模拟审批草稿。'),
+  route('POST', '/admin/api/company-ontology/approvals', 'control-plane', '管理台更新 Ontology 工程模拟审批草稿；不放行生产门禁。'),
   route('GET', '/admin/api/context', 'profile-rules', '管理台读取租户上下文真值。'),
   route('GET', '/admin/api/memory', 'memory-system', '管理台读取用户记忆视图。'),
   route('GET', '/admin/api/skill-search', 'skills-system', '管理台检索 Skills。'),

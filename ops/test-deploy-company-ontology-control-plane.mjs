@@ -128,7 +128,29 @@ test('浏览器验收覆盖 Goal 6 真值、发布溯源、完整组件和连线
   assert.match(source, /runtimeTruth\.outbox === String\(status\.components\.action\.deliveryOutbox\)/)
 })
 
-test('浏览器验收默认对齐待发布 v1.58.2', async () => {
+test('浏览器验收覆盖系统审批模拟且生产门禁保持关闭', async () => {
+  const source = await readFile(acceptanceUrl, 'utf8')
+  for (const assertion of [
+    'approval_engineering_simulation',
+    'approval_has_8_sources',
+    'approval_has_36_p003_relations',
+    'approval_recommendations_fill_8_sources',
+    'approval_recommendations_fill_36_p003',
+    'approval_production_gate_false_after_fill',
+    'approval_p003_stays_inactive_after_fill',
+    'approval_reset_8_sources',
+    'approval_reset_36_p003',
+    'approval_production_gate_false_after_reset',
+  ]) {
+    assert.match(source, new RegExp(assertion))
+  }
+  assert.match(source, /sourceApprovalMetric'\)\?\.textContent === '8\/8'/)
+  assert.match(source, /p003ApprovalMetric'\)\?\.textContent === '36\/36'/)
+  assert.match(source, /sourceApprovalMetric'\)\?\.textContent === '0\/8'/)
+  assert.match(source, /p003ApprovalMetric'\)\?\.textContent === '0\/36'/)
+})
+
+test('浏览器验收默认对齐待发布 v1.62.0', async () => {
   const source = await readFile(new URL('./accept-company-ontology-whitebox.sh', import.meta.url), 'utf8')
-  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.58\.2/)
+  assert.match(source, /H_CONTROL_ACCEPT_VERSION:-v1\.62\.0/)
 })

@@ -277,6 +277,53 @@ async (page) => {
   for (const title of ['QNAP Foundation', 'H-Lite / 飞书', 'Agent Core', 'H 引擎', 'Ontology Registry', '能力治理', 'Work Protocol', 'Practice Protocol', 'Knowledge Connector', 'Domain Connector', 'Action Gateway']) {
     assert(`runtime_component_${title}`, runtimeTruth.componentTitles.includes(title), JSON.stringify(runtimeTruth.componentTitles))
   }
+
+  await page.locator('[data-page-tab="approvals"]').click()
+  await page.waitForTimeout(150)
+  assert('approvals_hash', page.url().endsWith('#approvals'))
+  assert('approvals_tab_active', await page.locator('[data-page-tab="approvals"]').getAttribute('aria-selected') === 'true')
+  assert('approvals_panel_visible', await page.locator('[data-page-view="approvals"]').evaluate((element) => element.classList.contains('on')))
+  await page.waitForFunction(() => document.querySelectorAll('#sourceApprovalList [data-approval-kind="source"]').length === 8)
+  await page.waitForFunction(() => document.querySelectorAll('#p003ApprovalList [data-approval-kind="p003"]').length === 36)
+  const initialApproval = await page.evaluate(async () => {
+    const response = await fetch('/admin/api/company-ontology/approvals', { cache: 'no-store' })
+    return { status: response.status, body: await response.json() }
+  })
+  assert('approval_api_200', initialApproval.status === 200, String(initialApproval.status))
+  assert('approval_engineering_simulation', initialApproval.body?.approvals?.mode === 'engineering_simulation', String(initialApproval.body?.approvals?.mode))
+  assert('approval_has_8_sources', initialApproval.body?.approvals?.sourceItems?.length === 8, String(initialApproval.body?.approvals?.sourceItems?.length))
+  assert('approval_has_36_p003_relations', initialApproval.body?.approvals?.p003Items?.length === 36, String(initialApproval.body?.approvals?.p003Items?.length))
+  assert('approval_production_eligible_false_initial', initialApproval.body?.approvals?.summary?.productionApprovalEligible === false)
+  assert('approval_production_gate_false_initial', initialApproval.body?.approvals?.summary?.productionGateSatisfied === false)
+  assert('approval_p003_inactive_initial', initialApproval.body?.approvals?.p003Items?.every((item) => item.activationStatus === 'inactive') === true)
+
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.getByRole('button', { name: '填充推荐模拟决策' }).click()
+  await page.waitForFunction(() => document.getElementById('sourceApprovalMetric')?.textContent === '8/8')
+  await page.waitForFunction(() => document.getElementById('p003ApprovalMetric')?.textContent === '36/36')
+  const recommendedApproval = await page.evaluate(async () => {
+    const response = await fetch('/admin/api/company-ontology/approvals', { cache: 'no-store' })
+    return { status: response.status, body: await response.json() }
+  })
+  assert('approval_recommendations_fill_8_sources', recommendedApproval.body?.approvals?.summary?.sourceCompleted === 8)
+  assert('approval_recommendations_fill_36_p003', recommendedApproval.body?.approvals?.summary?.p003Completed === 36)
+  assert('approval_engineering_simulation_complete', recommendedApproval.body?.approvals?.summary?.engineeringSimulationComplete === true)
+  assert('approval_production_eligible_false_after_fill', recommendedApproval.body?.approvals?.summary?.productionApprovalEligible === false)
+  assert('approval_production_gate_false_after_fill', recommendedApproval.body?.approvals?.summary?.productionGateSatisfied === false)
+  assert('approval_p003_stays_inactive_after_fill', recommendedApproval.body?.approvals?.p003Items?.every((item) => item.activationStatus === 'inactive') === true)
+
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.getByRole('button', { name: '重置模拟' }).click()
+  await page.waitForFunction(() => document.getElementById('sourceApprovalMetric')?.textContent === '0/8')
+  await page.waitForFunction(() => document.getElementById('p003ApprovalMetric')?.textContent === '0/36')
+  const resetApproval = await page.evaluate(async () => {
+    const response = await fetch('/admin/api/company-ontology/approvals', { cache: 'no-store' })
+    return { status: response.status, body: await response.json() }
+  })
+  assert('approval_reset_8_sources', resetApproval.body?.approvals?.summary?.sourceCompleted === 0)
+  assert('approval_reset_36_p003', resetApproval.body?.approvals?.summary?.p003Completed === 0)
+  assert('approval_production_gate_false_after_reset', resetApproval.body?.approvals?.summary?.productionGateSatisfied === false)
+
   await page.locator('[data-page-tab="architecture"]').click()
   await page.waitForTimeout(150)
   assert('architecture_return', page.url().endsWith('#architecture'))
@@ -309,6 +356,8 @@ async (page) => {
       failedResponses: failedResponses.length,
       horizontalOverflow: overflow,
       runtimeComponentCards: runtimeTruth.componentTitles.length,
+      approvalSourceItems: initialApproval.body?.approvals?.sourceItems?.length || 0,
+      approvalP003Items: initialApproval.body?.approvals?.p003Items?.length || 0,
     },
     failures,
   }

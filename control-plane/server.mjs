@@ -22,6 +22,7 @@ import { inspectArchitectureDrift } from './lib/architecture-drift.mjs'
 import { createArchitectureHistoryStore } from './lib/architecture-history-store.mjs'
 import { buildArchitectureSnapshot } from './lib/architecture-snapshot.mjs'
 import { createBotStore } from './lib/bot-store.mjs'
+import { createCompanyOntologyApprovalStore } from './lib/company-ontology-approval-store.mjs'
 import { createDigestStore } from './lib/digest-store.mjs'
 import { createMemoryManageStore } from './lib/memory-manage-store.mjs'
 import { createOrphanRecoveryStore } from './lib/orphan-recovery-store.mjs'
@@ -524,6 +525,11 @@ async function main() {
   await releaseAnnouncements.load()
   const appPlacements = createAppPlacementStore(path.join(DATA_DIR, 'app-placement-leases.json'), { log })
   await appPlacements.load()
+  const companyOntologyApprovals = createCompanyOntologyApprovalStore(
+    path.join(DATA_DIR, 'company-ontology-approval-simulation.json'),
+    { log },
+  )
+  await companyOntologyApprovals.load()
   // Phase C1：存量 uid 级订阅凭据搬 person 条目（幂等；同 provider 多份合一，
   // 消 rotation war——同一个订阅在两个 Bot 各绑一次=两个 refresh 互相吊销）。
   try {
@@ -2660,6 +2666,37 @@ async function main() {
           } catch (error) {
             log('company ontology status error', String(error?.message || error).slice(0, 120))
             return json(res, 503, { ok: false, error: 'company ontology status unavailable' })
+          }
+        }
+        if (req.method === 'GET' && p === '/admin/api/company-ontology/approvals') {
+          return json(res, 200, { ok: true, approvals: companyOntologyApprovals.snapshot() })
+        }
+        if (req.method === 'POST' && p === '/admin/api/company-ontology/approvals') {
+          const body = await readBody(req)
+          const action = String(body.action || '')
+          try {
+            if (action === 'update') {
+              const approvals = await companyOntologyApprovals.update(body)
+              return json(res, 200, { ok: true, approvals })
+            }
+            if (action === 'apply_recommendations') {
+              if (String(body.confirm || '') !== 'APPLY_ENGINEERING_RECOMMENDATIONS') {
+                return json(res, 400, { ok: false, error: 'engineering recommendation confirmation required' })
+              }
+              const approvals = await companyOntologyApprovals.applyRecommendations()
+              return json(res, 200, { ok: true, approvals })
+            }
+            if (action === 'reset') {
+              if (String(body.confirm || '') !== 'RESET_ENGINEERING_SIMULATION') {
+                return json(res, 400, { ok: false, error: 'engineering simulation reset confirmation required' })
+              }
+              const approvals = await companyOntologyApprovals.reset()
+              return json(res, 200, { ok: true, approvals })
+            }
+            return json(res, 400, { ok: false, error: 'unknown approval simulation action' })
+          } catch (error) {
+            log('company ontology approval simulation error', String(error?.message || error).slice(0, 120))
+            return json(res, 400, { ok: false, error: String(error?.message || 'approval simulation failed').slice(0, 120) })
           }
         }
         if (req.method === 'GET' && p === '/admin/api/orphans') {
