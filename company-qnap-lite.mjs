@@ -8,7 +8,7 @@ import { assertCompanyQnapLiteEnv } from './lib/company-qnap-lite-profile.mjs'
 import { createCompanyFeishuTransport } from './lib/company-feishu-transport.mjs'
 import { createSqliteEventStore } from './lib/sqlite-event-store.mjs'
 
-export const COMPANY_QNAP_LITE_SERVICE_VERSION = '2026-08-11.1'
+export const COMPANY_QNAP_LITE_SERVICE_VERSION = '2026-08-12.1'
 
 function json(response, statusCode, payload) {
   const body = JSON.stringify(payload)
@@ -73,6 +73,43 @@ function feishuAuthorityContext(inbound) {
   return { ...base, conversation: { type: 'unknown' } }
 }
 
+function feishuDeliveryState(events = []) {
+  const state = { status: 'new', inbound: null, reply: '', delivered: false }
+  for (const event of events) {
+    if (event.type === 'feishu_message_claimed') {
+      state.status = 'claimed'
+      state.inbound = event.inbound || state.inbound
+    } else if (event.type === 'feishu_inbound_persisted') {
+      state.inbound = event.inbound || state.inbound
+    } else if (event.type === 'feishu_message_processing') {
+      state.status = 'processing'
+    } else if (event.type === 'feishu_reply_ready') {
+      state.status = 'reply_ready'
+      state.reply = String(event.reply || '')
+    } else if (event.type === 'feishu_message_delivered') {
+      state.status = 'delivered'
+      state.delivered = true
+    }
+  }
+  return state
+}
+
+function durableInbound(inbound) {
+  return {
+    messageId: safeId(inbound.messageId, 'messageId'),
+    chatId: safeId(inbound.chatId, 'chatId'),
+    chatType: String(inbound.chatType || 'p2p').slice(0, 32),
+    senderOpenId: safeId(inbound.senderOpenId, 'senderOpenId'),
+    personId: safeId(inbound.personId, 'personId'),
+    conversationId: safeId(inbound.conversationId, 'conversationId'),
+    messageType: String(inbound.messageType || '').slice(0, 32),
+    text: String(inbound.text || '').slice(0, 120_000),
+    supported: inbound.supported === true,
+    observedAt: inbound.observedAt || null,
+    mentionOpenIds: Array.isArray(inbound.mentionOpenIds) ? inbound.mentionOpenIds.map(String).slice(0, 50) : [],
+  }
+}
+
 export async function createCompanyQnapLiteService({
   env = process.env,
   now = () => Date.now(),
@@ -108,15 +145,109 @@ export async function createCompanyQnapLiteService({
   let lastTurnAt = null
   let lastError = null
   let feishuTransport = null
+  let draining = false
+  let drainStartedAt = null
+  let closed = false
+  let recoveryTimer = null
+  const inFlight = new Set()
+  const messageLocks = new Map()
+  const idleWaiters = new Set()
 
-  async function handleFeishuMessage(inbound) {
+  function notifyIdle() {
+    if (inFlight.size > 0) return
+    for (const resolve of idleWaiters) resolve(true)
+    idleWaiters.clear()
+  }
+
+  function pendingDeliveryCount() {
+    const grouped = new Map()
+    for (const event of eventStore.readOpenScopes('company-feishu-dedupe', 'feishu_message_delivered')) {
+      const messageId = String(event.messageId || event.inbound?.messageId || '')
+      if (!messageId) continue
+      const events = grouped.get(messageId) || []
+      events.push(event)
+      grouped.set(messageId, events)
+    }
+    return [...grouped.values()].filter((events) => {
+      const state = feishuDeliveryState(events)
+      return !state.delivered && Boolean(state.inbound || state.reply)
+    }).length
+  }
+
+  async function waitForIdle(timeoutMs) {
+    if (inFlight.size === 0) return true
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        idleWaiters.delete(done)
+        resolve(false)
+      }, Math.max(1, timeoutMs))
+      timer.unref?.()
+      const done = (idle) => {
+        clearTimeout(timer)
+        resolve(idle)
+      }
+      idleWaiters.add(done)
+    })
+  }
+
+  async function deliverReply(inbound, reply, sendText) {
+    if (typeof sendText !== 'function') return { duplicate: false, reply }
+    try {
+      await sendText(inbound.chatId, reply, inbound.messageId)
+      eventStore.append('company-feishu-dedupe', inbound.messageId, {
+        type: 'feishu_message_delivered',
+        eventId: `delivered:${inbound.messageId}`,
+        messageId: inbound.messageId,
+      })
+      const events = eventStore.read('company-feishu-dedupe', inbound.messageId)
+      eventStore.compact('company-feishu-dedupe', inbound.messageId, {
+        throughSeq: events.at(-1)?.seq || 0,
+        checkpointEvent: {
+          type: 'feishu_message_delivered',
+          eventId: `checkpoint:${inbound.messageId}`,
+          messageId: inbound.messageId,
+        },
+      })
+      return { duplicate: false, delivered: true, reply }
+    } catch (error) {
+      lastError = String(error?.message || 'feishu_delivery_failed').slice(0, 160)
+      eventStore.append('company-feishu-dedupe', inbound.messageId, {
+        type: 'feishu_delivery_failed',
+        eventId: `delivery-failed:${inbound.messageId}:${crypto.randomUUID()}`,
+        messageId: inbound.messageId,
+        status: lastError,
+      })
+      throw Object.assign(new Error('reply is persisted for retry'), { code: 'delivery_pending', cause: error })
+    }
+  }
+
+  async function processFeishuMessage(inbound, { sendText } = {}) {
     const dedupeScope = safeId(inbound.messageId, 'messageId')
-    if (eventStore.count('company-feishu-dedupe', dedupeScope) > 0) {
+    const existing = feishuDeliveryState(eventStore.read('company-feishu-dedupe', dedupeScope))
+    if (existing.delivered) {
       return { duplicate: true, reply: '' }
     }
+    if (!existing.inbound) {
+      eventStore.append('company-feishu-dedupe', dedupeScope, {
+        type: 'feishu_message_claimed',
+        eventId: `claimed:${inbound.messageId}`,
+        messageId: inbound.messageId,
+      })
+      eventStore.append('company-feishu-dedupe', dedupeScope, {
+        type: 'feishu_inbound_persisted',
+        eventId: `inbound:${inbound.messageId}`,
+        messageId: inbound.messageId,
+        inbound: durableInbound(inbound),
+      })
+    }
+    if (draining) {
+      throw Object.assign(new Error('message persisted while H-Lite is draining'), { code: 'delivery_pending' })
+    }
+    if (existing.status === 'reply_ready') return deliverReply(inbound, existing.reply, sendText)
+
     eventStore.append('company-feishu-dedupe', dedupeScope, {
-      type: 'feishu_message_claimed',
-      eventId: `claimed:${inbound.messageId}`,
+      type: 'feishu_message_processing',
+      eventId: `processing:${inbound.messageId}`,
       messageId: inbound.messageId,
     })
 
@@ -139,7 +270,13 @@ export async function createCompanyQnapLiteService({
         requestId: inbound.messageId,
         status: 'unsupported_message_type',
       })
-      return { duplicate: false, reply }
+      eventStore.append('company-feishu-dedupe', dedupeScope, {
+        type: 'feishu_reply_ready',
+        eventId: `reply-ready:${inbound.messageId}`,
+        messageId: inbound.messageId,
+        reply,
+      })
+      return deliverReply(inbound, reply, sendText)
     }
 
     try {
@@ -165,17 +302,106 @@ export async function createCompanyQnapLiteService({
         simulation,
       })
       const prefix = simulation ? '【演示模式】\n' : ''
-      return { duplicate: false, reply: `${prefix}${String(result.reply || '请求已处理。')}` }
+      const reply = `${prefix}${String(result.reply || '请求已处理。')}`
+      eventStore.append('company-feishu-dedupe', dedupeScope, {
+        type: 'feishu_reply_ready',
+        eventId: `reply-ready:${inbound.messageId}`,
+        messageId: inbound.messageId,
+        reply,
+      })
+      return deliverReply(inbound, reply, sendText)
     } catch (error) {
       lastError = String(error?.code || error?.message || 'agent_core_failed').slice(0, 160)
+      if (['request_in_progress', 'draining'].includes(String(error?.code || '')) || error?.name === 'AbortError' || error?.cause?.code) {
+        eventStore.append('company-feishu-dedupe', dedupeScope, {
+          type: 'feishu_processing_deferred',
+          eventId: `deferred:${inbound.messageId}:${crypto.randomUUID()}`,
+          messageId: inbound.messageId,
+          status: lastError,
+        })
+        throw Object.assign(new Error('message remains pending for retry'), { code: 'delivery_pending', cause: error })
+      }
       eventStore.append('company-h-lite', inbound.personId, {
         type: 'feishu_turn_failed',
         eventId: `failed:${inbound.messageId}`,
         requestId: inbound.messageId,
         status: lastError,
       })
-      return { duplicate: false, reply: '公司中枢当前未就绪，请稍后重试。' }
+      const reply = '公司中枢当前未就绪，请稍后重试。'
+      eventStore.append('company-feishu-dedupe', dedupeScope, {
+        type: 'feishu_reply_ready',
+        eventId: `reply-ready:${inbound.messageId}`,
+        messageId: inbound.messageId,
+        reply,
+      })
+      return deliverReply(inbound, reply, sendText)
     }
+  }
+
+  function handleFeishuMessage(inbound, delivery = {}) {
+    const messageId = safeId(inbound.messageId, 'messageId')
+    if (messageLocks.has(messageId)) return messageLocks.get(messageId)
+    const operation = processFeishuMessage(inbound, delivery)
+    messageLocks.set(messageId, operation)
+    inFlight.add(operation)
+    operation.finally(() => {
+      messageLocks.delete(messageId)
+      inFlight.delete(operation)
+      notifyIdle()
+    }).catch(() => {})
+    return operation
+  }
+
+  async function recoverPendingDeliveries() {
+    if (!feishuTransport?.sendText) return
+    const pending = new Map()
+    for (const event of eventStore.readOpenScopes('company-feishu-dedupe', 'feishu_message_delivered')) {
+      const inbound = event.inbound
+      const messageId = String(event.messageId || inbound?.messageId || '')
+      if (!messageId) continue
+      const current = pending.get(messageId) || { inbound: null, events: [] }
+      if (inbound) current.inbound = inbound
+      current.events.push(event)
+      pending.set(messageId, current)
+    }
+    for (const current of pending.values()) {
+      if (!current.inbound || feishuDeliveryState(current.events).delivered) continue
+      await handleFeishuMessage(current.inbound, { sendText: feishuTransport.sendText }).catch((error) => {
+        logger('company Feishu recovery pending', String(error?.code || error?.message || error).slice(0, 160))
+      })
+    }
+  }
+
+  async function connectFeishuTransport() {
+    if (!subscriptionEnabled) return
+    if (feishuTransport?.snapshot?.().connected) return
+    feishuTransport = await feishuTransportFactory({
+      appId: env.FEISHU_APP_ID,
+      appSecret: env.FEISHU_APP_SECRET,
+      onMessage: handleFeishuMessage,
+      log: logger,
+      now,
+    })
+    await feishuTransport.start()
+  }
+
+  async function beginDrain({ timeoutMs = Number(env.H_LITE_DRAIN_TIMEOUT_MS || 90_000), stopTransport = false } = {}) {
+    if (!draining) {
+      draining = true
+      drainStartedAt = new Date(now()).toISOString()
+    }
+    if (stopTransport) await feishuTransport?.close?.({ force: false })
+    const drained = await waitForIdle(timeoutMs)
+    if (!drained) logger('company H-Lite drain timed out', `inFlight=${inFlight.size}`, `pending=${pendingDeliveryCount()}`)
+    return { drained, inFlight: inFlight.size, pendingDeliveries: pendingDeliveryCount(), drainStartedAt }
+  }
+
+  async function resume() {
+    draining = false
+    drainStartedAt = null
+    await connectFeishuTransport()
+    await recoverPendingDeliveries()
+    return { resumed: true, inFlight: inFlight.size, pendingDeliveries: pendingDeliveryCount() }
   }
 
   const server = http.createServer(async (request, response) => {
@@ -192,10 +418,23 @@ export async function createCompanyQnapLiteService({
           sourceCommit,
           lastTurnAt,
           lastError,
+          draining,
+          inFlight: inFlight.size,
+          pendingDeliveries: pendingDeliveryCount(),
         })
         return
       }
       if (request.method === 'GET' && request.url === '/readyz') {
+        if (draining) {
+          json(response, 503, {
+            ok: false,
+            status: 'draining',
+            draining: true,
+            inFlight: inFlight.size,
+            pendingDeliveries: pendingDeliveryCount(),
+          })
+          return
+        }
         const core = await client.ready()
         const feishu = feishuTransport?.snapshot?.() || { connected: false }
         const transportReady = !subscriptionEnabled || feishu.connected
@@ -210,6 +449,24 @@ export async function createCompanyQnapLiteService({
           agentCore: core.payload,
           sourceCommit,
         })
+        return
+      }
+      if (request.method === 'POST' && request.url === '/v1/admin/drain') {
+        if (!safeEqual(request.headers['x-h-lite-shadow-token'], shadowToken)) {
+          json(response, 401, { ok: false, status: 'unauthorized' })
+          return
+        }
+        const result = await beginDrain({ stopTransport: request.headers['x-h-lite-stop-transport'] === '1' })
+        json(response, result.drained ? 200 : 503, { ok: result.drained, status: result.drained ? 'drained' : 'drain_timeout', ...result })
+        return
+      }
+      if (request.method === 'POST' && request.url === '/v1/admin/resume') {
+        if (!safeEqual(request.headers['x-h-lite-shadow-token'], shadowToken)) {
+          json(response, 401, { ok: false, status: 'unauthorized' })
+          return
+        }
+        const result = await resume()
+        json(response, 200, { ok: true, status: 'resumed', ...result })
         return
       }
       if (request.method === 'POST' && request.url === '/v1/shadow/p0-cycle') {
@@ -437,21 +694,29 @@ export async function createCompanyQnapLiteService({
     server,
     eventStore,
     async start() {
-      if (!subscriptionEnabled || feishuTransport) return
-      feishuTransport = await feishuTransportFactory({
-        appId: env.FEISHU_APP_ID,
-        appSecret: env.FEISHU_APP_SECRET,
-        onMessage: handleFeishuMessage,
-        log: logger,
-        now,
-      })
-      await feishuTransport.start()
+      if (!subscriptionEnabled) return
+      await connectFeishuTransport()
+      await recoverPendingDeliveries()
+      recoveryTimer = setInterval(() => {
+        if (!draining) recoverPendingDeliveries().catch((error) => {
+          logger('company Feishu recovery scan failed', String(error?.message || error).slice(0, 160))
+        })
+      }, Math.max(1_000, Number(env.H_LITE_RECOVERY_INTERVAL_MS || 5_000)))
+      recoveryTimer.unref?.()
     },
     snapshot(personId) {
       return eventStore.read('company-h-lite', safeId(personId, 'personId'))
     },
+    beginDrain,
+    resume,
+    recoverySnapshot() {
+      return { draining, inFlight: inFlight.size, pendingDeliveries: pendingDeliveryCount(), drainStartedAt }
+    },
     close() {
-      feishuTransport?.close?.()
+      if (closed) return
+      closed = true
+      if (recoveryTimer) clearInterval(recoveryTimer)
+      feishuTransport?.close?.({ force: true })
       eventStore.close()
     },
   }
@@ -474,10 +739,15 @@ export async function startCompanyQnapLite(env = process.env) {
     throw error
   }
   logger('company-qnap-lite listening', `${host}:${port}`, COMPANY_QNAP_LITE_SERVICE_VERSION)
-  const shutdown = () => service.server.close(() => {
+  let shuttingDown = false
+  const shutdown = async () => {
+    if (shuttingDown) return
+    shuttingDown = true
+    const result = await service.beginDrain({ timeoutMs: Number(env.H_LITE_DRAIN_TIMEOUT_MS || 90_000), stopTransport: true })
+    await new Promise((resolve) => service.server.close(resolve))
     service.close()
-    process.exit(0)
-  })
+    process.exit(result.drained ? 0 : 1)
+  }
   process.once('SIGINT', shutdown)
   process.once('SIGTERM', shutdown)
   return service

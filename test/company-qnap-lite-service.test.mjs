@@ -193,6 +193,7 @@ test('QNAP H-Lite active 接收飞书消息、隔离会话并去重', async (t) 
   const agentPort = await listen(agentCore)
   t.after(() => new Promise((resolve) => agentCore.close(resolve)))
   let onMessage
+  const sentReplies = []
   const service = await createCompanyQnapLiteService({
     env: {
       H_COMPANY_RUNTIME_MODE: 'active',
@@ -211,6 +212,7 @@ test('QNAP H-Lite active 接收飞书消息、隔离会话并去重', async (t) 
       return {
         async start() {},
         close() {},
+        async sendText(chatId, text, requestId) { sentReplies.push({ chatId, text, requestId }) },
         snapshot() { return { connected: true } },
       }
     },
@@ -232,11 +234,13 @@ test('QNAP H-Lite active 接收飞书消息、隔离会话并去重', async (t) 
     observedAt: '2026-08-11T08:00:00.000Z',
     mentionOpenIds: ['ou_company_bot', 'ou_privileged_user'],
   }
-  const first = await onMessage(inbound)
-  const duplicate = await onMessage(inbound)
+  const sendText = async (chatId, text, requestId) => sentReplies.push({ chatId, text, requestId })
+  const first = await onMessage(inbound, { sendText })
+  const duplicate = await onMessage(inbound, { sendText })
   assert.equal(first.reply, '【演示模式】\n已收到')
   assert.equal(duplicate.duplicate, true)
   assert.equal(turnCalls, 1)
+  assert.equal(sentReplies.length, 1)
   assert.equal(receivedTurns[0].headers['x-company-person-id'], 'feishu:ou_employee_001')
   assert.deepEqual(receivedTurns[0].body.context, {
     source: 'company-front-door',
@@ -255,7 +259,7 @@ test('QNAP H-Lite active 接收飞书消息、隔离会话并去重', async (t) 
     conversationId: 'feishu:dm:ou_employee_001',
     observedAt: null,
     mentionOpenIds: [],
-  })
+  }, { sendText })
   assert.equal(privateResult.reply, '【演示模式】\n已收到')
   assert.equal(turnCalls, 2)
   assert.deepEqual(receivedTurns[1].body.context, {
@@ -274,6 +278,307 @@ test('QNAP H-Lite active 接收飞书消息、隔离会话并去重', async (t) 
   const ready = await request(port, { path: '/readyz' })
   assert.equal(ready.status, 200)
   assert.equal(ready.payload.status, 'active_ready')
+})
+
+test('QNAP H-Lite 在 reply_ready 后发送失败，重启后只重投回复不重复调用 Agent Core', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'company-qnap-lite-reply-recovery-'))
+  let turnCalls = 0
+  const agentCore = http.createServer(async (request, response) => {
+    if (request.url === '/readyz') {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ ok: true, status: 'ready', productionReady: true }))
+      return
+    }
+    for await (const _chunk of request) void _chunk
+    turnCalls += 1
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ ok: true, status: 'completed', reply: '可恢复回复', runtime: { productionReady: true } }))
+  })
+  const agentPort = await listen(agentCore)
+  t.after(() => new Promise((resolve) => agentCore.close(resolve)))
+  const env = {
+    H_COMPANY_RUNTIME_MODE: 'active',
+    H_AGENT_CORE_URL: `http://127.0.0.1:${agentPort}`,
+    H_AGENT_CORE_SECRET: 'a'.repeat(48),
+    H_LITE_SHADOW_TOKEN: 'b'.repeat(48),
+    H_SQLITE_STATE_FILE: path.join(root, 'state.sqlite'),
+    FUTURUS_TENANT_ID: '11111111-1111-4111-8111-111111111111',
+    FEISHU_APP_ID: 'cli_company',
+    FEISHU_APP_SECRET: 'c'.repeat(32),
+  }
+  const inbound = {
+    messageId: 'om_recover_reply_001',
+    chatId: 'oc_recover_reply_001',
+    chatType: 'p2p',
+    senderOpenId: 'ou_recover_reply_001',
+    personId: 'feishu:ou_recover_reply_001',
+    conversationId: 'feishu:dm:ou_recover_reply_001',
+    messageType: 'text',
+    text: '请给我恢复后的回复',
+    supported: true,
+    observedAt: null,
+    mentionOpenIds: [],
+  }
+  let firstHandler
+  const first = await createCompanyQnapLiteService({
+    env,
+    feishuTransportFactory: async (options) => {
+      firstHandler = options.onMessage
+      return { async start() {}, async close() {}, async sendText() { throw new Error('connection reset') }, snapshot() { return { connected: true } } }
+    },
+  })
+  await first.start()
+  await assert.rejects(
+    firstHandler(inbound, { sendText: async () => { throw new Error('connection reset') } }),
+    (error) => error.code === 'delivery_pending',
+  )
+  assert.equal(first.recoverySnapshot().pendingDeliveries, 1)
+  first.close()
+
+  const sent = []
+  const second = await createCompanyQnapLiteService({
+    env,
+    feishuTransportFactory: async () => ({
+      async start() {},
+      async close() {},
+      async sendText(chatId, text, requestId) { sent.push({ chatId, text, requestId }) },
+      snapshot() { return { connected: true } },
+    }),
+  })
+  await second.start()
+  assert.equal(turnCalls, 1)
+  assert.deepEqual(sent, [{ chatId: inbound.chatId, text: '可恢复回复', requestId: inbound.messageId }])
+  assert.equal(second.recoverySnapshot().pendingDeliveries, 0)
+  second.close()
+})
+
+test('QNAP H-Lite 从 claimed 状态恢复处理并在 delivered 后才去重', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'company-qnap-lite-claimed-recovery-'))
+  let turnCalls = 0
+  const agentCore = http.createServer(async (request, response) => {
+    if (request.url === '/readyz') {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ ok: true, status: 'ready', productionReady: true }))
+      return
+    }
+    for await (const _chunk of request) void _chunk
+    turnCalls += 1
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ ok: true, status: 'completed', reply: '恢复完成', runtime: { productionReady: true } }))
+  })
+  const agentPort = await listen(agentCore)
+  t.after(() => new Promise((resolve) => agentCore.close(resolve)))
+  const env = {
+    H_COMPANY_RUNTIME_MODE: 'active',
+    H_AGENT_CORE_URL: `http://127.0.0.1:${agentPort}`,
+    H_AGENT_CORE_SECRET: 'a'.repeat(48),
+    H_LITE_SHADOW_TOKEN: 'b'.repeat(48),
+    H_SQLITE_STATE_FILE: path.join(root, 'state.sqlite'),
+    FUTURUS_TENANT_ID: '11111111-1111-4111-8111-111111111111',
+    FEISHU_APP_ID: 'cli_company',
+    FEISHU_APP_SECRET: 'c'.repeat(32),
+  }
+  const inbound = {
+    messageId: 'om_recover_claimed_001',
+    chatId: 'oc_recover_claimed_001',
+    chatType: 'group',
+    senderOpenId: 'ou_recover_claimed_001',
+    personId: 'feishu:ou_recover_claimed_001',
+    conversationId: 'feishu:group:oc_recover_claimed_001:ou_recover_claimed_001',
+    messageType: 'text',
+    text: '继续处理',
+    supported: true,
+    observedAt: '2026-08-12T12:00:00.000Z',
+    mentionOpenIds: [],
+  }
+  const seed = await createCompanyQnapLiteService({ env })
+  seed.eventStore.append('company-feishu-dedupe', inbound.messageId, {
+    type: 'feishu_message_claimed',
+    eventId: `claimed:${inbound.messageId}`,
+    messageId: inbound.messageId,
+    inbound,
+  })
+  seed.close()
+
+  const sent = []
+  let handler
+  const recovered = await createCompanyQnapLiteService({
+    env,
+    feishuTransportFactory: async (options) => {
+      handler = options.onMessage
+      return {
+        async start() {},
+        async close() {},
+        async sendText(chatId, text, requestId) { sent.push({ chatId, text, requestId }) },
+        snapshot() { return { connected: true } },
+      }
+    },
+  })
+  await recovered.start()
+  assert.equal(turnCalls, 1)
+  assert.equal(sent.length, 1)
+  const duplicate = await handler(inbound, { sendText: async () => assert.fail('delivered duplicate must not resend') })
+  assert.equal(duplicate.duplicate, true)
+  recovered.close()
+})
+
+test('QNAP H-Lite 兼容旧版只有 claimed 的记录并在飞书重投时补齐入站快照', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'company-qnap-lite-legacy-claimed-'))
+  let turnCalls = 0
+  const agentCore = http.createServer(async (request, response) => {
+    if (request.url === '/readyz') {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ ok: true, status: 'ready', productionReady: true }))
+      return
+    }
+    for await (const _chunk of request) void _chunk
+    turnCalls += 1
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ ok: true, status: 'completed', reply: '旧记录已恢复', runtime: { productionReady: true } }))
+  })
+  const agentPort = await listen(agentCore)
+  t.after(() => new Promise((resolve) => agentCore.close(resolve)))
+  const env = {
+    H_COMPANY_RUNTIME_MODE: 'active', H_AGENT_CORE_URL: `http://127.0.0.1:${agentPort}`,
+    H_AGENT_CORE_SECRET: 'a'.repeat(48), H_LITE_SHADOW_TOKEN: 'b'.repeat(48),
+    H_SQLITE_STATE_FILE: path.join(root, 'state.sqlite'), FUTURUS_TENANT_ID: '11111111-1111-4111-8111-111111111111',
+    FEISHU_APP_ID: 'cli_company', FEISHU_APP_SECRET: 'c'.repeat(32),
+  }
+  const inbound = {
+    messageId: 'om_legacy_claimed_001', chatId: 'oc_legacy_claimed_001', chatType: 'p2p', senderOpenId: 'ou_legacy_claimed_001',
+    personId: 'feishu:ou_legacy_claimed_001', conversationId: 'feishu:dm:ou_legacy_claimed_001', messageType: 'text',
+    text: '恢复旧版中断请求', supported: true, observedAt: null, mentionOpenIds: [],
+  }
+  const seed = await createCompanyQnapLiteService({ env })
+  seed.eventStore.append('company-feishu-dedupe', inbound.messageId, {
+    type: 'feishu_message_claimed', eventId: `claimed:${inbound.messageId}`, messageId: inbound.messageId,
+  })
+  assert.equal(seed.recoverySnapshot().pendingDeliveries, 0)
+  seed.close()
+
+  let handler
+  const sent = []
+  const service = await createCompanyQnapLiteService({
+    env,
+    feishuTransportFactory: async (options) => {
+      handler = options.onMessage
+      return { async start() {}, async close() {}, async sendText() {}, snapshot() { return { connected: true } } }
+    },
+  })
+  await service.start()
+  const result = await handler(inbound, { sendText: async (chatId, text, requestId) => sent.push({ chatId, text, requestId }) })
+  assert.equal(result.delivered, true)
+  assert.equal(turnCalls, 1)
+  assert.deepEqual(sent, [{ chatId: inbound.chatId, text: '旧记录已恢复', requestId: inbound.messageId }])
+  assert.equal(service.recoverySnapshot().pendingDeliveries, 0)
+  service.close()
+})
+
+test('QNAP H-Lite drain 拒绝新请求、超时失败关闭并可恢复接单', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'company-qnap-lite-drain-'))
+  let releaseTurn
+  let coreCalls = 0
+  const agentCore = http.createServer(async (request, response) => {
+    if (request.url === '/readyz') {
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ ok: true, status: 'ready', productionReady: true }))
+      return
+    }
+    for await (const _chunk of request) void _chunk
+    coreCalls += 1
+    if (coreCalls === 1) await new Promise((resolve) => { releaseTurn = resolve })
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ ok: true, status: 'completed', reply: '完成', runtime: { productionReady: true } }))
+  })
+  const agentPort = await listen(agentCore)
+  t.after(() => new Promise((resolve) => agentCore.close(resolve)))
+  let handler
+  const service = await createCompanyQnapLiteService({
+    env: {
+      H_COMPANY_RUNTIME_MODE: 'active',
+      H_AGENT_CORE_URL: `http://127.0.0.1:${agentPort}`,
+      H_AGENT_CORE_SECRET: 'a'.repeat(48),
+      H_LITE_SHADOW_TOKEN: 'b'.repeat(48),
+      H_SQLITE_STATE_FILE: path.join(root, 'state.sqlite'),
+      FUTURUS_TENANT_ID: '11111111-1111-4111-8111-111111111111',
+      FEISHU_APP_ID: 'cli_company',
+      FEISHU_APP_SECRET: 'c'.repeat(32),
+    },
+    feishuTransportFactory: async (options) => {
+      handler = options.onMessage
+      return { async start() {}, async close() {}, async sendText() {}, snapshot() { return { connected: true } } }
+    },
+  })
+  const port = await listen(service.server)
+  await service.start()
+  t.after(() => new Promise((resolve) => service.server.close(() => { service.close(); resolve() })))
+  const inbound = {
+    messageId: 'om_drain_001', chatId: 'oc_drain_001', chatType: 'p2p', senderOpenId: 'ou_drain_001',
+    personId: 'feishu:ou_drain_001', conversationId: 'feishu:dm:ou_drain_001', messageType: 'text',
+    text: '长任务', supported: true, observedAt: null, mentionOpenIds: [],
+  }
+  const active = handler(inbound, { sendText: async () => {} })
+  while (!releaseTurn) await new Promise((resolve) => setTimeout(resolve, 1))
+  const drain = await service.beginDrain({ timeoutMs: 10 })
+  assert.equal(drain.drained, false)
+  assert.equal(drain.inFlight, 1)
+  const readyDuringDrain = await request(port, { path: '/readyz' })
+  assert.equal(readyDuringDrain.status, 503)
+  assert.equal(readyDuringDrain.payload.status, 'draining')
+  await assert.rejects(
+    handler({ ...inbound, messageId: 'om_drain_002' }, { sendText: async () => {} }),
+    (error) => error.code === 'delivery_pending',
+  )
+  releaseTurn()
+  await active
+  const resumed = await service.resume()
+  assert.equal(resumed.resumed, true)
+  const readyAfterResume = await request(port, { path: '/readyz' })
+  assert.equal(readyAfterResume.status, 200)
+})
+
+test('QNAP H-Lite 管理 drain 可选择停止飞书订阅供安全降级', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'company-qnap-lite-admin-drain-'))
+  let closeOptions = null
+  let transportStarts = 0
+  const agentCore = http.createServer(async (request, response) => {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ ok: true, status: 'ready', productionReady: true }))
+  })
+  const agentPort = await listen(agentCore)
+  t.after(() => new Promise((resolve) => agentCore.close(resolve)))
+  const service = await createCompanyQnapLiteService({
+    env: {
+      H_COMPANY_RUNTIME_MODE: 'active', H_AGENT_CORE_URL: `http://127.0.0.1:${agentPort}`,
+      H_AGENT_CORE_SECRET: 'a'.repeat(48), H_LITE_SHADOW_TOKEN: 'b'.repeat(48),
+      H_SQLITE_STATE_FILE: path.join(root, 'state.sqlite'), FUTURUS_TENANT_ID: '11111111-1111-4111-8111-111111111111',
+      FEISHU_APP_ID: 'cli_company', FEISHU_APP_SECRET: 'c'.repeat(32),
+    },
+    feishuTransportFactory: async () => {
+      let connected = false
+      return {
+        async start() { connected = true; transportStarts += 1 },
+        async close(options) { connected = false; closeOptions = options },
+        async sendText() {}, snapshot() { return { connected } },
+      }
+    },
+  })
+  const port = await listen(service.server)
+  await service.start()
+  t.after(() => new Promise((resolve) => service.server.close(() => { service.close(); resolve() })))
+  const drained = await request(port, {
+    path: '/v1/admin/drain', method: 'POST',
+    headers: { 'x-h-lite-shadow-token': 'b'.repeat(48), 'x-h-lite-stop-transport': '1' },
+  })
+  assert.equal(drained.status, 200)
+  assert.equal(drained.payload.status, 'drained')
+  assert.deepEqual(closeOptions, { force: false })
+  const resumed = await request(port, {
+    path: '/v1/admin/resume', method: 'POST', headers: { 'x-h-lite-shadow-token': 'b'.repeat(48) },
+  })
+  assert.equal(resumed.status, 200)
+  assert.equal(resumed.payload.status, 'resumed')
+  assert.equal(transportStarts, 2)
 })
 
 test('QNAP H-Lite 可编排十人 P2 演示闭环并记录汇总事件', async (t) => {

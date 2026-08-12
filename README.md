@@ -116,7 +116,9 @@ curl -fsS http://127.0.0.1:18765/health | jq '.apps'
 - **per-session 队列**：同会话串行、跨会话并行
 - **session key**：`feishu:dm:{ou}:…` / `feishu:group:{chat}:{ou}:…`（兼容旧 map 迁移）
 - **群 @**：校验 bot open_id；前缀 `grok:` / `/grok` 仍可强制
-- **公司群聊授权**：`company-qnap-lite` 将 Feishu 消息时间、发送者、结构化会话、60 秒成员 Evidence 和 mentions 传给 Company Agent Core；多人艾特只作为语境，不改变请求 Principal 或权限并集。候选版本 `2026-08-11.1` 尚未部署，镜像和健康读回必须绑定独立仓的完整 `H_LITE_SOURCE_COMMIT`。
+- **公司群聊授权**：`company-qnap-lite` 将 Feishu 消息时间、发送者、结构化会话、60 秒成员 Evidence 和 mentions 传给 Company Agent Core；多人艾特只作为语境，不改变请求 Principal 或权限并集。候选版本 `2026-08-12.1` 尚未部署，镜像和健康读回必须绑定独立仓的完整 `H_LITE_SOURCE_COMMIT`。
+- **公司 Bot 连续性**：飞书入站与回复采用 SQLite 状态链 `claimed → inbound_persisted → processing → reply_ready → delivered`；只有 `delivered` 才去重。重启后可恢复未处理入站，或只重投已生成但未送达的回复，不重复调用 Agent Core。管理面提供受内部 Token 保护的 `/v1/admin/drain` 与 `/v1/admin/resume`，发布期间可保持飞书订阅接收并持久化新消息，也可在完整回滚前停止订阅。
+- **故障边界**：上述能力覆盖优雅发布、容器正常停止和回复发送失败；宿主断电、`SIGKILL` 或数据库损坏后的跨阶段 WorkCase 恢复不在本候选内，继续留给 Goal 8 lease/fencing 与阶段恢复，禁止用简单 TTL 从头重跑冒充恢复。
 - **history window**：`workspace/.chat-history/`
 
 ```bash
