@@ -6,6 +6,8 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 
 import { createCompanyQnapLiteService } from '../company-qnap-lite.mjs'
+import { normalizeCompanyFeishuMessage } from '../lib/company-feishu-transport.mjs'
+import { runGoal7AuthorityCanary } from '../ops/goal7-authority-canary.mjs'
 
 async function listen(server) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -27,6 +29,82 @@ function request(port, { path: pathname, method = 'GET', body = '', headers = {}
     request.end()
   })
 }
+
+test('公司飞书消息标准化保留消息时间和多人艾特 Principal', () => {
+  const inbound = normalizeCompanyFeishuMessage({
+    sender: { sender_type: 'user', sender_id: { open_id: 'ou_sender' } },
+    message: {
+      message_id: 'om_authority_001',
+      chat_id: 'oc_authority_001',
+      chat_type: 'group',
+      message_type: 'text',
+      create_time: '1786435200000',
+      content: JSON.stringify({ text: '@_user_1 @_user_2 查询产品资料' }),
+      mentions: [
+        { id: { open_id: 'ou_bot' } },
+        { id: { open_id: 'ou_other' } },
+        { id: { open_id: 'ou_other' } },
+      ],
+    },
+  })
+  assert.equal(inbound.observedAt, '2026-08-11T08:00:00.000Z')
+  assert.deepEqual(inbound.mentionOpenIds, ['ou_bot', 'ou_other'])
+  assert.equal(inbound.text, '查询产品资料')
+})
+
+test('Goal 7 合成 Canary 编译七项权限证据且公开输出不含原始运行标识', async (t) => {
+  const runKey = 'abcdef1234567890'
+  const sourceCommit = 'a'.repeat(40)
+  const externalKeys = {
+    private: `goal7-${runKey}-private`,
+    chat: `goal7-${runKey}-chat`,
+    purpose: `goal7-${runKey}-purpose`,
+  }
+  const markers = Object.fromEntries(Object.entries(externalKeys).map(([key, value]) => [key, value.replaceAll('-', '_').toUpperCase()]))
+  const agentCore = http.createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const input = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+    const membership = input.context?.membership || {}
+    const observedAtMs = Date.parse(String(membership.observedAt || ''))
+    const stale = Number.isFinite(observedAtMs) && Date.now() - observedAtMs > 60_000
+    const decision = input.context?.conversation?.type === 'private'
+      ? 'allow'
+      : membership.status === 'inactive' ? 'deny' : stale ? 'unknown' : 'allow'
+    let evidence = []
+    if (input.query === markers.private && decision === 'allow') evidence = [{ externalKey: externalKeys.private }]
+    if (input.query === markers.chat && decision === 'allow') evidence = [{ externalKey: externalKeys.chat }]
+    if (input.query === markers.purpose && input.purpose === 'decision_support') evidence = [{ externalKey: externalKeys.purpose }]
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({
+      ok: true,
+      status: 'completed',
+      authoritySnapshot: {
+        decision,
+        purpose: input.purpose,
+        mentionsAffectAuthority: false,
+      },
+      evidence,
+    }))
+  })
+  const agentPort = await listen(agentCore)
+  t.after(() => new Promise((resolve) => agentCore.close(resolve)))
+  const evidence = await runGoal7AuthorityCanary({
+    H_AGENT_CORE_URL: `http://127.0.0.1:${agentPort}`,
+    H_AGENT_CORE_SECRET: 'a'.repeat(48),
+    H_LITE_SHADOW_TOKEN: 'b'.repeat(48),
+    H_LITE_SOURCE_COMMIT: 'b'.repeat(40),
+    FUTURUS_TENANT_ID: '11111111-1111-4111-8111-111111111111',
+    GOAL7_SOURCE_COMMIT: sourceCommit,
+    GOAL7_RUN_ID: 'private-goal7-run-id',
+    GOAL7_RUN_KEY: runKey,
+  })
+  assert.equal(evidence.counts.passedCount, 7)
+  assert.equal(evidence.hLiteSourceCommit, 'b'.repeat(40))
+  assert.equal(evidence.counts.unauthorizedEvidenceCount, 0)
+  assert.equal(evidence.publicOutputContainsSensitiveData, false)
+  assert.doesNotMatch(JSON.stringify(evidence), /private-goal7-run-id|goal7-sender|goal7-mentioned/)
+})
 
 test('QNAP H-Lite shadow 不连接飞书并使用 SQLite 记录 Agent Core 闭环', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'company-qnap-lite-'))
@@ -84,6 +162,7 @@ test('QNAP H-Lite shadow 不连接飞书并使用 SQLite 记录 Agent Core 闭�
 test('QNAP H-Lite active 接收飞书消息、隔离会话并去重', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'company-qnap-lite-active-'))
   let turnCalls = 0
+  const receivedTurns = []
   const agentCore = http.createServer(async (request, response) => {
     if (request.url === '/readyz') {
       response.writeHead(200, { 'content-type': 'application/json' })
@@ -91,6 +170,12 @@ test('QNAP H-Lite active 接收飞书消息、隔离会话并去重', async (t) 
       return
     }
     turnCalls += 1
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    receivedTurns.push({
+      headers: request.headers,
+      body: JSON.parse(Buffer.concat(chunks).toString('utf8')),
+    })
     response.writeHead(200, { 'content-type': 'application/json' })
     response.end(JSON.stringify({
       ok: true,
@@ -108,6 +193,7 @@ test('QNAP H-Lite active 接收飞书消息、隔离会话并去重', async (t) 
       H_AGENT_CORE_URL: `http://127.0.0.1:${agentPort}`,
       H_AGENT_CORE_SECRET: 'a'.repeat(48),
       H_LITE_SHADOW_TOKEN: 'b'.repeat(48),
+      H_LITE_SOURCE_COMMIT: 'c'.repeat(40),
       H_SQLITE_STATE_FILE: path.join(root, 'state.sqlite'),
       FUTURUS_TENANT_ID: '11111111-1111-4111-8111-111111111111',
       FEISHU_APP_ID: 'cli_company',
@@ -137,17 +223,48 @@ test('QNAP H-Lite active 接收飞书消息、隔离会话并去重', async (t) 
     messageType: 'text',
     text: '查询本周任务',
     supported: true,
+    observedAt: '2026-08-11T08:00:00.000Z',
+    mentionOpenIds: ['ou_company_bot', 'ou_privileged_user'],
   }
   const first = await onMessage(inbound)
   const duplicate = await onMessage(inbound)
   assert.equal(first.reply, '【演示模式】\n已收到')
   assert.equal(duplicate.duplicate, true)
   assert.equal(turnCalls, 1)
+  assert.equal(receivedTurns[0].headers['x-company-person-id'], 'feishu:ou_employee_001')
+  assert.deepEqual(receivedTurns[0].body.context, {
+    source: 'company-front-door',
+    messageType: 'text',
+    purpose: 'company_knowledge_query',
+    mentions: ['feishu:ou_company_bot', 'feishu:ou_privileged_user'],
+    conversation: { type: 'chat', chatId: 'oc_company_001' },
+    membership: { status: 'active', observedAt: '2026-08-11T08:00:00.000Z' },
+  })
+
+  const privateResult = await onMessage({
+    ...inbound,
+    messageId: 'om_company_002',
+    chatId: 'oc_private_001',
+    chatType: 'p2p',
+    conversationId: 'feishu:dm:ou_employee_001',
+    observedAt: null,
+    mentionOpenIds: [],
+  })
+  assert.equal(privateResult.reply, '【演示模式】\n已收到')
+  assert.equal(turnCalls, 2)
+  assert.deepEqual(receivedTurns[1].body.context, {
+    source: 'company-front-door',
+    messageType: 'text',
+    purpose: 'company_knowledge_query',
+    mentions: [],
+    conversation: { type: 'private' },
+  })
 
   const health = await request(port, { path: '/healthz' })
   assert.equal(health.payload.mode, 'active')
   assert.equal(health.payload.subscriptionEnabled, true)
   assert.equal(health.payload.feishu.connected, true)
+  assert.equal(health.payload.sourceCommit, 'c'.repeat(40))
   const ready = await request(port, { path: '/readyz' })
   assert.equal(ready.status, 200)
   assert.equal(ready.payload.status, 'active_ready')

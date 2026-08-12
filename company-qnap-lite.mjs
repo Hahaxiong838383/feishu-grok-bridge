@@ -8,7 +8,7 @@ import { assertCompanyQnapLiteEnv } from './lib/company-qnap-lite-profile.mjs'
 import { createCompanyFeishuTransport } from './lib/company-feishu-transport.mjs'
 import { createSqliteEventStore } from './lib/sqlite-event-store.mjs'
 
-export const COMPANY_QNAP_LITE_SERVICE_VERSION = '2026-08-08.2'
+export const COMPANY_QNAP_LITE_SERVICE_VERSION = '2026-08-11.1'
 
 function json(response, statusCode, payload) {
   const body = JSON.stringify(payload)
@@ -48,6 +48,31 @@ function safeEqual(actual, expected) {
   return got.length === want.length && crypto.timingSafeEqual(got, want)
 }
 
+function feishuAuthorityContext(inbound) {
+  const base = {
+    source: 'company-front-door',
+    messageType: inbound.messageType,
+    purpose: 'company_knowledge_query',
+    mentions: Array.isArray(inbound.mentionOpenIds)
+      ? inbound.mentionOpenIds.map((openId) => `feishu:${openId}`)
+      : [],
+  }
+  if (inbound.chatType === 'p2p' || inbound.chatType === 'private') {
+    return { ...base, conversation: { type: 'private' } }
+  }
+  if (inbound.chatType === 'group') {
+    return {
+      ...base,
+      conversation: { type: 'chat', chatId: inbound.chatId },
+      membership: {
+        status: inbound.observedAt ? 'active' : 'unknown',
+        observedAt: inbound.observedAt || null,
+      },
+    }
+  }
+  return { ...base, conversation: { type: 'unknown' } }
+}
+
 export async function createCompanyQnapLiteService({
   env = process.env,
   now = () => Date.now(),
@@ -55,6 +80,9 @@ export async function createCompanyQnapLiteService({
   feishuTransportFactory = createCompanyFeishuTransport,
 } = {}) {
   const profile = assertCompanyQnapLiteEnv(env)
+  const sourceCommit = /^[a-f0-9]{40}$/.test(String(env.H_LITE_SOURCE_COMMIT || '').trim())
+    ? String(env.H_LITE_SOURCE_COMMIT).trim()
+    : null
   const subscriptionEnabled = profile.H_FEISHU_SUBSCRIPTION_ENABLED === '1'
   const shadowToken = String(env.H_LITE_SHADOW_TOKEN || '')
   if (shadowToken.length < 32) throw new Error('H_LITE_SHADOW_TOKEN must contain at least 32 characters')
@@ -124,11 +152,7 @@ export async function createCompanyQnapLiteService({
         message: inbound.text,
         intent: 'query',
         channel: 'feishu-company-bot',
-        context: {
-          source: 'company-front-door',
-          chatType: inbound.chatType,
-          messageType: inbound.messageType,
-        },
+        context: feishuAuthorityContext(inbound),
       })
       lastTurnAt = new Date(now()).toISOString()
       lastError = null
@@ -165,6 +189,7 @@ export async function createCompanyQnapLiteService({
           subscriptionEnabled,
           feishu: feishuTransport?.snapshot?.() || { connected: false },
           serviceVersion: COMPANY_QNAP_LITE_SERVICE_VERSION,
+          sourceCommit,
           lastTurnAt,
           lastError,
         })
@@ -183,6 +208,7 @@ export async function createCompanyQnapLiteService({
           subscriptionEnabled,
           feishu,
           agentCore: core.payload,
+          sourceCommit,
         })
         return
       }

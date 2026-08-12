@@ -80,6 +80,40 @@ test('Company Agent Core client 使用服务身份同步最小人员目录', asy
   assert.equal(received.body.people[0].displayName, '测试员工')
 })
 
+test('Company Agent Core client 检索保留用途和会话授权上下文', async (t) => {
+  let received = null
+  const server = http.createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    received = { url: request.url, body: JSON.parse(Buffer.concat(chunks).toString('utf8')) }
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ ok: true, status: 'completed', evidence: [] }))
+  })
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const client = createCompanyAgentCoreClient({
+    baseUrl: await listen(server),
+    secret: 's'.repeat(48),
+    now: () => 1_800_000_000_000,
+  })
+  const context = {
+    conversation: { type: 'chat', chatId: 'oc_current' },
+    membership: { status: 'active', observedAt: '2026-08-11T08:00:00.000Z' },
+    mentions: ['feishu:ou_other'],
+  }
+  await client.retrieve({
+    tenantId: '11111111-1111-4111-8111-111111111111',
+    personId: 'feishu:ou_sender',
+    requestId: 'retrieve-authority-001',
+    idempotencyKey: 'retrieve-authority-001',
+    query: '产品资料',
+    limit: 5,
+    purpose: 'decision_support',
+    context,
+  })
+  assert.equal(received.url, '/v1/retrieve')
+  assert.deepEqual(received.body, { query: '产品资料', limit: 5, purpose: 'decision_support', context })
+})
+
 test('Company Agent Core client 保留 Decision/P2/Action/Learning 绑定字段', async (t) => {
   const received = []
   const server = http.createServer(async (request, response) => {
@@ -123,10 +157,18 @@ test('Company Agent Core adapter 不暴露写回能力并保留运行元数据',
     sessionKey: 'session-001',
     personId: 'person-002',
     taskMode: { mode: 'full' },
+    conversation: { type: 'chat', chatId: 'oc_current' },
+    membership: { status: 'active', observedAt: '2026-08-11T08:00:00.000Z' },
+    mentions: ['feishu:ou_other'],
+    purpose: 'decision_support',
   })
   assert.equal(result.text, '结论')
   assert.equal(result.meta.agentCoreStatus, 'completed')
   assert.equal(calls[0].context.taskMode, 'full')
   assert.equal(calls[0].context.executionSite, 'qnap')
+  assert.deepEqual(calls[0].context.conversation, { type: 'chat', chatId: 'oc_current' })
+  assert.equal(calls[0].context.membership.status, 'active')
+  assert.deepEqual(calls[0].context.mentions, ['feishu:ou_other'])
+  assert.equal(calls[0].context.purpose, 'decision_support')
   assert.equal(calls[0].context.allowActions, undefined)
 })

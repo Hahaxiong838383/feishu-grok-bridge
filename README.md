@@ -116,6 +116,7 @@ curl -fsS http://127.0.0.1:18765/health | jq '.apps'
 - **per-session 队列**：同会话串行、跨会话并行
 - **session key**：`feishu:dm:{ou}:…` / `feishu:group:{chat}:{ou}:…`（兼容旧 map 迁移）
 - **群 @**：校验 bot open_id；前缀 `grok:` / `/grok` 仍可强制
+- **公司群聊授权**：`company-qnap-lite` 将 Feishu 消息时间、发送者、结构化会话、60 秒成员 Evidence 和 mentions 传给 Company Agent Core；多人艾特只作为语境，不改变请求 Principal 或权限并集。候选版本 `2026-08-11.1` 尚未部署，镜像和健康读回必须绑定独立仓的完整 `H_LITE_SOURCE_COMMIT`。
 - **history window**：`workspace/.chat-history/`
 
 ```bash
