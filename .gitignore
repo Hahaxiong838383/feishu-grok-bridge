@@ -92,3 +92,34 @@ workspace/.acceptance/
 # python 字节码缓存。原有规则只写了 workspace/**,ops/ 与 deploy/ 下的漏网;
 # 改成全仓通用,免得下次在第三个目录冒出来又要补一条。
 __pycache__/
+
+# ===== dev198 生产机遗留产物 [2026-08-13] =====
+# 起因:dev198 追平 origin/main 后仍有 47 项未跟踪,逐项查过归属才补这批规则。
+# 判据是「这类东西会反复产生、且永远不该入库」——只挡这类,别顺手挡别的。
+
+# 一次性运维脚本与部署前备份(2026-07 P0-P3 施工期产物,全仓代码引用为 0)。
+# .ops-backups/ 已被 /.ops-* 覆盖,单列一行是为了让人一眼看见那 24MB 在哪。
+/.ops-*
+/.ops-backups/
+
+# grok CLI 以【仓根】为 cwd 运行时落下的工作区文件。真正在用的那两份在
+# workspace/ 下且已入库;仓根这两份是误落,会随 cwd 配错反复出现。
+# 前缀斜杠是关键:不写斜杠会把 workspace/MEMORY.md 一起匹配进来。
+/MEMORY.md
+/FEISHU_TASKLOG.md
+
+# owner 自进化管线运行态。
+# ⚠️ applied/ 是内容去重闸门的账本(删了会让已应用的补丁能被重复应用),
+#    它属于「不入库但也不能删」的运行态数据,别把 ignore 理解成可以清。
+workspace/evolve/proposals/
+workspace/evolve/applied/
+workspace/evolve/alert-target.json
+
+# owner Bot 处理飞书消息时下载的附件缓存(含业务图片,落盘即 600)。
+workspace/leader/lark-im-resources/
+
+# —— 以下两类【刻意不挡】,别顺手补进来 ——
+# 1) 仓根 app-registry.mjs:那是 lib/ 版本的历史副本(f305c88)误放在仓根,
+#    属于一次性事故不是一类产物。挡了它,将来真在仓根建同名模块会被静默忽略。
+# 2) workspace/.grok/skills/** 下的新增资产:同目录已有文件是入库的,
+#    整类挡掉会让该入库的 skill 静默消失。要处理的是「入不入库」不是「看不看得见」。
