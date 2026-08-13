@@ -1058,3 +1058,72 @@ test('线路切换 · 双凭据+灰度开 → 渲染控件；缺任一 → 不�
   assert.match(savedState, /已保存 · 未启用/)
   assert.match(savedState, /一键切回/)
 })
+
+test('v1.64.0 刷新链三跳齐备：按钮 → 函数 → 路由（漏一跳 = 按钮点了没反应）', async () => {
+  const { readFile } = await import('node:fs/promises')
+  // 跳 1 · 租户 UI：端点模式下必须同时有刷新按钮、对应函数、以及快照时间。
+  // 快照时间不是装饰——列表只在绑定/刷新时抓一次，不摆出来用户根本无从判断
+  // 「网关新上的模型为什么不在下拉里」，只会以为平台坏了。
+  const page = endpointPage({
+    allowed: true,
+    mode: 'endpoint',
+    baseUrl: 'https://api.example.com/v1',
+    models: ['grok-4.5', 'gpt-5.5'],
+    current: 'grok-4.5',
+    modelsAt: '2026-08-08T15:01:05.716Z',
+  })
+  assert.ok(page.includes('onclick="refreshEndpointModels()"'), '端点模式必须有可点的刷新入口')
+  assert.ok(page.includes('async function refreshEndpointModels'), '按钮对应的函数必须存在')
+  assert.match(page, /列表读取于 2026-08-08/, '必须摆出列表快照时间')
+  assert.match(page, /接口新上的模型要点刷新才出现/, '必须说清列表不会自己更新')
+  let n = 0
+  for (const m of page.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    n += 1
+    assert.doesNotThrow(() => new Function(m[1]), `刷新链页面第 ${n} 个 script 块语法错误`)
+  }
+  assert.ok(n > 0, '一个 script 块都没有——页面结构变了？')
+
+  // 跳 2 · owner UI：管理台 Owner 引擎面板同一套
+  const admin = adminPage({
+    users: [],
+    unlinkedBots: [],
+    skills: [],
+    orgs: [],
+    ownerEndpoint: {
+      bound: true,
+      baseUrl: 'https://api-direct.example.com/v1',
+      model: 'grok-4.5',
+      models: [{ id: 'grok-4.5' }, { id: 'gpt-5.5' }],
+      modelsAt: '2026-08-09T02:35:17.464Z',
+      contextWindow: 500000,
+    },
+  })
+  assert.ok(admin.includes('onclick="oepRefresh()"'), 'Owner 面板必须有可点的刷新入口')
+  assert.ok(admin.includes('async function oepRefresh'), 'owner 刷新函数必须存在')
+  assert.match(admin, /列表读取于 2026-08-09/, 'Owner 面板必须摆出快照时间')
+  for (const m of admin.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
+    assert.doesNotThrow(() => new Function(m[1]), '管理台 script 块必须可解析')
+  }
+
+  // 跳 3 · 路由：两个端点都得在，且 dashboard 真的把 modelsAt 传下来了
+  //（漏传就是 UI 永远显示不出快照时间，而页面测试用的是自造 fixture，看不出来）
+  const server = await readFile(new URL('../server.mjs', import.meta.url), 'utf8')
+  assert.ok(server.includes("p === '/api/endpoint-models-refresh'"), '租户刷新路由必须存在')
+  assert.ok(server.includes("p === '/admin/api/owner-endpoint-refresh'"), 'owner 刷新路由必须存在')
+  assert.ok(server.includes('modelsAt: subs.xai?.modelsAt'), 'dashboard 必须把 modelsAt 传给 UI')
+  // 语义防线：刷新失败一律不能覆盖旧列表（清空会让 resolveChannelSwitch
+  // 因 models 为空拒绝切回自定义接口，网关抖一下就把用户锁死）
+  assert.ok(
+    server.includes('保持旧列表原样'),
+    '刷新失败保留旧列表这条语义必须留在代码里（含解释，别被后人当冗余删掉）',
+  )
+})
+
+test('v1.64.0 灰度关闭 → 不渲染刷新入口（对照：开启时必须有）', () => {
+  const off = endpointPage({ allowed: false, mode: 'endpoint', baseUrl: '', models: ['grok-4.5'], current: 'grok-4.5' })
+  assert.ok(!off.includes('onclick="refreshEndpointModels()"'), '灰度关闭时不该有可点的刷新入口')
+  // 阳性锚：同样的数据在灰度开启下必须出现，否则上面的断言可能只是因为
+  // 「这个按钮压根没实现」而恒绿
+  const on = endpointPage({ allowed: true, mode: 'endpoint', baseUrl: 'https://api.example.com/v1', models: ['grok-4.5'], current: 'grok-4.5' })
+  assert.ok(on.includes('onclick="refreshEndpointModels()"'), '灰度开启时必须有刷新入口')
+})

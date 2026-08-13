@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  diffModelIds,
   discoverEndpointModels,
   endpointBindingAllowed,
   ipIsBlocked,
@@ -301,4 +302,68 @@ test('切换 · 缺对应凭据必须拒绝（解绑过端点 / 从没绑过订�
   assert.equal(resolveChannelSwitch({ target: 'both', creds: FULL_CREDS, subState: EP_STATE }).ok, false)
   // 正例锚：同样的 creds/subState 在合法 target 下必须放行
   assert.equal(resolveChannelSwitch({ target: 'subscription', creds: FULL_CREDS, subState: EP_STATE }).ok, true)
+})
+
+// ── v1.64.0 · 模型列表刷新的差异判定 ──────────────────────────────
+//
+// 判据按「每个阴性配一个阳性锚」写：`dropped:false` 有三种成因（模型还在 /
+// 没选过 / 判定压根没跑），一个 `return {dropped:false}` 的空实现能让所有
+// 阴性断言通过。所以每处 false 旁边都钉一个必须 true 的对照。
+// 真实形状取自 2026-08-13 CPA 生产：绑定当天 26 个模型，网关后来加了 grok-4.6。
+
+/** 抄生产形状：混排 {id,created} 对象与裸 string，两种都得吃。 */
+const BEFORE_26 = ['grok-4.5', 'grok-4.3', 'gpt-5.5', 'grok-imagine-image']
+const AFTER_27 = [
+  { id: 'grok-4.5', created: 1 },
+  { id: 'grok-4.6', created: 9 },
+  { id: 'grok-4.3', created: 1 },
+  { id: 'gpt-5.5', created: 1 },
+  { id: 'grok-imagine-image', created: 1 },
+]
+
+test('刷新差异 · 网关新增 grok-4.6 → added 命中且 removed 为空', () => {
+  const d = diffModelIds(BEFORE_26, AFTER_27, 'grok-4.5')
+  assert.deepEqual(d.added, ['grok-4.6'], '新增的模型必须被认出来')
+  // 阳性锚：removed 为空是真的「没删」，不是判定没跑 —— 下一个用例证明它会动
+  assert.deepEqual(d.removed, [])
+  assert.equal(d.total, 5)
+  // 已选模型还在池子里 → 不能报 dropped（报了会把用户的选择白白清掉）
+  assert.equal(d.dropped, false)
+})
+
+test('刷新差异 · 已选模型被网关下架 → dropped=true（对照：还在时必须 false）', () => {
+  const after = AFTER_27.filter((m) => m.id !== 'grok-4.5')
+  const gone = diffModelIds(BEFORE_26, after, 'grok-4.5')
+  assert.equal(gone.dropped, true, '已选模型不在新列表里必须报 dropped')
+  assert.deepEqual(gone.removed, ['grok-4.5'], 'removed 必须真的会动，否则上一条的空数组没有意义')
+  // 同一份 after，换一个仍在池子里的已选 → 必须 false
+  const stay = diffModelIds(BEFORE_26, after, 'gpt-5.5')
+  assert.equal(stay.dropped, false)
+})
+
+test('刷新差异 · 没选过 ≠ 被下架（空 picked 一律 false）', () => {
+  // 「从没选过」和「选的被下架了」是两种要对用户说不同话的状态，
+  // 混成一个信号就没法解释到底发生了什么
+  assert.equal(diffModelIds(BEFORE_26, AFTER_27, '').dropped, false)
+  assert.equal(diffModelIds(BEFORE_26, AFTER_27, undefined).dropped, false)
+  assert.equal(diffModelIds(BEFORE_26, AFTER_27, '   ').dropped, false)
+  // 阳性锚：同一份数据里，真的选了个不存在的名字就必须 true
+  assert.equal(diffModelIds(BEFORE_26, AFTER_27, 'grok-9').dropped, true)
+})
+
+test('刷新差异 · 空/脏输入不炸，且不谎报新增', () => {
+  assert.deepEqual(diffModelIds(null, null, '').added, [])
+  assert.deepEqual(diffModelIds(undefined, [], 'x').removed, [])
+  // 列表里混进 null / 没有 id 的对象 → 过滤掉，不能变成一个空字符串模型
+  const dirty = diffModelIds(['a'], [{ id: 'a' }, null, { created: 3 }, 'b'], 'a')
+  assert.deepEqual(dirty.added, ['b'])
+  assert.equal(dirty.total, 2)
+})
+
+test('刷新差异 · 首次绑定后无变化 → added/removed 双空（沉默成功也要能验）', () => {
+  const same = diffModelIds(AFTER_27, AFTER_27, 'grok-4.6')
+  assert.deepEqual(same.added, [])
+  assert.deepEqual(same.removed, [])
+  assert.equal(same.dropped, false)
+  assert.equal(same.total, 5)
 })

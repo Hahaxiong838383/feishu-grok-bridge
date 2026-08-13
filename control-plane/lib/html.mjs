@@ -1698,7 +1698,9 @@ ${(() => {
       <select onchange="oepSetModel(this.value)">
         <option value=""${chosen ? '' : ' selected'}>请选择（必选）</option>
         ${models.map((id) => `<option value="${escapeHtml(id)}"${chosen === id ? ' selected' : ''}>${escapeHtml(id)}</option>`).join('')}
-      </select><span class="tiny" id="oepmMsg">${chosen ? '' : '自定义接口没有默认模型，选一个 owner Bot 才能跑'}</span></div>
+      </select>
+      <button class="btn ghost sm" onclick="oepRefresh()">刷新列表</button>
+      <span class="tiny" id="oepmMsg">${chosen ? (oe.modelsAt ? '列表读取于 ' + escapeHtml(String(oe.modelsAt).slice(0, 10)) + ' · 接口新上的模型要点刷新才出现' : '') : '自定义接口没有默认模型，选一个 owner Bot 才能跑'}</span></div>
     <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">上下文窗口</span>
       <input id="oepcw2" class="in" type="text" inputmode="numeric" style="width:130px" placeholder="留空=256000" value="${cw ? String(cw) : ''}">
       <button class="btn ghost sm" onclick="oepSetCw()">保存</button>
@@ -2000,6 +2002,17 @@ async function oepSetModel(v){
   msg.textContent='保存中…'
   const j=await api('/admin/api/owner-endpoint-model',{model:v}).catch(e=>({ok:false,error:String(e&&e.message||e)}))
   msg.textContent=j.ok?'已切到 '+v+'（owner 下一条消息生效）':(j.error||'保存失败')
+}
+async function oepRefresh(){
+  const msg=document.getElementById('oepmMsg')
+  msg.textContent='正在问接口要最新模型列表…'
+  const j=await api('/admin/api/owner-endpoint-refresh',{}).catch(e=>({ok:false,error:String(e&&e.message||e)}))
+  if(!j.ok){msg.textContent=j.error||'刷新失败（列表保持原样）';return}
+  const added=(j.added||[]).join('、')
+  if(j.dropped){msg.textContent='之前选的模型已不在这个接口里，已清空，请重新选'}
+  else if(added){msg.textContent='新增 '+added+'（共 '+(j.models||[]).length+' 个），正在刷新页面…'}
+  else{msg.textContent='接口没有新模型（共 '+(j.models||[]).length+' 个）';return}
+  setTimeout(function(){location.reload()},1600)
 }
 async function oepSetCw(){
   const msg=document.getElementById('oepcwMsg')
@@ -4499,11 +4512,16 @@ ${shellPane('overview', {
         }
         const chosen = eb.current || ''
         const cw = Number(eb.contextWindow) || 0
+        // v1.64.0：列表不会自己更新（只在绑定/刷新时抓一次）。摆出快照时间 +
+        // 刷新按钮，否则网关新上了模型，用户在下拉里找不到又无从判断原因。
+        const snap = String(eb.modelsAt || '').slice(0, 10)
         return `<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
       <select onchange="setEndpointModel(this.value)">
         <option value=""${chosen ? '' : ' selected'}>请选择（必选）</option>
         ${list.map((id) => `<option value="${escapeHtml(id)}"${chosen === id ? ' selected' : ''}>${escapeHtml(id)}</option>`).join('')}
-      </select><span class="tiny" id="epmMsg">${chosen ? '' : '自定义接口没有默认模型，选一个才能开始用'}</span></div>
+      </select>
+      <button class="btn ghost sm" onclick="refreshEndpointModels()">刷新列表</button>
+      <span class="tiny" id="epmMsg">${chosen ? (snap ? '列表读取于 ' + escapeHtml(snap) + ' · 接口新上的模型要点刷新才出现' : '') : '自定义接口没有默认模型，选一个才能开始用'}</span></div>
     <div style="margin-top:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">上下文窗口</span>
       <input id="epcw2" class="in" type="text" inputmode="numeric" style="width:130px" placeholder="留空=256000" value="${cw ? String(cw) : ''}">
       <button class="btn ghost sm" onclick="setEndpointContext()">保存</button>
@@ -4843,6 +4861,24 @@ async function setEndpointModel(m) {
   try {
     const r = await api('/api/endpoint-model', { model: m })
     el.textContent = r.ok ? '已切换为 ' + m + '，下一个任务生效' : (r.error || '失败')
+  } catch (e) { el.textContent = '网络错误：' + e.message }
+}
+async function refreshEndpointModels() {
+  const el = document.getElementById('epmMsg')
+  el.textContent = '正在问接口要最新模型列表…'
+  try {
+    const r = await api('/api/endpoint-models-refresh', {})
+    if (!r.ok) { el.textContent = r.error || '刷新失败（列表保持原样）'; return }
+    const added = (r.added || []).join('、')
+    if (r.dropped) {
+      el.textContent = '你之前选的模型已经不在这个接口里了，请重新选一个'
+    } else if (added) {
+      el.textContent = '新增 ' + added + '（共 ' + (r.models || []).length + ' 个），正在刷新页面…'
+    } else {
+      el.textContent = '接口没有新模型（共 ' + (r.models || []).length + ' 个）'
+      return
+    }
+    setTimeout(function () { location.reload() }, 1600)
   } catch (e) { el.textContent = '网络错误：' + e.message }
 }
 async function setEndpointContext() {

@@ -330,6 +330,47 @@ export function resolveEndpointModel(picked, models) {
 }
 
 /**
+ * v1.64.0 · 模型列表刷新的差异判定。
+ *
+ * **为什么要有「刷新」这个动作**：`discoverEndpointModels` 原本只在绑定那一刻
+ * 调一次，之后永不更新。网关新上了模型（2026-08-13 CPA 上 grok-4.6），已绑定
+ * 的用户列表里根本不会出现它 —— 唯一的拿法是「重新绑定」，而那要求用户
+ * **重新粘一次 key**（key 加密进 vault 后不回显，等于逼他去翻原始凭据）。
+ * 一次目录更新让所有人重填密钥，这个代价和它要解决的问题完全不成比例。
+ *
+ * **刷新与重新绑定是两个语义，别合并**：
+ * - 绑定 = 换网关 → 旧选择必然作废，清空逼重选（见 `/api/subscribe-endpoint`）
+ * - 刷新 = 同一网关拿新目录 → 选择**原地保留**
+ *
+ * 合并的后果很具体：用户点一下「刷新」，正跑得好好的模型被清成空值，
+ * 下一条消息直接报「没选模型」。
+ *
+ * **已选模型在新目录里消失时不静默清空**：清了用户只看到「还没选模型」，
+ * 分不清是自己没选过、还是被网关下架了。返回 `dropped` 让上层明说
+ * 「你选的 X 已经不在这个网关了」——能给信息就别只拦动作。
+ *
+ * @param {Array} before 刷新前的列表（{id} 或 string 混排都吃）
+ * @param {Array} after  刷新后的列表
+ * @param {string} picked 当前已选模型（空 = 没选过）
+ */
+export function diffModelIds(before, after, picked) {
+  const norm = (list) => (list || []).map((m) => (typeof m === 'string' ? m : m?.id)).filter(Boolean)
+  const b = norm(before)
+  const a = norm(after)
+  const bs = new Set(b)
+  const as = new Set(a)
+  const want = String(picked || '').trim()
+  return {
+    added: a.filter((id) => !bs.has(id)),
+    removed: b.filter((id) => !as.has(id)),
+    // 空 picked 不算 dropped —— 「没选过」和「选的被下架」是两回事，
+    // 混成一个信号就没法给用户说清到底发生了什么。
+    dropped: Boolean(want) && !as.has(want),
+    total: a.length,
+  }
+}
+
+/**
  * v1.62.0 · 订阅 ⇄ 自定义接口 一键切换的判定。
  *
  * 语义拍板（川哥 2026-08-12）：切换**只改 `mode` 指针**，两边的凭据与端点配置

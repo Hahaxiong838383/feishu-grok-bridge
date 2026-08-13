@@ -46,6 +46,7 @@ import {
 import { createScopeImportStore } from './lib/scope-import-store.mjs'
 import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
 import {
+  diffModelIds,
   discoverEndpointModels,
   endpointBindingAllowed,
   normalizeContextWindow,
@@ -2772,6 +2773,50 @@ async function main() {
           log('owner endpoint bound', v.url, `models=${d.models.length}`)
           return json(res, 200, { ok: true, models: d.models.map((m) => m.id) })
         }
+        /**
+         * v1.64.0 · owner 侧刷新模型列表。语义与租户版
+         * `/api/endpoint-models-refresh` 逐条对齐：复用 vault 里的 key、
+         * 重跑 SSRF 校验、失败保留旧列表、**不动已选模型**。
+         */
+        if (req.method === 'POST' && p === '/admin/api/owner-endpoint-refresh') {
+          const st = await ownerEndpoint.load()
+          if (!st.bound) return json(res, 400, { ok: false, error: '还没有绑定自定义接口地址' })
+          let ep = null
+          try {
+            ep = (await vault.read('owner'))?.xaiEndpoint || null
+          } catch (err) {
+            log('owner vault read error', String(err.message || err).slice(0, 120))
+            return json(res, 500, { ok: false, error: 'vault error' })
+          }
+          if (!ep?.api_key || !ep?.base_url) {
+            return json(res, 400, { ok: false, error: '找不到已保存的接口凭据，请重新绑定一次' })
+          }
+          const v = await validateEndpointUrl(ep.base_url)
+          if (!v.ok) return json(res, 400, { ok: false, error: v.error })
+          const d = await discoverEndpointModels(v.url, ep.api_key)
+          if (!d.ok) return json(res, 400, { ok: false, error: d.error })
+          const diff = diffModelIds(st.models, d.models, st.model)
+          await ownerEndpoint.update({
+            models: d.models,
+            modelsAt: new Date().toISOString(),
+            // 同租户版：被下架就清，不留「看着还选着、实际跑不了」的残值。
+            ...(diff.dropped ? { model: '' } : {}),
+          })
+          log(
+            'owner endpoint models refreshed',
+            `total=${diff.total}`,
+            `added=${diff.added.length}`,
+            `removed=${diff.removed.length}`,
+            diff.dropped ? 'current-dropped' : '',
+          )
+          return json(res, 200, {
+            ok: true,
+            models: d.models.map((m) => m.id),
+            added: diff.added,
+            removed: diff.removed,
+            dropped: diff.dropped,
+          })
+        }
         if (req.method === 'POST' && p === '/admin/api/owner-endpoint-model') {
           const st = await ownerEndpoint.load()
           if (!st.bound) return json(res, 400, { ok: false, error: '还没有绑定自定义接口地址' })
@@ -3009,6 +3054,10 @@ async function main() {
               models: (subs.xai?.models || []).map((m) => m.id || m).filter(Boolean),
               current: user.grokEndpointModel || '',
               contextWindow: Number(subs.xai?.contextWindow) || 0,
+              // v1.64.0：列表是绑定/刷新那一刻的快照，不会自己更新。把快照时间
+              // 摆出来，用户才知道「网关新上的模型没出现」该点刷新，而不是以为
+              // 平台坏了或者网关没上。
+              modelsAt: subs.xai?.modelsAt || '',
               // v1.62.0：线路切换控件的渲染条件（双份凭据都在才显示）
               hasSubCreds: Boolean(xaiCreds?.xai),
               hasEndpointCreds: Boolean(xaiCreds?.xaiEndpoint?.api_key),
@@ -3476,6 +3525,62 @@ async function main() {
           await store.upsert(uid, { grokEndpointModel: '' })
           log('grok endpoint bound', `uid=${uid}`, v.url, `models=${d.models.length}`)
           return json(res, 200, { ok: true, models: d.models.map((m) => m.id) })
+        }
+        /**
+         * v1.64.0 · 刷新模型列表 —— 复用已存的 key，不用重填。
+         *
+         * 起因（2026-08-13）：CPA 网关上了 grok-4.6，而所有已绑定用户的列表
+         * 都还是绑定当天那份快照，4.6 根本不出现在下拉里。原本唯一的拿法是
+         * 「重新绑定」，但 key 加密进 vault 后不回显 —— 等于为了一次目录更新
+         * 逼所有人回去翻原始凭据。
+         *
+         * 与「重新绑定」的区别见 diffModelIds 注释：这里**不动已选模型**。
+         */
+        if (req.method === 'POST' && p === '/api/endpoint-models-refresh') {
+          if (!endpointBindingAllowed(ENDPOINT_GATE, uid)) {
+            return json(res, 403, { ok: false, error: '这个功能还在灰度中，暂未对你开放' })
+          }
+          const st = subStateFor(store, user, 'xai')
+          if (st?.mode !== 'endpoint') {
+            return json(res, 400, { ok: false, error: '还没有绑定自定义接口地址' })
+          }
+          const creds = await readMergedCreds(vault, user).catch(() => null)
+          const ep = creds?.xaiEndpoint
+          if (!ep?.api_key || !ep?.base_url) {
+            return json(res, 400, { ok: false, error: '找不到已保存的接口凭据，请重新绑定一次' })
+          }
+          // 重跑 SSRF 校验：绑定那天通过，不代表此刻还安全（域名可以被改指内网）。
+          const v = await validateEndpointUrl(ep.base_url)
+          if (!v.ok) return json(res, 400, { ok: false, error: v.error })
+          const d = await discoverEndpointModels(v.url, ep.api_key)
+          // ⚠️ 拿不到新列表就**保持旧列表原样**。清空的后果不只是「看不到模型」：
+          // resolveChannelSwitch 会因为 models 为空拒绝切回自定义接口，网关抖一下
+          // 就能把用户锁死在订阅线路上。旧列表至少还能跑。
+          if (!d.ok) return json(res, 400, { ok: false, error: d.error })
+          const diff = diffModelIds(st.models, d.models, user.grokEndpointModel)
+          await landSubState({ store }, uid, 'xai', {
+            models: d.models,
+            modelsAt: new Date().toISOString(),
+          })
+          // 「不动已选模型」的边界：模型还在才叫不动。它被网关下架了就必须清，
+          // 否则留下的是「界面看着还选着、下一条消息直接报错」的残值 ——
+          // 与换网关时清空是同一个理由。
+          if (diff.dropped) await store.upsert(uid, { grokEndpointModel: '' })
+          log(
+            'grok endpoint models refreshed',
+            `uid=${uid}`,
+            `total=${diff.total}`,
+            `added=${diff.added.length}`,
+            `removed=${diff.removed.length}`,
+            diff.dropped ? 'current-dropped' : '',
+          )
+          return json(res, 200, {
+            ok: true,
+            models: d.models.map((m) => m.id),
+            added: diff.added,
+            removed: diff.removed,
+            dropped: diff.dropped,
+          })
         }
         /**
          * 自定义端点下的模型选择。**没有「自动·最新」**：真机实测不指定时
