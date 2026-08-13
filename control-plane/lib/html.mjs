@@ -416,6 +416,38 @@ async function login(){
   )
 }
 
+export function companyOntologyLoginPage(err) {
+  return page(
+    '公司 AI Ontology 登录',
+    `<div class="panel fade" style="margin-top:88px;max-width:390px;margin-left:auto;margin-right:auto;padding:26px 22px">
+<div class="ptitle">${I.lock} 公司 AI Ontology</div>
+<p class="muted" style="margin:-4px 0 16px">输入 Ontology 独立访问密码。此密码不能进入 H 平台管理控制台。</p>
+${err ? `<p class="warn" style="margin:0 0 10px">${escapeHtml(err)}</p>` : ''}
+<input id="pw" type="password" placeholder="Ontology 访问密码" style="width:100%" onkeydown="if(event.key==='Enter')login()">
+<button class="btn" style="width:100%;justify-content:center;margin-top:12px" onclick="login()">进入 Ontology</button>
+</div>
+<script>
+async function login(){
+  const btn=document.querySelector('button.btn')
+  const pw=(document.getElementById('pw').value||'').trim()
+  if(!pw){alert('请输入密码');return}
+  const old=btn.textContent;btn.disabled=true;btn.textContent='验证中…'
+  try{
+    const r=await fetch('/admin/company-ontology/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})})
+    if(r.ok){location.href='/admin/company-ontology#architecture';return}
+    let msg='密码错误'
+    try{const d=await r.json();msg=d.error||('登录失败 HTTP '+r.status)}catch{msg='登录失败 HTTP '+r.status}
+    alert(msg)
+  }catch(e){
+    alert('登录请求失败：'+(e&&e.message||e)+'。请检查网络后重试。')
+  }finally{
+    btn.disabled=false;btn.textContent=old
+  }
+}
+</script>`,
+  )
+}
+
 function bindDot(info) {
   if (info?.needRebind) return '<span class="badge b-warn">需重绑</span>'
   return info?.bound

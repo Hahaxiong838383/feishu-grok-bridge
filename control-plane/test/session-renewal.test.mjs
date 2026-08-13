@@ -6,6 +6,7 @@
  *  ② 距签发超 1 小时（用短 TTL 模拟）→ 换发全额 30 天新 cookie，uid 不变
  *  ③ 过期/伪造 cookie 绝不续（先验签后换发）
  *  ④ 管理员 hadm 同语义（7 天滑动）
+ *  ⑤ Ontology hont 独立签名、滑动续期且不能冒充 hadm
  *
  * 跑：node --test control-plane/test/session-renewal.test.mjs
  */
@@ -61,4 +62,21 @@ test('④ hadm 管理员同语义：7 天滑动', () => {
   const dead = s.issueAdminCookie(-1000)
   assert.equal(s.verifyAdminCookie(asHeader(dead)), false)
   assert.equal(s.renewAdminCookie(asHeader(dead)), null, '过期绝不复活')
+})
+
+test('⑤ hont Ontology 会话独立于 H 管理员会话', () => {
+  const s = mk()
+  const fresh = s.issueOntologyCookie()
+  assert.equal(s.verifyOntologyCookie(asHeader(fresh)), true)
+  assert.equal(s.verifyAdminCookie(asHeader(fresh)), false, 'Ontology Cookie 不能冒充管理员')
+  assert.match(fresh, /^hont=/)
+  assert.match(fresh, /Path=\/admin/)
+  assert.equal(s.renewOntologyCookie(asHeader(fresh)), null, '刚签的不续')
+  const old = s.issueOntologyCookie(60_000)
+  const renewed = s.renewOntologyCookie(asHeader(old))
+  assert.ok(renewed, '老 hont 必须续')
+  assert.match(renewed, /Max-Age=604800/)
+  assert.equal(s.verifyOntologyCookie(asHeader(renewed)), true)
+  const admin = s.issueAdminCookie()
+  assert.equal(s.verifyOntologyCookie(asHeader(admin)), false, '管理员 Cookie 不伪装成 hont')
 })

@@ -5,16 +5,18 @@ import test from 'node:test'
 const scriptUrl = new URL('./deploy-company-ontology-control-plane.sh', import.meta.url)
 const acceptanceUrl = new URL('./company-ontology-whitebox-acceptance.js', import.meta.url)
 
-test('Task 6-R 发布脚本允许 h-control 穿透暂存目录且不暴露密码文件', async () => {
+test('发布脚本仅接收 Ontology 独立密码文件且不复用 H 管理员凭据', async () => {
   const source = await readFile(scriptUrl, 'utf8')
-  assert.match(source, /^CURRENT_VERSION=\$\{H_CONTROL_CURRENT_VERSION:-v1\.58\.1\}$/m)
+  assert.match(source, /^CURRENT_VERSION=\$\{H_CONTROL_CURRENT_VERSION:-v1\.64\.0\}$/m)
   assert.match(source, /^TARGET_VERSION=\$\{H_CONTROL_TARGET_VERSION:-\}$/m)
   assert.match(source, /docs\/rollbacks\/2026-08-10-release-provenance-guard-v1570\.md/)
   assert.match(source, /docs\/rollbacks\/2026-08-10-h-control-v1582-release\.md/)
   assert.match(source, /chown root:h-control "\$staging_root"/)
   assert.match(source, /chmod 750 "\$staging_root"/)
-  assert.match(source, /secret_file=\$staging_root\/admin-password/)
-  assert.match(source, /scp -q "\$secret_file" "\$HOST:\$remote_dir\/admin-password"/)
+  assert.match(source, /^ONTOLOGY_PASSWORD_FILE=\$\{H_COMPANY_ONTOLOGY_PASSWORD_FILE:-\}$/m)
+  assert.doesNotMatch(source, /H_ADMIN_PASSWORD_RTF/)
+  assert.match(source, /secret_file=\$staging_root\/ontology-password/)
+  assert.match(source, /scp -q "\$secret_file" "\$HOST:\$remote_dir\/ontology-password"/)
   assert.match(source, /cd '\$staging_app' && node --test/)
   assert.match(source, /H_CONTROL_SUBTREE_TEST=1 node --test test\/\*\.test\.mjs/)
 })
@@ -49,6 +51,25 @@ test('预变更失败必须清理临时密码，覆盖生产文件后才切换�
   assert.ok(backupEnv > stagingTests && backupEnv < rollbackTrap)
   assert.ok(rollbackTrap > backupEnv && rollbackTrap < firstMutation)
   assert.match(source, /preflight_cleanup\(\)[\s\S]*cleanup_secret/)
+})
+
+test('发布只更新 COMPANY_ONTOLOGY_PASSWORD 并断言 ADMIN_PASSWORD 未改变', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  assert.match(source, /line\.startsWith\('COMPANY_ONTOLOGY_PASSWORD='\)/)
+  assert.match(source, /return `COMPANY_ONTOLOGY_PASSWORD=\$\{encoded\}`/)
+  assert.doesNotMatch(source, /return `ADMIN_PASSWORD=\$\{encoded\}`/)
+  assert.match(source, /admin_password_before=\$\(grep '\^ADMIN_PASSWORD='/)
+  assert.match(source, /\[ "\$admin_password_after" = "\$admin_password_before" \]/)
+  assert.doesNotMatch(source, /kidsbench-admin-password/)
+})
+
+test('生产验收覆盖 Ontology 正向访问与 H 管理面反向隔离', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  assert.match(source, /admin\/company-ontology\/login/)
+  assert.match(source, /grep -q \$'\\thont\\t'/)
+  assert.match(source, /admin\/api\/company-ontology\/approvals/)
+  assert.match(source, /admin\/api\/runtime/)
+  assert.match(source, /\[ "\$h_admin_code" = 401 \]/)
 })
 
 test('正式重启与回滚均先归零 systemd 自动重启计数', async () => {

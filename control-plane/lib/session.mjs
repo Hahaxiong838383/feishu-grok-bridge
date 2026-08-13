@@ -282,6 +282,44 @@ export function createSessions({ secret, baseUrl }) {
     return issueAdminCookie()
   }
 
+  // Company Ontology 独立会话。它只证明调用者通过了 Ontology 入口密码，
+  // 路由层仍必须只放行 Ontology 页面和专属 API，绝不能提升成 H 管理员。
+  const ONTOLOGY_COOKIE = 'hont'
+  const ONTOLOGY_TTL_MS = 7 * 24 * 60 * 60 * 1000
+  function issueOntologyCookie(ttlMs = ONTOLOGY_TTL_MS) {
+    const exp = Date.now() + ttlMs
+    const payload = Buffer.from(`ontology.${exp}`).toString('base64url')
+    const value = `${payload}.${sign(payload)}`
+    return (
+      `${ONTOLOGY_COOKIE}=${value}; Path=/admin; Max-Age=${Math.floor(ttlMs / 1000)}; ` +
+      'HttpOnly; Secure; SameSite=Lax'
+    )
+  }
+  function parseOntologyCookie(cookieHeader) {
+    const m = String(cookieHeader || '').match(
+      new RegExp(`(?:^|;\\s*)${ONTOLOGY_COOKIE}=([^;]+)`),
+    )
+    if (!m) return 0
+    const [payload, mac] = m[1].split('.')
+    if (!payload || !mac) return 0
+    const a = Buffer.from(mac)
+    const b = Buffer.from(sign(payload))
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return 0
+    const raw = Buffer.from(payload, 'base64url').toString('utf8')
+    if (!raw.startsWith('ontology.')) return 0
+    const exp = Number(raw.slice('ontology.'.length))
+    return Number.isFinite(exp) && exp > Date.now() ? exp : 0
+  }
+  function verifyOntologyCookie(cookieHeader) {
+    return parseOntologyCookie(cookieHeader) > 0
+  }
+  function renewOntologyCookie(cookieHeader) {
+    const exp = parseOntologyCookie(cookieHeader)
+    if (!exp) return null
+    if (exp - Date.now() > ONTOLOGY_TTL_MS - RENEW_AFTER_MS) return null
+    return issueOntologyCookie()
+  }
+
   return {
     issueMagicLink,
     consumeMagicLink,
@@ -298,5 +336,8 @@ export function createSessions({ secret, baseUrl }) {
     verifyAuthzState,
     issueAdminCookie,
     verifyAdminCookie,
+    renewOntologyCookie,
+    issueOntologyCookie,
+    verifyOntologyCookie,
   }
 }

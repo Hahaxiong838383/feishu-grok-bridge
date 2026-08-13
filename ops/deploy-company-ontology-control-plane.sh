@@ -6,10 +6,10 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST=${H_CONTROL_HOST:-aliyun-hk}
 REQUIRED_BASE_COMMIT=e113f5dc95f835158d268bb4befcc78bc4bb111d
 SOURCE_COMMIT=${H_CONTROL_SOURCE_COMMIT:-}
-CURRENT_VERSION=${H_CONTROL_CURRENT_VERSION:-v1.58.1}
+CURRENT_VERSION=${H_CONTROL_CURRENT_VERSION:-v1.64.0}
 TARGET_VERSION=${H_CONTROL_TARGET_VERSION:-}
 PUBLIC_BASE_URL=${H_CONTROL_PUBLIC_BASE_URL:-https://ai.kidshub.cn}
-PASSWORD_RTF=${H_ADMIN_PASSWORD_RTF:-}
+ONTOLOGY_PASSWORD_FILE=${H_COMPANY_ONTOLOGY_PASSWORD_FILE:-}
 MODE=${1:-check}
 
 TARGET_FILES=()
@@ -75,37 +75,28 @@ prepare_release_metadata() {
   [ "${#PROVENANCE_FILES[@]}" -le 256 ] || die 'release runtime file list exceeds provenance schema limit'
 }
 
-require_password_source() {
-  [ -n "$PASSWORD_RTF" ] || die 'H_ADMIN_PASSWORD_RTF is required'
-  [ -f "$PASSWORD_RTF" ] || die 'administrator password source file is missing'
-  command -v textutil >/dev/null || die 'textutil is required to read the RTF password source'
+require_ontology_password_source() {
+  [ -n "$ONTOLOGY_PASSWORD_FILE" ] || die 'H_COMPANY_ONTOLOGY_PASSWORD_FILE is required'
+  [ -f "$ONTOLOGY_PASSWORD_FILE" ] || die 'Ontology password source file is missing'
 }
 
-extract_password() {
+extract_ontology_password() {
   local destination=$1
-  require_password_source
-  textutil -convert txt -stdout "$PASSWORD_RTF" | perl -CS -Mutf8 -e '
-    use strict;
-    use warnings;
-    local $/;
-    my $raw = <STDIN> // q{};
-    $raw =~ s/\r//g;
-    my @lines = grep { /\S/ } map { s/^\s+|\s+$//gr } split /\n/, $raw;
-    my @candidates = grep {
-      length($_) >= 20
-        && /[A-Za-z]/
-        && /[0-9]/
-        && /[^A-Za-z0-9]/
-        && !/\s/
-    } @lines;
-    die "administrator password source is ambiguous\n" unless @candidates == 1;
-    print $candidates[0];
-  ' >"$destination"
+  require_ontology_password_source
+  node - "$ONTOLOGY_PASSWORD_FILE" "$destination" <<'NODE'
+const fs = require('node:fs')
+const [source, destination] = process.argv.slice(2)
+const password = fs.readFileSync(source, 'utf8')
+if (password.length < 20 || password.length > 256 || /[\r\n]/.test(password)) {
+  throw new Error('invalid Ontology password source')
+}
+fs.writeFileSync(destination, password, { mode: 0o600 })
+NODE
   chmod 600 "$destination"
   local length
   length=$(wc -c <"$destination" | tr -d ' ')
-  [ "$length" -ge 20 ] || die 'administrator password candidate is too short'
-  printf 'password_source=validated candidate_length=%s\n' "$length"
+  [ "$length" -ge 20 ] || die 'Ontology password candidate is too short'
+  printf 'ontology_password_source=validated candidate_length=%s\n' "$length"
 }
 
 check_local_release() {
@@ -145,17 +136,18 @@ check_public_baseline() {
   health=$(curl -fsS --max-time 12 "$PUBLIC_BASE_URL/healthz")
   printf '%s' "$health" | grep -q "\"version\":\"$CURRENT_VERSION\"" || die 'public health version does not match the expected baseline'
   admin_code=$(curl -sS --max-time 12 -o /dev/null -w '%{http_code}' "$PUBLIC_BASE_URL/admin/company-ontology")
-  [ "$admin_code" = 302 ] || die 'unauthenticated admin route no longer redirects to authentication'
-  printf 'public_baseline=validated health=200 unauthenticated_admin=302\n'
+  { [ "$admin_code" = 302 ] || [ "$admin_code" = 200 ]; } \
+    || die 'unauthenticated Ontology route is unavailable'
+  printf 'public_baseline=validated health=200 unauthenticated_ontology=%s\n' "$admin_code"
 }
 
 run_check() (
   local secret_file archive
-  secret_file=$(mktemp /tmp/h-control-admin-password.XXXXXX)
+  secret_file=$(mktemp /tmp/h-control-ontology-password.XXXXXX)
   archive=$(mktemp /tmp/h-control-release.XXXXXX.tar.gz)
   trap 'rm -f "$secret_file" "$archive"' EXIT HUP INT TERM
   check_local_release
-  extract_password "$secret_file"
+  extract_ontology_password "$secret_file"
   check_remote_baseline
   check_public_baseline
   git -C "$REPO_ROOT" archive --format=tar.gz -o "$archive" "$SOURCE_COMMIT:control-plane"
@@ -175,17 +167,17 @@ run_apply() {
   run_id=$(date +%Y%m%d-%H%M%S)-h-control-${TARGET_VERSION#v}
   work_dir=$(mktemp -d /tmp/h-control-release.XXXXXX)
   archive=$work_dir/control-plane.tar.gz
-  secret_file=$work_dir/admin-password
+  secret_file=$work_dir/ontology-password
   remote_dir=/srv/h-control/staging/$run_id
   printf -v cleanup_command 'rm -rf -- %q' "$work_dir"
   trap "$cleanup_command" EXIT
   trap "$cleanup_command; exit 130" HUP INT TERM
 
-  extract_password "$secret_file" >/dev/null
+  extract_ontology_password "$secret_file" >/dev/null
   git -C "$REPO_ROOT" archive --format=tar.gz -o "$archive" "$SOURCE_COMMIT:control-plane"
   ssh "$HOST" "install -d -m 700 '$remote_dir'"
   scp -q "$archive" "$HOST:$remote_dir/control-plane.tar.gz"
-  scp -q "$secret_file" "$HOST:$remote_dir/admin-password"
+  scp -q "$secret_file" "$HOST:$remote_dir/ontology-password"
 
   ssh "$HOST" bash -s -- \
     "$run_id" "$CURRENT_VERSION" "$TARGET_VERSION" "$PUBLIC_BASE_URL" "$SOURCE_COMMIT" "${#TARGET_FILES[@]}" \
@@ -201,7 +193,8 @@ shift 6
 app_root=/srv/h-control/app
 staging_root=/srv/h-control/staging/$run_id
 staging_app=$staging_root/app
-secret_file=$staging_root/admin-password
+secret_file=$staging_root/ontology-password
+cookie_file=$staging_root/ontology-cookie.jar
 backup_root=/srv/h-control/backups/$run_id
 target_files=()
 for ((index=0; index<target_count; index+=1)); do
@@ -213,6 +206,7 @@ provenance_files=("$@")
 [ "${#provenance_files[@]}" -gt 0 ]
 
 cleanup_secret() {
+  rm -f "$cookie_file"
   if [ -f "$secret_file" ]; then
     if command -v shred >/dev/null 2>&1; then
       shred -u "$secret_file"
@@ -316,30 +310,31 @@ for relative in "${target_files[@]}"; do
   install -D -o h-control -g h-control -m 644 "$staging_app/$relative" "$app_root/$relative"
 done
 
+admin_password_before=$(grep '^ADMIN_PASSWORD=' /srv/h-control/.env || true)
 node - "$secret_file" <<'NODE'
 const fs = require('node:fs')
 const secretFile = process.argv[2]
 const envFile = '/srv/h-control/.env'
 const password = fs.readFileSync(secretFile, 'utf8')
-if (password.length < 20 || /[\r\n]/.test(password)) throw new Error('invalid administrator password candidate')
+if (password.length < 20 || password.length > 256 || /[\r\n]/.test(password)) throw new Error('invalid Ontology password candidate')
 const raw = fs.readFileSync(envFile, 'utf8')
-const encoded = ((password.startsWith('"') && password.endsWith('"')) || (password.startsWith("'") && password.endsWith("'")))
-  ? `"${password}"`
-  : password
+const encoded = JSON.stringify(password)
 const lines = raw.split('\n')
 let replaced = false
 const next = lines.map((line) => {
-  if (!line.startsWith('ADMIN_PASSWORD=')) return line
+  if (!line.startsWith('COMPANY_ONTOLOGY_PASSWORD=')) return line
   replaced = true
-  return `ADMIN_PASSWORD=${encoded}`
+  return `COMPANY_ONTOLOGY_PASSWORD=${encoded}`
 })
-if (!replaced) next.push(`ADMIN_PASSWORD=${encoded}`)
+if (!replaced) next.push(`COMPANY_ONTOLOGY_PASSWORD=${encoded}`)
 fs.writeFileSync(`${envFile}.next`, next.join('\n'), { mode: 0o600 })
 NODE
 chown h-control:h-control /srv/h-control/.env.next
 chmod 600 /srv/h-control/.env.next
 mv /srv/h-control/.env.next /srv/h-control/.env
 sudo -u h-control test -r /srv/h-control/.env
+admin_password_after=$(grep '^ADMIN_PASSWORD=' /srv/h-control/.env || true)
+[ "$admin_password_after" = "$admin_password_before" ]
 
 systemctl reset-failed h-control
 systemctl restart h-control
@@ -367,11 +362,22 @@ curl -fsS --max-time 12 "$public_base_url/healthz" \
     if (health.version!==version || health.release?.state!=="in_sync" || health.release?.sourceCommit!==sourceCommit || health.release?.fileSetHash!==fileSetHash || health.release?.mismatchCount!==0) process.exit(1)
   ' "$target_version" "$source_commit" "$expected_file_set_hash"
 login_code=$(node -e 'const fs=require("node:fs");process.stdout.write(JSON.stringify({password:fs.readFileSync(process.argv[1],"utf8")}))' "$secret_file" \
+  | curl -sS --max-time 12 -c "$cookie_file" -o /dev/null -w '%{http_code}' \
+      -H 'Content-Type: application/json' \
+      --data-binary @- \
+      "$public_base_url/admin/company-ontology/login")
+[ "$login_code" = 200 ]
+grep -q $'\thont\t' "$cookie_file"
+[ "$(curl -sS --max-time 12 -b "$cookie_file" -o /dev/null -w '%{http_code}' "$public_base_url/admin/company-ontology#architecture")" = 200 ]
+[ "$(curl -sS --max-time 12 -b "$cookie_file" -o /dev/null -w '%{http_code}' "$public_base_url/admin/api/company-ontology")" = 200 ]
+[ "$(curl -sS --max-time 12 -b "$cookie_file" -o /dev/null -w '%{http_code}' "$public_base_url/admin/api/company-ontology/approvals")" = 200 ]
+[ "$(curl -sS --max-time 12 -b "$cookie_file" -o /dev/null -w '%{http_code}' "$public_base_url/admin/api/runtime")" = 401 ]
+h_admin_code=$(node -e 'const fs=require("node:fs");process.stdout.write(JSON.stringify({password:fs.readFileSync(process.argv[1],"utf8")}))' "$secret_file" \
   | curl -sS --max-time 12 -o /dev/null -w '%{http_code}' \
       -H 'Content-Type: application/json' \
       --data-binary @- \
       "$public_base_url/admin/login")
-[ "$login_code" = 200 ]
+[ "$h_admin_code" = 401 ]
 
 cleanup_secret
 trap - EXIT HUP INT TERM
@@ -379,11 +385,6 @@ printf 'deployment=passed version=%s source_commit=%s file_set_hash=%s backup=%s
   "$target_version" "$source_commit" "$expected_file_set_hash" "$backup_root"
 REMOTE
 
-  local password
-  password=$(cat "$secret_file")
-  security add-generic-password -a "$USER" -s kidsbench-admin-password -w "$password" -U >/dev/null
-  unset password
-  printf 'keychain=updated service=kidsbench-admin-password\n'
   printf 'production_change=completed version=%s approval_reference=%s\n' "$TARGET_VERSION" "$H_CONTROL_APPROVAL_REFERENCE"
 }
 

@@ -37,6 +37,7 @@ import { createFlows } from './lib/flows.mjs'
 import {
   adminLoginPage,
   adminPage,
+  companyOntologyLoginPage,
   dashboardPage,
   errorPage,
   landingPage,
@@ -509,6 +510,7 @@ async function main() {
   const SERVICE_TOKEN = process.env.SERVICE_TOKEN || ''
   const SESSION_SECRET = process.env.SESSION_SECRET || ''
   const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || ''
+  const COMPANY_ONTOLOGY_PASSWORD = process.env.COMPANY_ONTOLOGY_PASSWORD || ''
   if (!SERVICE_TOKEN || SERVICE_TOKEN.length < 32) {
     console.error('[fatal] SERVICE_TOKEN missing/short (need >=32 chars) — set it in .env')
     process.exit(2)
@@ -2599,10 +2601,31 @@ async function main() {
             Location: '/admin',
           })
         }
+        if (req.method === 'POST' && p === '/admin/company-ontology/login') {
+          const body = await readBody(req)
+          if (!COMPANY_ONTOLOGY_PASSWORD || body.password !== COMPANY_ONTOLOGY_PASSWORD) {
+            return json(res, 401, { ok: false, error: '密码错误' })
+          }
+          res.writeHead(200, {
+            'Set-Cookie': sessions.issueOntologyCookie(),
+            'Content-Type': 'application/json; charset=utf-8',
+          })
+          return res.end(JSON.stringify({ ok: true }))
+        }
+        if (req.method === 'GET' && p === '/admin/company-ontology/logout') {
+          return html(res, 302, '', {
+            'Set-Cookie': 'hont=; Path=/admin; Max-Age=0; HttpOnly; Secure; SameSite=Lax',
+            Location: '/admin/company-ontology',
+          })
+        }
         const isAdmin = sessions.verifyAdminCookie(req.headers.cookie)
+        const isOntology = isAdmin || sessions.verifyOntologyCookie(req.headers.cookie)
         // F5.4 滑动续期：活跃管理员不再隔天被踢（原 12h 硬过期）
         if (isAdmin) {
           const renewed = sessions.renewAdminCookie(req.headers.cookie)
+          if (renewed) res.setHeader('Set-Cookie', renewed)
+        } else if (isOntology) {
+          const renewed = sessions.renewOntologyCookie(req.headers.cookie)
           if (renewed) res.setHeader('Set-Cookie', renewed)
         }
         if (req.method === 'GET' && p === '/admin') {
@@ -2652,14 +2675,17 @@ async function main() {
           }))
         }
         if (req.method === 'GET' && p === '/admin/company-ontology') {
-          if (!isAdmin) return html(res, 302, '', { Location: '/admin' })
-          return html(res, 200, companyOntologyDashboardPage(), {
+          if (!COMPANY_ONTOLOGY_PASSWORD && !isAdmin) {
+            return html(res, 503, errorPage('Ontology 独立入口未启用'))
+          }
+          if (!isOntology) return html(res, 200, companyOntologyLoginPage())
+          return html(res, 200, companyOntologyDashboardPage({ isAdmin }), {
             'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
             'Referrer-Policy': 'no-referrer',
           })
         }
-        if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })
         if (req.method === 'GET' && p === '/admin/api/company-ontology') {
+          if (!isOntology) return json(res, 401, { ok: false, error: 'unauthorized' })
           try {
             const status = await collectCompanyOntologyStatus({
               releaseProvenance: await releaseProvenance.inspect(),
@@ -2671,9 +2697,11 @@ async function main() {
           }
         }
         if (req.method === 'GET' && p === '/admin/api/company-ontology/approvals') {
+          if (!isOntology) return json(res, 401, { ok: false, error: 'unauthorized' })
           return json(res, 200, { ok: true, approvals: companyOntologyApprovals.snapshot() })
         }
         if (req.method === 'POST' && p === '/admin/api/company-ontology/approvals') {
+          if (!isOntology) return json(res, 401, { ok: false, error: 'unauthorized' })
           const body = await readBody(req)
           const action = String(body.action || '')
           try {
@@ -2701,6 +2729,7 @@ async function main() {
             return json(res, 400, { ok: false, error: String(error?.message || 'approval simulation failed').slice(0, 120) })
           }
         }
+        if (!isAdmin) return json(res, 401, { ok: false, error: 'unauthorized' })
         if (req.method === 'GET' && p === '/admin/api/orphans') {
           return json(res, 200, { ok: true, ...(await orphanRecovery.view()) })
         }

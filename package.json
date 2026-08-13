@@ -15,7 +15,7 @@
     "test:accept": "node test/accept-p0-p1.mjs",
     "test:accept:p3": "node test/accept-p3.mjs",
     "test:mini-ab": "node --test test/mini-ab-*.test.mjs",
-    "test:runtime": "node --test test/system-metrics.test.mjs test/runtime-report-wiring.test.mjs control-plane/test/architecture-snapshot.test.mjs control-plane/test/architecture-routing.test.mjs control-plane/test/architecture-drift.test.mjs control-plane/test/architecture-history-store.test.mjs control-plane/test/runtime-metrics-store.test.mjs control-plane/test/runtime-endpoints.test.mjs",
+    "test:runtime": "node --test test/system-metrics.test.mjs test/runtime-report-wiring.test.mjs control-plane/test/architecture-snapshot.test.mjs control-plane/test/architecture-routing.test.mjs control-plane/test/architecture-drift.test.mjs control-plane/test/architecture-history-store.test.mjs control-plane/test/runtime-metrics-store.test.mjs control-plane/test/runtime-endpoints.test.mjs control-plane/test/company-ontology-auth-routes.test.mjs",
     "test:all": "node test/p0-p1.test.mjs && node test/p2.test.mjs && node test/p3.test.mjs && node test/accept-p0-p1.mjs && node test/accept-p3.mjs",
     "evolve": "node scripts/evolve/run-evolve.mjs",
     "evolve:mine": "node scripts/evolve/mine-friction.mjs",

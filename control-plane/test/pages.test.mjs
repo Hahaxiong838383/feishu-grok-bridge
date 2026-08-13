@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto'
 import {
   adminLoginPage,
   adminPage,
+  companyOntologyLoginPage,
   dashboardPage,
   errorPage,
   landingPage,
@@ -109,9 +110,19 @@ const ALL = [
   ['dashboardPage', DASH],
   ['registerPage', registerPage('tok', {})],
   ['adminLoginPage', adminLoginPage()],
+  ['companyOntologyLoginPage', companyOntologyLoginPage()],
   ['landingPage', landingPage()],
   ['errorPage', errorPage('链接无效')],
 ]
+
+test('Ontology 独立登录页只提交专属登录端点并进入架构页', () => {
+  const page = companyOntologyLoginPage()
+  assert.match(page, /公司 AI Ontology 登录/)
+  assert.match(page, /Ontology 独立访问密码/)
+  assert.match(page, /fetch\('\/admin\/company-ontology\/login'/)
+  assert.match(page, /location\.href='\/admin\/company-ontology#architecture'/)
+  assert.doesNotMatch(page, /fetch\('\/admin\/login'/)
+})
 
 test('每个页面的每个 <script> 块都能解析（模板字符串拼装最容易在这里静默炸）', () => {
   for (const [name, html] of ALL) {
