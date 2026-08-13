@@ -7,7 +7,9 @@ HOST=${H_CONTROL_HOST:-aliyun-hk}
 PUBLIC_BASE_URL=${H_CONTROL_PUBLIC_BASE_URL:-https://ai.kidshub.cn}
 SOURCE_COMMIT=${H_CONTROL_SOURCE_COMMIT:-}
 TOOL_COMMIT=${H_CONTROL_TOOL_COMMIT:-HEAD}
-EXPECTED_VERSION=${H_CONTROL_EXPECTED_VERSION:-v1.58.1}
+# 默认值从仓库 version.mjs 现取，不钉死字面量：钉死的版本号会随每次发版腐烂，
+# 而它腐烂时的表现是「跑起来了但校验的是上上个版本」，不会报错。
+EXPECTED_VERSION=${H_CONTROL_EXPECTED_VERSION:-$(sed -n "s/^export const H_VERSION = '\([^']*\)'/\1/p" "$REPO_ROOT/control-plane/lib/version.mjs" 2>/dev/null)}
 MODE=${1:-check}
 
 LOCAL_TOOL_FILES=(
@@ -152,7 +154,7 @@ run_check() (
   validate_commits
   node --test ops/test-attest-current-h-control-release.mjs >/dev/null
   node --test control-plane/test/runtime-release-provenance.test.mjs >/dev/null
-  release_id=$(date +%Y%m%d-%H%M%S)-adopt-v1581
+  release_id=$(date +%Y%m%d-%H%M%S)-h-control-$EXPECTED_VERSION
   manifest=$(build_manifest "$work_dir" "$release_id")
   check_remote_files "$manifest"
   check_public_health
@@ -170,7 +172,7 @@ run_attest() {
   trap "$cleanup_command" EXIT
   trap "$cleanup_command; exit 130" HUP INT TERM
   validate_commits >/dev/null
-  release_id=$(date +%Y%m%d-%H%M%S)-adopt-v1581
+  release_id=$(date +%Y%m%d-%H%M%S)-h-control-$EXPECTED_VERSION
   manifest=$(build_manifest "$work_dir" "$release_id")
   check_remote_files "$manifest"
   encoded=$(manifest_base64 "$manifest")
