@@ -7,6 +7,23 @@ const DEFAULT_TTL_MS = 60_000
 const MIN_TTL_MS = 15_000
 const MAX_TTL_MS = 5 * 60_000
 
+// 主动释放的记忆窗口（2026-08-14 假事故卡驱动）。
+//
+// 站点优雅关闭时会 `release()` 掉租约（`lib/app-placement.mjs` 的 stop()），控制面这边
+// 直接 `delete state.leases[appId]`——于是「进程自己说我要停了」和「进程死了/断网了」
+// 在数据上长得一模一样，incident-watcher 只看得到「租约没了」。
+//
+// 它本来靠 instanceId 变化来区分重启，但那道判据在 dev198 上从来没生效过：
+// `.env` 里写死了 `H_INSTANCE_ID=dev198-primary`，而 `bridge.mjs` 是
+// `process.env.H_INSTANCE_ID || <含 pid 的表达式>`——env 优先，含 pid 那支永远不执行，
+// 重启前后 instanceId 一模一样。于是每次部署都给用户推一张「服务已恢复」假卡。
+// （2026-08-13 09:56 与 2026-08-14 14:04 两次实证，后者是修复过程中自己触发的。）
+//
+// 所以把「这是主动释放」这个**控制面本来就知道、只是没记下来**的事实落盘。
+// 只留 10 分钟：它唯一的用途是回答「刚刚那次租约消失是不是计划内」，
+// 超过这个尺度的重启无论如何都该通报——用户确实掉线那么久了。
+const RELEASE_MEMORY_MS = 10 * 60_000
+
 function clean(value) {
   return String(value || '').trim()
 }
@@ -21,7 +38,7 @@ function boundedTtl(value) {
 }
 
 export function createAppPlacementStore(file, { now = () => Date.now(), log = () => {} } = {}) {
-  let state = { v: 1, leases: {} }
+  let state = { v: 1, leases: {}, releases: {} }
 
   async function load() {
     return withFileMutationQueue(file, async () => {
@@ -30,6 +47,9 @@ export function createAppPlacementStore(file, { now = () => Date.now(), log = ()
         state = {
           v: 1,
           leases: parsed?.leases && typeof parsed.leases === 'object' ? parsed.leases : {},
+          // 旧文件没有这个字段，缺省成空对象——升级时不需要迁移，也不会因为
+          // 读到 undefined 让 release 留痕那段炸掉。
+          releases: parsed?.releases && typeof parsed.releases === 'object' ? parsed.releases : {},
         }
       } catch (error) {
         if (error?.code !== 'ENOENT') throw error
@@ -65,6 +85,21 @@ export function createAppPlacementStore(file, { now = () => Date.now(), log = ()
     for (const [appId, lease] of Object.entries(state.leases)) {
       if (!lease?.expiresAt || Date.parse(lease.expiresAt) <= t) {
         delete state.leases[appId]
+        changed = true
+      }
+    }
+    return changed
+  }
+
+  // 和 purgeExpiredUnlocked 分开：租约过期是「时间到了，别人可以抢了」，
+  // 这里是「那条主动释放的记忆过期了」。两者窗口不同、语义不同，合并会互相牵制。
+  function purgeStaleReleasesUnlocked() {
+    const t = now()
+    let changed = false
+    for (const [appId, at] of Object.entries(state.releases || {})) {
+      const ts = Date.parse(at || '')
+      if (!Number.isFinite(ts) || t - ts > RELEASE_MEMORY_MS) {
+        delete state.releases[appId]
         changed = true
       }
     }
@@ -139,6 +174,12 @@ export function createAppPlacementStore(file, { now = () => Date.now(), log = ()
       const current = state.leases[id]
       if (!current || current.leaseId !== token) return { ok: true, released: false }
       delete state.leases[id]
+      // 只在**真的释放了**这条路径上留痕。上面那个 leaseId 不匹配的分支是
+      // 「你要放的不是当前这把」——那不代表持有者要停机，记下去会把无关的
+      // 陈旧请求也算成计划内停机。
+      state.releases = state.releases || {}
+      state.releases[id] = new Date(now()).toISOString()
+      purgeStaleReleasesUnlocked()
       await saveUnlocked()
       return { ok: true, released: true }
     })
@@ -151,11 +192,16 @@ export function createAppPlacementStore(file, { now = () => Date.now(), log = ()
   }
 
   function snapshot() {
+    // releases 这里**不**做窗口过滤（不像 leases 那样滤掉过期的）：
+    // 过滤在 purgeStaleReleasesUnlocked 里按写入时间做，消费方要拿到原始时间戳
+    // 自己判断「离这次租约消失有多近」。在这儿先滤一道会让消费方看到的
+    // 是「有/没有」而不是「多久之前」，那正是它需要的信息。
     return {
       v: 1,
       leases: Object.values(state.leases)
         .filter((lease) => Date.parse(lease.expiresAt) > now())
         .map((lease) => ({ ...lease })),
+      releases: { ...(state.releases || {}) },
     }
   }
 

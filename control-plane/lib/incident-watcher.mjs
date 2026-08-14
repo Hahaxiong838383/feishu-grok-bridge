@@ -62,7 +62,29 @@ export function resolveIncidentGate(env = process.env) {
 }
 
 const MIN_DOWNTIME_MS = 60_000 // 川哥定：短于此不打扰
-const RESTART_GRACE_MS = 300_000 // instanceId 变了时的通报门槛
+const RESTART_GRACE_MS = 300_000 // 判定为计划内重启时的通报门槛
+
+// 「租约消失前多久之内的主动释放，算作这次消失的原因」（2026-08-14）。
+//
+// 上面 instanceId 那道判据在 dev198 上是死的：`.env` 写死了 H_INSTANCE_ID，
+// 重启前后一模一样，于是每次部署都推一张假的「服务已恢复」。补一道基于
+// **控制面自己观察到的主动 release** 的判据（store 现在会留痕）。
+//
+// 窗口取 90 秒而不是 TICK_MS：站点是逐个 app 调 release 的，十几个 app 排完队
+// 再加上我们最多晚一个 tick 才发现，15 秒太紧会把正常关机判成事故。
+const GRACEFUL_RELEASE_WINDOW_MS = 90_000
+
+// 过半即可，不要求全部：release 那侧是 `.catch(() => {})` 吞错的（见
+// lib/app-placement.mjs 的 stop()），个别 app 释放失败是常态。要求全部命中，
+// 一个失败就会把整次计划内停机翻回「真事故」——那就等于这道判据没加。
+function releasedGracefully(appIds, releases, t) {
+  if (!Array.isArray(appIds) || !appIds.length) return false
+  const hit = appIds.filter((appId) => {
+    const ts = Date.parse(releases?.[appId] || '')
+    return Number.isFinite(ts) && t - ts >= 0 && t - ts <= GRACEFUL_RELEASE_WINDOW_MS
+  }).length
+  return hit * 2 >= appIds.length
+}
 const RECOVER_CONFIRM_TICKS = 2 // 连续几轮健康才认恢复（抖动不算恢复）
 const TICK_MS = 15_000 // 必须明显小于租约 TTL(60s)
 const MAX_PUBLISH_PER_WINDOW = 3 // 频率熔断
@@ -133,15 +155,24 @@ export function createIncidentWatcher({
   async function announce(site, entry, recoveredAt, currentInstanceId) {
     const downtimeMs = recoveredAt - entry.startedAt
     const frozen = Array.isArray(entry.frozenUids) ? entry.frozenUids : []
-    const restarted = Boolean(entry.instanceId) && entry.instanceId !== currentInstanceId
+    // 两道判据取并集，各自覆盖对方的盲区：
+    //   instanceId 变了      → 站点没设 H_INSTANCE_ID，靠含 pid 的默认值识别重启
+    //   租约是被主动释放的    → 站点设了固定 H_INSTANCE_ID（dev198 就是），上一道恒假
+    // 少了后者，dev198 每次部署都推假卡；少了前者，非优雅退出后重启会漏判。
+    const instanceChanged = Boolean(entry.instanceId) && entry.instanceId !== currentInstanceId
+    const graceful = Boolean(entry.gracefulRelease)
+    const restarted = instanceChanged || graceful
 
     if (downtimeMs < MIN_DOWNTIME_MS) {
       log('incident', site, `skip: 中断 ${Math.round(downtimeMs / 1000)}s < 阈值，不打扰`)
       return { published: false, reason: 'too-short', downtimeMs }
     }
     if (restarted && downtimeMs < RESTART_GRACE_MS) {
-      log('incident', site, `skip: instanceId 变了且仅 ${Math.round(downtimeMs / 1000)}s，判为计划内重启`)
-      return { published: false, reason: 'instance-restart', downtimeMs }
+      // 两个原因分开报：排查时「它认出是主动释放」和「它看到 instanceId 变了」
+      // 是完全不同的线索，合成一句话会让人分不清哪道判据在起作用。
+      const why = graceful ? '租约是站点主动释放的' : 'instanceId 变了'
+      log('incident', site, `skip: ${why}且仅 ${Math.round(downtimeMs / 1000)}s，判为计划内重启`)
+      return { published: false, reason: graceful ? 'graceful-restart' : 'instance-restart', downtimeMs }
     }
     if (rateLimited(recoveredAt)) {
       log('incident', site, `skip: 24h 内已发 ${state.publishes.length} 次，熔断`)
@@ -190,7 +221,11 @@ export function createIncidentWatcher({
 
   async function tick() {
     const t = now()
-    const leases = appPlacements?.snapshot?.()?.leases || []
+    // 一次取全：旧版 store（和测试里的假 store）没有 releases 字段，缺省成 {} 即可，
+    // 那种情况下只是退回到原来的 instanceId 单判据，不会报错也不会误判。
+    const placement = appPlacements?.snapshot?.() || {}
+    const leases = placement.leases || []
+    const releases = placement.releases || {}
 
     const bySite = new Map()
     for (const lease of leases) {
@@ -234,6 +269,9 @@ export function createIncidentWatcher({
             entry.frozenUids = []
             entry.frozenAppIds = []
             entry.publishAttempts = 0
+            // 和 frozen* 一起清掉：留着的话，一次计划内重启之后紧跟的**真**事故
+            // 会继承上一次的 true，被当成计划内而静默——正是这道判据最不该错的方向。
+            entry.gracefulRelease = false
           }
         } else if (entry.status !== 'healthy') {
           entry.status = 'healthy'
@@ -254,10 +292,15 @@ export function createIncidentWatcher({
         // 冻结受众：租约已经没了，得靠上一轮的记录。所以健康时每轮都要存 appId 列表。
         entry.frozenAppIds = Array.isArray(entry.lastAppIds) ? [...entry.lastAppIds] : []
         entry.frozenUids = freezeAudience(entry.frozenAppIds)
+        // 和受众一样必须**此刻**冻结：store 只留 10 分钟的释放记忆，等恢复了再去问
+        // 「刚才是不是主动放的」，那条记录可能已经被清掉了——而中断越长越会被清掉，
+        // 恰好在最需要它的场景下失效。
+        entry.gracefulRelease = releasedGracefully(entry.frozenAppIds, releases, t)
         log(
           'incident',
           site,
-          `判定中断 起点=${new Date(entry.startedAt).toISOString()} 冻结受众=${entry.frozenUids.length} 人`,
+          `判定中断 起点=${new Date(entry.startedAt).toISOString()} 冻结受众=${entry.frozenUids.length} 人` +
+            (entry.gracefulRelease ? ' [租约为主动释放，判为计划内]' : ''),
         )
         changed = true
       }

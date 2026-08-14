@@ -29,12 +29,15 @@ function makeWatcher({
 } = {}) {
   let clock = Date.parse('2026-08-08T00:00:00Z')
   let leases = []
+  // null（而不是 {}）表示「这个 store 根本没有 releases 这个字段」——用来复刻
+  // 升级前的旧 store。默认就是 null，所以既有用例走的仍是原来那条路径。
+  let releases = null
   let persisted = stored
   const published = []
   const logs = []
 
   const watcher = createIncidentWatcher({
-    appPlacements: { snapshot: () => ({ leases }) },
+    appPlacements: { snapshot: () => (releases === null ? { leases } : { leases, releases }) },
     listUsers: () => users,
     publish: async (payload) => {
       published.push(payload)
@@ -60,6 +63,9 @@ function makeWatcher({
     },
     setLeases: (list) => {
       leases = list
+    },
+    setReleases: (map) => {
+      releases = map
     },
     base: Date.parse('2026-08-08T00:00:00Z'),
     persistedState: () => persisted,
@@ -358,4 +364,115 @@ test('灰度端到端：只放白名单里的人，同一次事故的其他租�
 
   assert.equal(h.published.length, 1)
   assert.deepEqual(h.published[0].audience.uids, ['u-2'], '灰度收窄没生效，会打扰到名单外的同事')
+})
+
+// ── 主动释放判据（2026-08-14）──────────────────────────────────────────
+//
+// 背景：instanceId 判据在 dev198 上恒假（.env 写死 H_INSTANCE_ID），每次部署都推假卡。
+// 下面所有用例的 instanceId **前后相同**，就是在复刻那台机器的真实形态——
+// 如果拿「instanceId 变了」去构造，测的就不是出问题的那条路径。
+
+/** 走一遍 healthy → 零租约 → 恢复，返回 handle 供断言。downtime 落在 60~300 秒之间。 */
+async function runOutage(h, { releases, appIds = ['app1', 'app2'], recoverAt = 100_000 } = {}) {
+  h.setLeases(appIds.map((id) => lease(id, { renewedAt: h.base })))
+  await h.watcher.tick()
+  h.at(90_000)
+  if (releases !== undefined) h.setReleases(releases)
+  h.setLeases([])
+  await h.watcher.tick()
+  h.at(recoverAt)
+  h.setLeases(appIds.map((id) => lease(id, { renewedAt: h.base + recoverAt })))
+  await h.watcher.tick()
+  h.at(recoverAt + 10_000)
+  await h.watcher.tick()
+  return h
+}
+
+test('租约是站点主动释放的 + 停机不长 → 判为计划内重启，不推假卡', async () => {
+  const h = makeWatcher()
+  await runOutage(h, {
+    releases: {
+      app1: new Date(h.base + 89_500).toISOString(),
+      app2: new Date(h.base + 89_600).toISOString(),
+    },
+  })
+  assert.equal(h.published.length, 0, 'instanceId 没变时，主动释放这道判据是唯一防线，它失效就会推假卡')
+  assert.ok(
+    h.logs.some((l) => l.includes('主动释放')),
+    '要能从日志看出是哪道判据拦下的，否则排查时分不清',
+  )
+})
+
+test('锚：同样时长、同样 instanceId，但租约不是主动释放的 → 必须发（判据不能恒真）', async () => {
+  const h = makeWatcher()
+  await runOutage(h, { releases: {} })
+  assert.equal(h.published.length, 1, '没有任何主动释放记录却被判成计划内 —— 这道判据恒真，等于把真事故全静音了')
+})
+
+test('主动释放的记录太旧（超出 90 秒窗口）→ 不算这次的原因，仍要通报', async () => {
+  const h = makeWatcher()
+  // 上一次部署留下的陈旧记录：判定发生在 base+90s，而它写于 base-5s，相距 95s
+  await runOutage(h, {
+    releases: {
+      app1: new Date(h.base - 5_000).toISOString(),
+      app2: new Date(h.base - 5_000).toISOString(),
+    },
+  })
+  assert.equal(h.published.length, 1, '陈旧的释放记录被当成本次原因，真事故会被永久静音')
+})
+
+test('过半即可：个别 app 释放失败（release 那侧吞错）仍判为计划内', async () => {
+  const h = makeWatcher({
+    users: [
+      { uid: 'u-1', appId: 'app1' },
+      { uid: 'u-2', appId: 'app2' },
+      { uid: 'u-3', appId: 'app3' },
+    ],
+    gate: ['u-1', 'u-2', 'u-3'],
+  })
+  await runOutage(h, {
+    appIds: ['app1', 'app2', 'app3'],
+    releases: { app1: new Date(h.base + 89_500).toISOString(), app2: new Date(h.base + 89_600).toISOString() },
+  })
+  assert.equal(h.published.length, 0, '要求全部命中的话，一个 app 释放失败就会把整次计划内停机翻成事故')
+})
+
+test('计划内重启之后紧跟一次真事故 → 必须发（状态没清干净就会被静音）', async () => {
+  const h = makeWatcher()
+  // 第一轮：主动释放，应当静默
+  await runOutage(h, {
+    releases: {
+      app1: new Date(h.base + 89_500).toISOString(),
+      app2: new Date(h.base + 89_600).toISOString(),
+    },
+  })
+  assert.equal(h.published.length, 0, '前置条件不成立，后面的断言就没意义了')
+
+  // 第二轮：真的断了，没有任何新的释放记录
+  h.setReleases({})
+  h.at(200_000)
+  h.setLeases([])
+  await h.watcher.tick()
+  h.at(320_000)
+  h.setLeases([lease('app1', { renewedAt: h.base + 320_000 }), lease('app2', { renewedAt: h.base + 320_000 })])
+  await h.watcher.tick()
+  h.at(330_000)
+  await h.watcher.tick()
+
+  assert.equal(h.published.length, 1, 'gracefulRelease 残留到下一次中断，真事故被当成计划内静音了')
+})
+
+test('旧 store 没有 releases 字段 → 不崩，退回 instanceId 单判据', async () => {
+  const h = makeWatcher() // setReleases 不调用 = snapshot 里根本没这个字段
+  h.setLeases([lease('app1', { instanceId: 'inst-OLD', renewedAt: h.base })])
+  await h.watcher.tick()
+  h.at(90_000)
+  h.setLeases([])
+  await h.watcher.tick()
+  h.at(100_000)
+  h.setLeases([lease('app1', { instanceId: 'inst-NEW', renewedAt: h.base + 100_000 })])
+  await h.watcher.tick()
+  h.at(110_000)
+  await h.watcher.tick()
+  assert.equal(h.published.length, 0, 'instanceId 那道老判据必须在字段缺失时照常工作')
 })
