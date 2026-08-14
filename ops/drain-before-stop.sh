@@ -20,7 +20,21 @@ INTERVAL="${H_DRAIN_INTERVAL_SEC:-5}"
 LOG="${H_DRAIN_LOG:-$HOME/feishu-grok-bridge/logs/drain.log}"
 PROBE="${H_DRAIN_PROBE:-$HOME/feishu-grok-bridge/ops/inflight-count.py}"
 
-log() { printf '[%s] drain: %s\n' "$(date -Is)" "$*" >> "$LOG"; }
+# 日志落不下去时必须退到 stderr（systemd 会收进 journal），绝不能静默丢：
+# 这个脚本唯一能证明「我真的跑过」的证据就是这行日志。若 H_DRAIN_LOG 指向
+# 不存在的目录（各站点路径不同，默认值只对 dev198 成立），写入失败而脚本
+# 仍 exit 0 —— 停机看起来一切正常，实际无从判断 drain 是否执行过。
+mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+log() {
+  # date -Is 是 GNU 专有，BSD/macOS 会报 invalid argument。生产两站都是 Linux，
+  # 但这脚本会被人在 Air 上试跑，用显式格式两边都对。
+  local ts
+  ts="$(date +%Y-%m-%dT%H:%M:%S%z)"
+  # 重定向失败是 shell 报的错，不受命令级 2>/dev/null 管辖，必须把重定向
+  # 本身包进被抑制的复合命令里，否则每行日志都会多吐一条噪声。
+  { printf '[%s] drain: %s\n' "$ts" "$*" >> "$LOG"; } 2>/dev/null ||
+    printf '[%s] drain(日志写入失败,转 stderr): %s\n' "$ts" "$*" >&2
+}
 
 elapsed=0
 log "开始 drain，上限 ${MAX_WAIT}s"

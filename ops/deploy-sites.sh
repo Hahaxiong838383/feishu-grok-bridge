@@ -160,6 +160,58 @@ REMOTE
   ok "dev198 healthz version=$hv"
 }
 
+# ── Mini 运维脚本漂移检查（2026-08-14）────────────────────────────────
+# /srv/h-platform/ops/ 的三个脚本（停机 drain + 重启闸门）不在任何流程管辖内：
+#   · 不能放 app/ops/ —— Mini 的 /opt/h-platform/app 是 git archive 解出的，
+#     .deploy-meta.json 带 fileCount 与 manifestSha256，塞文件会被
+#     assert/verify-mini-b2-* 判脏
+#   · guest 安装器虽然拿到 STATE_ROOT，但只处理 config/（env 的候选与回滚）
+# 于是仓库改了、dev198 下次部署自动跟上，而 Mini 永远停在安装那天那一版，
+# 且 healthz、体检、监控都不读这个文件 —— 漂移完全隐形。
+#
+# 这里只让漂移**可见**，不做同步：同步要改 guest 安装器并走一次影子割接。
+# 也刻意不改退出码 —— 与本函数其它体检项一致，只报告不判定，避免把一个
+# 「提示级」事实变成挡住部署的硬失败。
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+check_mini_ops_drift() {
+  local drift=0 f want have
+  echo "  ── /srv/h-platform/ops/ 运维脚本一致性（不在部署流程内，需人工同步）──"
+  for f in drain-before-stop.sh inflight-count.py safe-restart.sh; do
+    if [ ! -f "$REPO_ROOT/ops/$f" ]; then
+      echo "    ⚠️  ops/$f：仓库里没有这个文件"
+      drift=1
+      continue
+    fi
+    want="$(sha256_of "$REPO_ROOT/ops/$f")"
+    # 内层不带引号，两层嵌套内可直接串（见文件头的引号教训）
+    have="$(ssh "$MINI_HOST" "$MINI_LIMACTL shell $MINI_INSTANCE sha256sum /srv/h-platform/ops/$f" 2>/dev/null | cut -d' ' -f1 || true)"
+    if [ -z "$have" ]; then
+      echo "    ⚠️  ops/$f：Mini 上不存在或读不到"
+      drift=1
+    elif [ "$want" != "$have" ]; then
+      echo "    ⚠️  ops/$f：与仓库不一致（仓库 ${want:0:12} ≠ Mini ${have:0:12}）"
+      drift=1
+    # 只比 hash 会漏掉可执行位：内容一模一样但被 chmod -x 之后，hash 照样相等、
+    # 检查照样绿，而 ExecStop 直接失败。判据必须覆盖「能不能跑」而不只是「是不是同一份」。
+    elif [ "${f##*.}" = "sh" ] &&
+         ! ssh "$MINI_HOST" "$MINI_LIMACTL shell $MINI_INSTANCE test -x /srv/h-platform/ops/$f" 2>/dev/null; then
+      echo "    ⚠️  ops/$f：内容一致但缺可执行位（ExecStop 会失败）→ chmod +x 修复"
+      drift=1
+    else
+      echo "    ✅ ops/$f 一致（${want:0:12}）"
+    fi
+  done
+  if [ "$drift" != 0 ]; then
+    echo "    → 已漂移。同步命令（Air 上执行）："
+    echo "      scp ops/{drain-before-stop.sh,inflight-count.py,safe-restart.sh} $MINI_HOST:/tmp/"
+    echo "      ssh $MINI_HOST 'for f in drain-before-stop.sh inflight-count.py safe-restart.sh; do $MINI_LIMACTL copy /tmp/\$f $MINI_INSTANCE:/srv/h-platform/ops/\$f; done'"
+  fi
+}
+
 # ══════════════════════════ Mini ══════════════════════════
 deploy_mini() {
   step "Mini B2（Lima VM · systemd --user）"
@@ -172,6 +224,7 @@ deploy_mini() {
     local native
     native="$(meta_commit "$MINI_HOST" "$MINI_NATIVE_DIR" 2>/dev/null | cut -c1-12 || true)"
     echo "  遗留源码树 $MINI_NATIVE_DIR meta: ${native:-（读不到）}（B1 残留，不参与判定）"
+    check_mini_ops_drift
     return 0
   fi
 
