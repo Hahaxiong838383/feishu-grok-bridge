@@ -237,6 +237,86 @@ test('上下文窗口 · 模型名里的引号被转义（否则能撬开 TOML �
   assert.match(await h2.read(), /\[model\."ccsub2\/gpt-5\.4"\]/)
 })
 
+// ── 2026-08-15 owner 真机事故回归 ────────────────────────────────────────
+//
+// 手写的 `[model."x"]` 段 + 平台追加的同名托管块 = TOML 重复表，grok 每次启动
+// `Failed to load config: TOML parse error ... duplicate key` exit 1，owner Bot
+// 整个不能干活。潜伏 6 天才发作：owner 走 device 模式时调用方根本不进这个函数，
+// 绑上自定义端点的第一个任务才写下托管块、当场撞上。
+//
+// 判据只能是「有没有重复表」，不能是「长得对不对」——事故当天手写段和托管块
+// **逐字节相同**，看内容一点异常都没有，坏的是「同名声明了两次」这件事本身。
+// 仓里没有 TOML 解析器依赖，所以下面这个检测器是手写的；手写判据必须自证有
+// 区分力，否则断言会因为「什么都没检出」而恒绿。
+
+/** 返回重复出现的 table 名。`[[x]]` 是 array-of-table，重复合法，必须排除。 */
+function duplicateTables(text) {
+  const seen = new Set()
+  const dups = []
+  for (const line of text.split('\n')) {
+    const m = /^\s*\[([^[\]].*?)\]\s*$/.exec(line.replace(/#.*$/, '').trimEnd())
+    if (!m) continue
+    const name = m[1].trim()
+    if (seen.has(name)) dups.push(name)
+    else seen.add(name)
+  }
+  return dups
+}
+
+/** 事故现场：8/9 手工加进 owner ~/.grok/config.toml 的两段，无哨兵。 */
+const HAND_PATCHED = `${USER_CONFIG}
+[model."grok-4.5"]
+env_key = "XAI_API_KEY"
+context_window = 500000
+
+[model."grok-4.6"]
+env_key = "XAI_API_KEY"
+context_window = 500000
+`
+
+test('重复表检测器本身有区分力（负向锚，不然下面的断言恒绿）', () => {
+  // 事故当天磁盘上的真实形态：手写段 + 追加的同名托管块
+  const crashed = `${HAND_PATCHED}
+# >>> h-platform managed: endpoint context window
+[model."grok-4.6"]
+env_key = "XAI_API_KEY"
+context_window = 500000
+# <<< h-platform managed
+`
+  assert.deepEqual(duplicateTables(crashed), ['model."grok-4.6"'], '检测器必须能抓出事故样本')
+  // 正常配置不许误报；[[marketplace.sources]] 这种 array-of-table 重复是合法的
+  assert.deepEqual(duplicateTables(`${USER_CONFIG}\n[[a.b]]\nx = 1\n\n[[a.b]]\nx = 2\n`), [])
+})
+
+test('哨兵外的手写同名段必须让路（否则整个 grok home 报废）', async () => {
+  const h = await makeGrokHome(HAND_PATCHED)
+  const r = await ensureGrokEndpointModelConfig(h.spec, { model: 'grok-4.6', contextWindow: 500000 })
+  assert.equal(r.wrote, true)
+  const out = await h.read()
+  assert.deepEqual(duplicateTables(out), [], '写完不许留下任何重复表')
+  assert.equal((out.match(/\[model\."grok-4\.6"\]/g) || []).length, 1, 'grok-4.6 只许剩托管块那一段')
+  assert.match(out, /env_key = "XAI_API_KEY"/)
+  // 只删同名那个：用户为别的模型手写的段不碰
+  assert.match(out, /\[model\."grok-4\.5"\]/, '不同名的手写段不该被顺手清掉')
+  // 用户其它段一字不动
+  assert.match(out, /screen_mode = "minimal"/)
+  assert.match(out, /\[models\]\ndefault = "grok-4\.5"/)
+})
+
+test('换到那个曾经没撞的模型，同样不许撞（今天没炸 ≠ 安全）', async () => {
+  // owner 那段 grok-4.5 今天纯属没被选中。切过去就是同一颗雷。
+  const h = await makeGrokHome(HAND_PATCHED)
+  await ensureGrokEndpointModelConfig(h.spec, { model: 'grok-4.5', contextWindow: 262144 })
+  const out = await h.read()
+  assert.deepEqual(duplicateTables(out), [])
+  assert.equal((out.match(/\[model\."grok-4\.5"\]/g) || []).length, 1)
+  assert.match(out, /context_window = 262144/)
+  // 两段手写的窗口值都是 500000，光数 '500000' 分不清剜的是哪一段——所以按
+  // 「还剩几处」判：只该剩 grok-4.6 那段没被碰的那一处。
+  assert.equal((out.match(/context_window = 500000/g) || []).length, 1, '被剜那段的旧窗口值必须消失')
+  assert.match(out, /\[model\."grok-4\.6"\]\nenv_key = "XAI_API_KEY"\ncontext_window = 500000/)
+})
+
 // ── v1.50.3：字段必须穿过每一跳 ──────────────────────────────────────────
 //
 // 真实事故（2026-08-08）：端点四字段在控制面加了、在 userCtx 加了，唯独漏了中间
