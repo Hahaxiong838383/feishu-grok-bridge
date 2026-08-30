@@ -74,20 +74,47 @@ test('⑥ 下游 log 抛错也不能把主流程带崩', () => {
   assert.doesNotThrow(() => lg.error(fakeAxiosError()))
 })
 
-test('⑦ 保留崩溃语义：未捕获拒绝仍要 exit(1)，不能悄悄变成带病运行', () => {
+test('⑦ 2026-08-30 语义反转：未捕获拒绝记日志继续跑，不再打崩投递面', () => {
+  // 旧断言是「必须 exit(1)，不能带病运行」。真机事故推翻了它：单租户点一下
+  // 「新会话」，任务链 rejection 逃逸 → exit(1) → 17 个 Bot 全下线 + 崩溃不走
+  // drain 制造孤儿。rejection 是业务级疏漏，用日志暴露，不用全平台下线暴露。
   const codes = []
   const logs = []
   const before = process.listenerCount('unhandledRejection')
   installSafeProcessHandlers({ log: (...a) => logs.push(a.join(' ')), exit: (c) => codes.push(c) })
   const handler = process.listeners('unhandledRejection').at(-1)
   handler(fakeAxiosError())
-  assert.deepEqual(codes, [1], '必须 exit(1)——加了监听器会抑制 Node 默认崩溃')
-  assert.ok(!logs.join('').includes('Sojfoi4A5mIeGOmC5M7ctvI8uOuRVAKU'))
+  assert.deepEqual(codes, [], 'rejection 不许退出进程（17 Bot 投递面 > 单条任务链）')
+  const joined = logs.join('')
+  assert.ok(joined.includes('UNHANDLED_REJECTION'), '必须带可 grep 的巡检标记')
+  assert.ok(!joined.includes('Sojfoi4A5mIeGOmC5M7ctvI8uOuRVAKU'), '脱敏仍然生效')
+  // 显式要旧行为时仍可退出（语义可选，不是删除）
+  installSafeProcessHandlers({
+    log: () => {},
+    exit: (c) => codes.push(c),
+    exitOnUnhandledRejection: true,
+  })
+  const handler2 = process.listeners('unhandledRejection').at(-1)
+  handler2(new Error('x'))
+  assert.deepEqual(codes, [1], 'exitOnUnhandledRejection: true 保留旧语义')
   // 清理，别影响同进程其它测试
   process.removeListener('unhandledRejection', handler)
-  const uh = process.listeners('uncaughtException').at(-1)
-  process.removeListener('uncaughtException', uh)
+  process.removeListener('unhandledRejection', handler2)
+  for (const uh of process.listeners('uncaughtException').slice(-2)) {
+    process.removeListener('uncaughtException', uh)
+  }
   assert.equal(process.listenerCount('unhandledRejection'), before)
+})
+
+test('⑦b 崩溃语义只留给 uncaughtException：同步异常逃逸仍 exit(1)', () => {
+  const codes = []
+  installSafeProcessHandlers({ log: () => {}, exit: (c) => codes.push(c) })
+  const uh = process.listeners('uncaughtException').at(-1)
+  uh(new Error('sync boom'))
+  assert.deepEqual(codes, [1], '同步异常后进程状态不可信，必须退出让 systemd 拉起')
+  process.removeListener('uncaughtException', uh)
+  const rj = process.listeners('unhandledRejection').at(-1)
+  process.removeListener('unhandledRejection', rj)
 })
 
 test('⑧ 循环引用/超大对象不能把格式化卡死', () => {

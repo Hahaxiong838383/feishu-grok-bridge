@@ -447,3 +447,60 @@ function mounts(args) {
 }
 
 console.log(`\nsandbox.test: ${passed} assertions passed`)
+
+// ── 2026-08-30 事故回归：resolve 缓存的二进制路径被 grok 自动更新删除 ────────
+//
+// 真机事故：bridge 8-15 启动时把 ~/.grok/bin/grok realpath 成 1.0.4 的真实路径
+// 缓存在 app 闭包里；8-30 04:36 grok 自动更新按「保留最近两版」清掉 1.0.4，
+// 全部租户任务 bwrap: Can't find source path 直接 exit 1，共炸 30 次。
+// 修复语义：bind 前校验 resolve 过的源路径；死了就沿保留的原始 symlink 重新
+// 解析（拿到当前版本）；symlink 也死 → 保持原值 fail-open 让 bwrap 大声报错。
+{
+  const tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'h-bindsrc-')))  // macOS /var→/private/var 归一化
+  const dl = path.join(tmp, 'downloads')
+  await fs.mkdir(dl, { recursive: true })
+  await fs.writeFile(path.join(dl, 'grok-old'), '#!/bin/sh\n', { mode: 0o755 })
+  const binDir = path.join(tmp, 'bin')
+  await fs.mkdir(binDir)
+  const symlink = path.join(binDir, 'grok')
+  await fs.symlink(path.join(dl, 'grok-old'), symlink)
+
+  const mkCtx = () => userCtx({ ...TEST_USER, uid: 'u-bindsrc' }, { usersRoot: path.join(tmp, 'users') })
+  await fs.mkdir(path.join(tmp, 'users', 'u-bindsrc', 'workspace'), { recursive: true })
+
+  const { resolveSandboxSpec } = await import('../lib/sandbox.mjs')
+  const spec = await resolveSandboxSpec(mkCtx(), { grokBinHost: symlink })
+  assert.equal(spec.grokBinHost, path.join(dl, 'grok-old'), 'resolve 应解析到真实路径')
+  assert.equal(spec.grokBinHostSource, symlink, 'resolve 必须保留原始 symlink 供重解析')
+
+  // 模拟 grok 自动更新：删旧版本、放新版本、翻转 symlink
+  await fs.writeFile(path.join(dl, 'grok-new'), '#!/bin/sh\n', { mode: 0o755 })
+  await fs.rm(path.join(dl, 'grok-old'))
+  await fs.unlink(symlink)
+  await fs.symlink(path.join(dl, 'grok-new'), symlink)
+
+  const args = buildBwrapArgs(spec)
+  const i = args.findIndex((a, n) => a === '--ro-bind' && args[n + 2] === SANDBOX_GROK_BIN)
+  assert.notEqual(i, -1, '必须存在 grok 二进制的 ro-bind')
+  assert.equal(args[i + 1], path.join(dl, 'grok-new'),
+    'resolve 缓存已死时，bind 源必须沿 symlink 重解析到当前版本（事故回归）')
+  ok('bind 源已死 → 沿保留 symlink 重解析到新版本')
+
+  // 正常路径：缓存仍活 → 不改
+  const spec2 = await resolveSandboxSpec(mkCtx(), { grokBinHost: symlink })
+  const args2 = buildBwrapArgs(spec2)
+  const i2 = args2.findIndex((a, n) => a === '--ro-bind' && args2[n + 2] === SANDBOX_GROK_BIN)
+  assert.equal(args2[i2 + 1], path.join(dl, 'grok-new'), '缓存有效时用缓存值，不重解析')
+  ok('bind 源仍活 → 用缓存值')
+
+  // fail-open：symlink 也死 → 保持原值，让 bwrap 报错（别静默换成别的东西）
+  await fs.rm(path.join(dl, 'grok-new'))
+  await fs.unlink(symlink)
+  const args3 = buildBwrapArgs(spec)
+  const i3 = args3.findIndex((a, n) => a === '--ro-bind' && args3[n + 2] === SANDBOX_GROK_BIN)
+  assert.equal(args3[i3 + 1], spec.grokBinHost,
+    '重解析也失败 → 保持原值 fail-open（bwrap 会大声报错，不静默吞）')
+  ok('symlink 也死 → 保持原值 fail-open')
+
+  await fs.rm(tmp, { recursive: true, force: true })
+}
