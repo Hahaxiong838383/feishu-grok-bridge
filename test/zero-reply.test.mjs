@@ -124,3 +124,41 @@ test('summarizeZeroReply：owner 行不得夹带任务正文（告警发去 owne
   assert.equal(r.ownerText.startsWith('uid=u-x'), true)
   assert.equal(/prompt=|reply=|body=/.test(r.ownerText), false)
 })
+
+// ---------------------------------------------------------------------------
+// 两个计费池的错误必须分开呈现（2026-09-05）。
+//
+// 真机实测：同一个 bot、同一条提示——
+//   走 API key 通道  → 403 personal-team-blocked:spending-limit  （API credits）
+//   走订阅 session   → 402 Grok Build usage balance exhausted     （订阅额度）
+// 两条路各撞各的墙。此前分类器只认 403 那套关键词，402 落进 generic，
+// 把一整段原始 JSON 甩给用户。
+// ---------------------------------------------------------------------------
+
+const ERR_402 =
+  'grok exit 1: Internal error: {   "message": "API error (status 402 Payment Required): Grok Build usage balance exhausted",   "http_status": 402 }'
+const ERR_403 =
+  'grok exit 1: Internal error: {   "message": "API error (status 403 Forbidden): personal-team-blocked:spending-limit: You have run out of credits or need a Grok subscription." }'
+
+test('402 订阅额度耗尽 → subscription_quota，且不泄漏原始 JSON', () => {
+  const r = presentTaskFailure(ERR_402)
+  assert.equal(r.kind, 'subscription_quota')
+  for (const leak of ['402 Payment Required', 'http_status', 'Internal error', '{']) {
+    assert.equal(r.body.includes(leak), false, `用户文案泄漏技术噪声：${leak}`)
+  }
+  assert.match(r.body, /订阅额度/)
+  assert.equal(r.includePartial, false)
+})
+
+test('403 API 额度耗尽 → provider_quota，措辞必须与订阅额度可区分', () => {
+  const r = presentTaskFailure(ERR_403)
+  assert.equal(r.kind, 'provider_quota')
+  assert.match(r.body, /API 额度/, '403 是 API credits，不能再说成「订阅额度」')
+})
+
+test('负向锚：两族互不串台，且无关错误仍落 generic', () => {
+  // 串台了就说明正则写太宽 —— 用户会被指向错误的充值入口。
+  assert.notEqual(presentTaskFailure(ERR_402).kind, 'provider_quota')
+  assert.notEqual(presentTaskFailure(ERR_403).kind, 'subscription_quota')
+  assert.equal(presentTaskFailure('grok exit 1: totally unrelated boom').kind, 'generic')
+})
