@@ -461,7 +461,7 @@ import { PassThrough } from 'node:stream'
 import { createGrokRunner } from '../lib/grok-runner.mjs'
 import { createLiveSessionTracker } from '../lib/grok-session.mjs'
 
-async function runOwnerScenario(t, syncCredentials, { sandbox = null } = {}) {
+async function runOwnerScenario(t, syncCredentials, { sandbox = null, initialConfig = null } = {}) {
   // HOME 沙箱化：owner 路径会读写 HOME/.grok（CW 块 + 默认 bin 路径），
   // 绝不能让测试碰到跑测试这台机的真 ~/.grok。
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'h-owner-ep-'))
@@ -469,7 +469,10 @@ async function runOwnerScenario(t, syncCredentials, { sandbox = null } = {}) {
   const grokHome = path.join(root, '.grok')
   await fsp.mkdir(cwd, { recursive: true })
   await fsp.mkdir(grokHome, { recursive: true })
-  await fsp.writeFile(path.join(grokHome, 'config.toml'), '[models]\ndefault = "grok-code-fast-1"\n')
+  await fsp.writeFile(
+    path.join(grokHome, 'config.toml'),
+    initialConfig || '[models]\ndefault = "grok-code-fast-1"\n',
+  )
   const saved = {}
   for (const k of ['HOME', 'GROK_BIN', 'XAI_API_KEY', 'GROK_MODELS_BASE_URL', 'GROK_CONTINUE_ON_MAX_TURNS', 'GROK_FORCE_MEMORY_ON_FULL']) {
     saved[k] = process.env[k]
@@ -667,4 +670,78 @@ test('端点模型只有经过 mode 门才可能进 -m（两层合起来看）',
     }),
     'grok-4.6',
   )
+})
+
+// ---------------------------------------------------------------------------
+// 切回订阅后，端点残留块必须被剜掉（2026-09-04）。
+//
+// 真机形态：杨平（u-01481f4a32）自己从后台把自定义端点切回了订阅，
+// users.json 里 endpointMode 已经是 false，但磁盘 config.toml 上仍留着
+//     [model."grok-4.6"]
+//     env_key = "XAI_API_KEY"
+//     context_window = 500000
+// 全平台 18 个租户里**只有她一个**处于「订阅模式 + 带块」（另外 4 个带块的
+// 都确实在端点模式）。根因：写块的分支是 `if (xaiBaseUrl)`，**没有 else**，
+// 于是切回订阅后没有任何路径会清它。
+//
+// 危害：grok 解析优先级 CLI > env > **config** > remote。订阅池里 grok-4.6
+// 的 env_key 本是 null、base_url 是 cli-chat-proxy.grok.com，被这段 config
+// 盖住后按 API key 那套走，窗口也钉死在端点时代的旧数字上。
+// ---------------------------------------------------------------------------
+
+const RESIDUE_CFG = `[models]
+default = "grok-4.6"
+
+# >>> h-platform managed: endpoint context window
+[model."grok-4.6"]
+env_key = "XAI_API_KEY"
+context_window = 500000
+# <<< h-platform managed
+`
+
+/** 订阅模式的凭据形状：有 key，但 base_url / model / cw 全空（mode 门的产物）。 */
+const SUBSCRIPTION_CREDS = async () => ({
+  ok: true,
+  wrote: 'grok',
+  xaiApiKey: 'tok-fake',
+  xaiBaseUrl: '',
+  xaiModel: '',
+  xaiContextWindow: 0,
+})
+
+test('切回订阅后跑一次任务 → 端点残留块被剜掉（杨平真机形态）', async (t) => {
+  const { grokHome } = await runOwnerScenario(t, SUBSCRIPTION_CREDS, {
+    initialConfig: RESIDUE_CFG,
+  })
+  const cfg = await fsp.readFile(path.join(grokHome, 'config.toml'), 'utf8')
+  assert.equal(cfg.includes('[model."grok-4.6"]'), false, '端点覆盖块必须被剜掉')
+  assert.equal(cfg.includes('context_window = 500000'), false, '旧窗口值必须消失')
+  assert.equal(cfg.includes('env_key'), false, 'env_key 覆盖必须消失')
+  // 负向锚：只剜托管块，别把用户的模型钉定一起剜了。
+  assert.match(cfg, /\[models\]\s*\ndefault = "grok-4\.6"/, '[models] default 必须原样保留')
+})
+
+test('端点模式仍然写块（正锚，证明上一条不是「永远剜」）', async (t) => {
+  const { grokHome } = await runOwnerScenario(
+    t,
+    async () => ({
+      ok: true,
+      wrote: 'grok',
+      xaiApiKey: 'tok-fake',
+      xaiBaseUrl: 'https://api-direct.example.com/v1',
+      xaiModel: 'grok-4.6',
+      xaiContextWindow: 500000,
+    }),
+    { initialConfig: '[models]\ndefault = "grok-4.6"\n' },
+  )
+  const cfg = await fsp.readFile(path.join(grokHome, 'config.toml'), 'utf8')
+  assert.match(cfg, /\[model\."grok-4\.6"\]/, '端点模式必须写覆盖块')
+  assert.match(cfg, /context_window = 500000/)
+})
+
+test('订阅模式且本来就没块 → 配置逐字节不变（对 10 个干净租户零副作用）', async (t) => {
+  const clean = '[models]\ndefault = "grok-4.6"\n'
+  const { grokHome } = await runOwnerScenario(t, SUBSCRIPTION_CREDS, { initialConfig: clean })
+  const cfg = await fsp.readFile(path.join(grokHome, 'config.toml'), 'utf8')
+  assert.equal(cfg, clean, '没有残留块时不得改写文件')
 })
