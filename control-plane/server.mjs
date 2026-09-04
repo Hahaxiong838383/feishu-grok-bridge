@@ -3094,7 +3094,7 @@ async function main() {
             grokModel: {
               current: user.grokModel || '',
               available: Array.isArray(user.grokModelsAvailable) ? user.grokModelsAvailable : [],
-              defaultModel: user.grokModelsDefault || 'grok-4.5',
+              defaultModel: user.grokModelsDefault || 'grok-4.6',
             },
             // v1.48.0：自定义端点绑定。`allowed` 关着时整段不渲染——灰度期
             // 让没开放的用户看见一个点了会 403 的入口，比不给入口更糟。
@@ -3133,7 +3133,7 @@ async function main() {
             engine: sanitizeEngine(user.engine),
             current: cap(user.grokModel, 64) || '',
             available,
-            defaultModel: cap(user.grokModelsDefault, 64) || 'grok-4.5',
+            defaultModel: cap(user.grokModelsDefault, 64) || 'grok-4.6',
             updatedAt: cap(user.grokModelsAt, 40) || null,
           })
         }

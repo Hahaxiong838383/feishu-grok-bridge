@@ -4563,7 +4563,7 @@ ${shellPane('overview', {
         const gm = extras.grokModel || {}
         const list = Array.isArray(gm.available) ? gm.available : []
         const chosen = gm.current || ''
-        const def = gm.defaultModel || 'grok-4.5'
+        const def = gm.defaultModel || 'grok-4.6'
         if (!list.length) {
           return `<div id="grokModelPending" style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
       <select disabled><option>正在同步可选模型…</option></select>
@@ -4939,7 +4939,7 @@ function renderGrokModelState(state) {
   const select = document.createElement('select')
   const fallback = document.createElement('option')
   fallback.value = ''
-  fallback.textContent = '平台默认（' + (state.defaultModel || 'grok-4.5') + '）'
+  fallback.textContent = '平台默认（' + (state.defaultModel || 'grok-4.6') + '）'
   fallback.selected = !state.current
   select.appendChild(fallback)
   state.available.forEach(function(id) {

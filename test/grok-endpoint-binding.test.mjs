@@ -589,3 +589,82 @@ test('owner 改动的回归锚 · 租户未绑定仍必须报错拦下（老行�
   assert.equal(calls.length, 0, '租户未绑定必须拦在 spawn 之前')
   assert.ok(reply.includes('未绑定 xAI SuperGrok 订阅'), `租户文案不能变，实际：${reply}`)
 })
+
+// ---------------------------------------------------------------------------
+// 凭据下发的 mode 门（2026-09-04 补测）。
+//
+// 起因：全平台盘点发现杨平（u-01481f4a32）在 users.json 里是
+// `endpointMode=false` 却带着 `grokEndpointModel='grok-4.6'`，看着像半配置态。
+// 顺着 resolveGrokModelArg 读，那个纯函数的 endpointModel 分支**确实不检查**
+// mode/baseUrl——有值就用。据此我一度判定这是潜伏雷。
+//
+// 实际不是：真正的门在这一层——mode 不是 'endpoint' 就一律下发空串，
+// 那个字段根本喂不到 runner。**只读纯函数、不看它的输入从哪来，就会把
+// 上游有门的宽松下游误判成漏洞。**
+//
+// 但这道门当时**零断言覆盖**：它成立纯属实现细节，改掉不会有任何测试翻红，
+// 而一旦改掉，「订阅通道用户被塞进一个只有自定义网关才有的模型」就真的会发生
+// （`-m` 一个订阅通道不认识的 ID = fatal）。所以这里把它钉住。
+// ---------------------------------------------------------------------------
+import { makeCredentialSync } from '../lib/control-client.mjs'
+
+const XAI_SUB = {
+  access: 'tok-fake',
+  base_url: 'https://api-direct.example.com/v1',
+  model: 'grok-4.6',
+  context_window: 500000,
+}
+
+function syncWithMode(mode) {
+  return makeCredentialSync({
+    client: { enabled: true, fetchCreds: async () => ({ xai: { ...XAI_SUB, mode } }) },
+    spec: {},
+    engine: 'grok',
+    uid: 'u-test',
+    log: () => {},
+  })
+}
+
+test('凭据下发：mode 非 endpoint 时，端点三件套一律不下发（杨平真实形态）', async () => {
+  // 杨平：subState 里 baseUrl 有值（绑过端点）但 mode 不是 endpoint。
+  for (const mode of ['', 'device', undefined]) {
+    const r = await syncWithMode(mode)()
+    assert.equal(r.ok, true, `mode=${String(mode)} 应当仍然下发订阅 key`)
+    assert.equal(r.xaiApiKey, 'tok-fake', 'key 照常下发——被门挡的只是端点三件套')
+    assert.equal(r.xaiModel, '', `mode=${String(mode)} 不得下发 endpoint 模型`)
+    assert.equal(r.xaiBaseUrl, '', `mode=${String(mode)} 不得下发 base_url`)
+    assert.equal(r.xaiContextWindow, 0, `mode=${String(mode)} 不得下发 context_window`)
+  }
+})
+
+test('凭据下发：mode=endpoint 时三件套原样下发（正锚，证明上一条不是恒空）', async () => {
+  const r = await syncWithMode('endpoint')()
+  assert.equal(r.ok, true)
+  assert.equal(r.xaiModel, 'grok-4.6')
+  assert.equal(r.xaiBaseUrl, 'https://api-direct.example.com/v1')
+  assert.equal(r.xaiContextWindow, 500000)
+})
+
+test('端点模型只有经过 mode 门才可能进 -m（两层合起来看）', async () => {
+  // 门关着 → resolveGrokModelArg 拿到空 endpointModel → 落到 config.toml 钉定值。
+  const off = await syncWithMode('')()
+  assert.equal(
+    resolveGrokModelArg({
+      endpointModel: off.xaiModel,
+      endpointBaseUrl: off.xaiBaseUrl,
+      pinnedModel: 'grok-4.6',
+    }),
+    'grok-4.6',
+    '订阅通道用户必须跑 config.toml 钉定的模型',
+  )
+  // 门开着 → 端点模型覆盖钉定值（端点池与官方池不同名，这一步必须生效）。
+  const on = await syncWithMode('endpoint')()
+  assert.equal(
+    resolveGrokModelArg({
+      endpointModel: on.xaiModel,
+      endpointBaseUrl: on.xaiBaseUrl,
+      pinnedModel: 'grok-4.5',
+    }),
+    'grok-4.6',
+  )
+})

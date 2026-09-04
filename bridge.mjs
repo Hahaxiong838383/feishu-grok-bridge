@@ -4771,6 +4771,28 @@ async function startApp(cred, ctx, shared) {
                   const failFull = partial && presented.includePartial
                     ? `${failBody}\n\n---\n\n**已产出的部分**\n\n${partial}`
                     : failBody
+                  // 零回复 owner 告警（2026-09-04）。判据是「用户那头一片空白」＝
+                  // 非用户主动停 + 一个字都没产出，正是 82 次普查样本的形态。
+                  // 此前这类失败**零告警**：只能等用户来反馈（杨平隔了三周）。
+                  // ⚠️ 只发归类与错误头部，不带 prompt/正文——告警通道是 owner 单聊，
+                  // 租户任务的内容不该流过去。完整 usage（out_tok/turns）在 worker
+                  // 侧 trace 的 `zero reply` 日志行里，那儿才拿得到。
+                  if (!stopped && !partial) {
+                    void sendOwnerAlert({
+                      title: '⚠️ 任务零回复',
+                      template: 'orange',
+                      body: [
+                        `uid=${ctx.uid || ctx.kind || '?'}`,
+                        `engine=${ctx.engine || '?'}`,
+                        `kind=${failKind}`,
+                        `present=${presented.kind}`,
+                        `dur=${Math.round((Date.now() - started) / 1000)}s`,
+                        `err=${msg.replace(/\s+/g, ' ').slice(0, 200)}`,
+                      ].join('\n'),
+                    }).catch((e) =>
+                      log('zero reply alert fail', String(e?.message || e).slice(0, 120)),
+                    )
+                  }
                   const failureTerminal = {
                     type: stopped ? 'task_cancelled' : 'task_failed',
                     payload: {
