@@ -6258,6 +6258,19 @@ async function main() {
       reportResult: (uid, id, result) => controlClient.reportScheduleResult(uid, id, result),
       onceEnabled: process.env.H_ONCE_REMINDERS !== '0',
       onceAllowedUids: process.env.H_ONCE_REMINDER_UIDS,
+      // 晨报送达 watchdog（2026-09-04 方案 A）：站点级 audit 关着（Mini 现状
+      // H_LARK_AUDIT=0）就传 null 整体降级；per-uid 灰度由「日志文件不存在→
+      // 降级放行」兜住（关法口径与 sandbox.mjs larkAuditEnabledFor 一致）。
+      deliveryAudit: (() => {
+        const raw = String(process.env.H_LARK_AUDIT || '').trim()
+        if (!raw || raw === '0' || raw === 'off') return null
+        return { auditDir: process.env.H_LARK_AUDIT_DIR || '/srv/h-platform/audit/lark-cli' }
+      })(),
+      notifyOwner: (text) => sendOwnerAlert({
+        title: '⏰ 定时任务送达告警',
+        template: 'orange',
+        body: String(text).slice(0, 800),
+      }),
       stateFile: path.join(evolveRoot(ROOT), 'schedule-state.json'),
       log,
       tickMs: Number(process.env.H_SCHEDULE_TICK_MS || 60_000),

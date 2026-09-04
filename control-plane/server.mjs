@@ -95,6 +95,8 @@ import {
   newDailySchedule,
   newOnceSchedule,
   publicSchedule,
+  defaultExpectDelivery,
+  normalizeExpectDelivery,
   scheduleDefinitionHashInput,
 } from './lib/schedule-contract.mjs'
 
@@ -522,6 +524,24 @@ async function main() {
   const vault = createVault(path.join(DATA_DIR, 'vault'), vaultKey)
   const store = createStore(path.join(DATA_DIR, 'users.json'), { log })
   await store.load()
+  // 晨报送达 watchdog（2026-09-04 方案 A）· 存量 lazy migration：老 schedule 没有
+  // expectDelivery 字段，启动时按名称启发补上（晨报/日报类=true）并落盘。幂等
+  //（只补缺字段，显式 false 不会被翻回）；不靠人跑脚本，任何站点部署即迁移——
+  // 「每个存量租户都吃到」的机械保证。
+  {
+    let migrated = 0
+    for (const u of store.list()) {
+      for (const sch of u.schedules || []) {
+        if (sch.kind === 'once' || sch.expectDelivery !== undefined) continue
+        sch.expectDelivery = defaultExpectDelivery(sch.name)
+        migrated += 1
+      }
+    }
+    if (migrated) {
+      await store.save()
+      log('schedule expectDelivery migrated', `${migrated} 条存量任务已按名称补默认`)
+    }
+  }
   const releaseAnnouncements = createReleaseAnnouncementStore(
     path.join(DATA_DIR, 'release-announcements.json'),
     { log },
@@ -1482,6 +1502,8 @@ async function main() {
                 receiveIdType: sch.receiveIdType || 'open_id',
                 sendAs: sch.sendAs || 'bot',
                 actionType: sch.actionType || (sch.kind === 'once' ? 'reminder' : 'proactive_task'),
+                // 晨报送达 watchdog：执行面据此决定终态后是否对账 lark-audit
+                expectDelivery: sch.expectDelivery === true,
                 status: sch.status || (enabled ? 'active' : 'cancelled'),
                 enabled,
                 defHash: crypto
@@ -3705,14 +3727,18 @@ async function main() {
             return json(res, 400, { ok: false, error: '任务内容 1-2000 字' })
           }
           const enabled = body.enabled !== undefined ? body.enabled !== false : (cur ? cur.enabled !== false : true)
+          // expectDelivery：显式传→归一化；没传→保留旧值；新建没传→按名称智能默认
+          const expectDelivery = body.expectDelivery !== undefined
+            ? normalizeExpectDelivery(body.expectDelivery, name)
+            : (cur ? cur.expectDelivery === true : normalizeExpectDelivery(undefined, name))
           const activeCount = store.listSchedules(uid).filter((schedule) =>
             schedule.enabled !== false && !['delivered', 'failed', 'missed', 'cancelled'].includes(schedule.status),
           ).length
           if (!cur && activeCount >= 5) {
             return json(res, 400, { ok: false, error: '每人最多 5 个定时任务' })
           }
-          await store.saveSchedule(uid, { name, hhmm, prompt, enabled })
-          log('schedule saved', `uid=${uid}`, name, hhmm, enabled ? 'on' : 'off')
+          await store.saveSchedule(uid, { name, hhmm, prompt, enabled, expectDelivery })
+          log('schedule saved', `uid=${uid}`, name, hhmm, enabled ? 'on' : 'off', expectDelivery ? 'expect-delivery' : '')
           return json(res, 200, { ok: true })
         }
         if (req.method === 'POST' && p === '/api/schedule-delete') {

@@ -4651,7 +4651,7 @@ ${
           return `<div style="display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)">
   <div style="min-width:0;flex:1">
     <div><b>${nj}</b> <span class="tiny mono" style="color:var(--text-3)">${when}${recipientLabel}</span>
-      <span class="badge ${statusClass}" style="font-size:10.5px">${escapeHtml(statusLabel)}</span></div>
+      <span class="badge ${statusClass}" style="font-size:10.5px">${escapeHtml(statusLabel)}</span>${x.expectDelivery === true ? '<span class="badge b-ok" style="font-size:10.5px" title="任务完成后平台核对是否真的发出了消息，没发会自动补跑一次">送达保障</span>' : ''}</div>
     <div class="tiny" style="margin-top:3px;color:var(--text-2);word-break:break-all">${escapeHtml(String(x.prompt || '').slice(0, 120))}${String(x.prompt || '').length > 120 ? '…' : ''}</div>
   </div>
   <div style="display:flex;gap:6px;flex:none">
@@ -4668,10 +4668,14 @@ ${
 <div style="margin-top:14px">
   <div class="sect-t" style="font-size:13px">新建 / 修改</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-    <input id="schName" placeholder="任务名（如：晨报）" maxlength="20" style="flex:1;min-width:140px">
+    <input id="schName" placeholder="任务名（如：晨报）" maxlength="20" style="flex:1;min-width:140px" oninput="document.getElementById('schExpect').checked = /晨报|日报|周报|月报|简报|早报|晚报|速报/.test(this.value)">
     <input id="schTime" type="time" value="09:00" style="flex:none;width:110px">
   </div>
   <textarea id="schPrompt" placeholder="到点让助手做什么？例：汇总我记忆里进行中的项目，给出今天建议关注的三件事。" maxlength="2000" style="width:100%;height:76px;margin-top:8px"></textarea>
+  <label class="tiny" style="display:flex;gap:6px;align-items:center;margin-top:8px;cursor:pointer">
+    <input type="checkbox" id="schExpect" style="margin:0">
+    送达保障：任务完成后平台核对是否真的发出了消息；没发自动补跑一次，仍失败会告诉你原因（晨报/日报类任务名默认开启）
+  </label>
   <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
     <button class="btn sm" onclick="schedSave()">保存</button>
     <span class="tiny" id="schedMsg"></span>
@@ -4982,7 +4986,7 @@ async function schedSave() {
   const prompt = document.getElementById('schPrompt').value.trim()
   if (!name || !prompt) { el.textContent = '任务名和内容都要填'; return }
   try {
-    const r = await api('/api/schedule-save', { name, hhmm, prompt, enabled: true })
+    const r = await api('/api/schedule-save', { name, hhmm, prompt, enabled: true, expectDelivery: document.getElementById('schExpect').checked })
     el.textContent = r.ok ? '已保存' : (r.error || '失败')
     if (r.ok) setTimeout(() => location.reload(), 600)
   } catch (e) { el.textContent = '网络错误：' + e.message }

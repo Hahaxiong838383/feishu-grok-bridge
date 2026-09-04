@@ -63,6 +63,24 @@ export function normalizeOnceScheduleInput(input = {}, { nowMs = Date.now() } = 
 const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
 
 /**
+ * 晨报送达 watchdog（2026-09-04 · 方案 A）：任务名看起来是「要送出去的报告」时，
+ * expectDelivery 默认开——存量用户迁移和新增用户建「晨报」都零配置吃到保护；
+ * 显式传值永远优先。判据词有意从窄：宁漏（可手动勾）勿滥（清垃圾类补发=骚扰）。
+ */
+const REPORTISH_NAME_RE = /晨报|日报|周报|月报|简报|早报|晚报|速报/
+
+export function defaultExpectDelivery(name) {
+  return REPORTISH_NAME_RE.test(String(name || ''))
+}
+
+/** 布尔归一：HTML 表单会传字符串 'true'/'false'，机器通道传真布尔。 */
+export function normalizeExpectDelivery(value, name) {
+  if (value === undefined || value === null || value === '') return defaultExpectDelivery(name)
+  if (value === 'false' || value === '0') return false
+  return Boolean(value === true || value === 'true' || value === '1' || value === 1)
+}
+
+/**
  * H-0094（2026-08-12）：daily 任务此前只有执行语义没有 bot 侧创建面——租户 bot
  * 被迫用引擎自带 scheduled task（进程退出即灭，「定时任务又丢了」死循环）。
  * daily 用 store.saveSchedule 的 upsert-by-name 语义：同名=覆盖更新（改时间/
@@ -92,6 +110,8 @@ export function normalizeDailyScheduleInput(input = {}) {
     recipient: 'self',
     sendAs: 'bot',
     actionType: 'proactive_task',
+    // 晨报送达 watchdog：期望任务通过 Bot 真实发出消息（判据=lark-audit 记录）
+    expectDelivery: normalizeExpectDelivery(input.expectDelivery, name),
     enabled: true,
     status: 'active',
   }
@@ -168,6 +188,7 @@ export function publicSchedule(def = {}) {
     enabled: def.enabled !== false,
     createdAt: def.createdAt || null,
     updatedAt: def.updatedAt || null,
+    expectDelivery: def.expectDelivery === true,
     deliveredAt: def.deliveredAt || null,
     messageId: def.messageId || null,
     lastError: def.lastError || null,

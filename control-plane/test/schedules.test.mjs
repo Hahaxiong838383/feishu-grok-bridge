@@ -322,3 +322,55 @@ test('契约：normalizeDailyScheduleInput 正/负向', async () => {
   assert.match(def.id, /^daily-/)
   assert.equal(def.createdBy, 'agent_tool')
 })
+
+// —— 2026-09-04 · 晨报送达 watchdog（方案 A）：expectDelivery 字段 ——
+//
+// 事故：张雨琦晨报 grok 撞 500 后「泄气早退」，把中途独白当最终回复 2 分钟交卷，
+// runner 只认「正常退出=完成」，她收到 173 字进度独白，晨报没发。
+// expectDelivery=true 的 daily 任务：终态后由执行面对账 lark-audit 里的真实
+// im 发送，没有就补跑一次，再没有才通知用户+owner。
+test('契约：expectDelivery 智能默认——报类名默认开，显式值优先，非报类默认关', async () => {
+  const { normalizeDailyScheduleInput } = await import('../lib/schedule-contract.mjs')
+  // 报类名 + 未显式给值 → 默认 true（存量/新增租户建晨报零配置吃到保护）
+  for (const name of ['晨报', '每日晨报', '日报', '周报小结', '简报', 'AI晨报']) {
+    assert.equal(normalizeDailyScheduleInput({ name, hhmm: '09:00', content: 'x' }).expectDelivery, true, `${name} 应默认开`)
+  }
+  // 非报类名默认 false（清垃圾类补发=骚扰）
+  for (const name of ['清垃圾', '链路自检', '自我检查']) {
+    assert.equal(normalizeDailyScheduleInput({ name, hhmm: '09:00', content: 'x' }).expectDelivery, false, `${name} 应默认关`)
+  }
+  // 显式值永远优先于名称启发
+  assert.equal(normalizeDailyScheduleInput({ name: '晨报', hhmm: '09:00', content: 'x', expectDelivery: false }).expectDelivery, false)
+  assert.equal(normalizeDailyScheduleInput({ name: '清垃圾', hhmm: '09:00', content: 'x', expectDelivery: true }).expectDelivery, true)
+  // 字符串形态（HTML 表单）也认
+  assert.equal(normalizeDailyScheduleInput({ name: '清垃圾', hhmm: '09:00', content: 'x', expectDelivery: 'true' }).expectDelivery, true)
+  assert.equal(normalizeDailyScheduleInput({ name: '晨报', hhmm: '09:00', content: 'x', expectDelivery: 'false' }).expectDelivery, false)
+})
+
+test('契约：expectDelivery 穿 publicSchedule 展示层', async () => {
+  const { publicSchedule } = await import('../lib/schedule-contract.mjs')
+  assert.equal(publicSchedule({ name: '晨报', expectDelivery: true }).expectDelivery, true)
+  assert.equal(publicSchedule({ name: '晨报' }).expectDelivery, false, '缺省按 false 展示，不是 undefined')
+})
+
+test('存量 lazy migration：启动补默认，幂等且不翻显式 false', async () => {
+  const { defaultExpectDelivery } = await import('../lib/schedule-contract.mjs')
+  // 迁移逻辑与 server 启动块同式（这里验启发函数的迁移语义本身）
+  const schedules = [
+    { kind: 'daily', name: '晨报' },                          // 缺字段 → true
+    { kind: 'daily', name: '清垃圾' },                        // 缺字段 → false
+    { kind: 'daily', name: '晨报', expectDelivery: false },   // 显式 false 保持
+    { kind: 'once', name: '晨报' },                           // once 不迁移
+  ]
+  let migrated = 0
+  for (const sch of schedules) {
+    if (sch.kind === 'once' || sch.expectDelivery !== undefined) continue
+    sch.expectDelivery = defaultExpectDelivery(sch.name)
+    migrated += 1
+  }
+  assert.equal(migrated, 2)
+  assert.equal(schedules[0].expectDelivery, true)
+  assert.equal(schedules[1].expectDelivery, false)
+  assert.equal(schedules[2].expectDelivery, false, '显式 false 不许被翻')
+  assert.equal(schedules[3].expectDelivery, undefined, 'once 不迁移')
+})
