@@ -14,8 +14,9 @@ import { fileURLToPath } from 'node:url'
 const PROBE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ops', 'inflight-count.py')
 const probe = (obj) => spawnSync('python3', [PROBE], { input: JSON.stringify(obj), encoding: 'utf8' }).stdout.trim()
 
+/** 09:12 杨平真在跑时的形状：running=1 且不是孤儿（活子进程还在）。 */
 const REAL = {
-  runnerRpc: { apps: 18, requested: 0, running: 1, orphaned: 1, inflight: 0 },
+  runnerRpc: { apps: 18, requested: 0, running: 1, orphaned: 0, inflight: 0 },
   runnerWorker: { connected: true, workerPid: 400221 },
   workConcurrency: { active: 0, waiting: 0 },
   deliveryOutbox: { pending: 0 },
@@ -24,6 +25,13 @@ const REAL = {
 
 test('worker 里正在跑的任务（runnerRpc.running）必须被计入在途', () => {
   assert.equal(probe(REAL), '1', '2026-09-05 09:12 就是这个形状被报成 0 后放行重启的')
+})
+
+test('孤儿不算在途：running=1 但 orphaned=1（11:3x 真实形状，被杀任务的残留记录）→ 0', () => {
+  // orphaned ⊂ running；计入会让闸门永远拒绝重启，而重启恰好是清掉孤儿的办法。
+  assert.equal(probe({ ...REAL, runnerRpc: { ...REAL.runnerRpc, running: 1, orphaned: 1 } }), '0')
+  // 负锚：两个真在途 + 一个孤儿 → 2
+  assert.equal(probe({ ...REAL, runnerRpc: { ...REAL.runnerRpc, running: 3, orphaned: 1 } }), '2')
 })
 
 test('liveGrokSessions 也计入', () => {

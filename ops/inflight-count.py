@@ -14,10 +14,6 @@ FIELDS = (
     ("workConcurrency", "waiting"),
     ("runnerRpc", "inflight"),
     ("runnerRpc", "requested"),
-    # 2026-09-05：worker 里正在跑的 grok 任务只体现在 running（inflight 是 RPC 层
-    # 的待应答数，任务真跑起来后它归零）。漏了它 → healthz running=1 时探针照样
-    # 报 0 → 重启放行 → 杨平晨报 09:12 被 SIGTERM 杀在半路。
-    ("runnerRpc", "running"),
     ("runnerWorker", "active"),
     ("runnerWorker", "children"),
     ("deliveryOutbox", "pending"),
@@ -39,6 +35,16 @@ def main():
             total += int(node.get(key) or 0)
         except (TypeError, ValueError):
             pass
+    # 2026-09-05：worker 里正在跑的 grok 任务只体现在 runnerRpc.running（inflight 是
+    # RPC 层待应答数，任务真跑起来后归零）。漏了它 → healthz running=1 时探针照报 0
+    # → 重启放行 → 杨平晨报 09:12 被杀在半路。
+    # 但 orphaned ⊂ running（记录还在、活子进程已没了，见 runner-rpc.mjs snapshot）：
+    # 孤儿不是在途，重启恰好会清掉它——计入会让闸门永远拒绝重启。真在途 = running - orphaned。
+    rpc = data.get("runnerRpc") or {}
+    try:
+        total += max(0, int(rpc.get("running") or 0) - int(rpc.get("orphaned") or 0))
+    except (TypeError, ValueError):
+        pass
     for key in TOP_FIELDS:
         try:
             total += int(data.get(key) or 0)
