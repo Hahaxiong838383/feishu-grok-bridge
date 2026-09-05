@@ -137,8 +137,26 @@ deploy_dev198() {
     return 0
   fi
 
-  # 改了 lib/bridge 必须**双重启**：只重启一个会静默跑旧代码
-  ssh "$DEV_HOST" "systemctl --user restart feishu-grok-bridge feishu-grok-runner-worker"
+  # 2026-09-05 重启闸门（杨平 09:12 晨报被杀的直接教训）：
+  #   - 裸 `restart A B` 是并行停机；worker 无 ExecStop、KillMode=control-group、
+  #     TimeoutStopSec=8 → 在途 grok 任务 8s 内 SIGKILL，bridge 那侧的 drain 等多久都没用
+  #   - 探针此前不数 runnerRpc.running（任务真跑起来后 inflight 归零、只有 running=1），
+  #     healthz 明明显示在跑，探针照报 0
+  # 口径与 safe-restart.sh / drain-before-stop.sh 同一份 inflight-count.py，别另写判据。
+  local busy
+  busy="$(ssh "$DEV_HOST" "curl -s --max-time 8 --noproxy '*' $DEV_HEALTH | python3 $DEV_DIR/ops/inflight-count.py" 2>/dev/null)"
+  if [ -z "$busy" ] || [ "$busy" = "unreachable" ]; then
+    die "dev198 healthz 不可达（busy='${busy}'），无法确认在途 —— 拒绝重启"
+  fi
+  if [ "$busy" -ne 0 ]; then
+    if [ "${FORCE_RESTART:-0}" != 1 ]; then
+      die "dev198 有 ${busy} 项在途，重启会把它们杀在半路（用户侧＝任务石沉大海）。等跑完，或确认可牺牲后 FORCE_RESTART=1"
+    fi
+    echo "  ⚠️ FORCE_RESTART=1：明知 ${busy} 项在途仍重启，本次预计产生孤儿"
+  fi
+  # 改了 lib/bridge 必须**双重启**：只重启一个会静默跑旧代码。
+  # 串行：先 bridge（ExecStop 的 drain 兜底还能等一等），再 worker（它没有任何 drain）。
+  ssh "$DEV_HOST" "systemctl --user restart feishu-grok-bridge && systemctl --user restart feishu-grok-runner-worker"
   echo "  等待全部 App 连接（起 11 个 App 约 60s，中途未连接是正常中间态）…"
   # 用 heredoc 传脚本：引号不必层层转义（上一版就是在这炸的）
   ssh "$DEV_HOST" bash -s <<'REMOTE' || die "dev198 重启后未能全部连接"

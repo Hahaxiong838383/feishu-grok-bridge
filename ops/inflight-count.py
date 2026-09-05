@@ -14,11 +14,15 @@ FIELDS = (
     ("workConcurrency", "waiting"),
     ("runnerRpc", "inflight"),
     ("runnerRpc", "requested"),
+    # 2026-09-05：worker 里正在跑的 grok 任务只体现在 running（inflight 是 RPC 层
+    # 的待应答数，任务真跑起来后它归零）。漏了它 → healthz running=1 时探针照样
+    # 报 0 → 重启放行 → 杨平晨报 09:12 被 SIGTERM 杀在半路。
+    ("runnerRpc", "running"),
     ("runnerWorker", "active"),
     ("runnerWorker", "children"),
     ("deliveryOutbox", "pending"),
 )
-TOP_FIELDS = ("activeSessions", "queueDepthTotal")
+TOP_FIELDS = ("activeSessions", "queueDepthTotal", "liveGrokSessions")
 
 
 def main():
