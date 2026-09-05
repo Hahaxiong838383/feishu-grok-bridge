@@ -147,6 +147,10 @@ test('402 订阅额度耗尽 → subscription_quota，且不泄漏原始 JSON', 
     assert.equal(r.body.includes(leak), false, `用户文案泄漏技术噪声：${leak}`)
   }
   assert.match(r.body, /订阅额度/)
+  // 2026-09-05 实测 402 是周期性窗口（01:42 报错，02:10 未充值即恢复）——
+  // 文案必须引导「稍后再试」，绝不能把用户支去续订白花钱。
+  assert.match(r.body, /稍后|自动恢复/, '402 必须引导等待，不是续订')
+  assert.equal(/需要.*续订/.test(r.body), false, '不得把续订当成唯一出路')
   assert.equal(r.includePartial, false)
 })
 
