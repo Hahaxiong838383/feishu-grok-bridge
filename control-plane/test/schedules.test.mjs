@@ -17,7 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { createStore } from '../lib/store.mjs'
-import { defaultExpectDelivery } from '../lib/schedule-contract.mjs'
+import { defaultExpectDelivery, looksLikeReportName } from '../lib/schedule-contract.mjs'
 
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-schedstore-'))
 
@@ -334,7 +334,8 @@ test('契约：expectDelivery 智能默认——报类名默认开，显式值�
   const { normalizeDailyScheduleInput } = await import('../lib/schedule-contract.mjs')
   // 报类名 + 未显式给值 → 默认 true（存量/新增租户建晨报零配置吃到保护）
   for (const name of ['晨报', '每日晨报', '日报', '周报小结', '简报', 'AI晨报']) {
-    assert.equal(normalizeDailyScheduleInput({ name, hhmm: '09:00', content: 'x' }).expectDelivery, true, `${name} 应默认开`)
+    // v1.67.1 启发式退役：报类名也默认关（A/B 型从名字不可区分，见 defaultExpectDelivery 注释）
+    assert.equal(normalizeDailyScheduleInput({ name, hhmm: '09:00', content: 'x' }).expectDelivery, false, `${name} 默认关（白名单式开启）`)
   }
   // 非报类名默认 false（清垃圾类补发=骚扰）
   for (const name of ['清垃圾', '链路自检', '自我检查']) {
@@ -370,20 +371,21 @@ test('存量 lazy migration：启动补默认，幂等且不翻显式 false', as
     migrated += 1
   }
   assert.equal(migrated, 2)
-  assert.equal(schedules[0].expectDelivery, true)
+  assert.equal(schedules[0].expectDelivery, false, 'v1.67.1 起缺字段一律补 false（启发式退役）')
   assert.equal(schedules[1].expectDelivery, false)
   assert.equal(schedules[2].expectDelivery, false, '显式 false 不许被翻')
   assert.equal(schedules[3].expectDelivery, undefined, 'once 不迁移')
 })
 
 // 检查/条件型任务不得默认 expectDelivery（2026-09-05 张雨琦「晨报补发闸」误报实录）
-test('defaultExpectDelivery：检查型名字即使含「晨报」也默认 false', () => {
-  for (const n of ['晨报补发闸', '晨报必达闸', '工时日报填报审批', '测试晨报勿动', '日报核对']) {
-    assert.equal(defaultExpectDelivery(n), false, `${n} 是检查型，默认不该期待送达`)
+test('defaultExpectDelivery：启发式已退役，任何名字默认都是 false（白名单式开启）', () => {
+  // 2026-09-05 两次误报（检查型「补发闸」/ 平台发卡型「晨报」）后退役。
+  // A 型（grok 自己调 lark-cli 发）与 B 型（平台 sendCard 发）从名字不可区分。
+  for (const n of ['晨报', '人力资源合规晨报', 'AI-builders日报', '晨报补发闸', '工时日报填报审批', '']) {
+    assert.equal(defaultExpectDelivery(n), false, `${n} 不得默认期待送达`)
   }
-  // 正锚：真正的报类任务仍默认 true —— 否则上面那条改成「全都 false」也能过
-  for (const n of ['晨报', '人力资源合规晨报', 'AI-builders日报', '爱视可新媒体晨报']) {
-    assert.equal(defaultExpectDelivery(n), true, `${n} 是报类，默认应期待送达`)
-  }
-  assert.equal(defaultExpectDelivery('每日08点自我检查清垃圾'), false)
+  // 提示函数保留区分力（UI 用），正负锚各一
+  assert.equal(looksLikeReportName('晨报'), true)
+  assert.equal(looksLikeReportName('晨报补发闸'), false)
+  assert.equal(looksLikeReportName('每日08点自我检查清垃圾'), false)
 })

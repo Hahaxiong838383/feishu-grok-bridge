@@ -78,10 +78,29 @@ const REPORTISH_NAME_RE = /晨报|日报|周报|月报|简报|早报|晚报|速�
  */
 const GATE_NAME_RE = /闸|检查|巡检|审批|校验|核对|补发|监控|提醒|确认|对账|复核|勿动|测试/
 
+/**
+ * v1.67.1（2026-09-05）：**启发式退役，默认一律 false**。
+ *
+ * 两天两次误报把这个默认值打死了：
+ * - 「晨报补发闸」（检查型，正常路径零发送）——加了 GATE 排除词
+ * - 「晨报」（刘晨，**平台发卡型**：grok 只生成文本，由平台 sendCard 送达，全程不碰
+ *   lark-cli，audit 永远是零）——名字就叫「晨报」，任何按名字的启发式都救不了
+ * 而它真正保护住的，只有张雨琦那一个「grok 自己调 lark-cli 发」的 A 型晨报。
+ * A 型 / B 型从名字上**不可区分**，只能靠历史 audit 或用户明说。所以：
+ * 默认 false，watchdog 白名单式开启（UI 勾选 / 显式传 expectDelivery=true）。
+ * 误报的代价（白补跑 + 给用户发「没送达」卡 + owner 告警）远高于漏报。
+ *
+ * REPORTISH / GATE 两个正则保留仅作 UI 提示与历史参考，不再参与默认值。
+ */
 export function defaultExpectDelivery(name) {
+  void name
+  return false
+}
+
+/** 供 UI 判断「这名字像不像需要主动发送的报类」做**提示**用，不决定默认值。 */
+export function looksLikeReportName(name) {
   const n = String(name || '')
-  if (GATE_NAME_RE.test(n)) return false
-  return REPORTISH_NAME_RE.test(n)
+  return REPORTISH_NAME_RE.test(n) && !GATE_NAME_RE.test(n)
 }
 
 /** 布尔归一：HTML 表单会传字符串 'true'/'false'，机器通道传真布尔。 */

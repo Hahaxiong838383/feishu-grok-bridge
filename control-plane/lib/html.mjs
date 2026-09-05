@@ -4668,7 +4668,7 @@ ${
 <div style="margin-top:14px">
   <div class="sect-t" style="font-size:13px">新建 / 修改</div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-    <input id="schName" placeholder="任务名（如：晨报）" maxlength="20" style="flex:1;min-width:140px" oninput="document.getElementById('schExpect').checked = /晨报|日报|周报|月报|简报|早报|晚报|速报/.test(this.value)">
+    <input id="schName" placeholder="任务名（如：晨报）" maxlength="20" style="flex:1;min-width:140px" oninput="(function(v){var t=document.getElementById('schExpectHint');if(t)t.textContent=/晨报|日报|周报|月报|简报|早报|晚报|速报/.test(v)&&!/闸|检查|巡检|审批|校验|核对|补发|监控|提醒|确认|对账|复核/.test(v)?'像是报类任务：如果任务里会让 AI 自己发飞书消息，再勾「送达保障」':''})(this.value)">
     <input id="schTime" type="time" value="09:00" style="flex:none;width:110px">
   </div>
   <textarea id="schPrompt" placeholder="到点让助手做什么？例：汇总我记忆里进行中的项目，给出今天建议关注的三件事。" maxlength="2000" style="width:100%;height:76px;margin-top:8px"></textarea>
