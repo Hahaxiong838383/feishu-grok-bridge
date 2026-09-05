@@ -68,9 +68,20 @@ const HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/
  * 显式传值永远优先。判据词有意从窄：宁漏（可手动勾）勿滥（清垃圾类补发=骚扰）。
  */
 const REPORTISH_NAME_RE = /晨报|日报|周报|月报|简报|早报|晚报|速报/
+/**
+ * 检查/条件型任务：名字里带「闸/检查/审批/补发…」的多半**设计上就不一定发消息**
+ * （"晨报发了没？没发就补" —— 正常路径下零发送是对的）。给它们默认 expectDelivery
+ * 会让送达 watchdog 把「正确地没发」当成「没能送达」：白补跑一次、再给用户发一张
+ * 「没能送达」的橙卡。2026-09-05 真机：张雨琦「晨报补发闸」09:15 就这么误报了，
+ * 而她真正的「晨报」08:45 早已确认送达（sends=1）。
+ * 优先级：命中 GATE 就 false，哪怕也命中了 REPORTISH。
+ */
+const GATE_NAME_RE = /闸|检查|巡检|审批|校验|核对|补发|监控|提醒|确认|对账|复核|勿动|测试/
 
 export function defaultExpectDelivery(name) {
-  return REPORTISH_NAME_RE.test(String(name || ''))
+  const n = String(name || '')
+  if (GATE_NAME_RE.test(n)) return false
+  return REPORTISH_NAME_RE.test(n)
 }
 
 /** 布尔归一：HTML 表单会传字符串 'true'/'false'，机器通道传真布尔。 */

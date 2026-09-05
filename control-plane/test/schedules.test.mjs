@@ -17,6 +17,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { createStore } from '../lib/store.mjs'
+import { defaultExpectDelivery } from '../lib/schedule-contract.mjs'
 
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'h-schedstore-'))
 
@@ -373,4 +374,16 @@ test('存量 lazy migration：启动补默认，幂等且不翻显式 false', as
   assert.equal(schedules[1].expectDelivery, false)
   assert.equal(schedules[2].expectDelivery, false, '显式 false 不许被翻')
   assert.equal(schedules[3].expectDelivery, undefined, 'once 不迁移')
+})
+
+// 检查/条件型任务不得默认 expectDelivery（2026-09-05 张雨琦「晨报补发闸」误报实录）
+test('defaultExpectDelivery：检查型名字即使含「晨报」也默认 false', () => {
+  for (const n of ['晨报补发闸', '晨报必达闸', '工时日报填报审批', '测试晨报勿动', '日报核对']) {
+    assert.equal(defaultExpectDelivery(n), false, `${n} 是检查型，默认不该期待送达`)
+  }
+  // 正锚：真正的报类任务仍默认 true —— 否则上面那条改成「全都 false」也能过
+  for (const n of ['晨报', '人力资源合规晨报', 'AI-builders日报', '爱视可新媒体晨报']) {
+    assert.equal(defaultExpectDelivery(n), true, `${n} 是报类，默认应期待送达`)
+  }
+  assert.equal(defaultExpectDelivery('每日08点自我检查清垃圾'), false)
 })
