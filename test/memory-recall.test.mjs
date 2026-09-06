@@ -346,3 +346,15 @@ test('selectRecallItems：模板句被 markdown 清洗成带空格的形态也�
   )
   assert.deepEqual(items.map((i) => i.path), ['notes/y.md'])
 })
+
+test('双 frontmatter 页：pageExcerpt 逐段剥净；FTS snippet 里的「--- tier: semantic ---」残片也去掉', () => {
+  const twice = '---\ntier: semantic\n---\n---\ntier: semantic\n---\n# 用户个人时间偏好\n用户习惯：晚上 10 点后不接会议'
+  const ex = pageExcerpt(twice, 'preferences/availability.md')
+  assert.equal(ex.title, '用户个人时间偏好')
+  assert.equal(ex.snippet, '用户习惯：晚上 10 点后不接会议')
+  const items = selectRecallItems(
+    [{ id: 'a', path: 'preferences/availability.md', title: '用户个人时间偏好', snippet: '--- tier: semantic --- --- tier: semantic --- 用户习惯：晚上 10 点后不接会议', rank: -0.03 }],
+    { maxItems: 5, maxChars: 1200, scrub: (s) => s },
+  )
+  assert.equal(items[0].line, '- 《用户个人时间偏好》：用户习惯：晚上 10 点后不接会议')
+})
