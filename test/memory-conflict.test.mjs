@@ -28,6 +28,8 @@ const {
   readSoulForConflict,
   pickConflictCandidates,
   ExcerptGoneError,
+  extractJsonArray,
+  conflictStats,
 } = await import('../lib/memory-conflict.mjs')
 const { DEFAULT_SOUL } = await import('../lib/profile-files.mjs')
 
@@ -331,4 +333,84 @@ test('applyMemoryOps 接线：resolve-conflict op 走到判决执行（源码断
   const server = await fs.readFile(new URL('../control-plane/server.mjs', import.meta.url), 'utf8')
   assert.ok(server.includes("'resolve-conflict'"), '控制面 action 白名单必须放行判决')
   assert.ok(server.includes('conflicts:'), '控制面 mirror 白名单必须收 conflicts 字段（否则静默丢弃）')
+})
+
+// ---------- 2026-09-06：LLM 输出稳健抠数组（7 天 156 次 JSON.parse 直接炸的修法） ----------
+
+const ITEM = {
+  topic: '晚间会议截止时间',
+  soul: '- 工作时间：晚上 9 点后不接会议',
+  memory: '- 晚上 10 点后不接会议，也不写代码',
+  page: 'default/_global/preferences/availability.md',
+}
+const ITEM2 = { ...ITEM, topic: '第二项', soul: '- 语言：中文', memory: '- 语言：英文' }
+
+test('extractJsonArray：干净数组 salvaged=false；空数组也正常', () => {
+  assert.deepEqual(extractJsonArray(JSON.stringify([ITEM])), { items: [ITEM], salvaged: false })
+  assert.deepEqual(extractJsonArray('[]'), { items: [], salvaged: false })
+})
+
+test('extractJsonArray：代码围栏 / 前后散文 / 「结果：[]」都能抠出来且标 salvaged', () => {
+  const fenced = '```json\n' + JSON.stringify([ITEM], null, 2) + '\n```'
+  assert.deepEqual(extractJsonArray(fenced), { items: [ITEM], salvaged: true })
+  const prose = '好的，对比后发现如下冲突：\n' + JSON.stringify([ITEM]) + '\n以上就是全部冲突。'
+  assert.deepEqual(extractJsonArray(prose), { items: [ITEM], salvaged: true })
+  assert.deepEqual(extractJsonArray('对比结果：[]（没有冲突）'), { items: [], salvaged: true })
+})
+
+test('extractJsonArray：项之间漏逗号 / 尾逗号 / 个别坏项 → 逐项抢救，坏项丢掉好项保留', () => {
+  const noComma = '[\n' + JSON.stringify(ITEM) + '\n' + JSON.stringify(ITEM2) + '\n]'
+  assert.deepEqual(extractJsonArray(noComma), { items: [ITEM, ITEM2], salvaged: true })
+  const trailing = '[' + JSON.stringify(ITEM) + ',]'
+  assert.deepEqual(extractJsonArray(trailing), { items: [ITEM], salvaged: true })
+  const broken = '[' + JSON.stringify(ITEM) + ',{"topic": 没有引号的坏项},' + JSON.stringify(ITEM2) + ']'
+  assert.deepEqual(extractJsonArray(broken), { items: [ITEM, ITEM2], salvaged: true })
+})
+
+test('extractJsonArray：字符串里的方括号不干扰配平', () => {
+  const tricky = '说明：[见下]\n' + JSON.stringify([{ ...ITEM, topic: '含 [方括号] 与 {花括号} 的主题' }]) + '\n完'
+  const { items } = extractJsonArray(tricky)
+  assert.equal(items.length, 1)
+  assert.equal(items[0].topic, '含 [方括号] 与 {花括号} 的主题')
+})
+
+test('extractJsonArray：完全没有数组（纯散文）→ 抛错，调用方按「未知」处理（负锚）', () => {
+  assert.throws(() => extractJsonArray('没有发现冲突。'), /no json array/)
+  assert.throws(() => extractJsonArray('[这不是 json'), /unparseable/)
+  assert.throws(() => extractJsonArray(''), /no json array/)
+})
+
+test('集成：LLM 把数组包在散文里 → 仍检出冲突；计数 salvaged+1、llmFail 不动', async () => {
+  const uid = await newUid()
+  await writeSoul(uid, SOUL_WITH_PREF)
+  const before = { ...conflictStats }
+  const { fetchImpl, calls } = fakeLlm(['我对比了两边，冲突如下：\n```json\n' + CONFLICT_JSON + '\n```\n请确认。'])
+  const st = await detectMemoryConflicts(uid, { pages: [GLOBAL_PAGE], fetchImpl })
+  assert.equal(calls.length, 1)
+  const open = Object.values(st.conflicts).filter((c) => c.status === 'open')
+  assert.equal(open.length, 1)
+  assert.equal(st.lastError, null)
+  assert.equal(conflictStats.llmOk - before.llmOk, 1)
+  assert.equal(conflictStats.salvaged - before.salvaged, 1)
+  assert.equal(conflictStats.llmFail - before.llmFail, 0)
+  assert.equal(conflictStats.itemsAccepted - before.itemsAccepted, 1)
+})
+
+test('集成：LLM 只回散文没有数组 → lastError 置位、既有结论不丢、llmFail+1（不得伪装成无冲突）', async () => {
+  const uid = await newUid()
+  await writeSoul(uid, SOUL_WITH_PREF)
+  const logs = []
+  const log = (...a) => logs.push(a.join(' '))
+  const { fetchImpl } = fakeLlm([CONFLICT_JSON, '两边看起来没有明显矛盾。'])
+  const st1 = await detectMemoryConflicts(uid, { pages: [GLOBAL_PAGE], fetchImpl, log })
+  assert.equal(Object.keys(st1.conflicts).length, 1)
+  // 改一下页面内容让指纹变化，逼它再打一次 LLM
+  const page2 = { ...GLOBAL_PAGE, content: GLOBAL_PAGE.content + '- 新增一行\n', updatedAt: '2026-08-03T00:00:00.000Z' }
+  const before = { ...conflictStats }
+  const st2 = await detectMemoryConflicts(uid, { pages: [page2], fetchImpl, log })
+  assert.match(String(st2.lastError), /检测调用失败/)
+  assert.equal(Object.keys(st2.conflicts).length, 1, '故障时既有结论原样保留')
+  assert.equal(conflictStats.llmFail - before.llmFail, 1)
+  const failLine = logs.find((l) => l.startsWith('memory conflict llm fail'))
+  assert.ok(failLine && failLine.includes('head="两边看起来'), `失败日志要带样本头部：${failLine}`)
 })

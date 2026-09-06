@@ -112,6 +112,8 @@ import { buildContextReport } from './lib/context-report.mjs'
 import { applyMemoryOps, buildMirror, classifyUnlabeledPages, mirrorHash, sweepExpiredMemory } from './lib/memory-mirror.mjs'
 import { createMirrorFailureTracker } from './lib/memory-mirror-alert.mjs'
 import { recallForTask } from './lib/memory-recall.mjs'
+import { createMemoryGauge } from './lib/memory-gauge.mjs'
+import { conflictStats } from './lib/memory-conflict.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
@@ -298,6 +300,8 @@ let memCtl = null
 // summary() 进 /health（匿名，只有计数与时长）。告警出口由 main() 在 sendOwnerAlert
 // 可用后挂上（与 memCtl 同一套「模块级变量、main 里赋值」的接线）。
 const mirrorAlerts = createMirrorFailureTracker()
+// 记忆生效仪表（评估文档 §3.6）：召回/捕获/镜像/冲突四路匿名计数，挂 /health.memory
+const memoryGauge = createMemoryGauge()
 let mirrorAlertSink = null
 function sendMirrorAlertCard(card) {
   if (typeof mirrorAlertSink !== 'function') {
@@ -368,6 +372,7 @@ async function pushMirror(uid, org) {
           await memCtl.pushMemoryMirror(uid, m)
           mirrorSent.set(uid, h)
           log('memory mirror pushed', uid, `pages=${m.totals.pages}`, `soul=${m.soul ? m.soul.length : 0}B`)
+          memoryGauge.mirrorPushed()
           const rec = mirrorAlerts.recordOk(uid)
           if (rec.recovered) {
             log('memory mirror recovered', uid, `afterStreak=${rec.streak}`)
@@ -4436,6 +4441,7 @@ async function startApp(cred, ctx, shared) {
                     taskMode,
                     log,
                   })
+                  memoryGauge.recall(recall)
 
                   const runOptions = {
                     runnerTaskId: taskJournal.taskId,
@@ -4708,14 +4714,16 @@ async function startApp(cred, ctx, shared) {
                       replyText: reply,
                       log,
                     }).then((result) => {
+                      memoryGauge.capture(result)
                       if (result?.written > 0) {
                         capturedMemoryRefresh.schedule(ctx.uid, ctx.org)
                       } else if (result?.skipped) {
                         log('memory capture skipped', ctx.uid, result.skipped)
                       }
-                    }).catch((err) =>
-                      log('memory capture fail', ctx.uid, String(err?.message || err).slice(0, 140)),
-                    )
+                    }).catch((err) => {
+                      memoryGauge.captureFail()
+                      log('memory capture fail', ctx.uid, String(err?.message || err).slice(0, 140))
+                    })
                   }
 
                   // 完成卡统一在卡内放横排按钮。飞书 follow-up 气泡没有布局参数，
@@ -5666,6 +5674,8 @@ async function main() {
         releaseAnnouncements: releaseAnnouncementDelivery?.snapshot?.() || { enabled: false },
         // 匿名：failing/alerting 计数 + 最久失败时长，不带 uid（控制面会聚合展示）
         memoryMirror: mirrorAlerts.summary(),
+        // 记忆生效仪表（§3.6）：匿名计数，判读口径见 lib/memory-gauge.mjs 文件头
+        memory: memoryGauge.snapshot({ conflict: { ...conflictStats } }),
         queueStats: sessionQueue.stats(),
         runtime: sessionRuntime.snapshot(),
         appCount: handles.length,

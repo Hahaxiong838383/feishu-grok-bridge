@@ -33,7 +33,7 @@ journalctl --user -u feishu-grok-bridge -f
 | `H_MEMORY_RECALL_INJECT_GROUP` | `0` | 群聊是否注入（默认不注入：群里回复可能复述个人记忆） |
 | `H_MEMORY_RECALL_MAX_ITEMS_SHORT` / `_FULL` | `2` / `5` | 注入条数上限（按任务模式） |
 | `H_MEMORY_RECALL_MAX_CHARS_SHORT` / `_FULL` | `300` / `1200` | 注入总字数上限（按任务模式） |
-| `H_MEMORY_RECALL_TIMEOUT_MS` | `800` | 检索超时；超时/异常一律跳过注入，绝不阻断任务 |
+| `H_MEMORY_RECALL_TIMEOUT_MS` | `2000` | 检索超时（09-06 干跑：热实例 120–180 ms，冷实例首查 >800 ms）；超时/异常一律跳过注入，绝不阻断任务 |
 | `GROK_MAX_PARALLEL` | `3` | 不同 session 并行上限 |
 | `GROK_QUEUE_INTAKE_PARALLEL` | `max(16, parallel×8)` | 进入公平调度器前的接单容量，避免 FIFO 遮住其他 App |
 | `H_SCHEDULER_APP_WEIGHTS` | — | 可选 App 权重，格式 `appId:weight,...` |
@@ -148,6 +148,8 @@ curl -sS http://127.0.0.1:18765/health | jq .
 
 - **P3-1 模块再拆**：`bridge.mjs` 组装；业务在 `lib/`（send / card / grok-runner / media / health …）
 - **P3-2 Health**：`GET http://127.0.0.1:18765/health` → `ok/connected/uptime/queues/…`（200 / 503）
+  - `memory`：记忆生效仪表（2026-09-06）——召回注入 `recall.{inject,none,skip,error,items}`、网关捕获 `capture.{exchanges,written,skipped,fail}`、镜像 `mirror.pushed`、冲突检测 `conflict.{llmCalls,llmOk,llmFail,salvaged,itemsAccepted,itemsRejected}`。全部匿名、重启归零（`startedAt`），判读口径见 `lib/memory-gauge.mjs` 文件头
+  - `memoryMirror`：镜像连续失败告警摘要 `{failing,alerting,maxStreak,oldestFailAgeSec}`（≥3 连败推 owner 橙卡，恢复推绿卡）
 - **P3-5 媒体入站**：图片/文件下载到 `workspace/.inbound-media/…`，注入 prompt，附件任务走 full 模式
 - **延后**：P3-3 Webhook 备选、P3-4 多账号（见记忆归档）
 

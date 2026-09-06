@@ -7,6 +7,9 @@
  */
 
 import assert from 'node:assert/strict'
+import fsp from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 
 import {
@@ -20,17 +23,20 @@ import {
   renderRecallBlock,
   fetchRecallHits,
   recallForTask,
+  hydrateHits,
+  pageExcerpt,
+  listProjectDirs,
 } from '../lib/memory-recall.mjs'
 
 const ENV_ALL = { H_MEMORY_RECALL_INJECT_UIDS: 'all' }
 
-test('配置默认值 = 拍板值：short 2/300，full 5/1200，群聊关，超时 800ms', () => {
+test('配置默认值 = 拍板值：short 2/300，full 5/1200，群聊关，超时 2000ms', () => {
   const c = recallConfig({})
   assert.equal(c.gate.mode, 'off')
   assert.equal(c.allowGroup, false)
   assert.deepEqual(c.short, { maxItems: 2, maxChars: 300 })
   assert.deepEqual(c.full, { maxItems: 5, maxChars: 1200 })
-  assert.equal(c.timeoutMs, 800)
+  assert.equal(c.timeoutMs, 2000)
   const c2 = recallConfig({ H_MEMORY_RECALL_MAX_CHARS_FULL: '2000', H_MEMORY_RECALL_INJECT_GROUP: '1' })
   assert.equal(c2.full.maxChars, 2000)
   assert.equal(c2.allowGroup, true)
@@ -173,4 +179,105 @@ test('recallForTask：摘录经过脱敏（可注入的 scrub 钩子 + 默认 sc
   assert.equal(r.text.includes('sk-live-abcdef123456'), false, '密钥形态必须被默认 scrubSecrets 吃掉')
   const r2 = await recallForTask({ uid: 'u-a', kind: 'user', chatType: 'p2p', text: '接口配置怎么填', taskMode: { mode: 'full' }, env: ENV_ALL, deps: { ...deps, scrub: (s) => s.replace(/接口/g, '[X]') } })
   assert.ok(r2.text.includes('[X]配置'), '自定义 scrub 钩子要真的被用上')
+})
+
+// ---------- 2026-09-06 干跑后补：向量腿空壳命中的盘上补全 / <mark> 去标签 / 残档上限 ----------
+
+test('pageExcerpt：frontmatter title > H1 > 文件名；snippet 去 frontmatter/H1/列表符/markdown 符号', () => {
+  const fm = '---\ntitle: "每日工时催报"\ntags:\n- a\n---\n# 标题行\n\n- 每天 **18:30** 提醒填工时\n'
+  const a = pageExcerpt(fm, 'preferences/timesheet-daily-remind.md')
+  assert.equal(a.title, '每日工时催报')
+  assert.ok(a.snippet.startsWith('每天 18:30 提醒填工时'), a.snippet)
+  const b = pageExcerpt('# 只有 H1\n正文', 'x/y.md')
+  assert.equal(b.title, '只有 H1')
+  assert.equal(b.snippet, '正文')
+  const c = pageExcerpt('---\ntier: episodic\n---\n没有标题的正文', 'notes/daily-timesheet-1830.md')
+  assert.equal(c.title, 'daily-timesheet-1830')
+  assert.equal(c.snippet, '没有标题的正文')
+})
+
+test('hydrateHits：空壳命中按 main→_global 顺序从盘上补；残档不补；带摘录的不动；输入不改；.. 拒绝', async () => {
+  const files = {
+    '/m/preferences/a.md': '# 主项目 A\n内容 A',
+    '/g/preferences/a.md': '# 全局 A\n内容 G',
+    '/g/preferences/b.md': '---\ntitle: 全局 B\n---\n内容 B',
+  }
+  const readFile = async (p) => {
+    if (p in files) return files[p]
+    throw new Error('ENOENT')
+  }
+  const projectDirs = [{ dir: '/m', project: 'main' }, { dir: '/g', project: '_global' }]
+  const hits = [
+    { id: '1', path: 'preferences/a.md', title: '', snippet: '', rank: -0.016 },
+    { id: '2', path: 'preferences/b.md', title: '', snippet: '', rank: -0.016 },
+    { id: '3', path: 'grok/workspace-x/sessions/2026-09-01-foo.md', title: '', snippet: '', rank: -0.016 },
+    { id: '4', path: 'notes/c.md', title: '有摘录', snippet: '原样保留', rank: -0.03 },
+    { id: '5', path: '../../etc/passwd', title: '', snippet: '', rank: -0.01 },
+    { id: '6', path: 'notes/missing.md', title: '', snippet: '', rank: -0.01 },
+  ]
+  const out = await hydrateHits(hits, { uid: 'u-a', readFile, projectDirs })
+  assert.equal(out[0].title, '主项目 A')
+  assert.equal(out[0].snippet, '内容 A')
+  assert.equal(out[0].hydrated, true)
+  assert.equal(out[1].title, '全局 B')
+  assert.equal(out[1].snippet, '内容 B')
+  assert.equal(out[2].title, '')
+  assert.equal(out[2].hydrated, undefined)
+  assert.equal(out[3].snippet, '原样保留')
+  assert.equal(out[3].hydrated, undefined)
+  assert.equal(out[4].title, '')
+  assert.equal(out[5].title, '')
+  assert.equal(hits[0].title, '', '不得原地改输入')
+  assert.notEqual(out, hits)
+})
+
+test('listProjectDirs：按 _meta.md 的 project 排 main→_global→其它，缺 _meta 排最后；不存在的 uid 给 []', async (t) => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'h-recall-dirs-'))
+  t.after(() => fsp.rm(root, { recursive: true, force: true }))
+  const ws = path.join(root, 'u-a', 'wiki', 'ws-1')
+  for (const [d, name] of [['p-g', '_global'], ['p-s', 'scratch'], ['p-m', 'main'], ['p-x', null]]) {
+    await fsp.mkdir(path.join(ws, d), { recursive: true })
+    if (name) await fsp.writeFile(path.join(ws, d, '_meta.md'), `---\nproject: ${name}\n---\n`)
+  }
+  const dirs = await listProjectDirs('u-a', root)
+  assert.deepEqual(dirs.map((d) => d.project), ['main', '_global', 'scratch', null])
+  assert.deepEqual(await listProjectDirs('u-nope', root), [])
+})
+
+test('selectRecallItems：去掉 FTS 高亮 <mark> 等标签；会话残档最多 1 条', () => {
+  const hits = [
+    { id: 'a', path: 'preferences/x.md', title: '公司 <mark>MES</mark> 手册', snippet: '源目录 <mark>MES</mark> 在飞书 <b>云盘</b>', rank: -0.03 },
+    { id: 's1', path: 'grok/workspace-x/sessions/2026-09-01-a.md', title: '会话 1', snippet: '残档一', rank: -0.02 },
+    { id: 's2', path: 'grok/workspace-x/sessions/2026-09-02-b.md', title: '会话 2', snippet: '残档二', rank: -0.02 },
+    { id: 'b', path: 'notes/y.md', title: '笔记', snippet: '正文', rank: -0.01 },
+  ]
+  const items = selectRecallItems(hits, { maxItems: 5, maxChars: 1200, scrub: (s) => s })
+  assert.equal(items[0].line, '- 《公司 MES 手册》：源目录 MES 在飞书 云盘')
+  assert.deepEqual(
+    items.map((i) => i.path),
+    ['preferences/x.md', 'grok/workspace-x/sessions/2026-09-01-a.md', 'notes/y.md'],
+  )
+})
+
+test('recallForTask：向量腿空壳命中经盘上补全后能注入（09-06 干跑实证场景：不补则 8 条全丢）', async () => {
+  const deps = {
+    mcp: async () => ({
+      hits: [
+        { id: '1', path: 'preferences/timesheet-daily-remind.md', title: '', snippet: '', rank: -0.016 },
+        { id: '2', path: 'grok/workspace-x/sessions/2026-08-31-foo.md', title: '', snippet: '', rank: -0.016 },
+      ],
+    }),
+    loadCreds: async () => ({ port: 1, token: 't' }),
+    projectDirs: [{ dir: '/m', project: 'main' }],
+    readFile: async (p) => {
+      if (p === '/m/preferences/timesheet-daily-remind.md') return '# 每日工时催报\n每天 18:30 提醒填工时'
+      throw new Error('ENOENT')
+    },
+  }
+  const logs = []
+  const r = await recallForTask({ uid: 'u-a', kind: 'user', chatType: 'p2p', text: '我之前设置的工时日报提醒是几点', taskMode: { mode: 'full' }, env: ENV_ALL, deps, log: (...a) => logs.push(a.join(' ')) })
+  assert.equal(r.reason, 'ok')
+  assert.equal(r.items, 1)
+  assert.ok(r.text.includes('《每日工时催报》：每天 18:30 提醒填工时'), r.text)
+  assert.ok(logs.some((l) => l.startsWith('memory recall inject') && l.includes('hydrated=1')), logs.join('\n'))
 })
