@@ -1,0 +1,10 @@
+[Unit]
+Description=H platform: run deferred runner-worker restart at 03:30 (02–05 点 30 天零任务)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+Persistent=false
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -21,6 +21,8 @@
 #   SKIP_RESTART=1 ops/deploy-sites.sh dev198   # 只改 ops/ 脚本时用（不影响 bridge 行为）
 #   QUIET_SEC=60 QUIET_WAIT_SEC=600 ops/deploy-sites.sh dev198   # 等静默阈值/上限（默认值；2026-09-06 起默认等静默）
 #   FORCE_RESTART=1 ops/deploy-sites.sh dev198   # 跳过在途与静默闸门（明知有伤害时用）
+#   WORKER_RESTART_NOW=1 ops/deploy-sites.sh dev198    # worker 变更不等夜间窗口，立即安全重启（走 ops/worker-restart.sh）
+#   FORCE_WORKER_RESTART=1 ops/deploy-sites.sh dev198  # 即使变更没碰 worker 依赖树也重启 worker
 #
 # 退出码：0=成功；非 0=任一环节失败（绝不"部分成功"地退 0）
 
@@ -145,6 +147,30 @@ deploy_dev198() {
   #   - 探针此前不数 runnerRpc.running（任务真跑起来后 inflight 归零、只有 running=1），
   #     healthz 明明显示在跑，探针照报 0
   # 口径与 safe-restart.sh / drain-before-stop.sh 同一份 inflight-count.py，别另写判据。
+  # ── 2026-09-06 Phase 0 第 4a 项：worker 选择性 + 延后重启 ──
+  # worker 单元 KillMode=control-group / 8 s SIGKILL，裸重启 = 杀在途；而近 30 天 93 个代码提交只有 22 个碰到
+  # worker 依赖树。规则：没碰 → 不重启；碰到协议文件（ipc/rpc）→ 立即安全重启；其它 → 记 pending，
+  # 夜间 03:30 timer 在零任务窗口重启（川哥 09-06：凌晨 3–4 点一般肯定没有任务；30 天统计 02–05 点零任务）。
+  local worker_prev worker_deps changed_files worker_hit proto_hit worker_mode worker_reason
+  worker_prev="$(ssh "$DEV_HOST" "cat $DEV_DIR/workspace/.state/worker-deployed-commit 2>/dev/null" | tr -d '[:space:]')"
+  worker_deps="$(ssh "$DEV_HOST" "cd $DEV_DIR && $DEV_NODE scripts/worker-deps.mjs")" || die "worker 依赖树计算失败"
+  if [ -z "$worker_prev" ] || ! ssh "$DEV_HOST" "cd $DEV_DIR && git cat-file -e ${worker_prev}^{commit}" 2>/dev/null; then
+    worker_mode=now; worker_reason="没有 worker 已部署记录（首次）→ 立即安全重启并记录"
+  else
+    changed_files="$(ssh "$DEV_HOST" "cd $DEV_DIR && git diff --name-only $worker_prev $COMMIT")"
+    worker_hit="$(LC_ALL=C comm -12 <(printf '%s\n' "$changed_files" | LC_ALL=C sort -u) <(printf '%s\n' "$worker_deps" | LC_ALL=C sort -u) | grep -v '^$' || true)"
+    proto_hit="$(printf '%s\n' "$worker_hit" | grep -E '^(lib/runner-worker-ipc\.mjs|lib/runner-rpc\.mjs)$' || true)"
+    if [ -z "$worker_hit" ]; then
+      worker_mode=skip; worker_reason="变更未触及 worker 依赖树（worker 继续跑 ${worker_prev:0:12}）"
+    elif [ -n "$proto_hit" ]; then
+      worker_mode=now; worker_reason="触及协议文件 $(printf '%s' "$proto_hit" | tr '\n' ' ')→ 不能等夜间（版本错配）"
+    else
+      worker_mode=defer; worker_reason="触及 worker 依赖树 $(printf '%s\n' "$worker_hit" | grep -c .) 个文件 → 记 pending，03:30 夜间窗口重启"
+    fi
+  fi
+  if [ "${WORKER_RESTART_NOW:-0}" = 1 ] && [ "$worker_mode" = defer ]; then worker_mode=now; worker_reason="WORKER_RESTART_NOW=1（$worker_reason）"; fi
+  if [ "${FORCE_WORKER_RESTART:-0}" = 1 ]; then worker_mode=now; worker_reason="FORCE_WORKER_RESTART=1"; fi
+  echo "  worker 策略：$worker_mode —— $worker_reason"
   local busy ago waited=0
   local quiet_sec="${QUIET_SEC:-60}" quiet_wait="${QUIET_WAIT_SEC:-600}"
   # 2026-09-06 重启机制 Phase 0：默认**等静默**再重启——在途=0 **且**最近 quiet_sec 秒无入站。
@@ -175,7 +201,20 @@ deploy_dev198() {
   done
   # 改了 lib/bridge 必须**双重启**：只重启一个会静默跑旧代码。
   # 串行：先 bridge（ExecStop 的 drain 兜底还能等一等），再 worker（它没有任何 drain）。
-  ssh "$DEV_HOST" "systemctl --user restart feishu-grok-bridge && systemctl --user restart feishu-grok-runner-worker"
+  ssh "$DEV_HOST" "systemctl --user restart feishu-grok-bridge" || die "dev198 bridge 重启失败"
+  case "$worker_mode" in
+    now)
+      # 走安全重启脚本：等 healthz 可达 → 派发保持 → 等在途归零 → restart → 等连回 → 记 deployed-commit
+      ssh "$DEV_HOST" "cd $DEV_DIR && H_BRIDGE_ROOT=$DEV_DIR ops/worker-restart.sh --reason 'deploy:$SHORT' --commit $COMMIT --max-wait ${WORKER_WAIT_SEC:-180}" \
+        || die "dev198 worker 安全重启失败（看 dev198 logs/worker-restart.log）"
+      ;;
+    defer)
+      ssh "$DEV_HOST" "cd $DEV_DIR && H_BRIDGE_ROOT=$DEV_DIR ops/worker-pending.sh set $COMMIT 'deploy:$SHORT' $(printf '%s' "$worker_hit" | tr '\n' ' ')" \
+        || die "dev198 写 worker pending 标记失败"
+      echo "  ⚠️ worker 新代码要到 03:30 夜间窗口才生效（healthz.workerRestart.pending 可见）；急用 WORKER_RESTART_NOW=1 重跑"
+      ;;
+    skip) echo "  worker 未重启" ;;
+  esac
   echo "  等待全部 App 连接（起 11 个 App 约 60s，中途未连接是正常中间态）…"
   # 用 heredoc 传脚本：引号不必层层转义（上一版就是在这炸的）
   ssh "$DEV_HOST" bash -s <<'REMOTE' || die "dev198 重启后未能全部连接"
@@ -191,6 +230,10 @@ echo '    超时：仍有 App 未连接'
 exit 1
 REMOTE
 
+  local wconn
+  wconn="$(ssh "$DEV_HOST" "curl -fsS --noproxy 127.0.0.1 '$DEV_HEALTH'" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("yes" if (d.get("runnerWorker") or {}).get("connected") else "no")' 2>/dev/null)"
+  [ "$wconn" = yes ] || die "dev198 runnerWorker 未连接（worker 策略=$worker_mode）——任务会全部失败，先查 worker 单元"
+  ok "dev198 runnerWorker 已连接（策略=$worker_mode）"
   local hv
   hv="$(health_version "$DEV_HOST" "$DEV_HEALTH")"
   [ "$hv" = "$SHORT" ] || die "dev198 healthz version=$hv ≠ $SHORT（进程没加载新代码）"

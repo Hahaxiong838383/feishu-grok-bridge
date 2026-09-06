@@ -1,0 +1,6 @@
+[Unit]
+Description=H platform: nightly deferred runner-worker restart (only when a pending marker exists)
+
+[Service]
+Type=oneshot
+ExecStart=%h/feishu-grok-bridge/ops/worker-nightly-restart.sh

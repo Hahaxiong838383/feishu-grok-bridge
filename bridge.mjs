@@ -118,6 +118,7 @@ import { startEnvHotReload } from './lib/env-hot-reload.mjs'
 import { createRestartReporter } from './lib/restart-report.mjs'
 import { createPersistedMap } from './lib/persisted-map.mjs'
 import { runInBatches } from './lib/batched.mjs'
+import { createWorkerRestartStateReader } from './lib/worker-restart-state.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
@@ -338,6 +339,8 @@ const mirrorSent = createPersistedMap(path.join(ROOT, 'workspace', '.state', 'me
 // 重启伤害报告：停机时刻落盘，下次启动算断连窗口；入站时延识别「断连期产生、事后送到」的消息
 const restartReport = createRestartReporter({ stateFile: path.join(ROOT, 'workspace', '.state', 'last-shutdown.json') })
 const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+// worker 重启状态（deployed-commit / pending / 夜间结果 / 派发保持）→ healthz.workerRestart，5 s 缓存
+const readWorkerRestartState = createWorkerRestartStateReader(path.join(ROOT, 'workspace', '.state'))
 const digestSent = new Map()
 // uid → engine。给 pushContext 用：上下文报告必须按引擎出（2026-07-27 尉鸿轩
 // 事故：kimi 用户被 grok 尺子量出满屏「不存在」）。不走参数透传——org 就是
@@ -5702,6 +5705,8 @@ async function main() {
         memory: memoryGauge.snapshot({ conflict: { ...conflictStats } }),
         // 重启伤害报告：断连窗口 / 建连窗口 / 连上后 60 s 内入站与「断连期产生」条数
         lastRestart: restartReport.snapshot(),
+        // Phase 0 第 4 项：worker 是否在跑旧代码（pending）/ 是否处于派发保持
+        workerRestart: readWorkerRestartState(),
         queueStats: sessionQueue.stats(),
         runtime: sessionRuntime.snapshot(),
         appCount: handles.length,

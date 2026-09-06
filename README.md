@@ -38,6 +38,7 @@ journalctl --user -u feishu-grok-bridge -f
 | `H_STARTUP_CONNECT_CONCURRENCY` | `6` | 开机建连并发（此前 18 个 App 串行 ≈ 30 s 无人接消息） |
 | `H_STARTUP_CONNECT_DELAY_MS` | `0` | **仅受控实验用**：开机后先等 N ms 再建连，人为拉长断连窗口测飞书补推语义；生产保持 0 |
 | `H_BOOT_JOBS_DELAY_MS` / `H_BOOT_JOBS_STAGGER_MS` | `30000` / `1500` | 开机 digest / mirror / context 推送延后 N ms 开始、逐租户间隔 M ms（此前全连上那一秒 17 租户齐发，召回从 120 ms 变 2 s）；镜像已推哈希落盘 `workspace/.state/memory-mirror-sent.json`，内容没变不重推 |
+| `WORKER_RESTART_NOW` / `FORCE_WORKER_RESTART` / `WORKER_WAIT_SEC`（部署机 env） | `0` / `0` / `180` | **worker 重启策略（09-06 Phase 0 第 4a 项）**：deploy 用 `scripts/worker-deps.mjs` 算 worker 依赖树，变更没碰 → 不重启；碰到协议文件 `lib/runner-worker-ipc.mjs`/`lib/runner-rpc.mjs` → 立即走 `ops/worker-restart.sh`（等在途归零 + 派发保持 + 等连回）；其它 → 记 `workspace/.state/worker-restart-pending.json`，**每天 03:30 的 `feishu-grok-worker-nightly.timer` 在零任务窗口重启**（安装：`ops/install-worker-nightly-timer.sh`）。`healthz.workerRestart` 暴露 deployedCommit / pending / nightlyLast / dispatchHold。**重启 worker 只准走 `ops/worker-restart.sh`** |
 | `GROK_MAX_PARALLEL` | `3` | 不同 session 并行上限 |
 | `GROK_QUEUE_INTAKE_PARALLEL` | `max(16, parallel×8)` | 进入公平调度器前的接单容量，避免 FIFO 遮住其他 App |
 | `H_SCHEDULER_APP_WEIGHTS` | — | 可选 App 权重，格式 `appId:weight,...` |
