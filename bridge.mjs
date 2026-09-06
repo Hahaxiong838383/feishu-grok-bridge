@@ -111,6 +111,7 @@ import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { buildContextReport } from './lib/context-report.mjs'
 import { applyMemoryOps, buildMirror, classifyUnlabeledPages, mirrorHash, sweepExpiredMemory } from './lib/memory-mirror.mjs'
 import { createMirrorFailureTracker } from './lib/memory-mirror-alert.mjs'
+import { recallForTask } from './lib/memory-recall.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
@@ -4422,6 +4423,20 @@ async function startApp(cred, ctx, shared) {
 
                   const [, historyText] = await Promise.all([startCardP, prepP])
 
+                  // 2026-09-06 服务端确定性召回注入（灰度门 H_MEMORY_RECALL_INJECT_UIDS）：
+                  // 用租户自己的 ai-memory 检索 top-k 拼成「相关记忆」块，随 runOptions 送到
+                  // Runner，在历史块之后、当前任务之前注入。只对沙箱租户、私聊；超时/异常
+                  // 一律跳过（recallForTask 永不抛），任务主链不等它出错。
+                  const recall = await recallForTask({
+                    uid: ctx.uid,
+                    kind: ctx.kind,
+                    chatType: meta.chatType || chatType,
+                    text: mergedBody,
+                    historyText,
+                    taskMode,
+                    log,
+                  })
+
                   const runOptions = {
                     runnerTaskId: taskJournal.taskId,
                     sessionKey,
@@ -4429,6 +4444,8 @@ async function startApp(cred, ctx, shared) {
                     cwd: taskCwd,
                     mapStore,
                     historyText,
+                    recallText: recall.text || '',
+                    recallItems: recall.items || 0,
                     sessionRuntime,
                     role: taskRole,
                     hasMedia: taskHasMedia,

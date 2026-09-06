@@ -29,6 +29,11 @@ journalctl --user -u feishu-grok-bridge -f
 | `GROK_SESSION_RESUME_MAX_BYTES` | `5242880` | ≥5MB 跳过 `-r` 换新 id |
 | `GROK_EXTRA_ARGS` | — | 仅 **full** 模式附加（如 `--experimental-memory`） |
 | `H_GROK_DISABLE_NATIVE_MEMORY_TOOLS_UIDS` | — | 沙箱租户关掉 grok 自带 `memory_search/memory_get`（`--disallowed-tools`）；空=关、`all`、或逗号 uid 名单。只动工具面，`[memory]`/首轮注入不变；owner 不受影响 |
+| `H_MEMORY_RECALL_INJECT_UIDS` | — | 服务端确定性召回注入：任务 spawn 前用租户自己的 ai-memory 检索 top-k 拼进 prompt（历史块之后、当前任务之前）。空=关、`all`、或逗号 uid 名单；只对沙箱租户，owner 不注入 |
+| `H_MEMORY_RECALL_INJECT_GROUP` | `0` | 群聊是否注入（默认不注入：群里回复可能复述个人记忆） |
+| `H_MEMORY_RECALL_MAX_ITEMS_SHORT` / `_FULL` | `2` / `5` | 注入条数上限（按任务模式） |
+| `H_MEMORY_RECALL_MAX_CHARS_SHORT` / `_FULL` | `300` / `1200` | 注入总字数上限（按任务模式） |
+| `H_MEMORY_RECALL_TIMEOUT_MS` | `800` | 检索超时；超时/异常一律跳过注入，绝不阻断任务 |
 | `GROK_MAX_PARALLEL` | `3` | 不同 session 并行上限 |
 | `GROK_QUEUE_INTAKE_PARALLEL` | `max(16, parallel×8)` | 进入公平调度器前的接单容量，避免 FIFO 遮住其他 App |
 | `H_SCHEDULER_APP_WEIGHTS` | — | 可选 App 权重，格式 `appId:weight,...` |
