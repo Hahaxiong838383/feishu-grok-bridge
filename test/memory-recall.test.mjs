@@ -326,3 +326,23 @@ test('selectRecallItems：FTS snippet 里带出来的 H1 井号被去掉', () =>
   )
   assert.equal(items[0].line, '- 《公司 MES 操作手册已读过》：公司 MES 操作手册已读过 用户要求记住 MES 源目录')
 })
+
+test('pageExcerpt：填了真内容的种子页，摘录跳过模板说明（引用块/注释/二级标题）直取真内容', () => {
+  const seededFilled =
+    '---\ntier: semantic\nh_seeded: true\n---\n# 项目记忆\n\n> 这里放**只跟当前工作区有关**的信息：这个项目的背景。\n> 换到别的工作区就读不到了；要跨项目通用请写到「全局记忆」。\n\n## 项目背景\n\n<!-- 这个项目是做什么的、当前阶段、谁在参与 -->\n\n## 已定事项\n\n- 2026-09-01 拍板：周报只发直属上级，抄送产品组\n'
+  const ex = pageExcerpt(seededFilled, 'grok/workspace-x/MEMORY.md')
+  assert.equal(ex.title, '项目记忆')
+  assert.equal(ex.snippet, '2026-09-01 拍板：周报只发直属上级，抄送产品组')
+  assert.equal(isScaffoldPage(seededFilled, 'grok/workspace-x/MEMORY.md'), false)
+})
+
+test('selectRecallItems：模板句被 markdown 清洗成带空格的形态也认得出（「这里放 只跟当前工作区有关」）', () => {
+  const items = selectRecallItems(
+    [
+      { id: 'a', path: 'grok/workspace-x/MEMORY.md', title: '项目记忆', snippet: '这里放 只跟当前工作区有关 的信息：这个项目的背景、已经定下来的事', rank: -0.016 },
+      { id: 'b', path: 'notes/y.md', title: '笔记', snippet: '正文', rank: -0.01 },
+    ],
+    { maxItems: 5, maxChars: 1200, scrub: (s) => s },
+  )
+  assert.deepEqual(items.map((i) => i.path), ['notes/y.md'])
+})
