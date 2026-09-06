@@ -15,6 +15,7 @@ import { isOmpEngine } from './lib/sandbox.mjs'
 import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionRuntime } from './lib/session-runtime.mjs'
 import { installSafeProcessHandlers } from './lib/safe-logger.mjs'
+import { startEnvHotReload } from './lib/env-hot-reload.mjs'
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
 const privateLabels = new Set()
@@ -49,6 +50,10 @@ function log(...args) {
 }
 
 await loadEnvFile(path.join(ROOT, '.env'))
+// 2026-09-06 Phase 0：.env 热加载（grok-runner 的 uid 门在本进程按调用时刻读 process.env）
+if (process.env.H_ENV_HOT_RELOAD !== '0') {
+  startEnvHotReload({ file: path.join(ROOT, '.env'), intervalMs: Number(process.env.H_ENV_HOT_RELOAD_MS || 15_000), log })
+}
 
 const controlClient = createControlClient({
   baseUrl: process.env.H_CONTROL_URL,

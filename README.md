@@ -34,6 +34,10 @@ journalctl --user -u feishu-grok-bridge -f
 | `H_MEMORY_RECALL_MAX_ITEMS_SHORT` / `_FULL` | `2` / `5` | 注入条数上限（按任务模式） |
 | `H_MEMORY_RECALL_MAX_CHARS_SHORT` / `_FULL` | `300` / `1200` | 注入总字数上限（按任务模式） |
 | `H_MEMORY_RECALL_TIMEOUT_MS` | `3500` | 检索超时兜底（热路径 120–180 ms；本机 ollama 卸载查询向量模型后首查 ~3.5 s，已用 keep_alive=-1 常驻）；超时/异常一律跳过注入，绝不阻断任务 |
+| `H_ENV_HOT_RELOAD` / `H_ENV_HOT_RELOAD_MS` | `1` / `15000` | `.env` 热加载（09-06 重启机制 Phase 0）：bridge 与 runner-worker 每 15 s 看 mtime（或 `SIGHUP`），**只热应用调用时读的白名单键**（`H_*_UIDS` 族、`H_MEMORY_RECALL_*`、`H_MEMORY_MIRROR/CONFLICT/DIGEST`、`H_CONFLICT_RETRY_MS`、`CHAT_HISTORY_*`，清单见 `lib/env-hot-reload.mjs`）；其它键变化只记一行 `env changed (needs restart)` |
+| `H_STARTUP_CONNECT_CONCURRENCY` | `6` | 开机建连并发（此前 18 个 App 串行 ≈ 30 s 无人接消息） |
+| `H_STARTUP_CONNECT_DELAY_MS` | `0` | **仅受控实验用**：开机后先等 N ms 再建连，人为拉长断连窗口测飞书补推语义；生产保持 0 |
+| `H_BOOT_JOBS_DELAY_MS` / `H_BOOT_JOBS_STAGGER_MS` | `30000` / `1500` | 开机 digest / mirror / context 推送延后 N ms 开始、逐租户间隔 M ms（此前全连上那一秒 17 租户齐发，召回从 120 ms 变 2 s）；镜像已推哈希落盘 `workspace/.state/memory-mirror-sent.json`，内容没变不重推 |
 | `GROK_MAX_PARALLEL` | `3` | 不同 session 并行上限 |
 | `GROK_QUEUE_INTAKE_PARALLEL` | `max(16, parallel×8)` | 进入公平调度器前的接单容量，避免 FIFO 遮住其他 App |
 | `H_SCHEDULER_APP_WEIGHTS` | — | 可选 App 权重，格式 `appId:weight,...` |

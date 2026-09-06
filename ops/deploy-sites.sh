@@ -19,6 +19,8 @@
 #   ops/deploy-sites.sh both              # 两站都部署
 #   ops/deploy-sites.sh both --check      # 只体检，不改任何东西
 #   SKIP_RESTART=1 ops/deploy-sites.sh dev198   # 只改 ops/ 脚本时用（不影响 bridge 行为）
+#   QUIET_SEC=60 QUIET_WAIT_SEC=600 ops/deploy-sites.sh dev198   # 等静默阈值/上限（默认值；2026-09-06 起默认等静默）
+#   FORCE_RESTART=1 ops/deploy-sites.sh dev198   # 跳过在途与静默闸门（明知有伤害时用）
 #
 # 退出码：0=成功；非 0=任一环节失败（绝不"部分成功"地退 0）
 
@@ -143,17 +145,34 @@ deploy_dev198() {
   #   - 探针此前不数 runnerRpc.running（任务真跑起来后 inflight 归零、只有 running=1），
   #     healthz 明明显示在跑，探针照报 0
   # 口径与 safe-restart.sh / drain-before-stop.sh 同一份 inflight-count.py，别另写判据。
-  local busy
-  busy="$(ssh "$DEV_HOST" "curl -s --max-time 8 --noproxy '*' $DEV_HEALTH | python3 $DEV_DIR/ops/inflight-count.py" 2>/dev/null)"
-  if [ -z "$busy" ] || [ "$busy" = "unreachable" ]; then
-    die "dev198 healthz 不可达（busy='${busy}'），无法确认在途 —— 拒绝重启"
-  fi
-  if [ "$busy" -ne 0 ]; then
-    if [ "${FORCE_RESTART:-0}" != 1 ]; then
-      die "dev198 有 ${busy} 项在途，重启会把它们杀在半路（用户侧＝任务石沉大海）。等跑完，或确认可牺牲后 FORCE_RESTART=1"
+  local busy ago waited=0
+  local quiet_sec="${QUIET_SEC:-60}" quiet_wait="${QUIET_WAIT_SEC:-600}"
+  # 2026-09-06 重启机制 Phase 0：默认**等静默**再重启——在途=0 **且**最近 quiet_sec 秒无入站。
+  # 近 30 天 67 次重启里 10 次在重启后 90 s 内就有用户消息到达；此前闸门只看在途，
+  # 用户刚发完一句、任务还没起就被重启撞上的窗口完全没防。最多等 quiet_wait 秒，
+  # 等不到就报错让人换时段；FORCE_RESTART=1 跳过全部等待（明知有伤害时用）。
+  # 口径：在途 = inflight-count.py（与 safe-restart / drain 同一份）；入站 = quiet-check.py（apps[*].lastInboundAt）。
+  while :; do
+    busy="$(ssh "$DEV_HOST" "curl -s --max-time 8 --noproxy '*' $DEV_HEALTH | python3 $DEV_DIR/ops/inflight-count.py" 2>/dev/null)"
+    if [ -z "$busy" ] || [ "$busy" = "unreachable" ]; then
+      die "dev198 healthz 不可达（busy='${busy}'），无法确认在途 —— 拒绝重启"
     fi
-    echo "  ⚠️ FORCE_RESTART=1：明知 ${busy} 项在途仍重启，本次预计产生孤儿"
-  fi
+    ago="$(ssh "$DEV_HOST" "curl -s --max-time 8 --noproxy '*' $DEV_HEALTH | python3 $DEV_DIR/ops/quiet-check.py" 2>/dev/null)"
+    if [ "${FORCE_RESTART:-0}" = 1 ]; then
+      echo "  ⚠️ FORCE_RESTART=1：在途=${busy} 最近入站=${ago:-?}s 前，跳过等静默，本次可能产生孤儿/丢消息"
+      break
+    fi
+    if [ "$busy" = 0 ] && { [ "$ago" = none ] || { [ "$ago" -eq "$ago" ] 2>/dev/null && [ "$ago" -ge "$quiet_sec" ]; }; }; then
+      echo "  静默：在途=0，最近入站 ${ago}s 前（≥${quiet_sec}s）"
+      break
+    fi
+    if [ "$waited" -ge "$quiet_wait" ]; then
+      die "等静默超时（${quiet_wait}s）：在途=${busy} 最近入站=${ago}s 前 —— 换个时段，或确认可牺牲后 FORCE_RESTART=1"
+    fi
+    echo "  等静默：在途=${busy} 最近入站=${ago}s 前（已等 ${waited}s / ${quiet_wait}s）"
+    sleep 10
+    waited=$((waited + 10))
+  done
   # 改了 lib/bridge 必须**双重启**：只重启一个会静默跑旧代码。
   # 串行：先 bridge（ExecStop 的 drain 兜底还能等一等），再 worker（它没有任何 drain）。
   ssh "$DEV_HOST" "systemctl --user restart feishu-grok-bridge && systemctl --user restart feishu-grok-runner-worker"

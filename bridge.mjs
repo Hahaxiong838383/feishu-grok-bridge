@@ -114,6 +114,10 @@ import { createMirrorFailureTracker } from './lib/memory-mirror-alert.mjs'
 import { recallForTask } from './lib/memory-recall.mjs'
 import { createMemoryGauge } from './lib/memory-gauge.mjs'
 import { conflictStats } from './lib/memory-conflict.mjs'
+import { startEnvHotReload } from './lib/env-hot-reload.mjs'
+import { createRestartReporter } from './lib/restart-report.mjs'
+import { createPersistedMap } from './lib/persisted-map.mjs'
+import { runInBatches } from './lib/batched.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
@@ -329,7 +333,11 @@ async function failMirrorIfInjected(uid) {
     throw new Error('fault injected (workspace/.state/memory-mirror-fault-uids)')
   }
 }
-const mirrorSent = new Map()
+// 2026-09-06 Phase 0：已推哈希落盘（此前进程内 Map，每次重启 17 个镜像不论有无变化全部重推 = 开机风暴主料）
+const mirrorSent = createPersistedMap(path.join(ROOT, 'workspace', '.state', 'memory-mirror-sent.json'), { log })
+// 重启伤害报告：停机时刻落盘，下次启动算断连窗口；入站时延识别「断连期产生、事后送到」的消息
+const restartReport = createRestartReporter({ stateFile: path.join(ROOT, 'workspace', '.state', 'last-shutdown.json') })
+const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const digestSent = new Map()
 // uid → engine。给 pushContext 用：上下文报告必须按引擎出（2026-07-27 尉鸿轩
 // 事故：kimi 用户被 grok 尺子量出满屏「不存在」）。不走参数透传——org 就是
@@ -3487,6 +3495,9 @@ async function startApp(cred, ctx, shared) {
           ''
 
         health.lastInboundAt = Date.now()
+        // 重启报告：入站时延 = 收到时刻 − 飞书 create_time；重连后才送到的「断连期消息」靠它识别
+        const inboundLagMs = restartReport.noteInbound({ createTime: message?.create_time })
+        if (inboundLagMs !== null && inboundLagMs > 5_000) log('inbound lag', `ms=${inboundLagMs}`, messageId || '')
 
         const claim = await dedupe.claim(messageId)
         if (claim === 'duplicate' || claim === 'inflight') {
@@ -5226,6 +5237,15 @@ async function startApp(cred, ctx, shared) {
 
 async function main() {
   await loadEnvFile(path.join(ROOT, '.env'))
+  await mirrorSent.load().catch(() => 0)
+  await restartReport.loadPrevious()
+  // 2026-09-06 Phase 0：.env 热加载（只热应用调用时读的白名单键；其它键变化只记「需重启」）
+  if (process.env.H_ENV_HOT_RELOAD !== '0') {
+    startEnvHotReload({ file: path.join(ROOT, '.env'), intervalMs: Number(process.env.H_ENV_HOT_RELOAD_MS || 15_000), log })
+  }
+  // 开机后台任务（digest / mirror / context）延后 + 逐租户间隔：不再和刚连上的第一批用户消息抢 CPU
+  const BOOT_JOBS_DELAY_MS = Number(process.env.H_BOOT_JOBS_DELAY_MS || 30_000)
+  const BOOT_JOBS_STAGGER_MS = Number(process.env.H_BOOT_JOBS_STAGGER_MS || 1_500)
   const checkOnly = process.argv.includes('--check')
   const deployMeta = await loadDeployMeta(ROOT, { log })
 
@@ -5676,6 +5696,8 @@ async function main() {
         memoryMirror: mirrorAlerts.summary(),
         // 记忆生效仪表（§3.6）：匿名计数，判读口径见 lib/memory-gauge.mjs 文件头
         memory: memoryGauge.snapshot({ conflict: { ...conflictStats } }),
+        // 重启伤害报告：断连窗口 / 建连窗口 / 连上后 60 s 内入站与「断连期产生」条数
+        lastRestart: restartReport.snapshot(),
         queueStats: sessionQueue.stats(),
         runtime: sessionRuntime.snapshot(),
         appCount: handles.length,
@@ -5753,6 +5775,7 @@ async function main() {
 
   const shutdown = async (signal) => {
     log('shutdown', signal || 'exit')
+    restartReport.markShutdown({ inflight: Number(runnerWorkerClient?.snapshot?.()?.active ?? 0) })
     baseIntakeWorker?.stop?.()
     proactiveAcceptance?.stop?.()
     evolveCardAcceptance?.stop?.()
@@ -5806,12 +5829,30 @@ async function main() {
     }
   })
 
+  // 2026-09-06 Phase 0：并行建连（此前串行 18 个 App ≈ 30 s 无人接消息）。默认 6 路一批。
+  // H_STARTUP_CONNECT_DELAY_MS 只给受控实验用（人为拉长断连窗口测飞书补推语义），生产保持 0。
+  const connectDelayMs = Number(process.env.H_STARTUP_CONNECT_DELAY_MS || 0)
+  if (connectDelayMs > 0) {
+    log('startup connect delayed (experiment)', `ms=${connectDelayMs}`)
+    await sleepMs(connectDelayMs)
+  }
+  const connectConcurrency = Math.max(1, Number(process.env.H_STARTUP_CONNECT_CONCURRENCY || 6))
   try {
-    for (const h of handles) await h.connect()
+    await runInBatches(handles, connectConcurrency, (h) => h.connect())
   } catch (error) {
     for (const h of [...handles].reverse()) await stopHandle(h)
     throw error
   }
+  const startupReport = restartReport.markAllConnected(handles.length)
+  log(
+    'startup report',
+    `apps=${handles.length}`,
+    `concurrency=${connectConcurrency}`,
+    `connectWindowMs=${startupReport.connectWindowMs}`,
+    `gapMs=${startupReport.gapMs ?? 'n/a'}`,
+    `previousShutdownAt=${startupReport.previousShutdownAt || 'n/a'}`,
+    `previousInflight=${startupReport.previousInflight ?? 'n/a'}`,
+  )
 
   if (process.env.H_BASE_INTAKE === '1') {
     try {
@@ -6499,17 +6540,22 @@ async function main() {
    * 只推元数据（标题/路径/字节/时间），**正文永不出 dev198**；标题过 secret 洗刷；
    * 摘要 hash 没变就不发。控制面在公网，能少给一个字节就少给一个字节。
    */
-  async function pushMemoryDigests() {
+  async function pushMemoryDigests({ staggerMs = 0 } = {}) {
     if (!controlClient?.enabled) return
     for (const h of handles) {
       const uid = h.ctx?.uid
       if (h.ctx?.kind !== 'user' || !uid) continue
       await pushMemoryDigest(uid)
+      if (staggerMs > 0) await sleepMs(staggerMs)
     }
   }
 
   if (controlClient?.enabled && process.env.H_MEMORY_DIGEST !== '0') {
-    void pushMemoryDigests().catch(() => {})
+    // 2026-09-06 Phase 0：开机摘要延后 + 逐租户间隔（此前全连上那一秒 17 租户齐发）
+    const bootDigest = setTimeout(() => {
+      pushMemoryDigests({ staggerMs: BOOT_JOBS_STAGGER_MS }).catch(() => {})
+    }, BOOT_JOBS_DELAY_MS)
+    bootDigest.unref?.()
     const dgTimer = setInterval(() => {
       pushMemoryDigests().catch((e) =>
         log('memory-digest error', String(e.message || e).slice(0, 100)),
@@ -6560,11 +6606,15 @@ async function main() {
 
   // ── H-P1 记忆管理：镜像上行 + 操作下行（控制面排队 → 这里轮询执行）──
   if (controlClient?.enabled && process.env.H_MEMORY_OPS !== '0') {
-    const bootPush = setTimeout(() => {
+    // 2026-09-06 Phase 0：开机镜像推送延后到摘要之后、逐租户间隔；配合 mirrorSent 落盘，
+    // 内容没变的租户不再每次重启都重推（此前 15 s 时 17 个镜像同一秒齐发）
+    const bootPush = setTimeout(async () => {
       for (const h of handles) {
-        if (h.ctx?.kind === 'user' && h.ctx.uid) void pushMirror(h.ctx.uid, h.ctx.org)
+        if (h.ctx?.kind !== 'user' || !h.ctx.uid) continue
+        await Promise.resolve(pushMirror(h.ctx.uid, h.ctx.org)).catch(() => {})
+        await sleepMs(BOOT_JOBS_STAGGER_MS)
       }
-    }, 15_000)
+    }, BOOT_JOBS_DELAY_MS + 5_000)
     bootPush.unref?.()
     const opsTimer = setInterval(
       async () => {
