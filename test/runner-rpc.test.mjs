@@ -299,3 +299,28 @@ test('daily 跨天经 boundedRequestId 后不再命中重放缓存，重启后�
   assert.equal(d2Replay, '第2天的真实结果')
   assert.equal(calls, 2, '同串重放不得触发第三次执行')
 })
+
+
+test('派发保持：run 在 waitForRelease 放行前不碰 worker；status 不受保持影响（2026-09-06 4b）', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-hold-'))
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const seen = []
+  const dispatchHold = { waitForRelease: async (tag) => { seen.push(tag); await gate; return { held: true, waitedMs: 1 } }, snapshot: () => ({}) }
+  let executed = 0
+  const worker = {
+    execute: async (method, args) => {
+      executed += 1
+      return method === 'status' ? { status: 'idle' } : `完成:${args.prompt}`
+    },
+  }
+  const rpc = createRunnerRpc({ root, worker, dispatchHold })
+  const p = rpc.call('scope', { requestId: 'held-1', taskId: 't1', method: 'runText', args: { prompt: '排队' } })
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(executed, 0, '保持未撤，worker 不该被调用')
+  assert.deepEqual(seen, ['runText:held-1'])
+  assert.deepEqual(await rpc.call('scope', { requestId: 's-1', taskId: 't1', method: 'status', args: { taskId: 't1' } }), { status: 'idle' }, 'status 不排队')
+  release()
+  assert.equal(await p, '完成:排队')
+  assert.equal(executed, 2)
+})

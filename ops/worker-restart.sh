@@ -6,7 +6,7 @@
 # bridge 断连窗口里」这种巧合。本脚本把它变成机制：
 #   1. 等 healthz 可达（bridge 可能正在重启，最多等 HEALTH_WAIT 秒）
 #   2. 落「派发保持」文件 —— bridge（4b）看到它就只收消息、不派新任务（用户照样收到开始卡）
-#   3. 等在途归零（inflight-count.py，与 deploy / drain 同一口径），最多 --max-wait 秒；等不到就撤保持、放弃
+#   3. 等 worker 侧在途归零（ops/worker-busy.py：worker active/children + 已 ack 未完成；派发保持里排队的不算），最多 --max-wait 秒；等不到就撤保持、放弃
 #   4. systemctl --user restart worker → 等 healthz 报 runnerWorker.connected=true
 #   5. 撤保持，记 workspace/.state/worker-deployed-commit，清 pending 标记
 # 用法：ops/worker-restart.sh --reason "<why>" [--commit <sha>] [--max-wait 300] [--force]
@@ -33,7 +33,8 @@ while [ $# -gt 0 ]; do
 done
 mkdir -p "$(dirname "$LOG")" "$STATE" 2>/dev/null || true
 log() { { printf '[%s] worker-restart: %s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$*" >> "$LOG"; } 2>/dev/null; printf 'worker-restart: %s\n' "$*" >&2; }
-probe() { curl -s --max-time 8 --noproxy '*' "$HEALTH" 2>/dev/null | python3 "$ROOT/ops/inflight-count.py" 2>/dev/null; }
+# 闸门只看 worker 侧在途（ops/worker-busy.py）：派发保持里排队的请求还没到 worker，不该把重启卡死
+probe() { curl -s --max-time 8 --noproxy '*' "$HEALTH" 2>/dev/null | python3 "$ROOT/ops/worker-busy.py" 2>/dev/null; }
 worker_connected() {
   curl -s --max-time 8 --noproxy '*' "$HEALTH" 2>/dev/null | python3 -c 'import json,sys
 d=json.load(sys.stdin); w=d.get("runnerWorker") or {}

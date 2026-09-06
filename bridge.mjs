@@ -119,6 +119,7 @@ import { createRestartReporter } from './lib/restart-report.mjs'
 import { createPersistedMap } from './lib/persisted-map.mjs'
 import { runInBatches } from './lib/batched.mjs'
 import { createWorkerRestartStateReader } from './lib/worker-restart-state.mjs'
+import { createDispatchHold } from './lib/dispatch-hold.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
@@ -341,6 +342,12 @@ const restartReport = createRestartReporter({ stateFile: path.join(ROOT, 'worksp
 const sleepMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 // worker 重启状态（deployed-commit / pending / 夜间结果 / 派发保持）→ healthz.workerRestart，5 s 缓存
 const readWorkerRestartState = createWorkerRestartStateReader(path.join(ROOT, 'workspace', '.state'))
+// 派发保持（Phase 0 第 4b 项）：ops/worker-restart.sh 落文件期间只收消息不派任务；上限走 env（main 里才加载 .env，故用函数）
+const dispatchHold = createDispatchHold({
+  file: path.join(ROOT, 'workspace', '.state', 'runner-dispatch-hold.json'),
+  maxWaitMs: () => Number(process.env.H_DISPATCH_HOLD_MAX_WAIT_MS || 180_000),
+  log,
+})
 const digestSent = new Map()
 // uid → engine。给 pushContext 用：上下文报告必须按引擎出（2026-07-27 尉鸿轩
 // 事故：kimi 用户被 grok 尺子量出满屏「不存在」）。不走参数透传——org 就是
@@ -2736,6 +2743,7 @@ async function startApp(cred, ctx, shared) {
     maxPending: Number(process.env.H_RUNNER_RPC_MAX_PENDING || Math.max(8, parallelPolicy.cap * 4)),
     timeoutMs: Number(process.env.H_RUNNER_RPC_TIMEOUT_MS || 40 * 60_000),
     log,
+    dispatchHold,
   })
   const runTask = (prompt, options = {}) => {
     const runnerTaskId = String(options.runnerTaskId || randomUUID()).slice(0, 128)
@@ -5707,6 +5715,7 @@ async function main() {
         lastRestart: restartReport.snapshot(),
         // Phase 0 第 4 项：worker 是否在跑旧代码（pending）/ 是否处于派发保持
         workerRestart: readWorkerRestartState(),
+        dispatchHold: dispatchHold.snapshot(),
         queueStats: sessionQueue.stats(),
         runtime: sessionRuntime.snapshot(),
         appCount: handles.length,
