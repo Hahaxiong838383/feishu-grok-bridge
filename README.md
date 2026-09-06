@@ -33,7 +33,7 @@ journalctl --user -u feishu-grok-bridge -f
 | `H_MEMORY_RECALL_INJECT_GROUP` | `0` | 群聊是否注入（默认不注入：群里回复可能复述个人记忆） |
 | `H_MEMORY_RECALL_MAX_ITEMS_SHORT` / `_FULL` | `2` / `5` | 注入条数上限（按任务模式） |
 | `H_MEMORY_RECALL_MAX_CHARS_SHORT` / `_FULL` | `300` / `1200` | 注入总字数上限（按任务模式） |
-| `H_MEMORY_RECALL_TIMEOUT_MS` | `2000` | 检索超时（09-06 干跑：热实例 120–180 ms，冷实例首查 >800 ms）；超时/异常一律跳过注入，绝不阻断任务 |
+| `H_MEMORY_RECALL_TIMEOUT_MS` | `3500` | 检索超时兜底（热路径 120–180 ms；本机 ollama 卸载查询向量模型后首查 ~3.5 s，已用 keep_alive=-1 常驻）；超时/异常一律跳过注入，绝不阻断任务 |
 | `GROK_MAX_PARALLEL` | `3` | 不同 session 并行上限 |
 | `GROK_QUEUE_INTAKE_PARALLEL` | `max(16, parallel×8)` | 进入公平调度器前的接单容量，避免 FIFO 遮住其他 App |
 | `H_SCHEDULER_APP_WEIGHTS` | — | 可选 App 权重，格式 `appId:weight,...` |

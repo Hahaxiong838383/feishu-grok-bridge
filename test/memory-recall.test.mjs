@@ -31,13 +31,13 @@ import {
 
 const ENV_ALL = { H_MEMORY_RECALL_INJECT_UIDS: 'all' }
 
-test('配置默认值 = 拍板值：short 2/300，full 5/1200，群聊关，超时 2000ms', () => {
+test('配置默认值 = 拍板值：short 2/300，full 5/1200，群聊关，超时 3500ms', () => {
   const c = recallConfig({})
   assert.equal(c.gate.mode, 'off')
   assert.equal(c.allowGroup, false)
   assert.deepEqual(c.short, { maxItems: 2, maxChars: 300 })
   assert.deepEqual(c.full, { maxItems: 5, maxChars: 1200 })
-  assert.equal(c.timeoutMs, 2000)
+  assert.equal(c.timeoutMs, 3500)
   const c2 = recallConfig({ H_MEMORY_RECALL_MAX_CHARS_FULL: '2000', H_MEMORY_RECALL_INJECT_GROUP: '1' })
   assert.equal(c2.full.maxChars, 2000)
   assert.equal(c2.allowGroup, true)
