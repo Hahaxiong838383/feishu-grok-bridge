@@ -110,6 +110,7 @@ import { ensureMemoryRouting } from './lib/memory-routing.mjs'
 import { syncUserGrokMemory } from './lib/memory-sync.mjs'
 import { buildContextReport } from './lib/context-report.mjs'
 import { applyMemoryOps, buildMirror, classifyUnlabeledPages, mirrorHash, sweepExpiredMemory } from './lib/memory-mirror.mjs'
+import { createMirrorFailureTracker } from './lib/memory-mirror-alert.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
@@ -291,6 +292,38 @@ async function runMemorySync(uid, org) {
 // ── H-P1 全文镜像上行（用户后台查看/编辑的数据源）。memCtl 由 main() 启动时
 // 指向 controlClient（模块级函数与 main 定时器共用）。hash 门控防重复推。──
 let memCtl = null
+// 2026-09-06 镜像连续失败告警：一个租户 09-03 起连续 413 了 154 次、三天没人知道
+// （只进 bridge.log）。追踪器按 uid 计连续失败，≥3 次发 owner 卡（24h 冷却），恢复发绿卡；
+// summary() 进 /health（匿名，只有计数与时长）。告警出口由 main() 在 sendOwnerAlert
+// 可用后挂上（与 memCtl 同一套「模块级变量、main 里赋值」的接线）。
+const mirrorAlerts = createMirrorFailureTracker()
+let mirrorAlertSink = null
+function sendMirrorAlertCard(card) {
+  if (typeof mirrorAlertSink !== 'function') {
+    log('memory mirror alert skipped', 'no owner sink yet')
+    return
+  }
+  Promise.resolve(mirrorAlertSink(card)).catch((e) =>
+    log('memory mirror alert fail', String(e?.message || e).slice(0, 120)),
+  )
+}
+// 探针开关：`workspace/.state/memory-mirror-fault-uids`（宿主侧 0600，沙箱不可达）里列出的
+// uid，推送前直接抛错——用来在生产真机触发一次告警分支（新增分支必须真机触发过才算验收）。
+// 文件不存在 = 关闭；每次推送现读，改开关不用重启。
+const MIRROR_FAULT_FILE = path.join(ROOT, 'workspace', '.state', 'memory-mirror-fault-uids')
+async function failMirrorIfInjected(uid) {
+  let text = ''
+  try {
+    text = await fs.readFile(MIRROR_FAULT_FILE, 'utf8')
+  } catch {
+    return
+  }
+  const hit = text.split('\n').map((s) => s.trim()).filter(Boolean).includes(String(uid))
+  if (hit) {
+    log('memory mirror fault injected', uid)
+    throw new Error('fault injected (workspace/.state/memory-mirror-fault-uids)')
+  }
+}
 const mirrorSent = new Map()
 const digestSent = new Map()
 // uid → engine。给 pushContext 用：上下文报告必须按引擎出（2026-07-27 尉鸿轩
@@ -330,9 +363,19 @@ async function pushMirror(uid, org) {
         }
         const h = mirrorHash(m)
         if (mirrorSent.get(uid) !== h) {
+          await failMirrorIfInjected(uid)
           await memCtl.pushMemoryMirror(uid, m)
           mirrorSent.set(uid, h)
           log('memory mirror pushed', uid, `pages=${m.totals.pages}`, `soul=${m.soul ? m.soul.length : 0}B`)
+          const rec = mirrorAlerts.recordOk(uid)
+          if (rec.recovered) {
+            log('memory mirror recovered', uid, `afterStreak=${rec.streak}`)
+            sendMirrorAlertCard({
+              title: '✅ 记忆镜像同步已恢复',
+              template: 'green',
+              body: [`uid=${uid}`, `此前连续失败 ${rec.streak} 次，现已推送成功`, `pages=${m.totals.pages}`].join('\n'),
+            })
+          }
         }
         // H-0065 同步链补标：给还没分类来源的页补自动分类。fire-and-forget——
         // 分类 LLM 最坏 30s/页，绝不拖住镜像与上下文推送；函数自带 uid 重入锁
@@ -342,7 +385,24 @@ async function pushMirror(uid, org) {
         }
       }
     } catch (e) {
-      log('memory mirror fail', uid, String(e.message || e).slice(0, 120))
+      const msg = String(e.message || e).slice(0, 120)
+      log('memory mirror fail', uid, msg)
+      const r = mirrorAlerts.recordFail(uid, msg)
+      if (r.alert) {
+        // 只发 uid/引擎/次数/时长/错误头部，不带任何记忆正文——owner 单聊不是租户数据的通道。
+        sendMirrorAlertCard({
+          title: '⚠️ 记忆镜像连续同步失败',
+          template: 'orange',
+          body: [
+            `uid=${uid}`,
+            `engine=${engineByUid.get(uid) || '?'}`,
+            `连续失败 ${r.streak} 次，自 ${new Date(r.firstFailAt).toISOString()}`,
+            `err=${r.lastReason}`,
+            '影响：该租户后台记忆页停在最后一次成功的快照；助手召回不受影响（镜像不参与召回）。',
+            '排查：bridge.log 搜 "memory mirror fail <uid>"；413 看 nginx 限额，502 看控制面。',
+          ].join('\n'),
+        })
+      }
     }
   }
   await pushContext(uid, org)
@@ -5391,6 +5451,8 @@ async function main() {
     controlClient.enabled ? `enabled url=${process.env.H_CONTROL_URL}` : 'disabled',
   )
   memCtl = controlClient
+  // 镜像失败告警出口：sendOwnerAlert 是 main 内的函数声明（已提升），这里挂给模块级 pushMirror
+  mirrorAlertSink = (card) => sendOwnerAlert(card)
   const appPlacement = {
     enabled: process.env.H_APP_PLACEMENT_ENFORCE === '1',
     site: executionSite,
@@ -5584,6 +5646,8 @@ async function main() {
         proactiveAcceptance: proactiveAcceptance?.snapshot?.() || { enabled: false },
         evolveCardAcceptance: evolveCardAcceptance?.snapshot?.() || { enabled: false },
         releaseAnnouncements: releaseAnnouncementDelivery?.snapshot?.() || { enabled: false },
+        // 匿名：failing/alerting 计数 + 最久失败时长，不带 uid（控制面会聚合展示）
+        memoryMirror: mirrorAlerts.summary(),
         queueStats: sessionQueue.stats(),
         runtime: sessionRuntime.snapshot(),
         appCount: handles.length,
