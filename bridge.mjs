@@ -5627,9 +5627,13 @@ async function main() {
   }
 
   // 初始启动（owner + 已激活 user）——先建 handle，稍后统一 connect。
-  for (const { cred, ctx } of apps) {
-    handles.push(await startApp(cred, ctx, shared))
-  }
+  // 2026-09-06 Phase 0 实测（14:58 那次重启）：串行 startApp 每个 App ≈1.5 s（tenant_token +
+  // bot open_id + memory ready），18 个 ≈ 26 s——这才是断连窗口的大头，WS 建连并行后本身只要 1 s。
+  // startApp 启动期不依赖前序 App 的句柄（owner 句柄只在运行期 getHandle 时查），分批并发、结果保序。
+  const startupConcurrency = Math.max(1, Number(process.env.H_STARTUP_CONNECT_CONCURRENCY || 6))
+  const prepStartedAt = Date.now()
+  handles.push(...(await runInBatches(apps, startupConcurrency, ({ cred, ctx }) => startApp(cred, ctx, shared))))
+  log('startup prep report', `apps=${handles.length}`, `concurrency=${startupConcurrency}`, `prepMs=${Date.now() - prepStartedAt}`)
 
   const collectHealthSnapshot = () => {
     const primary = handles.find((h) => h.ctx.kind === 'owner') || handles[0]
