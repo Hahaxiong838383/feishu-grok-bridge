@@ -158,7 +158,13 @@ deploy_dev198() {
     worker_mode=now; worker_reason="没有 worker 已部署记录（首次）→ 立即安全重启并记录"
   else
     changed_files="$(ssh "$DEV_HOST" "cd $DEV_DIR && git diff --name-only $worker_prev $COMMIT")"
-    worker_hit="$(LC_ALL=C comm -12 <(printf '%s\n' "$changed_files" | LC_ALL=C sort -u) <(printf '%s\n' "$worker_deps" | LC_ALL=C sort -u) | grep -v '^$' || true)"
+    # package.json / lock 单独看运行时字段（scripts.test 之类改动不算），其余文件按路径对撞
+    worker_hit="$(LC_ALL=C comm -12 <(printf '%s\n' "$changed_files" | LC_ALL=C sort -u) <(printf '%s\n' "$worker_deps" | LC_ALL=C sort -u) | grep -v '^$' | grep -vE '^package(-lock)?\.json$' || true)"
+    if printf '%s\n' "$changed_files" | grep -qE '^package(-lock)?\.json$'; then
+      if [ "$(ssh "$DEV_HOST" "cd $DEV_DIR && $DEV_NODE scripts/worker-deps.mjs --package-changed $worker_prev $COMMIT")" = yes ]; then
+        worker_hit="$(printf '%s\n%s' "$worker_hit" "package.json(runtime deps)" | grep -v '^$')"
+      fi
+    fi
     proto_hit="$(printf '%s\n' "$worker_hit" | grep -E '^(lib/runner-worker-ipc\.mjs|lib/runner-rpc\.mjs)$' || true)"
     if [ -z "$worker_hit" ]; then
       worker_mode=skip; worker_reason="变更未触及 worker 依赖树（worker 继续跑 ${worker_prev:0:12}）"
@@ -189,7 +195,7 @@ deploy_dev198() {
       break
     fi
     if [ "$busy" = 0 ] && { [ "$ago" = none ] || { [ "$ago" -eq "$ago" ] 2>/dev/null && [ "$ago" -ge "$quiet_sec" ]; }; }; then
-      echo "  静默：在途=0，最近入站 ${ago}s 前（≥${quiet_sec}s）"
+      if [ "$ago" = none ]; then echo "  静默：在途=0，本进程尚无入站"; else echo "  静默：在途=0，最近入站 ${ago}s 前（≥${quiet_sec}s）"; fi
       break
     fi
     if [ "$waited" -ge "$quiet_wait" ]; then

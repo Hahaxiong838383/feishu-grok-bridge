@@ -5,7 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { PROTOCOL_CRITICAL, workerDependencyTree } from '../scripts/worker-deps.mjs'
+import { PROTOCOL_CRITICAL, packageRuntimeChanged, workerDependencyTree } from '../scripts/worker-deps.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -23,4 +23,13 @@ test('CLI：一行一个路径，与函数输出一致', () => {
   const out = spawnSync('node', [path.join(ROOT, 'scripts', 'worker-deps.mjs')], { encoding: 'utf8' })
   assert.equal(out.status, 0, out.stderr)
   assert.deepEqual(out.stdout.trim().split('\n'), workerDependencyTree(ROOT))
+})
+
+test('packageRuntimeChanged：只改 scripts.test 不算；改 dependencies / type 才算；解析失败按变了处理', () => {
+  const base = { name: 'x', type: 'module', scripts: { test: 'a' }, dependencies: { foo: '1.0.0' } }
+  const onlyScripts = { ...base, scripts: { test: 'a && b' } }
+  assert.equal(packageRuntimeChanged(JSON.stringify(base), JSON.stringify(onlyScripts)), false, '09-06 首跑误判的场景')
+  assert.equal(packageRuntimeChanged(JSON.stringify(base), JSON.stringify({ ...base, dependencies: { foo: '1.0.1' } })), true)
+  assert.equal(packageRuntimeChanged(JSON.stringify(base), JSON.stringify({ ...base, type: 'commonjs' })), true)
+  assert.equal(packageRuntimeChanged(JSON.stringify(base), '{not json'), true)
 })

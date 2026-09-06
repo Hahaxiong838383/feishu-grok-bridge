@@ -37,7 +37,42 @@ export function workerDependencyTree(root = DEFAULT_ROOT, entry = 'runner-worker
   return [...new Set([...rel, ...ALWAYS])].sort()
 }
 
+/**
+ * package.json 里只有这些字段影响运行时（scripts.test 改了不该逼 worker 重启——09-06 第一次跑就误判了）。
+ * 两个版本任一字段不同 → true。package-lock.json 单独变化只在 dependencies 变时才有意义，故一并以此为准。
+ */
+export const PACKAGE_RUNTIME_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies', 'type', 'imports', 'engines', 'overrides']
+export function packageRuntimeChanged(oldText, newText) {
+  const parse = (t) => {
+    try {
+      return JSON.parse(t || '{}')
+    } catch {
+      return null
+    }
+  }
+  const a = parse(oldText)
+  const b = parse(newText)
+  if (!a || !b) return true // 解析不了就按变了处理（宁可多重启一次）
+  return PACKAGE_RUNTIME_FIELDS.some((k) => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null))
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const root = process.argv.includes('--root') ? process.argv[process.argv.indexOf('--root') + 1] : DEFAULT_ROOT
-  console.log(workerDependencyTree(root).join('\n'))
+  const argv = process.argv.slice(2)
+  const root = argv.includes('--root') ? argv[argv.indexOf('--root') + 1] : DEFAULT_ROOT
+  if (argv.includes('--package-changed')) {
+    // 用法：--package-changed <oldCommit> <newCommit>（在仓库目录里跑，读两版 package.json）
+    const i = argv.indexOf('--package-changed')
+    const [oldRev, newRev] = [argv[i + 1], argv[i + 2]]
+    const { execFileSync } = await import('node:child_process')
+    const show = (rev) => {
+      try {
+        return execFileSync('git', ['show', `${rev}:package.json`], { cwd: root, encoding: 'utf8' })
+      } catch {
+        return null
+      }
+    }
+    console.log(packageRuntimeChanged(show(oldRev), show(newRev)) ? 'yes' : 'no')
+  } else {
+    console.log(workerDependencyTree(root).join('\n'))
+  }
 }
