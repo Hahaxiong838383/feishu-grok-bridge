@@ -27,6 +27,8 @@ import {
   pageExcerpt,
   listProjectDirs,
   isScaffoldPage,
+  queryTerms,
+  rerankByLexicalOverlap,
 } from '../lib/memory-recall.mjs'
 
 const ENV_ALL = { H_MEMORY_RECALL_INJECT_UIDS: 'all' }
@@ -59,7 +61,16 @@ test('buildRecallQuery：去 @ 与 URL；太短拼上一条用户消息；上限
   assert.equal(buildRecallQuery({ text: '<at user_id="ou_1">张三</at> 周报怎么写' }), '周报怎么写')
   assert.equal(buildRecallQuery({ text: '继续', previousUserText: '把上周的会议纪要整理成文档' }), '把上周的会议纪要整理成文档 继续')
   assert.equal(buildRecallQuery({ text: '继续' }), '继续', '没有上一条就只能用原话')
-  assert.equal(buildRecallQuery({ text: '这句话足够长不需要拼接上一条消息了吧' , previousUserText: '别拼我' }), '这句话足够长不需要拼接上一条消息了吧')
+  assert.equal(
+    buildRecallQuery({ text: '那关于包材BOM应该怎么更新', previousUserText: 'p003 的 erp BOM应该怎么写' }),
+    '那关于包材BOM应该怎么更新 p003 的 erp BOM应该怎么写',
+    '追问：本句在前、上一句在后（09-06 实证：不拼上一句，向量腿 5 条里 4 条泛页）',
+  )
+  assert.equal(
+    buildRecallQuery({ text: '本句', previousUserText: '上' .repeat(300), minChars: 1 }),
+    `本句 ${'上'.repeat(100)}`,
+    '上一句只截 100 字',
+  )
   assert.equal(buildRecallQuery({ text: 'x'.repeat(500) }).length, 200)
 })
 
@@ -150,7 +161,9 @@ test('recallForTask：命中 → 块；short 只 2 条；无命中 → 空串；
   const deps = { mcp: async () => ({ hits: HITS }), loadCreds: async () => ({ port: 1, token: 't' }) }
   const full = await recallForTask({ uid: 'u-a', kind: 'user', chatType: 'p2p', text: '帮我整理一下这周的周报和会议安排', taskMode: { mode: 'full' }, env: ENV_ALL, log, deps })
   assert.equal(full.reason, 'ok')
-  assert.ok(full.items >= 3 && full.text.includes(RECALL_HEADER))
+  assert.equal(full.items, 2, '周报口径 + 会议室偏好；同文的 c 去重、空的 e 剔除、词面零交集的「长的」被重排丢掉')
+  assert.ok(full.text.includes(RECALL_HEADER))
+  assert.equal(full.text.includes('《长的》'), false, '词面零交集的页不注入')
   assert.ok(logs.some((l) => l.startsWith('memory recall inject uid=u-a')), '注入必须有日志行（仪表要数）')
 
   const short = await recallForTask({ uid: 'u-a', kind: 'user', chatType: 'p2p', text: '帮我整理一下这周的周报和会议安排', taskMode: { mode: 'short' }, env: ENV_ALL, log, deps })
@@ -357,4 +370,63 @@ test('双 frontmatter 页：pageExcerpt 逐段剥净；FTS snippet 里的「--- 
     { maxItems: 5, maxChars: 1200, scrub: (s) => s },
   )
   assert.equal(items[0].line, '- 《用户个人时间偏好》：用户习惯：晚上 10 点后不接会议')
+})
+
+// ---------- 2026-09-06 第二条真实消息后补：词面重排 ----------
+
+test('queryTerms：中文二元组 + ASCII 词，去停用词，小写', () => {
+  const t = queryTerms('那关于包材BOM应该怎么更新 p003 的 erp BOM应该怎么写')
+  for (const must of ['包材', '更新', 'bom', 'p003', 'erp']) assert.ok(t.has(must), `缺 ${must}`)
+  for (const stop of ['关于', '应该', '怎么']) assert.equal(t.has(stop), false, `停用词 ${stop} 不该在`)
+})
+
+const GENERIC = [
+  { id: 'g1', path: 'preferences/timesheet-daily-remind.md', title: '每日工时催报', snippet: '习惯：工作日每天 18:00 前把当日工时报给助手', scoreText: '默认填法：项目 PR-KIDSHUB-001，部门「产品」，工时 8 小时', rank: -0.016 },
+  { id: 'g2', path: 'preferences/availability.md', title: '用户个人时间偏好', snippet: '晚上 10 点后不接会议', rank: -0.016 },
+  { id: 'g3', path: 'notes/launcher.md', title: '底层优化落点在 launcher', snippet: '冷路径 / 会话启动 / 规则注入等底层优化默认改 launcher', rank: -0.016 },
+]
+const RELEVANT = { id: 'r1', path: 'notes/p003-material-erp-vs-content.md', title: 'P003 物料表：ERP 口径 vs 录入信息', snippet: '用户 2026-08-30 纠正：按 ERP 硬规则改副本时，不要改要录入的业务信息', scoreText: '厂家编码与短名不可改；金蝶组织里没有的先建档；BOM 与物料模板是两套', rank: -0.016 }
+
+test('rerankByLexicalOverlap：追问句 + 上一句 → 只剩词面有交集的 P003 页；单个常见词「产品」救不回泛页', () => {
+  const q = '那关于包材BOM应该怎么更新 p003 的 erp BOM应该怎么写'
+  const out = rerankByLexicalOverlap([GENERIC[0], GENERIC[1], RELEVANT, GENERIC[2]], q)
+  assert.deepEqual(out.map((h) => h.id), ['r1'])
+})
+
+test('rerankByLexicalOverlap：一条都不命中 → 保持向量顺序不裁（同义改写场景）；只有 1 条候选不动', () => {
+  const q = '午休时段能否安排复盘会'
+  const out = rerankByLexicalOverlap([GENERIC[0], GENERIC[2]], q)
+  assert.deepEqual(out.map((h) => h.id), ['g1', 'g3'])
+  assert.deepEqual(rerankByLexicalOverlap([GENERIC[2]], '包材 BOM').map((h) => h.id), ['g3'])
+})
+
+test('rerankByLexicalOverlap：短查询（词面项 <6）门槛为 1；多命中排前', () => {
+  const out = rerankByLexicalOverlap([GENERIC[1], RELEVANT, GENERIC[0]], 'ERP 口径')
+  assert.equal(out[0].id, 'r1')
+  assert.equal(out.some((h) => h.id === 'g2'), false)
+})
+
+test('recallForTask：历史里的上一句用户消息参与检索与重排 → 追问只注入 P003 页', async () => {
+  const seen = []
+  const deps = {
+    mcp: async (_creds, _tool, args) => {
+      seen.push(args.query)
+      return { hits: [GENERIC[0], GENERIC[1], RELEVANT, GENERIC[2]] }
+    },
+    loadCreds: async () => ({ port: 1, token: 't' }),
+  }
+  const r = await recallForTask({
+    uid: 'u-a',
+    kind: 'user',
+    chatType: 'p2p',
+    text: '那关于包材BOM，基于我们产品说明书的状态，应该怎么更新',
+    historyText: '[user 2026-09-06 14:02] p003 的 erp BOM应该怎么写\n[assistant] 先查既有约定…',
+    taskMode: { mode: 'full' },
+    env: ENV_ALL,
+    deps,
+  })
+  assert.ok(seen[0].includes('p003 的 erp BOM应该怎么写'), `检索词要带上一句：${seen[0]}`)
+  assert.equal(r.items, 1)
+  assert.ok(r.text.includes('《P003 物料表：ERP 口径 vs 录入信息》'), r.text)
+  assert.equal(r.text.includes('每日工时催报'), false)
 })
