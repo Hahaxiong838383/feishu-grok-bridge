@@ -28,6 +28,7 @@ journalctl --user -u feishu-grok-bridge -f
 | `GROK_SESSION_MAX_BYTES` | `20971520` | ≥20MB 归档并换新 session |
 | `GROK_SESSION_RESUME_MAX_BYTES` | `5242880` | ≥5MB 跳过 `-r` 换新 id |
 | `GROK_EXTRA_ARGS` | — | 仅 **full** 模式附加（如 `--experimental-memory`） |
+| `H_GROK_DISABLE_NATIVE_MEMORY_TOOLS_UIDS` | — | 沙箱租户关掉 grok 自带 `memory_search/memory_get`（`--disallowed-tools`）；空=关、`all`、或逗号 uid 名单。只动工具面，`[memory]`/首轮注入不变；owner 不受影响 |
 | `GROK_MAX_PARALLEL` | `3` | 不同 session 并行上限 |
 | `GROK_QUEUE_INTAKE_PARALLEL` | `max(16, parallel×8)` | 进入公平调度器前的接单容量，避免 FIFO 遮住其他 App |
 | `H_SCHEDULER_APP_WEIGHTS` | — | 可选 App 权重，格式 `appId:weight,...` |

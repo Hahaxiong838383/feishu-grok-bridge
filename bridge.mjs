@@ -399,7 +399,8 @@ async function pushMirror(uid, org) {
             `连续失败 ${r.streak} 次，自 ${new Date(r.firstFailAt).toISOString()}`,
             `err=${r.lastReason}`,
             '影响：该租户后台记忆页停在最后一次成功的快照；助手召回不受影响（镜像不参与召回）。',
-            '排查：bridge.log 搜 "memory mirror fail <uid>"；413 看 nginx 限额，502 看控制面。',
+            // 卡片渲染会把尖括号当标签吞掉（真机实测 `<uid>` 消失），占位写成中文
+            '排查：bridge.log 搜「memory mirror fail 该 uid」；413 看 nginx 限额，502 看控制面。',
           ].join('\n'),
         })
       }
