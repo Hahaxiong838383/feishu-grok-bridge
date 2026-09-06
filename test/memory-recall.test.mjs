@@ -26,6 +26,7 @@ import {
   hydrateHits,
   pageExcerpt,
   listProjectDirs,
+  isScaffoldPage,
 } from '../lib/memory-recall.mjs'
 
 const ENV_ALL = { H_MEMORY_RECALL_INJECT_UIDS: 'all' }
@@ -280,4 +281,48 @@ test('recallForTask：向量腿空壳命中经盘上补全后能注入（09-06 �
   assert.equal(r.items, 1)
   assert.ok(r.text.includes('《每日工时催报》：每天 18:30 提醒填工时'), r.text)
   assert.ok(logs.some((l) => l.startsWith('memory recall inject') && l.includes('hydrated=1')), logs.join('\n'))
+})
+
+test('isScaffoldPage：README 恒骨架；未填模板=骨架；填了真内容的种子页≠骨架；一行真偏好≠骨架；grok 英文脚手架=骨架', () => {
+  assert.equal(isScaffoldPage('# 可用时间\n- 晚上 10 点后不接会议', 'preferences/availability.md'), false, '一行真偏好不是骨架')
+  assert.equal(isScaffoldPage('# 常驻个人偏好\n这里存放你的长期个人偏好：作息、固定习惯、长期约束。', 'preferences/README.md'), true)
+  const seeded = '---\ntier: semantic\nh_seeded: true\n---\n# 项目记忆\n\n> 这里放**只跟当前工作区有关**的信息：这个项目的背景。\n\n## 项目背景\n\n<!-- 这个项目是做什么的、当前阶段、谁在参与 -->\n\n## 已定事项\n\n<!-- 已经拍板的决定 -->\n'
+  assert.equal(isScaffoldPage(seeded, 'grok/workspace-x/MEMORY.md'), true)
+  const filled = seeded + '\n- 2026-09-01 拍板：周报只发直属上级，抄送产品组；理由是跨组同步改走双周会，避免信息过载。\n- 命名：接口一律 snake_case，前端组件 PascalCase。\n'
+  assert.equal(isScaffoldPage(filled, 'grok/workspace-x/MEMORY.md'), false)
+  const globalSeed = '---\ntier: semantic\nh_seeded: true\n---\n# 全局记忆\n\n> 这里放**不论做什么任务都该知道**的长期信息。\n\n## 关于我\n\n- 称呼：陈川\n- 部门：产品\n\n## 我的偏好\n\n<!-- 例：回复先给结论 -->\n'
+  assert.equal(isScaffoldPage(globalSeed, 'grok/MEMORY.md'), true)
+  assert.equal(isScaffoldPage("> This file is automatically managed by Grok's memory system.\n<!-- Add any cross-project preferences here -->\n", 'grok/MEMORY.md'), true)
+  assert.equal(isScaffoldPage('', 'notes/x.md'), true)
+})
+
+test('hydrateHits + selectRecallItems：骨架页（盘上判出 / README 路径 / FTS 命中模板句）一律不注入', async () => {
+  const files = {
+    '/m/grok/workspace-x/MEMORY.md': '---\ntier: semantic\nh_seeded: true\n---\n# 项目记忆\n\n> 这里放**只跟当前工作区有关**的信息。\n\n## 项目背景\n\n<!-- 这个项目是做什么的 -->\n',
+    '/m/notes/real.md': '# 周报口径\n周报只发给直属上级',
+  }
+  const readFile = async (p) => {
+    if (p in files) return files[p]
+    throw new Error('ENOENT')
+  }
+  const hits = [
+    { id: '1', path: 'grok/workspace-x/MEMORY.md', title: '', snippet: '', rank: -0.016 },
+    { id: '2', path: 'preferences/README.md', title: '常驻个人偏好', snippet: '这里存放你的长期个人偏好：作息、固定习惯、长期约束。', rank: -0.016 },
+    { id: '3', path: 'grok/MEMORY.md', title: '全局记忆', snippet: '这里放**不论做什么任务都该知道**的长期信息。助手每次对话都会读到本文件。', rank: -0.016 },
+    { id: '4', path: 'notes/real.md', title: '', snippet: '', rank: -0.016 },
+  ]
+  const out = await hydrateHits(hits, { uid: 'u-a', readFile, projectDirs: [{ dir: '/m', project: 'main' }] })
+  assert.equal(out[0].scaffold, true)
+  assert.equal(out[0].hydrated, undefined)
+  assert.equal(out[3].title, '周报口径')
+  const items = selectRecallItems(out, { maxItems: 5, maxChars: 1200, scrub: (s) => s })
+  assert.deepEqual(items.map((i) => i.path), ['notes/real.md'])
+})
+
+test('selectRecallItems：FTS snippet 里带出来的 H1 井号被去掉', () => {
+  const items = selectRecallItems(
+    [{ id: 'a', path: 'preferences/mes.md', title: '公司 MES 操作手册已读过', snippet: '# 公司 MES 操作手册已读过 用户要求记住 MES 源目录', rank: -0.03 }],
+    { maxItems: 5, maxChars: 1200, scrub: (s) => s },
+  )
+  assert.equal(items[0].line, '- 《公司 MES 操作手册已读过》：公司 MES 操作手册已读过 用户要求记住 MES 源目录')
 })
