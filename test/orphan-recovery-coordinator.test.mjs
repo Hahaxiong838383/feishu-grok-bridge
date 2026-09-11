@@ -345,3 +345,24 @@ test('执行面没给存活信号时按「未知」处理，不默认成死的',
   assert.equal(report.summary.liveUnknown, 1)
   assert.equal(report.summary.live, 0)
 })
+
+test('healthz 的 snapshot 不带 context，也要沿用上一轮已知的存活集合（别自己说谎）', () => {
+  const coordinator = createOrphanRecoveryCoordinator({ controlClient: { enabled: false }, now: () => 1 })
+  coordinator.updateApp({
+    appKey: 'a',
+    scope: 'a:u',
+    engine: 'grok',
+    userName: 'x',
+    botName: 'y',
+    plan: { actions: [{ type: 'orphaned_compute', taskId: 't-live', status: 'running' }] },
+    followUpState: { appliedRecords: [] },
+    handler: { probe: async () => ({}), rerun: async () => ({}), resolve: async () => ({}) },
+  })
+  assert.equal(coordinator.buildReport({}).orphans[0].live, null, '一次都没拿到过真值时才是未知')
+  coordinator.buildReport({ liveTaskIds: new Set(['t-live']) })
+  const viaSnapshot = coordinator.snapshot()
+  assert.equal(viaSnapshot.live, 1, 'snapshot 应沿用上一轮真值')
+  assert.equal(viaSnapshot.liveUnknown, 0)
+  coordinator.buildReport({ liveTaskIds: new Set() })
+  assert.equal(coordinator.snapshot().live, 0, '任务结束后 snapshot 也要跟着变')
+})
