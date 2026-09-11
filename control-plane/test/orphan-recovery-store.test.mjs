@@ -191,3 +191,23 @@ test('存活字段三态落库：true / false / 缺失→null', async () => {
   assert.equal(byId.get('e'.repeat(24)).live, null, '旧执行面没给就是未知')
   await fs.rm(dir, { recursive: true, force: true })
 })
+
+test('统计条数字：sanitizeReport 与 aggregateReports 两处都要带存活计数（漏一处就恒显示 0）', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'orphan-sum-'))
+  const store = createOrphanRecoveryStore(dir)
+  await store.saveReport('dev198', {
+    generatedAt: new Date().toISOString(),
+    summary: { total: 3 },
+    orphans: [
+      { orphanId: 'f'.repeat(24), replayAvailable: true, live: true, kind: 'compute' },
+      { orphanId: '1'.repeat(24), replayAvailable: true, live: false, kind: 'rpc' },
+      { orphanId: '2'.repeat(24), replayAvailable: false, kind: 'compute' },
+    ],
+  })
+  const view = await store.view()
+  assert.equal(view.report.summary.live, 1, 'aggregateReports 要算活的')
+  assert.equal(view.report.summary.liveUnknown, 1, '缺字段的算未知')
+  assert.equal(view.sites.dev198.summary.live, 1, 'sanitizeReport 也要算')
+  assert.equal(view.sites.dev198.summary.liveUnknown, 1)
+  await fs.rm(dir, { recursive: true, force: true })
+})

@@ -112,6 +112,11 @@ function sanitizeReport(report = {}, site = 'legacy') {
       compute: orphans.filter((item) => item.kind === 'compute').length,
       followUp: orphans.filter((item) => item.kind === 'follow_up').length,
       rpc: orphans.filter((item) => item.kind === 'rpc').length,
+      // 2026-09-11：summary 是这里按已清洗的条目重算的，不是原样收下执行面的——
+      // 新增字段必须在**两处**（sanitizeReport 与 aggregateReports）都补，
+      // 漏一处的表现是统计条恒显示 0，而逐条徽标却是对的，看不出哪边错。
+      live: orphans.filter((item) => item.live === true).length,
+      liveUnknown: orphans.filter((item) => item.live === null).length,
     },
     orphans,
     sqliteOps: sanitizeSqliteOps(report.sqliteOps),
@@ -148,6 +153,11 @@ function aggregateReports(reports = {}) {
       compute: orphans.filter((item) => item.kind === 'compute').length,
       followUp: orphans.filter((item) => item.kind === 'follow_up').length,
       rpc: orphans.filter((item) => item.kind === 'rpc').length,
+      // 2026-09-11：summary 是这里按已清洗的条目重算的，不是原样收下执行面的——
+      // 新增字段必须在**两处**（sanitizeReport 与 aggregateReports）都补，
+      // 漏一处的表现是统计条恒显示 0，而逐条徽标却是对的，看不出哪边错。
+      live: orphans.filter((item) => item.live === true).length,
+      liveUnknown: orphans.filter((item) => item.live === null).length,
     },
     orphans,
     sqliteOps: primary.sqliteOps,
