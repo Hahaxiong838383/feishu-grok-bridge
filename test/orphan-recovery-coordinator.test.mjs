@@ -273,3 +273,75 @@ test('多个恢复重跑并发进入真实 Runner，不被控制面循环串行�
   assert.equal(results.length, 2)
   assert.ok(results.every((result) => result.ok))
 })
+
+test('存活判据：worker 侧还在跑的条目标 live=true，且重跑被执行面拒绝', async () => {
+  // 2026-09-11 实撞：恢复页把「正在跑的任务」和「卡住的孤儿」混在一起列，
+  // 川哥点了重跑 → 同一件事跑两遍。判据必须落在 worker 侧的派发登记上。
+  let reran = 0
+  let ops = []
+  const results = []
+  const coordinator = createOrphanRecoveryCoordinator({
+    controlClient: {
+      enabled: true,
+      pushOrphanReport: async () => ({ ok: true }),
+      fetchOrphanOps: async () => ({ ops }),
+      reportOrphanOpResults: async (r) => {
+        results.push(...r)
+        return { ok: true }
+      },
+    },
+    now: () => 1_000_000,
+  })
+  coordinator.updateApp({
+    appKey: 'app-live',
+    scope: 'scope-live',
+    engine: 'grok',
+    userName: '甲',
+    botName: '甲的助手',
+    plan: { actions: [{ type: 'orphaned_compute', taskId: 'task-live', status: 'running' }] },
+    followUpState: { appliedRecords: [{ requestId: 'task-live', taskId: 'task-live', prompt: '原话', receiveId: 'oc_x' }] },
+    handler: {
+      probe: async () => ({ ok: true }),
+      rerun: async () => {
+        reran += 1
+        return { ok: true }
+      },
+      resolve: async () => ({ ok: true }),
+    },
+  })
+  const live = new Set(['task-live'])
+  const report = coordinator.buildReport({ workerConnected: true, liveTaskIds: live })
+  assert.equal(report.orphans.length, 1)
+  assert.equal(report.orphans[0].live, true)
+  assert.equal(report.summary.live, 1)
+
+  ops = [{ opId: 'op-live', orphanId: report.orphans[0].orphanId, action: 'rerun' }]
+  const r1 = await coordinator.processOps({ liveTaskIds: live })
+  assert.equal(reran, 0, '活任务不得被重跑')
+  assert.equal(r1[0].ok, false)
+  assert.equal(r1[0].code, 'ORPHAN_STILL_RUNNING')
+
+  // 负锚：任务结束后同一条允许重跑
+  ops = [{ opId: 'op-dead', orphanId: report.orphans[0].orphanId, action: 'rerun' }]
+  const r2 = await coordinator.processOps({ liveTaskIds: new Set() })
+  assert.equal(r2[0].ok, true)
+  assert.equal(reran, 1)
+})
+
+test('执行面没给存活信号时按「未知」处理，不默认成死的', () => {
+  const coordinator = createOrphanRecoveryCoordinator({ controlClient: { enabled: false }, now: () => 1 })
+  coordinator.updateApp({
+    appKey: 'a',
+    scope: 'a:u',
+    engine: 'grok',
+    userName: 'x',
+    botName: 'y',
+    plan: { actions: [{ type: 'orphaned_compute', taskId: 't1', status: 'running' }] },
+    followUpState: { appliedRecords: [] },
+    handler: { probe: async () => ({}), rerun: async () => ({}), resolve: async () => ({}) },
+  })
+  const report = coordinator.buildReport({})
+  assert.equal(report.orphans[0].live, null, '未知必须是 null，不能是 false')
+  assert.equal(report.summary.liveUnknown, 1)
+  assert.equal(report.summary.live, 0)
+})

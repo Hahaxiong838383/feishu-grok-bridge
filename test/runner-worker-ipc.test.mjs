@@ -151,3 +151,11 @@ test('kill worker 后调用标 orphan，Bridge 侧客户端存活并可在 worke
     options: { runnerTaskId: 'restart-task', sessionKey: 'session' },
   }), 'done:after-restart')
 })
+
+test('liveTaskIds 只认 running/cancelling，终态不算（孤儿页的存活判据源头）', async () => {
+  const client = createRunnerWorkerClient({ socketPath: '/tmp/never-used.sock', log: () => {} })
+  assert.equal(typeof client.liveTaskIds, 'function')
+  const ids = client.liveTaskIds()
+  assert.ok(ids instanceof Set)
+  assert.equal(ids.size, 0, '没有任务时必须是空集，不是 null')
+})

@@ -147,3 +147,47 @@ test('授权类载荷脱敏：Bearer 凭据与 OAuth code/state 不得留在摘�
   await store.saveReport('dev198', { orphans: [{ orphanId: 'aaaabbbb77777777', taskSummary: '把本周绩效表读全' }] })
   assert.equal((await store.view()).report.orphans[0].taskSummary, '把本周绩效表读全')
 })
+
+test('入队兜底：执行面上报 live=true 的条目拒绝重跑（页面快照会过期）', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'orphan-live-'))
+  const store = createOrphanRecoveryStore(dir)
+  await store.saveReport('dev198', {
+    generatedAt: new Date().toISOString(),
+    workerConnected: true,
+    summary: { total: 2 },
+    orphans: [
+      { orphanId: 'a'.repeat(24), kind: 'compute', botName: '甲', taskSummary: '跑着的', replayAvailable: true, live: true },
+      { orphanId: 'b'.repeat(24), kind: 'rpc', botName: '乙', taskSummary: '卡住的', replayAvailable: true, live: false },
+    ],
+  })
+  const live = await store.enqueue('a'.repeat(24), 'rerun', { confirm: 'RERUN' })
+  assert.equal(live.ok, false)
+  assert.match(live.error, /仍在执行/)
+  // 负锚：已停的那条照常入队
+  const dead = await store.enqueue('b'.repeat(24), 'rerun', { confirm: 'RERUN' })
+  assert.equal(dead.ok, true)
+  // 取消不受存活限制（要中止就得能中止）
+  const cancel = await store.enqueue('a'.repeat(24), 'cancel', {})
+  assert.equal(cancel.ok, true)
+  await fs.rm(dir, { recursive: true, force: true })
+})
+
+test('存活字段三态落库：true / false / 缺失→null', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'orphan-live3-'))
+  const store = createOrphanRecoveryStore(dir)
+  await store.saveReport('dev198', {
+    generatedAt: new Date().toISOString(),
+    summary: { total: 3 },
+    orphans: [
+      { orphanId: 'c'.repeat(24), replayAvailable: true, live: true },
+      { orphanId: 'd'.repeat(24), replayAvailable: true, live: false },
+      { orphanId: 'e'.repeat(24), replayAvailable: true },
+    ],
+  })
+  const view = await store.view()
+  const byId = new Map((view.report.orphans || []).map((o) => [o.orphanId, o]))
+  assert.equal(byId.get('c'.repeat(24)).live, true)
+  assert.equal(byId.get('d'.repeat(24)).live, false)
+  assert.equal(byId.get('e'.repeat(24)).live, null, '旧执行面没给就是未知')
+  await fs.rm(dir, { recursive: true, force: true })
+})

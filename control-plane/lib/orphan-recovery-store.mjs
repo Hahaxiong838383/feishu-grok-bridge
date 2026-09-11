@@ -61,6 +61,8 @@ function sanitizeOrphan(item = {}, site = 'legacy') {
     detectedAt: cap(item.detectedAt, 40),
     ageMs: safeNumber(item.ageMs),
     replayAvailable: Boolean(item.replayAvailable),
+    // live: true=worker 侧仍在跑 / false=已不在跑 / null=执行面没给（旧版本，按未知处理）
+    live: item.live === true ? true : item.live === false ? false : null,
     probe: item.probe && typeof item.probe === 'object'
       ? {
           state: cap(item.probe.state, 32),
@@ -230,6 +232,11 @@ export function createOrphanRecoveryStore(dir, { log = () => {} } = {}) {
       const [{ site, orphan }] = matches
       if (normalizedAction === 'rerun' && !orphan.replayAvailable) {
         return { ok: false, error: '该恢复项没有可安全重放的任务胶囊' }
+      }
+      // 2026-09-11：列表里混着「正在跑的任务」，点重跑＝同一件事跑两遍（实撞）。
+      // 只灰按钮不够——页面快照会过期，这里按入队时刻的执行面上报再判一次。
+      if (normalizedAction === 'rerun' && orphan.live === true) {
+        return { ok: false, error: '该任务仍在执行中，不能重跑；如果确实要中止请先「取消」' }
       }
       if (state.pending.length >= MAX_PENDING) return { ok: false, error: '待执行恢复操作过多' }
       const duplicate = state.pending.find((item) => item.orphanId === orphanId && item.action === normalizedAction)

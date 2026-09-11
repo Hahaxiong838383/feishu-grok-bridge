@@ -5849,6 +5849,8 @@ async function main() {
         workerConnected: Boolean(runnerWorkerClient.snapshot().connected),
         scheduler: foregroundYields.snapshot(),
         sqliteOps: await readSqliteMaintenanceStatus(sqliteMaintenanceStatusFile),
+        // 「这条还活着吗」——worker 侧的派发登记，页面据此不把活任务当孤儿（2026-09-11）
+        liveTaskIds: runnerWorkerClient.liveTaskIds?.() || null,
       }
       sqliteOpsStatus = context.sqliteOps
       await orphanRecovery.publish(context)

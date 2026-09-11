@@ -1434,9 +1434,13 @@ export function adminPage(data) {
 <td style="min-width:320px;max-width:460px"><b>${escapeHtml(item.taskSummary || '无法获取原任务描述')}</b><div class="tiny" style="margin-top:5px;line-height:1.6">${escapeHtml(orphanKindLabel[item.kind] || item.kind || '执行任务')} · ${escapeHtml(item.engine || 'unknown')} · 站点 ${escapeHtml(item.site || 'legacy')} · 发起于 ${escapeHtml(recoveryTime(item.taskAt || item.detectedAt))}<br><span class="mono">恢复 ID ${escapeHtml(item.orphanId)}</span></div></td>
 <td style="min-width:150px"><b>${escapeHtml(userName)}</b><div class="tiny" style="margin-top:4px">${escapeHtml(botName)}</div></td>
 <td>${escapeHtml(orphanStatusLabel[item.status] || item.status || '状态未收口')}</td>
-<td>${item.replayAvailable ? '<span class="badge b-ok">可确认重跑</span>' : '<span class="badge b-mute">仅处置</span>'}</td>
+<td>${item.live === true
+      ? '<span class="badge b-info">运行中·勿重跑</span>'
+      : item.replayAvailable
+        ? `<span class="badge b-ok">可确认重跑</span>${item.live === null ? '<div class="tiny" style="margin-top:3px">存活未知</div>' : ''}`
+        : '<span class="badge b-mute">仅处置</span>'}</td>
 <td>${item.probe?.state ? `<span class="badge b-info">${escapeHtml(probeStateLabel[item.probe.state] || item.probe.state)}</span>` : '<span class="tiny">未探测</span>'}</td>
-<td style="white-space:nowrap"><button class="btn ghost sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','probe')">探测</button> ${item.replayAvailable ? `<button class="btn sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','rerun')">确认重跑</button>` : ''} <button class="btn ghost sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','complete')">标完成</button> <button class="btn danger sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','cancel')">取消</button></td>
+<td style="white-space:nowrap"><button class="btn ghost sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','probe')">探测</button> ${item.replayAvailable && item.live !== true ? `<button class="btn sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','rerun')">确认重跑</button>` : ''} <button class="btn ghost sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','complete')">标完成</button> <button class="btn danger sm" onclick="orphanOp('${escapeHtml(item.orphanId)}','cancel')">取消</button></td>
 </tr>`
   }).join('')
   const sqliteOps = orphanReport.sqliteOps || {}
@@ -1772,6 +1776,7 @@ ${shellPane('recovery', {
     body: `<div class="statbar">
   <div><div class="tiny">Orphan</div><div class="mono statnum">${orphanReport.summary?.total || 0}</div></div>
   <div class="sep"><div class="tiny">可安全确认重跑</div><div class="mono statnum">${orphanReport.summary?.replayable || 0}</div></div>
+  <div class="sep"><div class="tiny">其中运行中（勿重跑）</div><div class="mono statnum">${orphanReport.summary?.live || 0}</div></div>
   <div class="sep"><div class="tiny">SQLite</div><div class="mono statnum" style="font-size:16px">${escapeHtml(sqliteOps.integrity || 'unknown')}</div></div>
   <div class="sep"><div class="tiny">容量告警</div><div class="mono statnum" style="font-size:16px">${sqliteOps.alert ? 'WARN' : 'OK'}</div></div>
 </div>
