@@ -184,12 +184,24 @@ deploy_dev198() {
   # 用户刚发完一句、任务还没起就被重启撞上的窗口完全没防。最多等 quiet_wait 秒，
   # 等不到就报错让人换时段；FORCE_RESTART=1 跳过全部等待（明知有伤害时用）。
   # 口径：在途 = inflight-count.py（与 safe-restart / drain 同一份）；入站 = quiet-check.py（apps[*].lastInboundAt）。
+  # 2026-09-11：等静默可能长达几十分钟，期间一次 ssh 抖动（exit 255）就把整次部署掐死
+  # （set -e 下命令替换失败即退出，2026-09-11 11:54 实撞，等了 2000 s 白等）。
+  # 探针失败当瞬时故障重试，连续 3 次不可达才拒绝；重试时间照样计入 waited，不会无限等。
+  probe_fail=0
   while :; do
-    busy="$(ssh "$DEV_HOST" "curl -s --max-time 8 --noproxy '*' $DEV_HEALTH | python3 $DEV_DIR/ops/inflight-count.py" 2>/dev/null)"
+    busy="$(ssh "$DEV_HOST" "curl -s --max-time 8 --noproxy '*' $DEV_HEALTH | python3 $DEV_DIR/ops/inflight-count.py" 2>/dev/null || true)"
     if [ -z "$busy" ] || [ "$busy" = "unreachable" ]; then
-      die "dev198 healthz 不可达（busy='${busy}'），无法确认在途 —— 拒绝重启"
+      probe_fail=$((probe_fail + 1))
+      if [ "$probe_fail" -ge 3 ]; then
+        die "dev198 healthz 连续 ${probe_fail} 次不可达（busy='${busy}'），无法确认在途 —— 拒绝重启"
+      fi
+      echo "  探针失败 ${probe_fail}/3（busy='${busy}'），10s 后重试"
+      sleep 10
+      waited=$((waited + 10))
+      continue
     fi
-    ago="$(ssh "$DEV_HOST" "curl -s --max-time 8 --noproxy '*' $DEV_HEALTH | python3 $DEV_DIR/ops/quiet-check.py" 2>/dev/null)"
+    probe_fail=0
+    ago="$(ssh "$DEV_HOST" "curl -s --max-time 8 --noproxy '*' $DEV_HEALTH | python3 $DEV_DIR/ops/quiet-check.py" 2>/dev/null || true)"
     if [ "${FORCE_RESTART:-0}" = 1 ]; then
       echo "  ⚠️ FORCE_RESTART=1：在途=${busy} 最近入站=${ago:-?}s 前，跳过等静默，本次可能产生孤儿/丢消息"
       break
