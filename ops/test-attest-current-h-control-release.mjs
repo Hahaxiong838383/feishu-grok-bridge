@@ -61,3 +61,16 @@ test('补签本地清理 trap 捕获真实路径，不在函数返回后引用�
   assert.match(source, /trap "\$cleanup_command" EXIT/)
   assert.doesNotMatch(source, /trap 'rm -rf "\$work_dir"'/)
 })
+
+test('旧 Manifest 被新源提交取代时允许补签，同源提交的 drifted 仍拒绝，补签后仍必须 in_sync', async () => {
+  const source = await readFile(scriptUrl, 'utf8')
+  // 放行条件必须绑定「清单 sourceCommit ≠ 本次源提交」，不能无条件放过 drifted
+  assert.match(source, /state==="drifted" && health\.release\?\.sourceCommit===sourceCommit\) process\.exit\(2\)/)
+  assert.doesNotMatch(source, /if \(health\.release\?\.state==="drifted"\) process\.exit\(2\)/)
+  assert.match(source, /stale_manifest=superseded/)
+  // 放行前必须已经逐文件比对过生产运行时（check_remote_files 在 check_public_health 之前）
+  const check = source.slice(source.indexOf('run_check() ('))
+  assert.ok(check.indexOf('check_remote_files "$manifest"') < check.indexOf('check_public_health'), 'check_remote_files 必须先于 check_public_health')
+  // 补签后的公网验收带 fileSetHash，仍要求 in_sync 且 mismatchCount 为 0
+  assert.match(source, /fileSetHash && \(health\.release\?\.state!=="in_sync"/)
+})

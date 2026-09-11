@@ -138,7 +138,11 @@ check_public_health() {
       const health=JSON.parse(fs.readFileSync(0,"utf8"))
       const [version,sourceCommit,fileSetHash]=process.argv.slice(1)
       if (health.version!==version) process.exit(1)
-      if (health.release?.state==="drifted") process.exit(2)
+      // 2026-09-11：代码已升到新 Source Commit 而旧 Manifest 还在时，公网必然是 drifted——
+      // 这是「清单过期被取代」不是「运行时被改」：run_check 里 check_remote_files 已先逐文件证明
+      // 运行时 == 本次源提交。只有 drifted 且清单记的就是本次源提交，才是真漂移，拒绝。
+      if (health.release?.state==="drifted" && health.release?.sourceCommit===sourceCommit) process.exit(2)
+      if (health.release?.state==="drifted" && !fileSetHash) console.log(`stale_manifest=superseded previous_source_commit=${health.release?.sourceCommit||"unknown"} previous_release_id=${health.release?.releaseId||"unknown"}`)
       if (health.release?.state==="in_sync" && health.release?.sourceCommit!==sourceCommit) process.exit(3)
       if (fileSetHash && (health.release?.state!=="in_sync" || health.release?.fileSetHash!==fileSetHash || health.release?.mismatchCount!==0)) process.exit(4)
       console.log(`public_health=validated version=${health.version} release_state=${health.release?.state||"unknown"}`)
