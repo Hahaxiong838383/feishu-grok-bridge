@@ -13,7 +13,9 @@
  *     必须含当前平台铁律指纹（用 --marker 传，默认查多行传参那条）
  *   B L0 skill 落盘：manifest 记录的 sha == 控制面 sha（每个 platform skill）
  *   C 附件：manifest 的 refs 指纹与控制面 refsSha 一致
- *   D L2 fork 跟随：fork 正文 == 源 sha 或命中源 shaHistory（否则可能被冻结）
+ *   D L2 fork 跟随：fork 正文 == 源 sha 为一致；不一致时分三类（lib/tenant-parity-classify.mjs）：
+ *     frozen（仍等于记录的原版 sha = 跟随失效，进 lags）/ shell（正文不到共享版 30% = 疑似空壳遮蔽，进 lags）/
+ *     personalized（合法 L2 个性化，进 notes 只报告）。2026-09-11 前一律「需人工判定」。
  *
  * 只读，不改任何东西。退出码：0 全绿 / 1 有 LAG（便于挂 timer + 告警）。
  *
@@ -24,6 +26,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { ACTIONABLE_FORK_KINDS, classifyForkBody, describeForkClass, recordedForkSourceSha } from '../lib/tenant-parity-classify.mjs'
 
 const USERS_JSON = process.env.H_USERS_FILE || '/srv/h-platform/users.json'
 const USERS_ROOT = process.env.H_USERS_ROOT || '/srv/h-platform/users'
@@ -61,6 +64,7 @@ function agentsFileFor(uid, engine) {
 
 const rows = []
 let lagTotal = 0
+let noteTotal = 0
 
 const usersRaw = readJson(USERS_JSON)
 const users = Array.isArray(usersRaw) ? usersRaw : usersRaw.users || Object.values(usersRaw)
@@ -100,11 +104,28 @@ for (const s of remote.skills) {
   }
 }
 
+// 共享版正文长度（空壳判定用）：同一源 skill 只取一次
+const sourceLengthCache = new Map()
+async function sourceLength(srcKey) {
+  if (sourceLengthCache.has(srcKey)) return sourceLengthCache.get(srcKey)
+  let length = 0
+  try {
+    const full = await control(`/internal/skill?key=${encodeURIComponent(srcKey)}`)
+    length = String(full?.skill?.content || '').length
+  } catch {
+    length = 0 // 拿不到就不判空壳（classifyForkBody 对 srcLength=0 不判 shell）
+  }
+  sourceLengthCache.set(srcKey, length)
+  return length
+}
+
 // ---- A/D：逐用户 ----
 for (const u of users) {
   const uid = String(u.uid || '')
   if (!uid) continue
   const lags = []
+  const notes = []
+  const items = []
 
   // A 托管块
   const af = agentsFileFor(uid, u.engine)
@@ -130,7 +151,18 @@ for (const u of users) {
     const stripped = forkBody.replace(/^(---\r?\n[\s\S]*?\r?\n?---[ \t]*\r?\n?)?(<!--\r?\n复制自 H 平台共享 skill[\s\S]*?-->\r?\n?)/, '$1')
     const bodySha = sha256(Buffer.from(stripped, 'utf8'))
     if (bodySha !== src.sha256) {
-      lags.push(`${key}: fork 正文 ${bodySha.slice(0, 8)} ≠ 共享版 ${src.sha256.slice(0, 8)}（可能被冻结或用户已改，需人工判定）`)
+      const ctx = {
+        bodySha,
+        srcSha: src.sha256,
+        recordedSourceSha: recordedForkSourceSha(forkBody),
+        forkLength: stripped.length,
+        srcLength: await sourceLength(srcKey),
+      }
+      const kind = classifyForkBody(ctx)
+      const text = describeForkClass(key, kind, ctx)
+      items.push({ key, kind, bodySha: bodySha.slice(0, 8), srcSha: src.sha256.slice(0, 8), text })
+      if (ACTIONABLE_FORK_KINDS.has(kind)) lags.push(text)
+      else notes.push(text)
     }
     // E fork 的**附件**要跟随共享版：fork 只复制正文，附件属共享资源。
     // 2026-07-30 实测某用户 144 个附件里有 1 个停在旧版（当晚重写过的模板），
@@ -173,7 +205,8 @@ for (const u of users) {
   }
 
   if (lags.length) lagTotal += 1
-  rows.push({ uid, engine: u.engine || '', bot: u.botName || u.name || '', lags })
+  if (notes.length) noteTotal += 1
+  rows.push({ uid, engine: u.engine || '', bot: u.botName || u.name || '', lags, notes, items })
 }
 
 if (asJson) {
@@ -182,14 +215,15 @@ if (asJson) {
   console.log(`== 全租户能力对等巡检（marker: ${MARKER}）==`)
   console.log(`\n【共享层 platform】${platformLags.length ? `${platformLags.length} 项落后` : '全部一致 ✓'}`)
   for (const l of platformLags) console.log('  !', l)
-  console.log(`\n【逐用户】共 ${rows.length} 人，${lagTotal} 人有落后项`)
+  console.log(`\n【逐用户】共 ${rows.length} 人，${lagTotal} 人有待办项，${noteTotal} 人有个性化增量（只报告）`)
   for (const r of rows) {
     if (!r.lags.length) {
-      console.log(`  ✓ ${r.uid.padEnd(16)} ${String(r.engine).padEnd(6)} ${r.bot}`)
+      console.log(`  ✓ ${r.uid.padEnd(16)} ${String(r.engine).padEnd(6)} ${r.bot}${r.notes.length ? `（个性化 ${r.notes.length} 项，只报告）` : ''}`)
     } else {
       console.log(`  ! ${r.uid.padEnd(16)} ${String(r.engine).padEnd(6)} ${r.bot}`)
       for (const l of r.lags) console.log(`      - ${l}`)
     }
+    for (const n of r.notes) console.log(`      · ${n}`)
   }
   console.log(`\n结论：${platformLags.length || lagTotal ? '有落后项，见上' : '全平台对等 ✓'}`)
 }

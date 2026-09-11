@@ -22,6 +22,7 @@ import {
   selectRecallItems,
   renderRecallBlock,
   fetchRecallHits,
+  sanitizeFtsQuery,
   recallForTask,
   hydrateHits,
   pageExcerpt,
@@ -429,4 +430,27 @@ test('recallForTask：历史里的上一句用户消息参与检索与重排 →
   assert.equal(r.items, 1)
   assert.ok(r.text.includes('《P003 物料表：ERP 口径 vs 录入信息》'), r.text)
   assert.equal(r.text.includes('每日工时催报'), false)
+})
+
+test('sanitizeFtsQuery：FTS5 语法字符换空格、裸操作词转小写、中文与普通英文原样（2026-09-11 线上 11 次 syntax error）', () => {
+  assert.equal(sanitizeFtsQuery('对比 A OR B（见下）'), '对比 A or B 见下', '只转操作词，普通大写字母不动')
+  assert.equal(sanitizeFtsQuery('后台产品定义文档 "v1.2" 的 (状态) *'), '后台产品定义文档 v1 2 的 状态')
+  assert.equal(sanitizeFtsQuery('lark-calendar: NOT ready NEAR(x)'), 'lark calendar not ready near x')
+  // 负锚：没有语法字符的正常查询一个字节都不变
+  assert.equal(sanitizeFtsQuery('帮我看看这个表的进度 weekly report'), '帮我看看这个表的进度 weekly report')
+  // 小写 or 本来就是普通词，不能被误伤成别的
+  assert.equal(sanitizeFtsQuery('or not'), 'or not')
+  assert.equal(sanitizeFtsQuery('((("'), '')
+})
+
+test('fetchRecallHits：发给 memory_query 的是清洗后的查询串；清洗后为空当 no-query 不发请求', async () => {
+  let seen = null
+  const mcp = async (creds, tool, args) => { seen = args; return { hits: [] } }
+  const creds = async () => ({ port: 1234, token: 't' })
+  await fetchRecallHits({ uid: 'u-a', query: '周报 OR 月报 (草稿)', mcp, loadCreds: creds })
+  assert.equal(seen.query, '周报 or 月报 草稿')
+  seen = null
+  const empty = await fetchRecallHits({ uid: 'u-a', query: '(((', mcp, loadCreds: creds })
+  assert.equal(empty.error, 'no-query')
+  assert.equal(seen, null, '空查询不能打到实例上')
 })

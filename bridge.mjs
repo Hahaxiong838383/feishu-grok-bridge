@@ -3134,6 +3134,7 @@ async function startApp(cred, ctx, shared) {
         }
       }
       health.lastError = String(error?.message || error).slice(0, 300)
+      health.lastErrorAt = Date.now()
       throw error
     } finally {
       lease.finish()
@@ -4829,11 +4830,13 @@ async function startApp(cred, ctx, shared) {
                   if (err?.code === 'DELIVERY_PENDING') {
                     followUpOutcome = 'delivery_pending'
                     health.lastError = 'result delivery pending retry'
+                    health.lastErrorAt = Date.now()
                     log('result pending durable delivery', `task=${taskJournal.taskId}`)
                     for (const id of ids) await dedupe.commit(id)
                     return
                   }
                   health.lastError = msg
+                  health.lastErrorAt = Date.now()
                   log('handle error', msg)
                   // 失败归类的梯子提到 lib/user-friction.mjs 两边共用：
                   // 原来这里内联一份、用户那条再抄一份，早晚改歪一边。
@@ -5076,6 +5079,7 @@ async function startApp(cred, ctx, shared) {
       } catch (err) {
         log('handler crash', String(err.message || err).slice(0, 300))
         health.lastError = String(err.message || err).slice(0, 300)
+        health.lastErrorAt = Date.now()
         // 需求 2：如果崩在飞书权限上，给用户一张可点的授权卡片，而不是让他
         // 对着一句看不懂的报错发呆。不是权限问题就静默（保持原行为）。
         // 注意 chatId 是 try 内的 const，catch 里取不到 —— 从 data 重新取。
@@ -5136,6 +5140,7 @@ async function startApp(cred, ctx, shared) {
             health.connected = false
             health.placementLeaseExpiresAt = null
             health.lastError = `app placement lease lost: ${String(reason || 'unknown').slice(0, 120)}`
+            health.lastErrorAt = Date.now()
             try {
               handle.wsClient?.close?.({ force: true })
             } catch {
@@ -5209,10 +5214,12 @@ async function startApp(cred, ctx, shared) {
         })
         .catch((err) => {
           health.lastError = 'recovery planner failed'
+          health.lastErrorAt = Date.now()
           log('recovery planner fail', String(err?.message || err).slice(0, 160))
         })
       void replayPendingFollowUps().catch((err) => {
         health.lastError = 'follow-up recovery failed'
+        health.lastErrorAt = Date.now()
         log('follow-up recovery fail', String(err?.message || err).slice(0, 160))
       })
       if (outboxRetryTimer) clearInterval(outboxRetryTimer)
@@ -5646,6 +5653,48 @@ async function main() {
   handles.push(...(await runInBatches(apps, startupConcurrency, ({ cred, ctx }) => startApp(cred, ctx, shared))))
   log('startup prep report', `apps=${handles.length}`, `concurrency=${startupConcurrency}`, `prepMs=${Date.now() - prepStartedAt}`)
 
+  // ── 孤儿 RPC：明细 + 过期回收（2026-09-11）──
+  // ACK 后超时的请求按「结果不确定」留 running 等 worker 终态；终态永远没来时它会永久卡住，
+  // 每日巡检把裸计数当 critical 连续告警（真机：09-05 定时任务 + 09-09 跑满 2 h 超时的任务）。
+  // worker 侧任务上限约 3 h，超过 H_RPC_ORPHAN_EXPIRE_MS（默认 24 h）仍无终态即补 rpc_error 收口。
+  const rpcOrphanExpireMs = Math.max(60 * 60_000, Number(process.env.H_RPC_ORPHAN_EXPIRE_MS || 24 * 60 * 60_000))
+  const rpcOrphanSweepMs = Math.max(60_000, Number(process.env.H_RPC_ORPHAN_SWEEP_MS || 10 * 60_000))
+  const rpcOrphanExpiry = { expireAfterMs: rpcOrphanExpireMs, sweepEveryMs: rpcOrphanSweepMs, lastSweepAt: null, sweeps: 0, expiredTotal: 0, lastExpiredAt: null, lastError: null }
+  const collectRpcOrphans = () => {
+    const items = []
+    for (const h of handles) {
+      const listed = h.runnerRpc?.listOrphans?.({ limit: 10 })
+      for (const item of listed?.items || []) {
+        items.push({ ...item, uid: h.ctx.uid, kind: h.ctx.kind, botName: h.ctx.kind === 'owner' ? 'Owner Bot' : (h.ctx.botName || null) })
+      }
+    }
+    items.sort((a, b) => b.ageMs - a.ageMs)
+    return items.slice(0, 20)
+  }
+  async function sweepRpcOrphans(reason) {
+    rpcOrphanExpiry.sweeps += 1
+    rpcOrphanExpiry.lastSweepAt = new Date().toISOString()
+    let expired = 0
+    for (const h of handles) {
+      try {
+        const done = await h.runnerRpc?.expireOrphans?.({ olderThanMs: rpcOrphanExpireMs })
+        for (const item of done || []) {
+          expired += 1
+          log('rpc orphan expired', `reason=${reason}`, `uid=${h.ctx.uid}`, `requestId=${item.requestId}`, `taskId=${item.taskId}`, `ageH=${Math.round(item.ageMs / 3_600_000)}`)
+        }
+      } catch (error) {
+        rpcOrphanExpiry.lastError = String(error?.message || error).slice(0, 160)
+        log('rpc orphan sweep fail', `uid=${h.ctx.uid}`, rpcOrphanExpiry.lastError)
+      }
+    }
+    if (expired) {
+      rpcOrphanExpiry.expiredTotal += expired
+      rpcOrphanExpiry.lastExpiredAt = new Date().toISOString()
+    }
+    if (expired || reason === 'boot') log('rpc orphan sweep', `reason=${reason}`, `expired=${expired}`, `remaining=${collectRpcOrphans().length}`)
+    return expired
+  }
+
   const collectHealthSnapshot = () => {
     const primary = handles.find((h) => h.ctx.kind === 'owner') || handles[0]
     const rpcSnapshots = handles.map((handle) => handle.runnerRpc?.snapshot?.()).filter(Boolean)
@@ -5674,6 +5723,7 @@ async function main() {
         startedAt: h.health.startedAt,
         lastInboundAt: h.health.lastInboundAt,
         lastOutboundOkAt: h.health.lastOutboundOkAt,
+        lastErrorAt: h.health.lastErrorAt ? new Date(h.health.lastErrorAt).toISOString() : null,
         lastError: h.health.lastError
           ? String(h.health.lastError).slice(0, 300)
           : null,
@@ -5700,7 +5750,9 @@ async function main() {
         durableStore: durableEventStore?.snapshot() || { enabled: false, backend: 'jsonl' },
         sqliteOps: sqliteOpsStatus,
         kimiShadow: kimiShadow.snapshot(),
-        runnerRpc: rpcAggregate,
+        // 2026-09-11：孤儿 RPC 不再只给裸计数——带年龄/方法/taskId 前缀与所属 Bot（不带 prompt），
+        // 巡检才能区分「刚发生」和「旧账」；expiry 是过期回收的运行态。
+        runnerRpc: { ...rpcAggregate, orphans: collectRpcOrphans(), expiry: { ...rpcOrphanExpiry } },
         runnerWorker: runnerWorkerClient.snapshot(),
         orphanRecovery: orphanRecovery.snapshot(),
         baseIntake: baseIntakeWorker?.snapshot?.() || { enabled: false },
@@ -5770,6 +5822,7 @@ async function main() {
   }
 
   let orphanOpsTimer = null
+  let rpcOrphanTimer = null
   let orphanOpsRunning = false
 
   async function runOrphanOpsCycle() {
@@ -5799,6 +5852,8 @@ async function main() {
     evolveCardAcceptance?.stop?.()
     if (orphanOpsTimer) clearInterval(orphanOpsTimer)
     orphanOpsTimer = null
+    if (rpcOrphanTimer) clearInterval(rpcOrphanTimer)
+    rpcOrphanTimer = null
     for (const h of handles) {
       h.health.connected = false
       await h.dispose?.()
@@ -5973,6 +6028,17 @@ async function main() {
       )
     }, Math.max(1_000, Number(process.env.H_ORPHAN_RECOVERY_BOOT_DELAY_MS || 5_000)))
     orphanOpsKick.unref?.()
+  }
+
+  if (process.env.H_RPC_ORPHAN_EXPIRE !== '0') {
+    rpcOrphanTimer = setInterval(() => {
+      sweepRpcOrphans('interval').catch((error) => log('rpc orphan sweep fail', String(error?.message || error).slice(0, 160)))
+    }, rpcOrphanSweepMs)
+    rpcOrphanTimer.unref?.()
+    const rpcOrphanKick = setTimeout(() => {
+      sweepRpcOrphans('boot').catch((error) => log('rpc orphan sweep fail', String(error?.message || error).slice(0, 160)))
+    }, Math.max(5_000, Number(process.env.H_RPC_ORPHAN_BOOT_DELAY_MS || 90_000)))
+    rpcOrphanKick.unref?.()
   }
 
   // ── B1 热加载：轮询 users.json mtime，免重启增删/切引擎 user App ──

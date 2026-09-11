@@ -324,3 +324,65 @@ test('派发保持：run 在 waitForRelease 放行前不碰 worker；status 不�
   assert.equal(await p, '完成:排队')
   assert.equal(executed, 2)
 })
+
+test('孤儿明细与过期回收：listOrphans 给年龄；expireOrphans 只回收超过阈值的、写 RUNNER_RPC_EXPIRED、幂等（2026-09-11）', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-orphan-expire-'))
+  const worker = {
+    supportsAck: true,
+    async execute(_method, _args, { onAck }) {
+      onAck()
+      return new Promise(() => {})
+    },
+  }
+  const logs = []
+  const rpc = createRunnerRpc({ root, worker, timeoutMs: 20, log: (...a) => logs.push(a.join(' ')) })
+  await assert.rejects(
+    () => rpc.call('scope', { requestId: 'stuck-1', taskId: 'task-1', method: 'runText', args: { prompt: '任务' } }),
+    (error) => error.code === 'RUNNER_RPC_TIMEOUT_AFTER_ACK',
+  )
+  const listed = rpc.listOrphans({ now: Date.now() + 5_000 })
+  assert.equal(listed.total, 1)
+  assert.equal(listed.items[0].requestId, 'stuck-1')
+  assert.equal(listed.items[0].taskId, 'task-1')
+  assert.ok(listed.items[0].ageMs >= 5_000, `ageMs 应按 ackedAt 计算，得到 ${listed.items[0].ageMs}`)
+  assert.equal(Object.hasOwn(listed.items[0], 'prompt'), false, '明细不能带 prompt')
+
+  // 负锚：阈值没到，一条都不回收，日志里不能有 rpc_error
+  assert.deepEqual(await rpc.expireOrphans({ olderThanMs: 24 * 3_600_000 }), [])
+  assert.doesNotMatch(await fs.readFile(rpc.fileOf('scope'), 'utf8'), /rpc_error/)
+  assert.equal((await rpc.inspect('scope')).orphaned, 1)
+
+  // 超过阈值：回收一条，状态收口，事件带 RUNNER_RPC_EXPIRED
+  const expired = await rpc.expireOrphans({ olderThanMs: 1_000, now: Date.now() + 10_000 })
+  assert.equal(expired.length, 1)
+  assert.equal(expired[0].requestId, 'stuck-1')
+  assert.equal((await rpc.inspect('scope')).orphaned, 0)
+  assert.equal(rpc.listOrphans().total, 0)
+  const journal = await fs.readFile(rpc.fileOf('scope'), 'utf8')
+  assert.match(journal, /rpc_error/)
+  assert.match(journal, /RUNNER_RPC_EXPIRED/)
+  assert.ok(logs.some((line) => line.includes('runner rpc orphan expired')))
+
+  // 幂等：再扫一遍什么都不做
+  assert.deepEqual(await rpc.expireOrphans({ olderThanMs: 0, now: Date.now() + 20_000 }), [])
+})
+
+test('过期回收不碰活句柄：仍在 inflight 的 running 请求不算孤儿也不会被过期', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-orphan-live-'))
+  let release
+  const worker = {
+    supportsAck: true,
+    async execute(_method, _args, { onAck }) {
+      onAck()
+      return new Promise((resolve) => { release = resolve })
+    },
+  }
+  const rpc = createRunnerRpc({ root, worker, timeoutMs: 60_000 })
+  const pending = rpc.call('scope', { requestId: 'live-1', taskId: 'task-live', method: 'runText', args: { prompt: '任务' } })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(rpc.listOrphans().total, 0)
+  assert.deepEqual(await rpc.expireOrphans({ olderThanMs: 0, now: Date.now() + 99_000_000 }), [])
+  release('done')
+  assert.equal(await pending, 'done')
+  assert.equal((await rpc.inspect('scope')).running, 0)
+})
