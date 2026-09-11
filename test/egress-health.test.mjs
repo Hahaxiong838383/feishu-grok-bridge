@@ -11,19 +11,28 @@ import { createEgressHealth } from '../lib/egress-health.mjs'
 
 function fakeConnect(script) {
   const calls = []
+  const tlsCalls = []
   const conn = async (host, port) => {
     calls.push({ host, port })
     const step = script.shift()
     if (step instanceof Error) throw step
+    const line = typeof step === 'string' ? step : step.line
+    const tlsError = typeof step === 'string' ? null : step.tlsError
     return {
       write() {},
       async readLine() {
-        return step
+        return line
+      },
+      async startTls(servername) {
+        tlsCalls.push(servername)
+        if (tlsError) throw tlsError
+        return true
       },
       destroy() {},
     }
   }
   conn.calls = calls
+  conn.tlsCalls = tlsCalls
   return conn
 }
 
@@ -102,4 +111,20 @@ test('gate 关闭时只观测不拦截', async () => {
   await h.probeOnce()
   assert.equal(h.snapshot().ok, false, '仍然如实记录不健康')
   assert.equal(h.isDown(), false, 'gate=false 时不对外宣称 down')
+})
+
+
+test('真故障回放：CONNECT 回 200 但 TLS 握不上 → 必须判失败（2026-09-11 事故形态）', async () => {
+  // 代理对 CONNECT 先回 200 再去建上游，隧道建不起来它不会改口。
+  // 只验 CONNECT 的探针在这种故障下恒绿——那是没有区分力的锚。
+  const connect = fakeConnect([
+    { line: 'HTTP/1.1 200 Connection established', tlsError: new Error('socket hang up') },
+    { line: 'HTTP/1.1 200 Connection established', tlsError: new Error('socket hang up') },
+  ])
+  const h = createEgressHealth({ proxy: 'http://127.0.0.1:10808', target: 'up.example:443', connect, failThreshold: 2 })
+  await h.probeOnce()
+  await h.probeOnce()
+  assert.equal(h.isDown(), true)
+  assert.match(h.snapshot().lastError, /hang up/)
+  assert.deepEqual(connect.tlsCalls, ['up.example', 'up.example'], 'TLS 的 servername 取目标主机名')
 })
