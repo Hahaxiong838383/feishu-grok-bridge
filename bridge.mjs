@@ -120,6 +120,7 @@ import { createPersistedMap } from './lib/persisted-map.mjs'
 import { runInBatches } from './lib/batched.mjs'
 import { createWorkerRestartStateReader } from './lib/worker-restart-state.mjs'
 import { createDispatchHold } from './lib/dispatch-hold.mjs'
+import { createEgressHealth } from './lib/egress-health.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
@@ -348,6 +349,11 @@ const dispatchHold = createDispatchHold({
   maxWaitMs: () => Number(process.env.H_DISPATCH_HOLD_MAX_WAIT_MS || 180_000),
   log,
 })
+
+// 2026-09-11 出口事故：模型调用全挂 3 小时，healthz 一直 18/18 connected——
+// 飞书流量在 NO_PROXY 白名单里不走代理，「Bot 在线」证明不了「模型调用通」。
+const egressHealth = createEgressHealth({ log })
+
 const digestSent = new Map()
 // uid → engine。给 pushContext 用：上下文报告必须按引擎出（2026-07-27 尉鸿轩
 // 事故：kimi 用户被 grok 尺子量出满屏「不存在」）。不走参数透传——org 就是
@@ -2744,6 +2750,7 @@ async function startApp(cred, ctx, shared) {
     timeoutMs: Number(process.env.H_RUNNER_RPC_TIMEOUT_MS || 40 * 60_000),
     log,
     dispatchHold,
+    egressHealth,
   })
   const runTask = (prompt, options = {}) => {
     const runnerTaskId = String(options.runnerTaskId || randomUUID()).slice(0, 128)
@@ -5261,6 +5268,13 @@ async function main() {
   if (process.env.H_ENV_HOT_RELOAD !== '0') {
     startEnvHotReload({ file: path.join(ROOT, '.env'), intervalMs: Number(process.env.H_ENV_HOT_RELOAD_MS || 15_000), log })
   }
+  // 出口探针：复刻生产路径（对本机代理发 CONNECT）。线路连续探不通时，任务在派发前就被拦下，
+  // 用户秒级收到「没发出去、没消耗」的提示，而不是等 32 分钟（2026-09-11 事故的真实体验）。
+  if (egressHealth.start()) {
+    log('egress probe started', `target=${egressHealth.snapshot().target}`, `proxy=${egressHealth.snapshot().proxy}`, `gate=${egressHealth.snapshot().gate}`)
+  } else {
+    log('egress probe skipped', 'no proxy configured')
+  }
   // 开机后台任务（digest / mirror / context）延后 + 逐租户间隔：不再和刚连上的第一批用户消息抢 CPU
   const BOOT_JOBS_DELAY_MS = Number(process.env.H_BOOT_JOBS_DELAY_MS || 30_000)
   const BOOT_JOBS_STAGGER_MS = Number(process.env.H_BOOT_JOBS_STAGGER_MS || 1_500)
@@ -5768,6 +5782,7 @@ async function main() {
         // Phase 0 第 4 项：worker 是否在跑旧代码（pending）/ 是否处于派发保持
         workerRestart: readWorkerRestartState(),
         dispatchHold: dispatchHold.snapshot(),
+      egress: egressHealth.snapshot(),
         queueStats: sessionQueue.stats(),
         runtime: sessionRuntime.snapshot(),
         appCount: handles.length,
@@ -5847,6 +5862,7 @@ async function main() {
   const shutdown = async (signal) => {
     log('shutdown', signal || 'exit')
     restartReport.markShutdown({ inflight: Number(runnerWorkerClient?.snapshot?.()?.active ?? 0) })
+    egressHealth.stop()
     baseIntakeWorker?.stop?.()
     proactiveAcceptance?.stop?.()
     evolveCardAcceptance?.stop?.()

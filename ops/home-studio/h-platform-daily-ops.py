@@ -185,6 +185,7 @@ print(json.dumps({
     "rpcOrphanSource": orphan_source,
     "rpcExpiry": rpc.get("expiry"),
     "orphanRecovery": data.get("orphanRecovery"),
+    "egress": data.get("egress"),
     "lastRestart": {k: (data.get("lastRestart") or {}).get(k) for k in ("bootAt", "gapMs", "connectWindowMs")},
     "workerRestart": {k: (data.get("workerRestart") or {}).get(k) for k in ("deployedCommit", "pending")},
     "durableEnabled": (data.get("durableStore") or {}).get("enabled") is True,
@@ -430,6 +431,27 @@ def evaluate(control: dict | None, execution: dict | None, errors: list[str], no
             if health.get("runnerConnected") is not True or int(health.get("runnerApps") or 0) != apps:
                 add_issue(issues, "critical", "runner_worker", "Runner Worker 未连接或 App 数不一致")
 
+            # 2026-09-11 事故：模型调用全挂 3 小时，而 apps 一直 18/18 connected——
+            # 飞书流量在 NO_PROXY 白名单里不走代理。这一项就是补上那个盲区：
+            # bridge 自己对生产代理发 CONNECT，探不通即 critical。
+            egress = health.get("egress")
+            if isinstance(egress, dict) and egress.get("enabled"):
+                if egress.get("ok") is False:
+                    add_issue(
+                        issues, "critical", "egress_down",
+                        f"出口链路探测失败（模型调用发不出去）：目标 {egress.get('target')} 经 {egress.get('proxy')}，"
+                        f"连续失败 {egress.get('consecutiveFails')} 次，自 {egress.get('downSince')} 起；最后错误：{str(egress.get('lastError'))[:120]}",
+                        details={k: egress.get(k) for k in ("target", "proxy", "consecutiveFails", "downSince", "lastOkAt", "lastError", "gate")},
+                    )
+                elif egress.get("gate") is False:
+                    add_issue(
+                        issues, "info", "egress_gate_off",
+                        "出口探针在观测模式（H_EGRESS_GATE=0）：探不通也不会拦任务",
+                        details={k: egress.get(k) for k in ("target", "proxy", "ok", "lastOkAt")},
+                    )
+            elif isinstance(health, dict) and "egress" not in health:
+                add_issue(issues, "info", "egress_probe_missing", "bridge 未上报出口探针（旧版本或未配代理）")
+
             orphans = [o for o in (health.get("rpcOrphans") or []) if isinstance(o, dict)]
             orphan_count = int(health.get("rpcOrphaned") or 0)
             if orphan_count or orphans:
@@ -586,6 +608,7 @@ def build_report(control: dict | None, execution: dict | None, errors: list[str]
             "connected": health.get("connected"),
             "errorApps": len(health.get("errorApps") or []),
             "rpcOrphaned": health.get("rpcOrphaned"),
+            "egressOk": (health.get("egress") or {}).get("ok") if isinstance(health.get("egress"), dict) else None,
             "rpcOrphanSource": health.get("rpcOrphanSource"),
             "parityUserLag": parity.get("userLag"),
             "parityUserNotes": parity.get("userNotes"),
@@ -626,6 +649,7 @@ def selftest() -> int:
             "rpcOrphanSource": "healthz",
             "orphanRecovery": {"total": 3, "compute": 1, "rpc": 2, "followUp": 0, "lastReportAt": "2026-09-11T01:58:00Z", "lastOpAt": None},
             "durableEnabled": True, "deployDirty": False, "workerRestart": {"pending": None},
+            "egress": {"enabled": True, "gate": True, "ok": True, "target": "up:443", "proxy": "127.0.0.1:10808", "consecutiveFails": 0, "lastOkAt": "2026-09-11T01:59:00Z", "downSince": None, "lastError": None},
         },
         "tenantParity": {"rc": 1, "users": 17, "userLag": 0, "userNotes": 5, "platformLag": 0, "platformLags": [], "detail": [{"uid": "u-1", "bot": "A", "lags": [], "notes": ["x: 个性化"]}]},
         "memory": {"rc": 0, "total": 17, "checked": 17, "bad": 0},
@@ -634,12 +658,25 @@ def selftest() -> int:
     by_code = {}
     for item in issues:
         by_code.setdefault(item["code"], []).append(item["level"])
+    import copy as _copy
+    down_exec = _copy.deepcopy(execution)
+    down_exec["health"]["egress"] = {"enabled": True, "gate": True, "ok": False, "target": "up:443", "proxy": "127.0.0.1:10808",
+                                     "consecutiveFails": 3, "downSince": "2026-09-11T01:40:00Z", "lastOkAt": "2026-09-11T01:30:00Z",
+                                     "lastError": "connect timeout after 12000ms"}
+    down_codes = {i["code"]: i["level"] for i in evaluate(control, down_exec, [], now=now)}
+    missing_exec = _copy.deepcopy(execution)
+    missing_exec["health"].pop("egress", None)
+    missing_codes = {i["code"]: i["level"] for i in evaluate(control, missing_exec, [], now=now)}
+
     checks = [
         ("control_release_drift 为 warning", by_code.get("control_release_drift") == ["warning"]),
         ("额度窗口类 lastError 为 warning、其它类 24h 内为 critical", sorted(by_code.get("app_errors") or []) == ["critical", "warning"]),
         ("新孤儿 critical", by_code.get("rpc_orphaned") == ["critical"]),
         ("旧孤儿 warning", by_code.get("rpc_orphaned_stale") == ["warning"]),
         ("孤儿恢复待处置为 info", by_code.get("orphan_recovery_pending") == ["info"]),
+        ("出口健康时不报警（负锚）", "egress_down" not in by_code and "egress_probe_missing" not in by_code),
+        ("出口探不通 → critical", down_codes.get("egress_down") == "critical"),
+        ("bridge 未上报出口字段 → info（兼容旧版本，不误报故障）", missing_codes.get("egress_probe_missing") == "info"),
         ("只有个性化增量时不出 tenant_parity_lag", "tenant_parity_lag" not in by_code and by_code.get("tenant_parity_notes") == ["info"]),
         ("整体状态 CRITICAL（有真 critical）", status_for(issues) == "CRITICAL"),
     ]

@@ -386,3 +386,30 @@ test('过期回收不碰活句柄：仍在 inflight 的 running 请求不算孤�
   assert.equal(await pending, 'done')
   assert.equal((await rpc.inspect('scope')).running, 0)
 })
+
+test('出口探针判死时，run 在派发前被拦（worker 一次都不被调用）', async () => {
+  const calls = []
+  const worker = {
+    supportsAck: false,
+    execute: async (method) => {
+      calls.push(method)
+      return { ok: true }
+    },
+  }
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-egress-'))
+  const rpc = createRunnerRpc({
+    worker,
+    root: dir,
+    egressHealth: { isDown: () => true },
+  })
+  await assert.rejects(
+    () => rpc.call({ appId: 'a', uid: 'u' }, { requestId: 'r1', taskId: 't1', method: 'run', args: {} }),
+    (err) => err.code === 'EGRESS_DOWN' && /H_EGRESS_DOWN/.test(err.message),
+  )
+  assert.deepEqual(calls, [], 'worker 不应被调用')
+  // 负锚：探针健康时照常派发
+  const rpc2 = createRunnerRpc({ worker, root: dir, egressHealth: { isDown: () => false } })
+  await rpc2.call({ appId: 'a', uid: 'u' }, { requestId: 'r2', taskId: 't2', method: 'run', args: {} })
+  assert.deepEqual(calls, ['run'])
+  await fs.rm(dir, { recursive: true, force: true })
+})

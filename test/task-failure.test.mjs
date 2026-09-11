@@ -85,3 +85,13 @@ test('普通错误保留既有展示语义', () => {
   const out = presentTaskFailure('ECONNRESET', '已经完成一半')
   assert.deepEqual(out, { kind: 'generic', body: 'ECONNRESET', includePartial: true })
 })
+
+test('egress_down：派发前被拦下的任务，文案要说清「没发出去、没消耗」，且排在 network 之前', () => {
+  const r = presentTaskFailure('runner rpc rejected: 出口链路探测连续失败（H_EGRESS_DOWN）')
+  assert.equal(r.kind, 'egress_down')
+  assert.equal(r.includePartial, false)
+  assert.match(r.body, /没有发出去|没有任何消耗/)
+  // 负锚：普通断流仍走 network，不被新分支抢走
+  const n = presentTaskFailure('grok exit 1: error sending request for url (https://x)')
+  assert.equal(n.kind, 'network')
+})
