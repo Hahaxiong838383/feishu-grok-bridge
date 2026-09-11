@@ -223,7 +223,11 @@ deploy_dev198() {
   case "$worker_mode" in
     now)
       # 走安全重启脚本：等 healthz 可达 → 派发保持 → 等在途归零 → restart → 等连回 → 记 deployed-commit
-      ssh "$DEV_HOST" "cd $DEV_DIR && H_BRIDGE_ROOT=$DEV_DIR ops/worker-restart.sh --reason 'deploy:$SHORT' --commit $COMMIT --max-wait ${WORKER_WAIT_SEC:-180}" \
+      # 2026-09-11：FORCE_RESTART=1 的语义是「明知在途也重启」，必须同样传给 worker——否则 bridge 已重启、
+      # worker 在 --max-wait 内等不到在途归零而失败，留下 bridge 新代码 / worker 旧代码的版本错配。
+      worker_force=""
+      if [ "${FORCE_RESTART:-0}" = 1 ]; then worker_force="--force"; echo "  ⚠️ FORCE_RESTART=1：worker 也走 --force，在途任务会被杀（事后靠孤儿恢复重跑）"; fi
+      ssh "$DEV_HOST" "cd $DEV_DIR && H_BRIDGE_ROOT=$DEV_DIR ops/worker-restart.sh --reason 'deploy:$SHORT' --commit $COMMIT --max-wait ${WORKER_WAIT_SEC:-180} $worker_force" \
         || die "dev198 worker 安全重启失败（看 dev198 logs/worker-restart.log）"
       ;;
     defer)
