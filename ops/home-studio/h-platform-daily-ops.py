@@ -149,6 +149,17 @@ if not isinstance(orphans, list):
                 r["ageMs"] = max(0, now_ms - since_ms)
                 r["uid"] = None
                 orphans.append(r)
+if orphan_source == "file-replay":
+    # 文件回放分不清「活着的在途」和「孤儿」（都是 running 无终态）；只有 bridge 知道 inflight。
+    # 用 healthz 的计数校正：live = running - orphaned，活的一定是最新的那几条，按年龄升序丢掉 live 条。
+    # 2026-09-11 首跑实测：不校正会把两条正在跑的任务报成「新孤儿」。
+    try:
+        live = max(0, int(rpc.get("running") or 0) - int(rpc.get("orphaned") or 0))
+    except Exception:
+        live = 0
+    orphans = sorted(orphans, key=lambda o: (o.get("ageMs") or 0))[live:]
+    if not int(rpc.get("orphaned") or 0):
+        orphans = []
 for o in orphans:
     try:
         o["ageH"] = round(float(o.get("ageMs") or 0) / 3600000, 1)
