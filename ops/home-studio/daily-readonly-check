@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Codeg Automation ID 4（每日 09:10 Asia/Shanghai，agent=Codex）唯一调用的入口：
+# 跑一次只读巡检 service，把 latest.json 压成一段 JSON 给 agent。
+# 2026-09-11 起透传 details（Bot 名 / 年龄 / 类别 / 明细）与 summary；schemaVersion 2。
+# 真源在 bridge 仓 ops/home-studio/，安装走 install.sh；别在 ~/.local 里直改。
+
+set -u
+
+REPORT="${H_PLATFORM_DAILY_REPORT:-$HOME/.local/state/h-platform-daily-ops/latest.json}"
+SERVICE="${H_PLATFORM_DAILY_SERVICE:-h-platform-daily-ops.service}"
+
+if [[ "${H_PLATFORM_DAILY_SKIP_RUN:-0}" == "1" ]]; then
+  service_rc="${H_PLATFORM_DAILY_SERVICE_RC:-0}"
+else
+  /usr/bin/systemctl --user start --wait "$SERVICE"
+  service_rc=$?
+fi
+
+/usr/bin/python3 - "$REPORT" "$service_rc" <<'PY'
+import json
+import pathlib
+import sys
+
+report_path = pathlib.Path(sys.argv[1])
+service_rc = int(sys.argv[2])
+
+memory_refs = [
+    "project_feishu_grok_h_byos",
+    "feedback_tenant_capability_drift_mechanism",
+    "feedback_identifier_shape_is_not_identity",
+    "feedback_concurrent_sessions_shared_checkout",
+]
+
+try:
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+except Exception as exc:
+    print(json.dumps({
+        "schemaVersion": 2,
+        "ok": False,
+        "serviceExit": service_rc,
+        "report": str(report_path),
+        "reportError": f"{type(exc).__name__}: {exc}",
+        "issues": [],
+        "memoryRefs": memory_refs,
+    }, ensure_ascii=False, separators=(",", ":")))
+    raise SystemExit(3)
+
+issues = []
+for item in report.get("issues") or []:
+    if not isinstance(item, dict):
+        continue
+    entry = {
+        "code": str(item.get("code") or "unknown"),
+        "level": str(item.get("level") or "unknown"),
+        "message": str(item.get("message") or ""),
+    }
+    if item.get("details") is not None:
+        entry["details"] = item.get("details")
+    issues.append(entry)
+
+levels = {"critical": 0, "warning": 0, "info": 0}
+for item in issues:
+    levels[item["level"]] = levels.get(item["level"], 0) + 1
+
+print(json.dumps({
+    "schemaVersion": 2,
+    "ok": service_rc == 0,
+    "serviceExit": service_rc,
+    "checkedAt": report.get("checkedAt"),
+    "status": report.get("status"),
+    "issueCount": len(issues),
+    "levels": levels,
+    "issues": issues,
+    "memoryRefs": memory_refs,
+    "summary": report.get("summary") or {},
+    "report": str(report_path),
+}, ensure_ascii=False, separators=(",", ":")))
+
+raise SystemExit(service_rc)
+PY
