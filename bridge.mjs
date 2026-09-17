@@ -14,7 +14,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -70,6 +70,8 @@ import {
   isOmpEngine,
   larkAuditEnabledFor,
   resolveSandboxSpec,
+  buildBwrapArgs,
+  buildSandboxEnv,
 } from './lib/sandbox.mjs'
 import { auditLogPathFor, auditedDomains, createLarkAudit } from './lib/lark-audit.mjs'
 import { resolveLarkFactLine } from './lib/delivery-claim-gate.mjs'
@@ -121,6 +123,7 @@ import { runInBatches } from './lib/batched.mjs'
 import { createWorkerRestartStateReader } from './lib/worker-restart-state.mjs'
 import { createDispatchHold } from './lib/dispatch-hold.mjs'
 import { createEgressHealth } from './lib/egress-health.mjs'
+import { createSandboxSelfTest } from './lib/sandbox-selftest.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
   ensureProfileScaffold,
@@ -353,6 +356,40 @@ const dispatchHold = createDispatchHold({
 // 2026-09-11 出口事故：模型调用全挂 3 小时，healthz 一直 18/18 connected——
 // 飞书流量在 NO_PROXY 白名单里不走代理，「Bot 在线」证明不了「模型调用通」。
 const egressHealth = createEgressHealth({ log })
+
+// 2026-09-17 事故：grok 自动更新删掉旧版本，冻结的 bwrap 参数变死路径，
+// 全部沙箱租户任务在模型启动前就挂七天，而 healthz 一直 18/18 connected。
+// 「连接绿」证明不了「程序能起来」——这里定期空跑一次沙箱补上那个盲区。
+// 触发点按川哥 2026-09-17 拍板：每天凌晨 3–4 点 + 引擎二进制更新后，各一次。
+let stopSandboxSelfTest = null
+const liveSandboxSpecs = new Map()
+const sandboxSelfTest = createSandboxSelfTest({
+  specs: () => [...liveSandboxSpecs.values()],
+  buildArgs: (spec) => buildBwrapArgs(spec, { env: buildSandboxEnv(spec, { extraEnv: {} }), log }),
+  resolveBin: () => {
+    const spec = [...liveSandboxSpecs.values()].find((s) => s && s.runtime !== 'native')
+    const source = spec?.grokBinHostSource || spec?.grokBinHost
+    return source ? realpathSync(source) : null
+  },
+  run: (bin, args, { timeoutMs } = {}) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(bin, args, { stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } })
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL')
+        reject(new Error(`sandbox selftest timeout after ${timeoutMs}ms`))
+      }, timeoutMs)
+      child.once('error', (error) => {
+        clearTimeout(timer)
+        reject(error)
+      })
+      child.once('close', (code) => {
+        clearTimeout(timer)
+        if (code === 0) resolve({ ok: true })
+        else reject(new Error(`sandbox selftest exit ${code}`))
+      })
+    }),
+  log,
+})
 
 const digestSent = new Map()
 // uid → engine。给 pushContext 用：上下文报告必须按引擎出（2026-07-27 尉鸿轩
@@ -2741,6 +2778,7 @@ async function startApp(cred, ctx, shared) {
     extraEnv: runnerExtraEnv,
     sessionMapPath: ctx.sessionMapPath,
   })
+  if (sandbox) liveSandboxSpecs.set(runnerWorkerKey, sandbox)
   const runnerAdapter = runnerWorkerClient.forApp(runnerWorkerKey)
   const runnerRpc = createRunnerRpc({
     root: process.env.H_RUNNER_RPC_ROOT || path.join(ROOT, 'workspace', '.runner-rpc'),
@@ -5270,6 +5308,8 @@ async function main() {
   }
   // 出口探针：复刻生产路径（对本机代理发 CONNECT）。线路连续探不通时，任务在派发前就被拦下，
   // 用户秒级收到「没发出去、没消耗」的提示，而不是等 32 分钟（2026-09-11 事故的真实体验）。
+  stopSandboxSelfTest = sandboxSelfTest.start()
+  log('sandbox selftest watcher started', `nightlyHour=${sandboxSelfTest.snapshot().nightlyHour}`)
   if (egressHealth.start()) {
     log('egress probe started', `target=${egressHealth.snapshot().target}`, `proxy=${egressHealth.snapshot().proxy}`, `gate=${egressHealth.snapshot().gate}`)
   } else {
@@ -5783,6 +5823,7 @@ async function main() {
         workerRestart: readWorkerRestartState(),
         dispatchHold: dispatchHold.snapshot(),
       egress: egressHealth.snapshot(),
+      sandboxSelfTest: sandboxSelfTest.snapshot(),
         queueStats: sessionQueue.stats(),
         runtime: sessionRuntime.snapshot(),
         appCount: handles.length,
@@ -5865,6 +5906,7 @@ async function main() {
     log('shutdown', signal || 'exit')
     restartReport.markShutdown({ inflight: Number(runnerWorkerClient?.snapshot?.()?.active ?? 0) })
     egressHealth.stop()
+    stopSandboxSelfTest?.()
     baseIntakeWorker?.stop?.()
     proactiveAcceptance?.stop?.()
     evolveCardAcceptance?.stop?.()

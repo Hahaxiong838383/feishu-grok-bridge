@@ -186,6 +186,7 @@ print(json.dumps({
     "rpcExpiry": rpc.get("expiry"),
     "orphanRecovery": data.get("orphanRecovery"),
     "egress": data.get("egress"),
+    "sandboxSelfTest": data.get("sandboxSelfTest"),
     "lastRestart": {k: (data.get("lastRestart") or {}).get(k) for k in ("bootAt", "gapMs", "connectWindowMs")},
     "workerRestart": {k: (data.get("workerRestart") or {}).get(k) for k in ("deployedCommit", "pending")},
     "durableEnabled": (data.get("durableStore") or {}).get("enabled") is True,
@@ -434,6 +435,26 @@ def evaluate(control: dict | None, execution: dict | None, errors: list[str], no
             # 2026-09-11 事故：模型调用全挂 3 小时，而 apps 一直 18/18 connected——
             # 飞书流量在 NO_PROXY 白名单里不走代理。这一项就是补上那个盲区：
             # bridge 自己对生产代理发 CONNECT，探不通即 critical。
+            # 2026-09-17：沙箱自检。连接绿证明不了引擎能被拉起来——
+            # 那次 grok 更新删旧版本，18/18 connected 而所有沙箱任务挂了七天。
+            st = health.get("sandboxSelfTest")
+            if isinstance(st, dict):
+                if st.get("ok") is False:
+                    add_issue(
+                        issues, "critical", "sandbox_selftest_failed",
+                        f"沙箱自检失败（引擎拉不起来）：{str(st.get('lastError'))[:120]}；"
+                        f"最近一次成功 {st.get('lastOkAt')}，连续失败 {st.get('consecutiveFails')} 次，触发原因 {st.get('lastReason')}",
+                        details={k: st.get(k) for k in ("lastError", "lastOkAt", "lastAt", "lastReason", "lastBin", "consecutiveFails", "checks")},
+                    )
+                elif st.get("ok") is None:
+                    add_issue(
+                        issues, "info", "sandbox_selftest_pending",
+                        f"沙箱自检尚未跑过（触发点：每天 {st.get('nightlyHour')} 点 + 引擎更新后）",
+                        details={k: st.get(k) for k in ("nightlyHour", "knownBin", "checks")},
+                    )
+            elif isinstance(health, dict) and "sandboxSelfTest" not in health:
+                add_issue(issues, "info", "sandbox_selftest_missing", "bridge 未上报沙箱自检（旧版本）")
+
             egress = health.get("egress")
             if isinstance(egress, dict) and egress.get("enabled"):
                 if egress.get("ok") is False:
@@ -609,6 +630,7 @@ def build_report(control: dict | None, execution: dict | None, errors: list[str]
             "errorApps": len(health.get("errorApps") or []),
             "rpcOrphaned": health.get("rpcOrphaned"),
             "egressOk": (health.get("egress") or {}).get("ok") if isinstance(health.get("egress"), dict) else None,
+            "sandboxSelfTestOk": (health.get("sandboxSelfTest") or {}).get("ok") if isinstance(health.get("sandboxSelfTest"), dict) else None,
             "rpcOrphanSource": health.get("rpcOrphanSource"),
             "parityUserLag": parity.get("userLag"),
             "parityUserNotes": parity.get("userNotes"),
@@ -650,6 +672,7 @@ def selftest() -> int:
             "orphanRecovery": {"total": 3, "compute": 1, "rpc": 2, "followUp": 0, "lastReportAt": "2026-09-11T01:58:00Z", "lastOpAt": None},
             "durableEnabled": True, "deployDirty": False, "workerRestart": {"pending": None},
             "egress": {"enabled": True, "gate": True, "ok": True, "target": "up:443", "proxy": "127.0.0.1:10808", "consecutiveFails": 0, "lastOkAt": "2026-09-11T01:59:00Z", "downSince": None, "lastError": None},
+            "sandboxSelfTest": {"ok": True, "lastReason": "nightly", "lastOkAt": "2026-09-17T19:20:00Z", "lastAt": "2026-09-17T19:20:00Z", "lastError": None, "consecutiveFails": 0, "checks": 3, "nightlyHour": 3},
         },
         "tenantParity": {"rc": 1, "users": 17, "userLag": 0, "userNotes": 5, "platformLag": 0, "platformLags": [], "detail": [{"uid": "u-1", "bot": "A", "lags": [], "notes": ["x: 个性化"]}]},
         "memory": {"rc": 0, "total": 17, "checked": 17, "bad": 0},
@@ -664,6 +687,12 @@ def selftest() -> int:
                                      "consecutiveFails": 3, "downSince": "2026-09-11T01:40:00Z", "lastOkAt": "2026-09-11T01:30:00Z",
                                      "lastError": "connect timeout after 12000ms"}
     down_codes = {i["code"]: i["level"] for i in evaluate(control, down_exec, [], now=now)}
+    sb_exec = _copy.deepcopy(execution)
+    sb_exec["health"]["sandboxSelfTest"] = {"ok": False, "lastReason": "engine-updated", "lastError": "bwrap: Can't find source path", "lastOkAt": "2026-09-16T19:20:00Z", "consecutiveFails": 2, "checks": 9, "nightlyHour": 3}
+    sandbox_codes = {i["code"]: i["level"] for i in evaluate(control, sb_exec, [], now=now)}
+    sb_missing = _copy.deepcopy(execution)
+    sb_missing["health"].pop("sandboxSelfTest", None)
+    sandbox_missing_codes = {i["code"]: i["level"] for i in evaluate(control, sb_missing, [], now=now)}
     missing_exec = _copy.deepcopy(execution)
     missing_exec["health"].pop("egress", None)
     missing_codes = {i["code"]: i["level"] for i in evaluate(control, missing_exec, [], now=now)}
@@ -676,6 +705,9 @@ def selftest() -> int:
         ("孤儿恢复待处置为 info", by_code.get("orphan_recovery_pending") == ["info"]),
         ("出口健康时不报警（负锚）", "egress_down" not in by_code and "egress_probe_missing" not in by_code),
         ("出口探不通 → critical", down_codes.get("egress_down") == "critical"),
+        ("沙箱自检正常时不报警（负锚）", "sandbox_selftest_failed" not in by_code and "sandbox_selftest_missing" not in by_code),
+        ("沙箱自检失败 → critical", sandbox_codes.get("sandbox_selftest_failed") == "critical"),
+        ("bridge 未上报自检 → info", sandbox_missing_codes.get("sandbox_selftest_missing") == "info"),
         ("bridge 未上报出口字段 → info（兼容旧版本，不误报故障）", missing_codes.get("egress_probe_missing") == "info"),
         ("只有个性化增量时不出 tenant_parity_lag", "tenant_parity_lag" not in by_code and by_code.get("tenant_parity_notes") == ["info"]),
         ("整体状态 CRITICAL（有真 critical）", status_for(issues) == "CRITICAL"),

@@ -45,6 +45,9 @@ journalctl --user -u feishu-grok-bridge -f
 | `H_EGRESS_PROBE_TIMEOUT_MS` | `12000` | 单次探测超时 |
 | `H_EGRESS_FAIL_THRESHOLD` | `2` | 连续失败几次才判死（单次抖动不拉闸） |
 | `H_EGRESS_GATE` | 非 `0` 即开 | 判死后是否在派发前拦住任务（`0` = 只观测不拦截）；未配代理时探针自动关闭 |
+| `H_SANDBOX_SELFTEST_HOUR` | `3` | 沙箱自检的夜间触发小时（本地时区），每天在该小时内跑一次 |
+| `H_SANDBOX_SELFTEST_WATCH_MS` | `600000` | 检查引擎二进制是否变化的轮询间隔（变化即触发一次自检），最小 60 s |
+| `H_SANDBOX_SELFTEST_TIMEOUT_MS` | `20000` | 单次自检超时 |
 | `H_RPC_ORPHAN_EXPIRE_MS` / `H_RPC_ORPHAN_SWEEP_MS` / `H_RPC_ORPHAN_EXPIRE` | `86400000` / `600000` / `1` | **孤儿 RPC 过期回收（09-11）**：ACK 后超时的请求按「结果不确定」留 `running` 等 worker 终态；终态一直不来（真机：09-05 定时任务、09-09 跑满 2 h 超时的任务）就永久卡住，巡检把裸计数当 critical。超过 EXPIRE_MS 仍无终态即补 `rpc_error(RUNNER_RPC_EXPIRED)` 收口，每 SWEEP_MS 扫一次（开机 90 s 后首扫），`H_RPC_ORPHAN_EXPIRE=0` 关闭。`/health.runnerRpc.orphans[]` 给明细（uid / botName / method / taskId 前缀 / ageMs，不带 prompt），`.expiry` 给回收运行态；`/health.apps[*].lastErrorAt` 给每个 Bot 最近一次 lastError 的时间（此前只有正文，巡检无法判新旧）。操作员手动处置仍走控制面「孤儿恢复」。 |
 | `GROK_MAX_PARALLEL` | `3` | 不同 session 并行上限 |
 | `GROK_QUEUE_INTAKE_PARALLEL` | `max(16, parallel×8)` | 进入公平调度器前的接单容量，避免 FIFO 遮住其他 App |
