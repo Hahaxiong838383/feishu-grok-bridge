@@ -69,34 +69,37 @@ test('引擎更新后触发：二进制真实路径变了才跑，没变不跑',
   let current = '/bin/v1'
   const { deps, runs } = makeDeps({ resolveBin: () => current })
   const st = createSandboxSelfTest({ ...deps, now: () => 1 })
-  await st.tick() // 首次：记录基线，不算更新
-  assert.equal(runs.length, 0, '首次只记基线')
+  await st.tick() // 首次拿到规格：记基线 + 跑一次 startup
+  assert.equal(runs.length, 1, '首次拿到规格要跑一次基线自检')
+  assert.equal(st.snapshot().lastReason, 'startup')
   await st.tick()
-  assert.equal(runs.length, 0, '没变就不跑')
+  assert.equal(runs.length, 1, '没变就不跑')
   current = '/bin/v2'
   await st.tick()
-  assert.equal(runs.length, 1, '路径变了必须跑一次')
+  assert.equal(runs.length, 2, '路径变了必须再跑一次')
   assert.equal(st.snapshot().lastReason, 'engine-updated')
   await st.tick()
-  assert.equal(runs.length, 1, '同一新版本不重复跑')
+  assert.equal(runs.length, 2, '同一新版本不重复跑')
 })
 
 test('夜间窗口：进入 03:00–04:00 跑一次，同一天不重复', async () => {
   let t = Date.parse('2026-09-18T18:00:00Z') // 次日 02:00 CST
   const { deps, runs } = makeDeps({})
   const st = createSandboxSelfTest({ ...deps, now: () => t, nightlyHour: 3, timeZoneOffsetMin: 480 })
+  await st.tick() // 首次：startup 基线
+  assert.equal(runs.length, 1, '首次基线')
   await st.tick()
-  assert.equal(runs.length, 0, '02:00 不在窗口')
+  assert.equal(runs.length, 1, '02:00 不在夜间窗口，不再跑')
   t = Date.parse('2026-09-18T19:20:00Z') // 03:20 CST
   await st.tick()
-  assert.equal(runs.length, 1, '03:20 应触发')
+  assert.equal(runs.length, 2, '03:20 应触发')
   assert.equal(st.snapshot().lastReason, 'nightly')
   t = Date.parse('2026-09-18T19:50:00Z') // 03:50 CST 同一天
   await st.tick()
-  assert.equal(runs.length, 1, '同一天不重复')
+  assert.equal(runs.length, 2, '同一天不重复')
   t = Date.parse('2026-09-19T19:20:00Z') // 第二天 03:20
   await st.tick()
-  assert.equal(runs.length, 2, '隔天要再跑')
+  assert.equal(runs.length, 3, '隔天要再跑')
 })
 
 test('自检自身抛错不传染调用方，且记为失败', async () => {
