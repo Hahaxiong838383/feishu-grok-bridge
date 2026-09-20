@@ -93,5 +93,12 @@ async function main() {
 
 main().catch((error) => {
   process.stderr.write(`h-schedule: ${String(error?.message || error).slice(0, 240)}\n`)
+  // 2026-09-20：create 失败时把「该怎么回」直接印给模型——09-18 真机它被 400 后
+  // 只字未提，把提醒改记成待办；用户以为设好了。
+  if ((process.argv[2] || '') === 'create') {
+    process.stderr.write(
+      'h-schedule: 未创建任何提醒。请把上面的原因原样告诉用户并明确说「没有设置成功」；不要改用 sleep/nohup/后台脚本，也不要把它改记成待办或笔记。\n',
+    )
+  }
   process.exitCode = 1
 })

@@ -92,11 +92,15 @@ import {
   companyOntologyDashboardPage,
 } from './lib/company-ontology-dashboard.mjs'
 import {
+  DAILY_SCHEDULE_CAP,
+  ONCE_SCHEDULE_CAP,
+  countActiveSchedules,
   newDailySchedule,
   newOnceSchedule,
   publicSchedule,
   defaultExpectDelivery,
   normalizeExpectDelivery,
+  scheduleCapError,
   scheduleDefinitionHashInput,
 } from './lib/schedule-contract.mjs'
 
@@ -1530,11 +1534,11 @@ async function main() {
             })
           }
           if (action === 'create') {
-            const activeCount = store.listSchedules(uid).filter((schedule) =>
-              schedule.enabled !== false && !['delivered', 'failed', 'missed', 'cancelled'].includes(schedule.status),
-            ).length
+            // 名额分池（2026-09-20）：daily / once 各 20，计数器在 schedule-contract，
+            // 与 /api/schedule-save 共用——别在这里再 filter 一遍。
+            const active = countActiveSchedules(store.listSchedules(uid))
             // H-0094：daily 走 saveSchedule 的 upsert-by-name——同名覆盖更新不算
-            // 新增名额，只有新名字才受 5 上限；once 保持原语义。
+            // 新增名额，只有新名字才受上限；once 保持原语义。
             if (String(body.kind || 'once') === 'daily') {
               let daily
               try {
@@ -1546,14 +1550,16 @@ async function main() {
                 schedule.kind !== 'once' && schedule.name === daily.name &&
                 schedule.enabled !== false && !['cancelled'].includes(schedule.status || ''),
               )
-              if (!existed && activeCount >= 5) {
-                return json(res, 400, { ok: false, error: '每人最多 5 个启用中的定时任务' })
+              if (!existed && active.daily >= DAILY_SCHEDULE_CAP) {
+                return json(res, 400, { ok: false, error: scheduleCapError('daily', { surface: 'cli' }) })
               }
               const saved = await store.saveSchedule(uid, daily)
               log('daily schedule saved', `uid=${uid}`, saved.name, saved.hhmm, existed ? 'updated' : 'created')
               return json(res, 200, { ok: true, schedule: publicSchedule(saved) })
             }
-            if (activeCount >= 5) return json(res, 400, { ok: false, error: '每人最多 5 个启用中的定时任务' })
+            if (active.once >= ONCE_SCHEDULE_CAP) {
+              return json(res, 400, { ok: false, error: scheduleCapError('once', { surface: 'cli' }) })
+            }
             let schedule
             try {
               const grants = await loadReminderGrants(REMINDER_GRANTS_FILE)
@@ -3731,11 +3737,10 @@ async function main() {
           const expectDelivery = body.expectDelivery !== undefined
             ? normalizeExpectDelivery(body.expectDelivery, name)
             : (cur ? cur.expectDelivery === true : normalizeExpectDelivery(undefined, name))
-          const activeCount = store.listSchedules(uid).filter((schedule) =>
-            schedule.enabled !== false && !['delivered', 'failed', 'missed', 'cancelled'].includes(schedule.status),
-          ).length
-          if (!cur && activeCount >= 5) {
-            return json(res, 400, { ok: false, error: '每人最多 5 个定时任务' })
+          // 名额分池（2026-09-20）：用户后台表单只建 daily，按 daily 池计。
+          const active = countActiveSchedules(store.listSchedules(uid))
+          if (!cur && active.daily >= DAILY_SCHEDULE_CAP) {
+            return json(res, 400, { ok: false, error: scheduleCapError('daily', { surface: 'console' }) })
           }
           await store.saveSchedule(uid, { name, hhmm, prompt, enabled, expectDelivery })
           log('schedule saved', `uid=${uid}`, name, hhmm, enabled ? 'on' : 'off', expectDelivery ? 'expect-delivery' : '')

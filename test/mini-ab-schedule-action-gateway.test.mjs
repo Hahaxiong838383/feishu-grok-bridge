@@ -63,6 +63,52 @@ test('Mini B2 租户 Unix Socket 网关：CLI 同步创建/查询/取消，uid �
   assert.equal(cancelled.code, 0, cancelled.stderr)
   assert.equal(JSON.parse(cancelled.stdout).schedule.status, 'cancelled')
   assert.deepEqual(calls.map((call) => call.action), ['create', 'list', 'cancel'])
+
+  // 2026-09-20 账本：bridge 对账「有提醒意图却无成功回执」的依据。成功 create 记 id/status。
+  const ledger = gateway.ledgerSince(0)
+  assert.deepEqual(ledger.map((entry) => [entry.action, entry.ok]), [['create', true], ['list', true], ['cancel', true]])
+  assert.equal(ledger[0].id, 'once-test')
+  assert.equal(ledger[0].status, 'pending')
+  assert.ok(ledger.every((entry) => Number.isFinite(entry.at)))
+  assert.deepEqual(gateway.ledgerSince(Date.now() + 60_000), [], '窗口之外不该有条目')
+})
+
+test('create 被控制面 4xx：CLI 退出 1 + 印出「未创建任何提醒」指引，账本记失败与原因', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-schedule-gateway-fail-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const userRoot = path.join(root, 'users', 'u-b')
+  const controlClient = {
+    enabled: true,
+    async scheduleAction() {
+      const error = new Error('control /internal/schedule-action: 每人最多 20 个待触发的一次性提醒，本次没有创建；用 h-schedule list 查看')
+      error.status = 400
+      throw error
+    },
+  }
+  const cli = await ensureScheduleCliInstalled({
+    sourceFile: path.resolve('scripts/h-schedule.mjs'),
+    sharedRoot: path.join(root, 'shared'),
+  })
+  const gateway = await startScheduleActionGateway({ uid: 'u-b', userRoot, controlClient })
+  t.after(() => gateway.close())
+  const env = { ...process.env, H_SCHEDULE_SOCKET: gateway.socketPath }
+
+  const failed = await runCli(cli, [
+    'create', '--name', '提醒', '--run-at', '2026-09-21T09:00:00+08:00', '--recipient', '川哥', '--content', 'x',
+  ], env)
+  assert.equal(failed.code, 1)
+  assert.equal(failed.stdout, '', '失败不得输出假回执')
+  assert.match(failed.stderr, /每人最多 20 个待触发的一次性提醒/)
+  assert.match(failed.stderr, /未创建任何提醒/, '模型要看到「该怎么回」的指引')
+  assert.match(failed.stderr, /没有设置成功/)
+
+  const listFail = await runCli(cli, ['list'], env)
+  assert.equal(listFail.code, 1)
+  assert.doesNotMatch(listFail.stderr, /未创建任何提醒/, '指引只在 create 失败时印')
+
+  const ledger = gateway.ledgerSince(0)
+  assert.deepEqual(ledger.map((entry) => [entry.action, entry.ok]), [['create', false], ['list', false]])
+  assert.match(ledger[0].error, /每人最多 20 个/)
 })
 
 test('CLI 在网关缺失时 fail-loud，不得输出假回执', async () => {

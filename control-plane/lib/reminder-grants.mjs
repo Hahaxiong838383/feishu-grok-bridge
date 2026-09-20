@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises'
 
+// 收件人名允许带 @（飞书 @ 出来的显示名会原样进 prompt，Bot 常照抄）。
 function normalized(value) {
-  return String(value || '').trim().toLowerCase()
+  return String(value || '').trim().replace(/^@+/, '').trim().toLowerCase()
 }
 
 export async function loadReminderGrants(filePath) {
@@ -27,8 +28,11 @@ export function resolveReminderRecipient({ sender, requested, users, grants = []
     }
   }
 
+  // senderUid 为 '*' 表示全平台租户都可用这条授权（2026-09-20 川哥拍板：
+  // 「给川哥发提醒」不只开给张雨琦，全平台都开）。收件人仍必须是名单里显式列出的人。
   const grant = grants.find((entry) => {
-    if (!entry || entry.active === false || entry.senderUid !== sender.uid) return false
+    if (!entry || entry.active === false) return false
+    if (entry.senderUid !== '*' && entry.senderUid !== sender.uid) return false
     const aliases = [entry.recipientUid, `user:${entry.recipientUid}`, ...(entry.aliases || [])]
     return aliases.some((alias) => normalized(alias) === key)
   })

@@ -2,7 +2,7 @@
  * F3 · 定时任务（控制面）。
  *
  * 锁四件事：①store 的 upsert 合并语义（toggle 只传 enabled 不丢 prompt）；
- * ②server 校验（名字/时间/长度/每人 5 条上限）与端点存在；③internal 下发
+ * ②server 校验（名字/时间/长度/每人每日任务 20 条上限，分池）与端点存在；③internal 下发
  * defHash 覆盖全部行为字段（任一变化=新实例，执行面据此重置 no-backfill
  * 基线）；④dashboard 渲染定时任务 pane。
  *
@@ -49,7 +49,9 @@ test('server：schedule 端点与校验齐全（源码断言）', async () => {
   assert.ok(/1,20\}\$\//.test(save.replace(/\{/g, '{')) || save.includes('{1,20}$'), '缺任务名长度校验')
   assert.ok(save.includes('([01]\\d|2[0-3]):[0-5]\\d'), '缺 HH:MM 校验')
   assert.ok(save.includes('2000'), '缺 prompt 长度上限')
-  assert.ok(save.includes('>= 5') || save.includes('length >= 5'), '缺每人 5 条上限')
+  // 2026-09-20 名额分池：表单入口按 daily 池计，共用 schedule-contract 的计数器。
+  assert.ok(save.includes('active.daily >= DAILY_SCHEDULE_CAP'), '缺每人每日任务上限（分池计数）')
+  assert.ok(save.includes('countActiveSchedules('), '表单入口没走共享计数器')
   assert.ok(src.includes("p === '/api/schedule-delete'"), '缺删除端点')
   const internal = src.match(/p === '\/internal\/schedules'[\s\S]*?\n        \}/)[0]
   // defHash 统一走共享契约：每日与一次性提醒的行为字段不能在控制面另抄一份。
@@ -305,6 +307,55 @@ export async function resolve(specifier, context, next) {
   })
   assert.equal(dailyRevived.status, 200)
   assert.equal(dailyRevived.body.schedule.status, 'active', '取消后同名重建必须复活')
+
+  // —— 2026-09-20 名额分池：once 20 / daily 20，两池互不占用 ——
+  // 此刻 u-reminder：once pending=1（跨用户那条；本人那条已取消、送达那条已终态）。
+  const onceRunAt = new Date(Date.now() + 3 * 60 * 60_000).toISOString()
+  for (let index = 0; index < 19; index += 1) {
+    const filled = await call('/internal/schedule-action', {
+      uid: 'u-reminder', action: 'create', name: `占位${index}`, runAt: onceRunAt,
+      timezone: 'Asia/Shanghai', recipient: 'self', content: '占位',
+    })
+    assert.equal(filled.status, 200, `第 ${index + 2} 条 once 应成功：${JSON.stringify(filled.body)}`)
+  }
+  const onceOverflow = await call('/internal/schedule-action', {
+    uid: 'u-reminder', action: 'create', name: '第21条', runAt: onceRunAt,
+    timezone: 'Asia/Shanghai', recipient: 'self', content: '溢出',
+  })
+  assert.equal(onceOverflow.status, 400)
+  assert.match(onceOverflow.body.error, /最多 20 个待触发的一次性提醒/)
+  assert.match(onceOverflow.body.error, /本次没有创建/)
+  assert.match(onceOverflow.body.error, /h-schedule cancel --id/)
+  const dailyWhileOnceFull = await call('/internal/schedule-action', {
+    uid: 'u-reminder', action: 'create', kind: 'daily', name: '晨报', hhmm: '09:00',
+    recipient: 'self', content: 'once 池满不影响 daily',
+  })
+  assert.equal(dailyWhileOnceFull.status, 200, JSON.stringify(dailyWhileOnceFull.body))
+
+  // u-owner：daily active=1（复活的晨报）。补到 20，第 21 个新名字被拒，同名 upsert 与 once 不受影响。
+  for (let index = 0; index < 19; index += 1) {
+    const filled = await call('/internal/schedule-action', {
+      uid: 'u-owner', action: 'create', kind: 'daily', name: `日报${index}`, hhmm: '10:00',
+      recipient: 'self', content: '占位',
+    })
+    assert.equal(filled.status, 200, `第 ${index + 2} 条 daily 应成功：${JSON.stringify(filled.body)}`)
+  }
+  const dailyOverflow = await call('/internal/schedule-action', {
+    uid: 'u-owner', action: 'create', kind: 'daily', name: '第21个', hhmm: '10:00',
+    recipient: 'self', content: '溢出',
+  })
+  assert.equal(dailyOverflow.status, 400)
+  assert.match(dailyOverflow.body.error, /最多 20 个启用中的每日任务/)
+  const dailyUpsertWhileFull = await call('/internal/schedule-action', {
+    uid: 'u-owner', action: 'create', kind: 'daily', name: '日报0', hhmm: '10:30',
+    recipient: 'self', content: '同名覆盖不占新名额',
+  })
+  assert.equal(dailyUpsertWhileFull.status, 200, JSON.stringify(dailyUpsertWhileFull.body))
+  const onceWhileDailyFull = await call('/internal/schedule-action', {
+    uid: 'u-owner', action: 'create', name: '池隔离', runAt: onceRunAt,
+    timezone: 'Asia/Shanghai', recipient: 'self', content: 'daily 池满不影响 once',
+  })
+  assert.equal(onceWhileDailyFull.status, 200, JSON.stringify(onceWhileDailyFull.body))
 })
 
 // —— H-0094：daily 契约纯函数 ——

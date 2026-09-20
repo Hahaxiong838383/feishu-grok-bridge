@@ -5,6 +5,48 @@ export const ONCE_SCHEDULE_LATE_WINDOW_MS = 30 * 60_000
 export const ONCE_SCHEDULE_MAX_FUTURE_MS = 366 * 24 * 60 * 60_000
 export const ONCE_SCHEDULE_MAX_ATTEMPTS = 3
 
+/**
+ * 名额分池（2026-09-20）：每日任务与一次性提醒各自 20 个。
+ * 此前两类共用 5 个：装了 3 条晨报的人只剩 2 个提醒位——09-18 20:02 张雨琦真机
+ * 撞到「每人最多 5 个」被 400，Bot 没转告，用户以为周日 9 点的提醒设好了。
+ * 两个入口（/internal/schedule-action 与 /api/schedule-save）必须共用下面的计数器，
+ * 别再各算各的——两处各自 filter 一遍就是「同一口径两处重算」的老坑。
+ */
+export const DAILY_SCHEDULE_CAP = 20
+export const ONCE_SCHEDULE_CAP = 20
+export const TERMINAL_SCHEDULE_STATUSES = Object.freeze(['delivered', 'failed', 'missed', 'cancelled'])
+
+export function isActiveSchedule(def = {}) {
+  return def.enabled !== false && !TERMINAL_SCHEDULE_STATUSES.includes(def.status)
+}
+
+/** 按池计数：{ daily, once }。只数启用中且未到终态的。 */
+export function countActiveSchedules(list = []) {
+  const counts = { daily: 0, once: 0 }
+  for (const def of Array.isArray(list) ? list : []) {
+    if (!isActiveSchedule(def)) continue
+    counts[scheduleKind(def) === 'once' ? 'once' : 'daily'] += 1
+  }
+  return counts
+}
+
+export function scheduleCapFor(kind) {
+  return kind === 'once' ? ONCE_SCHEDULE_CAP : DAILY_SCHEDULE_CAP
+}
+
+/**
+ * 名额满的报错文案。cli 面（Bot 通过 h-schedule 调用）带释放名额的动作，
+ * console 面（用户后台表单）不提 CLI。两处文案都必须说清「本次没有创建」——
+ * 09-18 的事故就是失败原因没被转述。
+ */
+export function scheduleCapError(kind, { surface = 'cli' } = {}) {
+  const cap = scheduleCapFor(kind)
+  const noun = kind === 'once' ? '待触发的一次性提醒' : '启用中的每日任务'
+  const head = `每人最多 ${cap} 个${noun}，本次没有创建`
+  if (surface === 'console') return `${head}；请先停用或删除不用的任务`
+  return `${head}；用 h-schedule list 查看、h-schedule cancel --id <编号> 释放名额后再试`
+}
+
 const NAME_RE = /^[\u4e00-\u9fa5A-Za-z0-9_-]{1,20}$/
 const ISO_WITH_ZONE_RE = /(?:Z|[+-]\d{2}:\d{2})$/
 

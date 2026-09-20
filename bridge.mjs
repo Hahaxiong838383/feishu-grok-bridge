@@ -161,6 +161,7 @@ import { parseWeightMap } from './lib/fair-capacity-scheduler.mjs'
 import { createBackgroundRegistry, fmtElapsed } from './lib/background-tasks.mjs'
 import { deliverFinalResult } from './lib/task-delivery.mjs'
 import { runWithSelfBackgroundGuard } from './lib/self-background-guard.mjs'
+import { resolveReminderFactLine } from './lib/reminder-receipt.mjs'
 import { createTaskSessionLog } from './lib/task-session-log.mjs'
 import { createDeliveryOutbox } from './lib/delivery-outbox.mjs'
 import { createRecoveryPlanner } from './lib/recovery-planner.mjs'
@@ -4688,6 +4689,21 @@ async function startApp(cred, ctx, shared) {
                       )
                     }
                   }
+                  // 提醒回执对账（2026-09-20）：用户要的是到点提醒、网关账本里却没有成功
+                  // 的 create，就把平台记录附在结果末尾。判据是网关看见的事实，不是 Bot
+                  // 的措辞——09-18 真机 Bot 被 400 后只字未提，措辞判据漏过，用户以为设好了。
+                  // 同 larkFacts：只拼进发送载荷，绝不改 reply。
+                  let reminderFacts = ''
+                  if (typeof scheduleGateway?.ledgerSince === 'function') {
+                    const line = resolveReminderFactLine({
+                      ledger: scheduleGateway.ledgerSince(started),
+                      prompt: mergedBody,
+                    })
+                    if (line) {
+                      reminderFacts = `\n\n---\n${line}`
+                      log('reminder receipt missing', `uid=${ctx.uid}`, line.slice(0, 96))
+                    }
+                  }
                   // F5.1：后台任务把结果摘要记进注册表——任务面板「召回」按钮的数据源
                   if (bgHandle) bgTasks.recordResult(bgHandle, { ok: true, sec, reply })
                   // 流式：收尾一次性落定标题 + 正文 + 关流式（关不掉的后果见
@@ -4724,7 +4740,7 @@ async function startApp(cred, ctx, shared) {
                     payload: {
                       kind: 'card',
                       title: successTitle,
-                      body: reply + larkFacts,
+                      body: reply + larkFacts + reminderFacts,
                       template: 'green',
                       enableForward: !(cfgUrl || memUrl),
                     },
