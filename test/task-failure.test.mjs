@@ -95,3 +95,24 @@ test('egress_down：派发前被拦下的任务，文案要说清「没发出去
   const n = presentTaskFailure('grok exit 1: error sending request for url (https://x)')
   assert.equal(n.kind, 'network')
 })
+
+// —— 2026-09-21 · 控制面短断：grok 原文「Not signed in」不得原样甩给用户 ——
+test('grok「Not signed in… grok login --device-code」→ control_unreachable，文案不教用户登录', () => {
+  const out = presentTaskFailure(
+    'grok exit 1: Not signed in. To authenticate without a browser, run:\n  grok login --device-code\n\nAlternatively, set the XAI_API_KEY environment variable or run `grok login` on a machine with a browser.',
+  )
+  assert.equal(out.kind, 'control_unreachable')
+  assert.equal(out.includePartial, false)
+  assert.doesNotMatch(out.body, /login|device-code|XAI_API_KEY/i)
+  assert.match(out.body, /没有发出去/)
+})
+
+test('runner fail-fast 标记 H_CONTROL_UNREACHABLE → 同一分类', () => {
+  const out = presentTaskFailure('平台暂时连不上控制面，没拿到模型凭据（H_CONTROL_UNREACHABLE），本次任务未发出')
+  assert.equal(out.kind, 'control_unreachable')
+})
+
+test('负锚：真 401 仍是 provider_auth，不被 control_unreachable 抢走', () => {
+  const out = presentTaskFailure('grok exit 1: provider.auth_error: 401 The API Key appears to be invalid')
+  assert.equal(out.kind, 'provider_auth')
+})
