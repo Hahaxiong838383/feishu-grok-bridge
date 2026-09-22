@@ -177,3 +177,23 @@ test('collectGrokUsage：offset 增量窗口只聚合新增 inference_done', asy
   // 无新增 → null
   assert.equal(await collectGrokUsage(root, await grokUsageOffset(root)), null)
 })
+
+test('task_end 记跑完后的实际模型；不传则 null 不编（2026-09-22，task_begin 落后一格的自述错修复）', async () => {
+  const root = await tmpRoot()
+  const t = await beginTaskTrace(root, { engine: 'grok', model: 'grok-4.6', uid: 'u-test', chatId: 'oc_m1', prompt: 'p' })
+  await t.end({ ok: true, reply: 'r', durationMs: 1, model: 'grok-4.7' })
+  const t2 = await beginTaskTrace(root, { engine: 'grok', model: 'grok-4.6', uid: 'u-test', chatId: 'oc_m2', prompt: 'p' })
+  await t2.end({ ok: true, reply: 'r', durationMs: 1 })
+  const dir = path.join(root, 'traces')
+  const [day] = await fs.readdir(dir)
+  const read = async (name) =>
+    (await fs.readFile(path.join(dir, day, name), 'utf8')).trim().split('\n').map((l) => JSON.parse(l))
+  const a = await read('oc_m1.jsonl')
+  assert.equal(a[0].type, 'task_begin')
+  assert.equal(a[0].model, 'grok-4.6')
+  assert.equal(a[1].type, 'task_end')
+  assert.equal(a[1].model, 'grok-4.7', 'task_end 必须原样记 end() 传入的实际模型')
+  const b = await read('oc_m2.jsonl')
+  assert.equal(b[1].type, 'task_end')
+  assert.equal(b[1].model, null, '没传就 null，不许拿 task_begin 的值编')
+})

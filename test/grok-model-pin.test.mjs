@@ -223,12 +223,26 @@ test('接线：桥接不再直接调 ensureGrokModelPin（desired 口径只允�
   assert.ok(n >= 2, `startApp 与 runTask 两处都要调（实际 ${n} 处）`)
 })
 
-test('接线：runner 把本次真正传给 -m 的模型挂回 sandbox（trace 不再记启动时的旧钉定）', () => {
+test('接线：runner 把本次真正传给 -m 的模型挂回 sandbox（task_end 用它）', () => {
   assert.ok(
     runnerSrc.includes('if (sandbox && effectiveModel) sandbox.grokModelPinned = effectiveModel'),
     'grok-runner 必须在算出 effectiveModel 后同步 sandbox.grokModelPinned',
   )
-  const a = runnerSrc.indexOf('if (sandbox && effectiveModel) sandbox.grokModelPinned = effectiveModel')
-  const b = runnerSrc.indexOf('model: sandbox.grokModelPinned || null')
-  assert.ok(a > 0 && b > a, '同步必须发生在 trace task_begin 读取之前（源码顺序）')
+})
+
+// 上一版在这里拿「跨函数的源码顺序」当执行顺序（427 行的回填 < 939 行的 task_begin），
+// 真机当场戳穿：runGrokTraced 先写 task_begin 再进 runGrok，回填永远晚一个任务
+// （09:37 切 4.6 记成 4.7、09:38 切回 4.7 记成 4.6）。只有**同一函数体内的直线顺序**
+// 才等于执行顺序，下面只断言这种。
+test('接线：task_begin 的模型在起跑前直接读 config.toml，不用落后一个任务的快照', () => {
+  const s = runnerSrc.indexOf('async function runGrokTraced(')
+  const e = runnerSrc.indexOf('await runGrok(prompt, opts)', s)
+  assert.ok(s > 0 && e > s, 'runGrokTraced 必须能定位到 await runGrok')
+  const body = runnerSrc.slice(s, e)
+  const read = body.indexOf('readPinnedModel(sandbox.grokHomeHost)')
+  const begin = body.indexOf('beginTaskTrace(')
+  assert.ok(read > 0 && begin > read, '同一函数直线顺序：readPinnedModel 必须在 beginTaskTrace 之前')
+  assert.match(body, /model:\s*traceModel/, 'task_begin 的 model 必须用起跑前读到的 traceModel')
+  assert.ok(!/model:\s*sandbox\.grokModelPinned \|\| null/.test(body), '不许再把快照直接写进 task_begin')
+  assert.match(body, /trace\.end\(\{[^}]*\bmodel\b/, 'task_end 必须带跑完后的实际模型')
 })

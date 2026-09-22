@@ -44,3 +44,21 @@
 
 `git revert <本次 commit>` → `WORKER_RESTART_NOW=1 ops/deploy-sites.sh dev198`。回滚后行为回到
 「后台改模型要等平台重启才生效」，无数据格式变更，config.toml 内容与旧版写法完全兼容。
+
+## 第二笔（2026-09-22 09:43 CST）· 真机验收发现 trace 落后一格
+
+第一笔上线后川哥两步真机（09:36 切 4.6 → 09:37 任务；09:38 切回 4.7 → 09:38 任务）：
+`-m` 两次都对（grok unified.jsonl 末条 `model changed` 分别 grok-4.6 / grok-4.7，热补丁后 7 ms 内
+`grok model pinned`），但 trace 的 task_begin 分别记成 grok-4.7 / grok-4.6——**落后一个任务**。
+原因：runGrokTraced 先写 task_begin（读 worker 侧 sandbox.grokModelPinned 快照）再进 runGrok；
+第一笔把回填放在 runGrok 里，对本次 task_begin 永远来不及。第一笔的接线断言拿「跨函数的源码顺序」
+当执行顺序，是错误判据。
+
+- `lib/grok-runner.mjs`：runGrokTraced 起跑前直接读 config.toml 的钉定（与 -m 同源）作 task_begin 的
+  model；finish 把跑完后的实际模型带进 task_end。
+- `lib/trace.mjs`：task_end 新增 `model`（不传为 null）。消费方按需读；老记录无此字段即 null。
+- 测试：接线断言改为「同一函数体内的直线顺序」；trace.test.mjs +1。负向验证：拿掉起跑前读取 → 红；
+  task_end 不记 model → 红。
+
+验收锚点补充：后台切模型后的**同一条**任务，task_begin.model == task_end.model == unified.jsonl 末条
+`model changed`。
