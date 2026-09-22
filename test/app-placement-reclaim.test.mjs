@@ -23,6 +23,8 @@ function fakeControl({ claimScript = [], renewScript = [] } = {}) {
       const step = renewScript[Math.min(calls.renew, renewScript.length - 1)]
       calls.renew += 1
       if (step === 'net') throw new Error('fetch failed')
+      // 2026-09-22 第三版策略：net 不再触发 lose；要模拟「别站持有」这种权威丢失用 held
+      if (step === 'held') { const e = new Error('control /internal/app-placement/renew: app lease held'); e.status = 409; throw e }
       if (step === 'lost') return { ok: false, lost: true }
       return { ok: true, lease: { leaseId: `L${leaseSeq}`, appId: 'a', site: 's', instanceId: 'i', expiresAt: new Date(Date.now() + 60_000).toISOString() } }
     },
@@ -37,10 +39,9 @@ function mk(control, over = {}) {
     appId: 'a', site: 's', instanceId: 'i',
     ttlMs: 60_000, renewMs: 5_000,
     reclaimBaseMs: 1_000, reclaimMaxMs: 2_000,
-    // 本文件测的是**租约丢失之后**的重新申领机制，所以显式把宽限关掉
-    // （margin >= ttl ⇒ 宽限窗口为 0），让一次 net 错误立刻进入 lose。
-    // 宽限本身的边界由 app-placement.test.mjs 覆盖；两处别混在一个用例里，
-    // 否则任何一方改动都会让另一方的失败原因变得难以归因。
+    // 本文件测的是**租约丢失之后**的重新申领机制。2026-09-22 起传输层失败永不 lose，
+    // 所以用 renewScript 'held'（控制面 409 别站持有）这种权威丢失来触发；
+    // 保持/不断开的边界由 app-placement.test.mjs 覆盖，两处别混在一个用例里。
     renewGraceMarginMs: 60_000,
     onLost: () => { ev.lost += 1 },
     onRegained: () => { ev.regained += 1 },
@@ -50,10 +51,10 @@ function mk(control, over = {}) {
   return { lease, ev }
 }
 
-test('① 网络中断超过 TTL 宽限：断开 → 自动重新申领 → 回调 onRegained', async () => {
-  // 第一次 renew 网络错 → lose（本文件已关闭宽限）；随后 claim 成功
-  // 注意：默认配置下**瞬时**抖动不会走到这里，见本文件末尾 ⑧
-  const c = fakeControl({ claimScript: ['ok'], renewScript: ['net'] })
+test('① 控制面明确说别站持有：断开 → 自动重新申领 → 回调 onRegained', async () => {
+  // 第一次 renew 得到 409 held → lose；随后别站释放、claim 成功
+  // 注意：网络抖动/中断不会走到这里（2026-09-22 起保持服务），见本文件末尾 ⑧
+  const c = fakeControl({ claimScript: ['ok'], renewScript: ['held'] })
   const { lease, ev } = mk(c)
   await lease.start()
   assert.equal(c.calls.claim, 1)
@@ -70,7 +71,7 @@ test('① 网络中断超过 TTL 宽限：断开 → 自动重新申领 → 回�
 
 test('② 安全铁律：别的站点持有租约期间，绝不能把 WS 拉回来', async () => {
   // claim 一直 409（app lease held）
-  const c = fakeControl({ claimScript: ['ok', 'throw'], renewScript: ['net'] })
+  const c = fakeControl({ claimScript: ['ok', 'throw'], renewScript: ['held'] })
   const { lease, ev } = mk(c)
   await lease.start()
   await lease.renew()                       // lose
@@ -84,7 +85,7 @@ test('② 安全铁律：别的站点持有租约期间，绝不能把 WS 拉回
 })
 
 test('③ 退避是递增的，不会打满控制面', async () => {
-  const c = fakeControl({ claimScript: ['ok', 'net'], renewScript: ['net'] })
+  const c = fakeControl({ claimScript: ['ok', 'net'], renewScript: ['held'] })
   const { lease } = mk(c, { reclaimBaseMs: 1_000, reclaimMaxMs: 4_000 })
   await lease.start()
   await lease.renew()
@@ -95,7 +96,7 @@ test('③ 退避是递增的，不会打满控制面', async () => {
 })
 
 test('④ stop() 必须能终止重新申领循环（关服务时别留悬挂定时器）', async () => {
-  const c = fakeControl({ claimScript: ['ok', 'net'], renewScript: ['net'] })
+  const c = fakeControl({ claimScript: ['ok', 'net'], renewScript: ['held'] })
   const { lease, ev } = mk(c)
   await lease.start()
   await lease.renew()
@@ -109,10 +110,10 @@ test('④ stop() 必须能终止重新申领循环（关服务时别留悬挂定
 })
 
 test('⑤ 重新申领成功后续约要恢复（不能拿到租约却不再续）', async () => {
-  const c = fakeControl({ claimScript: ['ok'], renewScript: ['net', 'ok'] })
+  const c = fakeControl({ claimScript: ['ok'], renewScript: ['held', 'ok'] })
   const { lease } = mk(c, { renewMs: 5_000 })
   await lease.start()
-  await lease.renew()          // net → lose
+  await lease.renew()          // held → lose
   await wait(1800)             // 重新申领成功
   const renewBefore = c.calls.renew
   const ok = await lease.renew()
@@ -122,7 +123,7 @@ test('⑤ 重新申领成功后续约要恢复（不能拿到租约却不再续�
 })
 
 test('⑥ 重复 lose 不会叠出多个重试循环', async () => {
-  const c = fakeControl({ claimScript: ['ok', 'net'], renewScript: ['net'] })
+  const c = fakeControl({ claimScript: ['ok', 'net'], renewScript: ['held'] })
   const { lease, ev } = mk(c)
   await lease.start()
   await lease.renew()
@@ -135,7 +136,7 @@ test('⑥ 重复 lose 不会叠出多个重试循环', async () => {
 })
 
 test('⑦ status() 能让健康页看出「正在等待重新申领」和掉线时长', async () => {
-  const c = fakeControl({ claimScript: ['ok', 'net'], renewScript: ['net'] })
+  const c = fakeControl({ claimScript: ['ok', 'net'], renewScript: ['held'] })
   const { lease } = mk(c)
   await lease.start()
   assert.deepEqual(

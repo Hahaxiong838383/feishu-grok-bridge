@@ -223,11 +223,17 @@ test('接线：桥接不再直接调 ensureGrokModelPin（desired 口径只允�
   assert.ok(n >= 2, `startApp 与 runTask 两处都要调（实际 ${n} 处）`)
 })
 
-test('接线：runner 把本次真正传给 -m 的模型挂回 sandbox（task_end 用它）', () => {
+test('接线：本次 -m 的模型经 onModelResolved 交回，每任务一份，不写共享 sandbox（并发会串）', () => {
+  assert.ok(runnerSrc.includes('onModelResolved(effectiveModel || \'\')'), 'runGrok 算出 effectiveModel 后必须回调 onModelResolved')
   assert.ok(
-    runnerSrc.includes('if (sandbox && effectiveModel) sandbox.grokModelPinned = effectiveModel'),
-    'grok-runner 必须在算出 effectiveModel 后同步 sandbox.grokModelPinned',
+    !runnerSrc.includes('if (sandbox && effectiveModel) sandbox.grokModelPinned = effectiveModel'),
+    '不许再把本次模型写进共享的 sandbox.grokModelPinned（真机 10:01 任务的 task_end 被 10:03 任务覆盖）',
   )
+  const s = runnerSrc.indexOf('async function runGrokTraced(')
+  const body = runnerSrc.slice(s, runnerSrc.indexOf('return { runGrok: runGrokTraced }', s))
+  assert.match(body, /let resolvedModel = ''/, 'runGrokTraced 每任务各持一份 resolvedModel')
+  assert.match(body, /const model = resolvedModel \|\| traceModel/, 'task_end 的模型必须取本任务的 resolvedModel')
+  assert.match(body, /onModelResolved: \(m\) => \{/, 'runGrok 调用必须挂 onModelResolved 回调')
 })
 
 // 上一版在这里拿「跨函数的源码顺序」当执行顺序（427 行的回填 < 939 行的 task_begin），
@@ -236,7 +242,7 @@ test('接线：runner 把本次真正传给 -m 的模型挂回 sandbox（task_en
 // 才等于执行顺序，下面只断言这种。
 test('接线：task_begin 的模型在起跑前直接读 config.toml，不用落后一个任务的快照', () => {
   const s = runnerSrc.indexOf('async function runGrokTraced(')
-  const e = runnerSrc.indexOf('await runGrok(prompt, opts)', s)
+  const e = runnerSrc.indexOf('await runGrok(prompt, {', s)
   assert.ok(s > 0 && e > s, 'runGrokTraced 必须能定位到 await runGrok')
   const body = runnerSrc.slice(s, e)
   const read = body.indexOf('readPinnedModel(sandbox.grokHomeHost)')

@@ -62,3 +62,35 @@
 
 验收锚点补充：后台切模型后的**同一条**任务，task_begin.model == task_end.model == unified.jsonl 末条
 `model changed`。
+
+## 第三笔（2026-09-22 10:20 CST）· 控制面短断 9 分钟拆掉 17 个 Bot 之后的两条策略（川哥拍板）
+
+事故：09:46:30–09:55:30 公司出口到控制面 8.218.26.17 的 443 被挡（22/80/ping 通、只封 443；控制面
+自身健康、nginx 日志里公司 IP 的请求 09:46:14 后消失）。dev198 走 xray 代理能通（curl 200），
+但 Node fetch 不读代理环境变量，桥接/worker 对控制面全部直连失败；续租宽限用尽后 09:55:03 按 TTL
+放弃、拆掉 17 个租户长连接，27 秒后网络恢复，09:56:26 重连。与本次部署的关系：第二次重启后
+的上报洪峰在封堵前约 100 秒，只够说时间相邻。
+
+- `lib/app-placement.mjs`（第三版策略）：传输层失败 / 5xx → 无限期保持服务并继续续租（日志限频）；
+  409 held / another site / assignment changed → 权威结论，立刻放弃（拆 WS → 退避重申领，原机制）；
+  409 lease lost / renew rejected / 其他 4xx → **先原地 claim**，成功则换新租约长连接不动，
+  被明确拒绝才放弃，claim 连不上则保持。status() 新增 unreachableMs。
+- `lib/proxy-fetch.mjs`（新）：node:http CONNECT 隧道 + node:tls/https，不引第三方包（仓里的
+  https-proxy-agent 只是 lark-sdk→axios 的间接依赖，dev198 未提升到 node_modules 根）。
+- `lib/control-client.mjs`：call() 直连传输层失败 → 经 HTTPS_PROXY/HTTP_PROXY 兜底一次；直连失败后
+  60s 粘性先走代理；业务 4xx 绝不换路；控制面主机命中 NO_PROXY 不兜底；`H_CONTROL_PROXY_FALLBACK=0`
+  整体关闭。可注入 fetchImpl/proxyFetchImpl/proxyUrl/now 供测试。
+- `lib/grok-runner.mjs`：本次 -m 的模型经 onModelResolved 回调交给 runGrokTraced（每任务一份），
+  不再写共享的 sandbox.grokModelPinned——同租户并发时 task_end 会串（真机 10:01 的 4.6 任务
+  task_end 记成 10:03 那条的 4.7）。
+- 测试：app-placement.test.mjs 按第三版策略重写（+原地 claim 三种结局）；reclaim 测试改用 409 held
+  触发权威丢失；proxy-fetch.test.mjs（本地 CONNECT 假代理）+ control-client-proxy-fallback.test.mjs
+  新增并登记；三条负向验证各自变红。
+
+验收锚点：①部署后续租正常（healthz placementLeaseExpiresAt 持续前推，无 lease lost）；②在 dev198 用
+生产环境变量经 lib/proxy-fetch.mjs 打一次控制面 GET /internal/users → 200（隧道路径真机可用；触发条件
+只能等下一次断连，日志锚 `control call direct failed — 改走代理兜底` / `app placement renew unreachable — 保持服务（不按 TTL 断开）`）；
+③下一条任务 task_begin.model == task_end.model。
+
+回滚：`git revert` 本笔 → `WORKER_RESTART_NOW=1 ops/deploy-sites.sh dev198`；无数据格式变更。
+临时关代理兜底不用回滚：unit drop-in 加 `Environment=H_CONTROL_PROXY_FALLBACK=0` 后 safe-restart。
