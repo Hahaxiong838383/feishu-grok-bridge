@@ -4536,7 +4536,7 @@ ${shellPane('overview', {
       // P0b（2026-08-03）· grok（xai 订阅型）模型选择：列表来自 Bot 上报的
       // models_cache（CLI 每任务自己刷新——grok-4.6 上线后自动出现，平台零维护）。
       // 教训同 v1.19.0：scaffold 钉死 grok-code-fast-1 下架后 CLI 静默降级到
-      // 非推理档，全租户智力降级还零观测。空选择 = 平台默认（当前 grok-4.5）。
+      // 非推理档，全租户智力降级还零观测。空选择 = 平台默认（当前 grok-4.7）。
       // v1.48.0 · 自定义端点模式走另一份列表：模型来自控制面直接问网关拿的
       // `/models`，不是执行面上报的 models_cache。且**没有「平台默认」这个选项**
       // ——真机实测不指定时 grok 按网关返回顺序取第一个，抓到过它选中
@@ -4568,7 +4568,7 @@ ${shellPane('overview', {
         const gm = extras.grokModel || {}
         const list = Array.isArray(gm.available) ? gm.available : []
         const chosen = gm.current || ''
-        const def = gm.defaultModel || 'grok-4.6'
+        const def = gm.defaultModel || 'grok-4.7'
         if (!list.length) {
           return `<div id="grokModelPending" style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="tiny">模型</span>
       <select disabled><option>正在同步可选模型…</option></select>
@@ -4944,7 +4944,7 @@ function renderGrokModelState(state) {
   const select = document.createElement('select')
   const fallback = document.createElement('option')
   fallback.value = ''
-  fallback.textContent = '平台默认（' + (state.defaultModel || 'grok-4.6') + '）'
+  fallback.textContent = '平台默认（' + (state.defaultModel || 'grok-4.7') + '）'
   fallback.selected = !state.current
   select.appendChild(fallback)
   state.available.forEach(function(id) {

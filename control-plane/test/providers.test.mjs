@@ -250,7 +250,7 @@ export async function resolve(specifier, context, next) {
     // 平台兜底默认值（2026-09-04：grok-4.5 → grok-4.6）。注意上面 `hit` 那组
     // 断的是 fixture 自带的 grok-4.5 且**刻意不跟着改**——两组一起看才能证明
     // 这次只动了「没配过的人拿什么」，没波及「配过的人拿什么」。
-    assert.equal(fresh.body.defaultModel, 'grok-4.6')
+    assert.equal(fresh.body.defaultModel, 'grok-4.7')
     // 隔离：新用户看不到别人的目录。
     assert.equal(fresh.body.current, '')
 
