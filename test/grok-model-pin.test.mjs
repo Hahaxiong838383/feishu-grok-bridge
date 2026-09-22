@@ -129,3 +129,106 @@ test('[models] 有 section 但没 default 行 → 补行且不动后续 section'
   assert.match(cfg, new RegExp(`default = "${DEFAULT_GROK_MODEL}"`))
   assert.match(cfg, /\[memory\]\nenabled = true/)
 })
+
+// ---------------------------------------------------------------------------
+// 2026-09-22 · 钉定从「启动时一次」改为「启动 + 每任务 + 热补丁即刻」。
+//
+// 真机：川哥 08:37 后台把产品专家 Bot 从 grok-4.6 切到 grok-4.7，热补丁把 ctx 改对、
+// 「什么模型」卡片也说 4.7，但 08:46 任务与 08:51 定时任务照跑 4.6——订阅模式的 `-m`
+// 只读 config.toml 的钉定，而钉定只在 startApp 写过一次。下面三组：取值口径纯函数、
+// 同步函数把结果挂回 spec、以及**接线断言**（函数存在但没人在任务入口调它 = 这次事故本身）。
+// ---------------------------------------------------------------------------
+
+import { desiredGrokModel, syncGrokModelPin } from '../lib/sandbox.mjs'
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
+const bridgeSrc = await fs.readFile(path.join(ROOT, 'bridge.mjs'), 'utf8')
+const runnerSrc = await fs.readFile(path.join(ROOT, 'lib/grok-runner.mjs'), 'utf8')
+
+test('desiredGrokModel：端点模式看 grokEndpointModel，否则看 grokModel，空 = null（平台默认）', () => {
+  assert.equal(desiredGrokModel({ endpointMode: true, grokEndpointModel: 'gpt-5.5', grokModel: 'grok-4.7' }), 'gpt-5.5')
+  assert.equal(desiredGrokModel({ endpointMode: false, grokEndpointModel: 'gpt-5.5', grokModel: 'grok-4.7' }), 'grok-4.7')
+  assert.equal(desiredGrokModel({ grokModel: '' }), null)
+  assert.equal(desiredGrokModel({}), null)
+  assert.equal(desiredGrokModel(undefined), null)
+})
+
+test('syncGrokModelPin：按 ctx 当前值钉，并把结果挂回 spec.grokModelPinned（热补丁改了 ctx 后再调就跟上）', async () => {
+  const home = await mkHome({ cfg: CFG.replace('grok-code-fast-1', 'grok-4.6') })
+  const spec = { grokHomeHost: home, uid: 'u-t', grokModelPinned: 'grok-4.6' }
+  const ctx = { grokModel: 'grok-4.6' }
+  let r = await syncGrokModelPin(spec, ctx)
+  assert.equal(r.changed, false, '与当前钉定一致时不触盘')
+  assert.equal(spec.grokModelPinned, 'grok-4.6')
+  // 模拟后台改模型 + 热补丁原地改 ctx（不新建对象）
+  ctx.grokModel = 'grok-4.3'
+  r = await syncGrokModelPin(spec, ctx)
+  assert.equal(r.pinned, 'grok-4.3')
+  assert.equal(r.changed, true)
+  assert.equal(spec.grokModelPinned, 'grok-4.3')
+  assert.match(await readCfg(home), /default = "grok-4\.3"/)
+})
+
+test('syncGrokModelPin：自选不在池内 → 平台默认；kimi 引擎 → not-grok 且不碰 config', async () => {
+  const home = await mkHome()
+  const spec = { grokHomeHost: home, uid: 'u-t' }
+  const r = await syncGrokModelPin(spec, { grokModel: 'grok-9.9' })
+  assert.equal(r.pinned, DEFAULT_GROK_MODEL)
+  assert.equal(spec.grokModelPinned, DEFAULT_GROK_MODEL)
+  const kimiHome = await mkHome()
+  const kimi = { grokHomeHost: kimiHome, uid: 'u-k', engine: 'kimi' }
+  const rk = await syncGrokModelPin(kimi, { grokModel: 'grok-4.3' })
+  assert.equal(rk.reason, 'not-grok')
+  assert.equal(kimi.grokModelPinned ?? null, null, 'not-grok 早退不给 kimi 挂钉定')
+  assert.match(await readCfg(kimiHome), /grok-code-fast-1/, 'kimi 的 config 不许被钉')
+  const rn = await syncGrokModelPin(null, { grokModel: 'grok-4.3' })
+  assert.equal(rn.reason, 'no-sandbox')
+})
+
+test('写盘原子：临时文件 + rename，不留 tmp 残留，且沿用原文件模式', async () => {
+  const home = await mkHome()
+  await fs.chmod(path.join(home, 'config.toml'), 0o644)
+  const r = await ensureGrokModelPin({ grokHomeHost: home, uid: 'u-t' }, { desired: 'grok-4.3' })
+  assert.equal(r.changed, true)
+  const names = await fs.readdir(home)
+  assert.ok(!names.some((n) => n.startsWith('config.toml.tmp-')), `不许留临时文件：${names.join(',')}`)
+  const st = await fs.stat(path.join(home, 'config.toml'))
+  assert.equal(st.mode & 0o777, 0o644, 'rename 换了 inode，模式必须沿用原文件')
+  assert.match(await readCfg(home), /default = "grok-4\.3"/)
+})
+
+test('接线：任务入口 runTask 在派发给 worker 之前重钉（定时任务同走此口）', () => {
+  const start = bridgeSrc.indexOf('const runTask = async (prompt, options = {}) => {')
+  assert.ok(start > 0, 'runTask 必须是 async——钉定要 await 完再派发')
+  const end = bridgeSrc.indexOf('runnerRpc.call(', start)
+  assert.ok(end > start, 'runTask 里必须能找到 runnerRpc.call')
+  const body = bridgeSrc.slice(start, end)
+  assert.ok(body.includes('syncGrokModelPin(sandbox, ctx'), 'runTask 派发前必须调用 syncGrokModelPin(sandbox, ctx …)')
+})
+
+test('接线：热补丁分支落地后立刻重钉，且运行句柄带 sandbox', () => {
+  const at = bridgeSrc.indexOf('const diff = patchVolatileCtx(h.ctx, target.ctx)')
+  assert.ok(at > 0)
+  const after = bridgeSrc.slice(at, at + 900)
+  assert.ok(after.includes('syncGrokModelPin(h.sandbox, h.ctx'), '热补丁后必须 syncGrokModelPin(h.sandbox, h.ctx …)')
+  const h = bridgeSrc.indexOf('const handle = {')
+  const hEnd = bridgeSrc.indexOf('health,', h)
+  assert.ok(h > 0 && hEnd > h)
+  assert.match(bridgeSrc.slice(h, hEnd), /\n\s*sandbox,\n/, '运行句柄必须携带 sandbox，否则热补丁分支拿不到 spec')
+})
+
+test('接线：桥接不再直接调 ensureGrokModelPin（desired 口径只允许一份）', () => {
+  assert.ok(!/ensureGrokModelPin\(/.test(bridgeSrc), 'bridge.mjs 不许直接调 ensureGrokModelPin(，统一走 syncGrokModelPin')
+  const n = bridgeSrc.split('await syncGrokModelPin(sandbox, ctx, { log })').length - 1
+  assert.ok(n >= 2, `startApp 与 runTask 两处都要调（实际 ${n} 处）`)
+})
+
+test('接线：runner 把本次真正传给 -m 的模型挂回 sandbox（trace 不再记启动时的旧钉定）', () => {
+  assert.ok(
+    runnerSrc.includes('if (sandbox && effectiveModel) sandbox.grokModelPinned = effectiveModel'),
+    'grok-runner 必须在算出 effectiveModel 后同步 sandbox.grokModelPinned',
+  )
+  const a = runnerSrc.indexOf('if (sandbox && effectiveModel) sandbox.grokModelPinned = effectiveModel')
+  const b = runnerSrc.indexOf('model: sandbox.grokModelPinned || null')
+  assert.ok(a > 0 && b > a, '同步必须发生在 trace task_begin 读取之前（源码顺序）')
+})

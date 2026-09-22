@@ -62,7 +62,7 @@ import {
 import {
   ensureGrokMemoryEnabled,
   ensureLarkStrictMode,
-  ensureGrokModelPin,
+  syncGrokModelPin,
   ensureUserGrokHooks,
   ensureUserGrokScaffold,
   ensureUserMemoryMcp,
@@ -2671,9 +2671,11 @@ async function startApp(cred, ctx, shared) {
       // 会拿到空值 → 回退平台默认 grok-4.5，而 runner 的 `-m` 走的是端点模型：
       // 只有「用户恰好也选了 grok-4.5」时两者才一致，选 gpt-5.5 就会出现
       // config 钉 grok-4.5 / 实际跑 gpt-5.5 / 卡片报 grok-4.5 三处三个样。
-      const desiredModel = (ctx.endpointMode ? ctx.grokEndpointModel : ctx.grokModel) || null
-      const pin = await ensureGrokModelPin(sandbox, { desired: desiredModel, log })
-      sandbox.grokModelPinned = pin?.pinned || null
+      //
+      // 2026-09-22：这里只是启动时的第一次。后台改模型走的是不重启的热补丁，所以
+      // 每任务入口（runTask）和热补丁分支都会再调 syncGrokModelPin——只钉这一次的
+      // 话，用户在后台改了模型要等下次平台重启才真生效（真机：川哥切 4.7 后照跑 4.6）。
+      await syncGrokModelPin(sandbox, ctx, { log })
     }
     if (sandbox.engine === 'kimi') {
       await ensureUserKimiScaffold(sandbox, { log })
@@ -2791,7 +2793,18 @@ async function startApp(cred, ctx, shared) {
     dispatchHold,
     egressHealth,
   })
-  const runTask = (prompt, options = {}) => {
+  const runTask = async (prompt, options = {}) => {
+    // 2026-09-22 · 每任务重钉模型。订阅模式下 runner 的 `-m` 只读租户 config.toml
+    // 的钉定值，钉定此前只在 startApp 写一次；v1.50.5 起后台改模型是不重启的热补丁，
+    // 于是改了也要等下次平台重启才生效，「什么模型」卡片却承诺「下一条消息起生效」
+    // （真机 2026-09-22：川哥 08:37 切 grok-4.7，08:46 任务与 08:51 定时任务仍跑 4.6）。
+    // 定时任务也走这里（runScheduledTask → runTask），一并覆盖。fail-open：钉定内部
+    // 吞错只 log，这里再兜一层，绝不因为钉定失败把任务拦下。
+    if (sandbox && (ctx.engine || 'grok') === 'grok') {
+      await syncGrokModelPin(sandbox, ctx, { log }).catch((err) =>
+        log('grok model pin sync fail', `uid=${ctx.uid || '?'}`, String(err?.message || err).slice(0, 120)),
+      )
+    }
     const runnerTaskId = String(options.runnerTaskId || randomUUID()).slice(0, 128)
     const requestId = String(options.runnerRpcRequestId || randomUUID()).slice(0, 128)
     const requestTimeoutMs = estimateRunnerRpcTimeoutMs(prompt, {
@@ -5157,6 +5170,8 @@ async function startApp(cred, ctx, shared) {
     appId: cred.appId,
     cred,
     ctx,
+    // 2026-09-22：热补丁分支重钉模型要用到沙箱 spec（syncGrokModelPin）。owner 为 null。
+    sandbox,
     health,
     larkCliReady,
     // F3 · 调度器触发入口：绑定本 App 的 mapStore/cwd，走与用户消息完全
@@ -6167,14 +6182,22 @@ async function main() {
         await startAndConnect(target.cred, target.ctx)
       } else if (ctxVolatileChanged(h.ctx, target.ctx)) {
         // v1.50.5：模型/端点这几个字段用户在后台随手就改，为它重启 App 会掉
-        // WS、重建记忆骨架，代价远大于收益。它们的消费方（「什么模型」卡片、
-        // ensureGrokModelPin）都是**用时才读** ctx，所以原地补丁即刻生效。
+        // WS、重建记忆骨架，代价远大于收益。「什么模型」卡片是**用时才读** ctx，
+        // 原地补丁对它即刻生效。
+        // ⚠️ 2026-09-22 更正：ensureGrokModelPin **不是**用时才读——它只在 startApp
+        // 跑过一次，config.toml 的钉定不会自己跟上；订阅模式的 `-m` 恰恰只读那份
+        // 钉定。所以补丁落地后必须立刻重钉一次（下面），每任务入口还会再钉。
         //
         // 不补的后果（2026-08-08 真机）：runner 每任务向控制面拉凭据、跑的是
         // 新模型（对），而卡片和 config.toml 钉定读启动时的 ctx、报的是旧模型。
         // **执行对、自述错**——比整个功能坏掉更难发现。
         const diff = patchVolatileCtx(h.ctx, target.ctx)
         log('hot-patch model fields', h.appId, `uid=${target.ctx.uid}`, diff.join(' '))
+        if (h.sandbox && (h.ctx.engine || 'grok') === 'grok') {
+          await syncGrokModelPin(h.sandbox, h.ctx, { log }).catch((err) =>
+            log('grok model pin sync fail', `uid=${target.ctx.uid}`, String(err?.message || err).slice(0, 120)),
+          )
+        }
       }
     }
     // 新增激活
