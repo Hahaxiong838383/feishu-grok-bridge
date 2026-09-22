@@ -43,3 +43,15 @@
 
 drop-in 改回 grok-4.6 → daemon-reload → `ops/safe-restart.sh` + `ops/worker-restart.sh`；代码 `git revert`
 + 部署；控制面回 `app.bak-<TS>`。已钉成 4.7 的 config.toml 会在下一次启动/任务被池校验重钉回默认。
+
+## 验收结果（2026-09-22 11:11 CST）
+
+- dev198 10:54:39/10:54:46 重启，进程 environ `H_GROK_MODEL_DEFAULT=grok-4.7`，18/18 连回，零错误信号。
+- 启动重钉与名单预测逐条一致：7 个 `grok model pinned … grok-4.7`（01481f4a32 / 573f068baa / 818bd25470 /
+  93577af39a / 9a037b10f7 / e40e252afa / f7870bc4b3），5 个 `pin skipped … 不在池内` 保持 4.6，显式 4.6 与端点
+  模式共 3 个不变，u-aca292be3f 未运行。
+- 第一条真实样本：u-f7870bc4b3 10:54:58 任务 task_begin=task_end=grok 日志末条 model changed=grok-4.7，ok，162s。
+- 「跳过→刷池」路径真机走通：u-40a24632d0 11:00:47、u-a565c27a4f 11:03:47 两个定时任务任务前 `pin skipped`、
+  跑在 4.6（三处一致），任务后 models_cache 11:02 / 11:04 已刷出 grok-4.7，下一任务（17:10 / 明日 11:03）钉 4.7。
+- 控制面 v1.69.0：10:55:00 重启，本机与公网 healthz 版本一致，远端测试 339/339，attest
+  `20260922-105559-h-control-v1.69.0` release_state=in_sync，备份 `app.bak-20260922-105426-pre-v1.69.0`。
