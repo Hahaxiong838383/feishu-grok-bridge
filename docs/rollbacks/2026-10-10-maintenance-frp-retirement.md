@@ -53,3 +53,20 @@ dev198 站外备份：`/home/chuan/local/h-maintenance-frp-retire-rollback-20261
 代码回滚：从以上已推基线恢复本轮精确运行文件并形成新提交，仍走正式部署和安全双重启；控制面恢复旧两份运行文件与 provenance，必要时只恢复该环境键，不盲覆盖后来其他人的配置。
 
 由于 FRP 客户端、服务端和旧 SSH 配置不动，策略回滚不需要重启 FRP，也不需要重建公网 SSH 转发。生产回滚未实际触发的部分必须明确说明。
+
+## 最终发布结果 · 2026-10-10 23:29 CST
+
+- 功能提交 `cccff463b40b144e18cb5b30fff2bbeb98e1f048`，精确 11 文件、237+/20-，已推 `main` 且远端同 SHA。文档收据另行提交，不为文档再次重启生产。
+- dev198 经静止闸门 Bridge+Runner 双重启；`FORCE_WORKER_RESTART=1` 仅强制选择立即重启策略，日志中的 `force=0`，没有跳过在途闸门。18/18 connected、Runner connected、队列/Runner pending·active/Outbox pending 全 0；租户契约仍 `2026-10-10.1`。
+- 控制面 `v1.69.2`，52 运行文件与源提交对撞；release in_sync，fileSetHash `b05c1b5cc1ffedbc170f6b009a1c69c3ce0a36254e803afc3278934cff0ed595`。云端生产 Node 隔离真实 HTTP/Probe 16/16、skipped 0，96 个候选 MJS 逐文件语法通过；生产环境未载入隔离夹具。
+- 线上真实回读 `maintenanceTransport=mesh`、旧 SSH probe `enabled=false/status=retired/ok=null/lastProbeAt=null`。执行面旧告警状态实际落为 retired；没有把旧公网故障当“已经恢复”，也没有把云端未认证的 Mesh 标为健康。
+- 默认现场工具真实认证仅两条私网入口：dev198 Mesh、Mini 有线跳板，2/2 登录与身份/site 核对通过；`legacyFrpIncluded=false`，旧公网入口不在日常必需检查内。
+- 发布前后逐字段对撞：frpc 配置 SHA256、frpc PID/启动时间、四项代理定义、LiveKit PID 4592、frps 配置 SHA256与 PID/启动时间全部一致。FRP客户端/服务端和语音组件没有重启；未改它们的配置、端口、防火墙、Nginx、网卡路由、其他平台告警或租户模型。
+- 语音 HTTPS 入口发布前后都实际返回 200，仅证明传输对照，不等于完成真实通话。公网媒体链路仍有此前的稳定性风险，不能将运维策略退役说成媒体已迁走或 FRP 网络已修复。
+- 两端环境只新增/替换 H_MAINTENANCE_TRANSPORT=mesh；剔除该键后的非目标字节一致，长期凭据没有轮换。没有手工覆盖用户工作区或记忆，Mini 未升级。
+- 已向绑定管理员通过 Owner Bot 发送蓝色策略说明卡并实际回读：`om_x100b6391d20f40a4de762b2f15a0320`。未向群聊/其他租户广播，未为本轮运维变更调用模型或制造真实 FRP 断线。
+- 实际代码/环境回滚点仍为上文的 dev198 `...230638` 与控制面 `...231615`；provenance 工具另留 `/srv/h-control/backups/20261010-232445-h-control-v1.69.2`。生产回滚没有触发，不能声称真实回滚已验。
+
+**本轮闭环边界：日常运维与旧 SSH 告警已解除 FRP 依赖；物理 22198 转发和旧别名仍保留。** 本轮没有无损关闭该端口的条件，因此未为了“彻底删除”而打断共享语音链路。后续物理撤销要另选共享服务窗口或先具备安全热重载条件。
+
+证据位于管理员 Air `/tmp/h-maintenance-frp-retire-20261010-bAnPLU/`，包括测试真实退出码、9项负向证据、保护项逐字段比较、两端环境差异与真正的消息 ACK。临时目录不保证长期保留，本文保存关键已核实结果。
