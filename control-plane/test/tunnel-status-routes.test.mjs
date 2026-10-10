@@ -14,12 +14,14 @@ async function availablePort() {
   return port
 }
 
-test('隧道状态真 HTTP：鉴权、最新失败、防抖断开和两次成功恢复共同闭环', { timeout: 25_000 }, async (context) => {
+async function httpFixture(context, maintenanceTransport = 'frp') {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'h-tunnel-status-routes-'))
   const dataDir = path.join(directory, 'data')
   await fs.mkdir(dataDir, { recursive: true })
   let mode = 'healthy'
+  let connections = 0
   const sshServer = net.createServer((connection) => {
+    connections += 1
     if (mode === 'healthy') connection.end('SSH-2.0-isolated-test\r\n')
     else connection.destroy()
   })
@@ -41,6 +43,7 @@ test('隧道状态真 HTTP：鉴权、最新失败、防抖断开和两次成功
       H_TUNNEL_PROBE_HOST: '127.0.0.1', H_TUNNEL_PROBE_PORT: String(sshServer.address().port),
       H_TUNNEL_PROBE_INTERVAL_MS: '1000', H_TUNNEL_PROBE_TIMEOUT_MS: '200',
       H_TUNNEL_PROBE_FAILS: '3', H_TUNNEL_PROBE_RECOVERIES: '2', H_TUNNEL_PROBE_STALE_MS: '5000',
+      H_MAINTENANCE_TRANSPORT: maintenanceTransport,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -76,6 +79,11 @@ test('隧道状态真 HTTP：鉴权、最新失败、防抖断开和两次成功
     }
     assert.fail('expected tunnel observation not reached; ' + logs.slice(-600))
   }
+  return { request, waitFor, setMode: value => { mode = value }, getConnections: () => connections, getLogs: () => logs }
+}
+
+test('隧道状态真 HTTP：鉴权、最新失败、防抖断开和两次成功恢复共同闭环', { timeout: 25_000 }, async (context) => {
+  const { request, waitFor, setMode, getLogs } = await httpFixture(context)
   const healthy = await waitFor((snapshot) => snapshot.status === 'healthy')
   assert.equal(healthy.schemaVersion, 2)
   assert.equal(healthy.lastProbeOk, true)
@@ -86,7 +94,7 @@ test('隧道状态真 HTTP：鉴权、最新失败、防抖断开和两次成功
   const publicHealth = await request('/healthz', false)
   assert.equal(publicHealth.status, 200)
   assert.equal(publicHealth.body.tunnel.schemaVersion, 2)
-  mode = 'down'
+  setMode('down')
   const degraded = await waitFor((snapshot) => snapshot.status === 'degraded')
   assert.equal(degraded.ok, true)
   assert.equal(degraded.lastProbeOk, false)
@@ -94,7 +102,7 @@ test('隧道状态真 HTTP：鉴权、最新失败、防抖断开和两次成功
   assert.equal(down.down, true)
   assert.ok(down.confirmedFailureCount >= down.failThreshold)
   assert.notEqual(down.firstFailureAt, down.since)
-  mode = 'healthy'
+  setMode('healthy')
   const recovering = await waitFor((snapshot) => snapshot.status === 'recovering')
   assert.equal(recovering.down, true)
   assert.equal(recovering.ok, false)
@@ -102,5 +110,23 @@ test('隧道状态真 HTTP：鉴权、最新失败、防抖断开和两次成功
   const recovered = await waitFor((snapshot) => snapshot.status === 'healthy')
   assert.equal(recovered.down, false)
   assert.ok(recovered.consecutiveSuccesses >= recovered.recoveryThreshold)
-  assert.doesNotMatch(logs, /is not defined|isolated-tunnel-test-service-token/)
+  assert.doesNotMatch(getLogs(), /is not defined|isolated-tunnel-test-service-token/)
+})
+
+test('Mesh 退役状态通过真实 HTTP 回读，旧 TCP 零调用，不能标成健康或故障', { timeout: 15_000 }, async (context) => {
+  const { request, waitFor, getConnections } = await httpFixture(context, 'mesh')
+  const snapshot = await waitFor(value => value.status === 'retired')
+  assert.equal(snapshot.enabled, false)
+  assert.equal(snapshot.maintenanceTransport, 'mesh')
+  assert.equal(snapshot.ok, null)
+  assert.equal(snapshot.down, false)
+  assert.equal(snapshot.lastProbeAt, null)
+  assert.equal(snapshot.backupVerification.observed, false)
+  assert.equal((await request('/internal/tunnel-status', false)).status, 401)
+  await new Promise(resolve => setTimeout(resolve, 1100))
+  assert.equal(getConnections(), 0)
+  const health = await request('/healthz', false)
+  assert.equal(health.status, 200)
+  assert.equal(health.body.tunnel.status, 'retired')
+  assert.equal(health.body.ok, true)
 })

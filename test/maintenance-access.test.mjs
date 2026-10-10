@@ -35,7 +35,7 @@ function executor({ failedAlias = '', wrongHostAlias = '', invalidPreferred = fa
 
 test('维护入口检查真调用被测对象，三个路径认证和身份校验分别计算', async () => {
   const stub = executor()
-  const result = await checkMaintenanceAccess({ expectedHostname: 'chuan-HP', execute: stub.execute })
+  const result = await checkMaintenanceAccess({ expectedHostname: 'chuan-HP', execute: stub.execute, includeLegacyFrp: true })
   assert.equal(result.ready, true)
   assert.equal(result.allRoutesAvailable, true)
   assert.equal(result.summary.available, 3)
@@ -50,7 +50,7 @@ test('维护入口检查真调用被测对象，三个路径认证和身份校�
 
 test('公网旧入口失效不挡独立运维；必须明确非全部路径可用且不泄漏 stderr', async () => {
   const stub = executor({ failedAlias: 'dev198-frp' })
-  const result = await checkMaintenanceAccess({ expectedHostname: 'chuan-HP', execute: stub.execute })
+  const result = await checkMaintenanceAccess({ expectedHostname: 'chuan-HP', execute: stub.execute, includeLegacyFrp: true })
   assert.equal(result.ready, true)
   assert.equal(result.allRoutesAvailable, false)
   assert.equal(result.summary.snapshotUnavailable, 1)
@@ -61,7 +61,7 @@ test('公网旧入口失效不挡独立运维；必须明确非全部路径可�
 
 test('目标身份不对与连接取不到分别计数，不以任意机器 SSH 成功当通过', async () => {
   const stub = executor({ wrongHostAlias: 'dev198', failedAlias: 'dev198-frp' })
-  const result = await checkMaintenanceAccess({ expectedHostname: 'chuan-HP', execute: stub.execute })
+  const result = await checkMaintenanceAccess({ expectedHostname: 'chuan-HP', execute: stub.execute, includeLegacyFrp: true })
   assert.equal(result.ready, false)
   assert.equal(result.summary.criterionMismatch, 1)
   assert.equal(result.summary.snapshotUnavailable, 1)
@@ -158,8 +158,24 @@ process.stdout.write(result.stdout||''); process.stderr.write(result.stderr||'')
   assert.equal(code, 0, stderr)
   const result = JSON.parse(stdout)
   assert.equal(result.ready, true)
-  assert.equal(result.summary.loginAttempts, 3)
-  assert.equal(result.summary.available, 3)
+  assert.equal(result.summary.loginAttempts, 2)
+  assert.equal(result.summary.available, 2)
+  assert.equal(result.legacyFrpIncluded, false)
   assert.ok(result.routes.every((route) => route.health.connectedApps === 1))
   assert.equal(await fs.readFile(sentinel, 'utf8'), 'active\n')
+})
+
+test('默认运维检查只认证两条私网入口，不读取或连接香港旧 FRP', async () => {
+  const stub = executor({ failedAlias: 'dev198-frp' })
+  const result = await checkMaintenanceAccess({ expectedHostname: 'chuan-HP', execute: stub.execute })
+  assert.equal(result.summary.routes, 2)
+  assert.equal(result.summary.loginAttempts, 2)
+  assert.equal(result.allRoutesAvailable, true)
+  assert.equal(result.maintenanceTransport, 'mesh')
+  assert.equal(result.legacyFrpIncluded, false)
+  assert.equal(stub.calls.filter(call => call.args.includes('dev198-frp')).length, 0)
+  const legacy = executor()
+  const diagnostic = await checkMaintenanceAccess({ expectedHostname: 'chuan-HP', execute: legacy.execute, includeLegacyFrp: true })
+  assert.equal(diagnostic.summary.routes, 3)
+  assert.ok(legacy.calls.some(call => call.args.includes('dev198-frp')))
 })

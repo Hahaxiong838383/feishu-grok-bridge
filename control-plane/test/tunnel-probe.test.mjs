@@ -192,6 +192,39 @@ test('并发 tick 不重复建立探测连接', async () => {
   assert.equal(monitor.snapshot().consecutiveSuccesses, 1)
 })
 
+test('Mesh 运维策略真退役旧探针：start 和 tick 都不建立连接，也不冒充健康', async () => {
+  let calls = 0
+  const monitor = createTunnelProbe({ maintenanceTransport: 'mesh', probe: async () => { calls += 1; return { ok: false } } })
+  await monitor.start()
+  await monitor.tick()
+  monitor.stop()
+  const snapshot = monitor.snapshot()
+  assert.equal(calls, 0)
+  assert.equal(snapshot.status, 'retired')
+  assert.equal(snapshot.enabled, false)
+  assert.equal(snapshot.ok, null)
+  assert.equal(snapshot.down, false)
+  assert.equal(snapshot.lastProbeAt, null)
+  assert.equal(snapshot.lastProbeOk, null)
+  assert.equal(snapshot.backupVerification.observed, false)
+  assert.equal(snapshot.backupVerification.status, 'unknown')
+  const active = createTunnelProbe({ maintenanceTransport: 'frp', probe: async () => { calls += 1; return { ok: false } } })
+  await active.tick()
+  assert.equal(calls, 1)
+  assert.equal(active.snapshot().enabled, true)
+})
+
+test('未知运维策略拒绝探测，不按拼错的 Mesh 配置静默退役', async () => {
+  let calls = 0
+  const monitor = createTunnelProbe({ maintenanceTransport: 'meshh', probe: async () => { calls += 1; return { ok: true } } })
+  await monitor.start()
+  monitor.stop()
+  assert.equal(calls, 0)
+  assert.equal(monitor.snapshot().status, 'unknown')
+  assert.ok(monitor.snapshot().configurationErrors.includes('maintenanceTransport'))
+  assert.equal(monitor.snapshot().probeError, 'INVALID_PROBE_CONFIGURATION')
+})
+
 after(() => {
   for (const s of servers) {
     try {

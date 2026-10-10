@@ -6,8 +6,8 @@ import { fileURLToPath } from 'node:url'
 const ROUTES = [
   { role: 'preferred', alias: 'dev198', required: true },
   { role: 'secondary', alias: 'dev198-jump', required: true },
-  { role: 'legacy', alias: 'dev198-frp', required: false },
 ]
+const LEGACY_ROUTE = { role: 'legacy', alias: 'dev198-frp', required: false }
 
 const REMOTE_PROBE = `import json,socket,urllib.request
 result={'hostname':socket.gethostname(),'health':{'available':False,'reason':'HEALTH_SNAPSHOT_UNAVAILABLE'}}
@@ -64,13 +64,16 @@ export async function checkMaintenanceAccess({
   expectedHostname,
   sshConfig = '',
   timeoutMs = 15_000,
+  includeLegacyFrp = false,
   execute = executeCommand,
   now = () => Date.now(),
 } = {}) {
   if (!expectedHostname || !/^[A-Za-z0-9._-]{1,120}$/.test(expectedHostname)) throw new Error('expected hostname is required')
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 60_000) throw new Error('invalid SSH timeout')
+  if (typeof includeLegacyFrp !== 'boolean') throw new Error('invalid legacy route option')
+  const selectedRoutes = includeLegacyFrp ? [...ROUTES, LEGACY_ROUTE] : ROUTES
   const configArgs = sshConfig ? ['-F', sshConfig] : []
-  const results = await Promise.all(ROUTES.map(async (route) => {
+  const results = await Promise.all(selectedRoutes.map(async (route) => {
     const base = { ...route, configurationRead: false, loginAttempted: false, available: null }
     const configuration = await execute('ssh', ['-G', ...configArgs, route.alias], { timeoutMs })
     if (configuration.code !== 0) return { ...base, failureKind: 'snapshot_unavailable', reason: 'SSH_CONFIGURATION_UNAVAILABLE' }
@@ -104,7 +107,9 @@ export async function checkMaintenanceAccess({
   }))
   const required = results.filter((route) => route.required)
   return {
-    version: 1,
+    version: 2,
+    maintenanceTransport: 'mesh',
+    legacyFrpIncluded: includeLegacyFrp,
     checkedAt: new Date(now()).toISOString(),
     vantage: 'administrator_device',
     ready: required.every((route) => route.available === true),
@@ -133,6 +138,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       expectedHostname: option('--expected-host'),
       sshConfig: option('--ssh-config'),
       timeoutMs: Number(option('--timeout-ms') || 15_000),
+      includeLegacyFrp: args.includes('--include-legacy-frp'),
     })
     console.log(JSON.stringify(result, null, 2))
     process.exitCode = result.ready ? 0 : 1

@@ -80,7 +80,9 @@ export function createTunnelProbe({
   failThreshold = Number(process.env.H_TUNNEL_PROBE_FAILS || 3),
   recoveryThreshold = Number(process.env.H_TUNNEL_PROBE_RECOVERIES || 2),
   staleAfterMs = Number(process.env.H_TUNNEL_PROBE_STALE_MS || 3 * intervalMs),
+  maintenanceTransport = process.env.H_MAINTENANCE_TRANSPORT || 'frp',
 } = {}) {
+  const transport = String(maintenanceTransport).trim()
   const configuration = { port, timeoutMs, intervalMs, failThreshold, recoveryThreshold, staleAfterMs }
   const invalidConfiguration = Object.entries(configuration)
     .filter(([, value]) => !Number.isSafeInteger(value) || value <= 0)
@@ -88,6 +90,8 @@ export function createTunnelProbe({
   if (port > 65535) invalidConfiguration.push('port')
   if (recoveryThreshold < 2) invalidConfiguration.push('recoveryThreshold')
   if (!String(host).trim() || /[\s/\0]/.test(String(host))) invalidConfiguration.push('host')
+  if (!['frp', 'mesh'].includes(transport)) invalidConfiguration.push('maintenanceTransport')
+  const retired = transport === 'mesh' && invalidConfiguration.length === 0
   const state = {
     ok: null, // null = 还没探过
     since: null, // 当前状态从什么时候开始
@@ -106,6 +110,7 @@ export function createTunnelProbe({
 
   let running = null
   async function sample() {
+    if (retired) return
     if (invalidConfiguration.length) {
       state.probeError = 'INVALID_PROBE_CONFIGURATION'
       state.lastProbeOk = null
@@ -170,14 +175,18 @@ export function createTunnelProbe({
     snapshot() {
       const ageMs = state.lastProbeAt ? Math.max(0, now() - Date.parse(state.lastProbeAt)) : null
       const fresh = ageMs !== null && ageMs <= staleAfterMs
-      let status = 'unknown'
-      if (fresh && !state.probeError && state.lastProbeOk !== null) {
+      let status = retired ? 'retired' : 'unknown'
+      if (!retired && fresh && !state.probeError && state.lastProbeOk !== null) {
         if (state.down) status = state.lastProbeOk ? 'recovering' : 'down'
         else if (state.ok === true) status = !state.lastProbeOk ? 'degraded' : state.consecutiveSuccesses >= recoveryThreshold ? 'healthy' : 'recovering'
         else status = 'checking'
       } else if (!fresh && state.lastProbeAt) status = 'stale'
       return {
         schemaVersion: 2,
+        enabled: !retired && invalidConfiguration.length === 0,
+        maintenanceTransport: transport,
+        monitorPurpose: 'legacy-frp-ssh',
+        retirementReason: retired ? 'maintenance_uses_independent_mesh' : null,
         target: `${host}:${port}`,
         ok: fresh && !state.probeError ? state.ok : null,
         confirmedOk: state.ok,
@@ -213,9 +222,9 @@ export function createTunnelProbe({
     },
     async start() {
       await tick() // 起服务就先探一次，别等一个周期
-      if (!invalidConfiguration.length) timer = setInterval(() => void tick(), intervalMs)
+      if (!retired && !invalidConfiguration.length) timer = setInterval(() => void tick(), intervalMs)
       timer?.unref?.()
-      log('tunnel probe', invalidConfiguration.length ? '配置无效，未启动定时探测' : '已启动', `${host}:${port}`, invalidConfiguration.length ? invalidConfiguration.join(',') : `每 ${Math.round(intervalMs / 1000)}s`)
+      log('tunnel probe', retired ? '旧 FRP 运维探针已退役，Mesh 健康仍需外部认证核验' : invalidConfiguration.length ? '配置无效，未启动定时探测' : '已启动', `${host}:${port}`, invalidConfiguration.length ? invalidConfiguration.join(',') : retired ? transport : `每 ${Math.round(intervalMs / 1000)}s`)
     },
     stop() {
       if (timer) clearInterval(timer)

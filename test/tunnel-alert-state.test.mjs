@@ -162,3 +162,55 @@ test('断线卡保留独立入口并明确未核实影响，不引导重启共�
   assert.match(card.body, /影响尚未核实/)
   assert.doesNotMatch(card.body, /用户侧不受影响|sudo systemctl restart|主路已经断了，得走 mini-pub/)
 })
+
+test('Mesh 策略下专门的旧 FRP 告警不再依赖香港，也不误发恢复或关闭其他告警', async (context) => {
+  const probe = await fixture(context)
+  await probe.sample(false)
+  await probe.sample(false)
+  await probe.sample(false)
+  const before = JSON.parse(await fs.readFile(path.join(probe.root, 'workspace/evolve/tunnel-alert.json'), 'utf8'))
+  let reads = 0
+  let sends = 0
+  const retired = createTunnelAlert({
+    maintenanceTransport: 'mesh', root: probe.root,
+    controlClient: { enabled: true, fetchTunnelStatus: async () => { reads += 1; throw new Error('control offline') } },
+    send: async () => { sends += 1 },
+  })
+  const result = await retired.runOnce()
+  assert.equal(reads, 0)
+  assert.equal(sends, 0)
+  assert.equal(result.skipped, 'legacy-frp-retired')
+  assert.equal(result.meshVerified, false)
+  const after = JSON.parse(await fs.readFile(path.join(probe.root, 'workspace/evolve/tunnel-alert.json'), 'utf8'))
+  assert.equal(after.state, 'retired')
+  assert.equal(after.notifiedSince, before.notifiedSince)
+  assert.equal(after.notifyCount, before.notifyCount)
+  assert.equal((await probe.alert.runOnce()).skipped, 'cooldown')
+})
+
+test('控制面明确退役的旧探针不算故障或健康；矛盾的退役声明必须报未知', async (context) => {
+  const probe = await fixture(context)
+  const snapshot = createTunnelProbe({ maintenanceTransport: 'mesh' }).snapshot()
+  assert.equal(classifyTunnelObservation(snapshot).kind, 'retired')
+  assert.equal(classifyTunnelObservation({ ...snapshot, ok: true }).reason, 'SNAPSHOT_RETIREMENT_INVALID')
+  assert.equal(classifyTunnelObservation({ ...snapshot, enabled: true }).reason, 'SNAPSHOT_RETIREMENT_INVALID')
+  probe.override(snapshot)
+  const result = await probe.alert.runOnce()
+  assert.equal(result.skipped, 'legacy-frp-retired')
+  assert.equal(result.meshVerified, false)
+  assert.equal(probe.cards.length, 0)
+})
+
+test('运维策略拼错需明确报错，不能像确认退役一样静默跳过', async (context) => {
+  const probe = await fixture(context)
+  let reads = 0
+  const alert = createTunnelAlert({
+    maintenanceTransport: 'meshh', root: probe.root,
+    controlClient: { enabled: true, fetchTunnelStatus: async () => { reads += 1; return { ok: true } } },
+    send: async (card) => probe.cards.push(card),
+  })
+  const result = await alert.runOnce()
+  assert.equal(result.reason, 'INVALID_MAINTENANCE_TRANSPORT')
+  assert.equal(result.pending, 'unavailable')
+  assert.equal(reads, 0)
+})

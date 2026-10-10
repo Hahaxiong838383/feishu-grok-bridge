@@ -87,12 +87,14 @@ journalctl --user -u feishu-grok-bridge -f
 ## 运维入口与隧道监测
 
 - 管理员 Air 的 `dev198` 默认走独立 Mesh；`dev198-jump` 走 `mini-mesh` 再到执行机有线地址；公网旧入口保留为 `dev198-frp`。
-- 现场只读验收：`node ops/check-maintenance-access.mjs --expected-host chuan-HP`。工具先验证 SSH 路由，再真实登录并核对机器身份；SSH 可用与 Bot 健康分别输出，不关闭主机密钥校验，不调用模型或修改远端状态。
+- 现场只读验收：`node ops/check-maintenance-access.mjs --expected-host chuan-HP`。默认只认证 Mesh 及 Mini 有线跳板，不依赖或连接香港 FRP；需要检查旧入口时显式加 `--include-legacy-frp`。SSH 可用与 Bot 健康分别输出，不关闭主机密钥校验，不调用模型或修改远端状态。
 - 控制面探测默认每 60 秒一次、连续 3 次失败确认断开、连续 2 次成功确认恢复；分别暴露最新样本、防抖状态、数据新鲜度与首次失败时间。
 - 控制面配置：`H_TUNNEL_PROBE_INTERVAL_MS=60000`、`H_TUNNEL_PROBE_FAILS=3`、`H_TUNNEL_PROBE_RECOVERIES=2`、`H_TUNNEL_PROBE_STALE_MS=180000`。配置在构造探针时读取，非法配置报告未知而不启动误配置探测。
 - 执行面通知周期为 `TUNNEL_ALERT_INTERVAL_MS=60000`；连续 3 次取不到可靠数据另报“运维监测暂不可用”，不冒充 SSH 已断开或健康。
 - 云端探针只验证香港侧反向 SSH 协议握手，不能实时证明管理员 Mesh/跳板登录成功；备用状态明确为未核实，需外部真实登录验收。
-- 本轮待发布版本为 `v1.69.1`，行为契约 `2026-10-10.1`；源码更新不代表生产已部署。
+- 两端配置 `H_MAINTENANCE_TRANSPORT=mesh` 后，专门的旧 FRP SSH 探针/告警逻辑退役，回读为 `status=retired`、`ok=null`，不会伪报恢复或 Mesh 已健康；不关闭其他平台告警。恢复旧策略改回 `frp` 并走安全部署窗口。
+- 去依赖不等于物理关闭共享进程：dev198 的 SSH、语音和 LiveKit 共用 frpc，未开启热重载。本轮保留四项转发及旧端口，禁止为了去掉 SSH 而重启整个 frpc。
+- 本轮待发布版本为 `v1.69.2`，租户对话行为契约保持 `2026-10-10.1`；源码更新不代表生产已部署。
 
 ## Kimi Code 模型契约
 
