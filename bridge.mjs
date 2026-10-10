@@ -183,7 +183,7 @@ import { presentTaskFailure } from './lib/task-failure.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
 import { appendUserFriction, classifyFailure } from './lib/user-friction.mjs'
 import { recordAlertTarget, loadAlertTarget } from './lib/alert-target.mjs'
-import { createTunnelAlert } from './lib/tunnel-alert.mjs'
+import { createTunnelAlert, DEFAULT_TUNNEL_ALERT_INTERVAL_MS } from './lib/tunnel-alert.mjs'
 import {
   parseEvolveDecision,
   scoreEvolveReadiness,
@@ -6882,7 +6882,6 @@ async function main() {
   // ── 运维通道告警：探针在控制面，喊人在这边 ────────────────────────
   // 分工的理由：控制面能探（frps 与它同机）但没有飞书身份；执行面有身份
   // （owner Bot）但探不了自己那条入站隧道。所以判定在那边、投递在这边。
-  // 隧道断的时候这条路依然通 —— 两跳都是出站 HTTPS。
   if (controlClient?.enabled && process.env.H_TUNNEL_ALERT !== '0') {
     const tunnelAlert = createTunnelAlert({
       controlClient,
@@ -6906,7 +6905,7 @@ async function main() {
       tunnelAlert.runOnce().catch((e) =>
         log('tunnel-alert error', String(e.message || e).slice(0, 120)),
       )
-    }, Number(process.env.TUNNEL_ALERT_INTERVAL_MS || 5 * 60 * 1000))
+    }, Number(process.env.TUNNEL_ALERT_INTERVAL_MS || DEFAULT_TUNNEL_ALERT_INTERVAL_MS))
     tunnelTimer.unref?.()
     // 开机后先跑一次，但要等 App 连上（没有 owner handle 就发不出去）
     const tKick = setTimeout(() => {

@@ -84,6 +84,16 @@ journalctl --user -u feishu-grok-bridge -f
 
 见 `.env.example`。配套 `session-gc.sh` / `grok-session-gc.timer` 做日扫。
 
+## 运维入口与隧道监测
+
+- 管理员 Air 的 `dev198` 默认走独立 Mesh；`dev198-jump` 走 `mini-mesh` 再到执行机有线地址；公网旧入口保留为 `dev198-frp`。
+- 现场只读验收：`node ops/check-maintenance-access.mjs --expected-host chuan-HP`。工具先验证 SSH 路由，再真实登录并核对机器身份；SSH 可用与 Bot 健康分别输出，不关闭主机密钥校验，不调用模型或修改远端状态。
+- 控制面探测默认每 60 秒一次、连续 3 次失败确认断开、连续 2 次成功确认恢复；分别暴露最新样本、防抖状态、数据新鲜度与首次失败时间。
+- 控制面配置：`H_TUNNEL_PROBE_INTERVAL_MS=60000`、`H_TUNNEL_PROBE_FAILS=3`、`H_TUNNEL_PROBE_RECOVERIES=2`、`H_TUNNEL_PROBE_STALE_MS=180000`。配置在构造探针时读取，非法配置报告未知而不启动误配置探测。
+- 执行面通知周期为 `TUNNEL_ALERT_INTERVAL_MS=60000`；连续 3 次取不到可靠数据另报“运维监测暂不可用”，不冒充 SSH 已断开或健康。
+- 云端探针只验证香港侧反向 SSH 协议握手，不能实时证明管理员 Mesh/跳板登录成功；备用状态明确为未核实，需外部真实登录验收。
+- 本轮待发布版本为 `v1.69.1`，行为契约 `2026-10-10.1`；源码更新不代表生产已部署。
+
 ## Kimi Code 模型契约
 
 - Native 开放平台 API 与 Kimi Code 订阅不是同一套模型命名：截至 2026-07-28，Native API 文档列出的最新模型是 `kimi-k2.6`；本项目正式订阅通道仍使用 CLI alias `kimi-code/k3`，映射服务端模型 `k3`。

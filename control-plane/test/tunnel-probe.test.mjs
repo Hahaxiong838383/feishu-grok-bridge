@@ -12,7 +12,7 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'
-import { probeOnce } from '../lib/tunnel-probe.mjs'
+import { probeOnce, createTunnelProbe, DEFAULT_TUNNEL_INTERVAL_MS } from '../lib/tunnel-probe.mjs'
 
 const servers = []
 /** 起一个假服务端，onConn 决定它怎么表现；返回端口。 */
@@ -53,6 +53,143 @@ test('端口没人听 → 判失败且不挂起', async () => {
   const r = await probeOnce({ port, timeoutMs: 3000 })
   assert.equal(r.ok, false)
   assert.ok(r.ms < 3000, '应该立刻 ECONNREFUSED，不该等满超时')
+})
+
+test('SSH banner 分片抵达时不能把第一片误判为非 SSH', async () => {
+  const port = await fakeServer((connection) => {
+    connection.write('S')
+    setTimeout(() => connection.write('SH-2.0-OpenSSH_9.6\r\n'), 15)
+  })
+  const result = await probeOnce({ port, timeoutMs: 500 })
+  assert.equal(result.ok, true)
+  assert.match(result.banner, /^SSH-2\.0/)
+})
+
+test('只建立 TCP、迟迟没有 SSH banner 的端口必须超时失败', async () => {
+  const port = await fakeServer(() => {})
+  const result = await probeOnce({ port, timeoutMs: 40 })
+  assert.equal(result.ok, false)
+  assert.match(result.error, /timeout|超时/i)
+})
+
+function probeFixture() {
+  let clock = Date.parse('2026-10-10T08:00:00.000Z')
+  let result = { ok: true }
+  const monitor = createTunnelProbe({ now: () => clock, probe: async () => result })
+  return {
+    monitor,
+    sample: async (ok) => {
+      result = { ok, error: ok ? undefined : 'ECONNREFUSED' }
+      clock += 60_000
+      await monitor.tick()
+      return monitor.snapshot()
+    },
+    advance: (milliseconds) => { clock += milliseconds },
+  }
+}
+
+test('三失败才确认断开，最新失败与旧确认健康分开，恢复必须连续两成功', async () => {
+  const fixture = probeFixture()
+  assert.equal((await fixture.sample(true)).status, 'checking')
+  assert.equal((await fixture.sample(true)).status, 'healthy')
+  const firstFailure = await fixture.sample(false)
+  assert.equal(firstFailure.ok, true)
+  assert.equal(firstFailure.lastProbeOk, false)
+  assert.equal(firstFailure.status, 'degraded')
+  assert.equal((await fixture.sample(false)).down, false)
+  const down = await fixture.sample(false)
+  assert.equal(down.down, true)
+  assert.equal(down.confirmedFailureCount, 3)
+  assert.equal(down.firstFailureAt, firstFailure.lastProbeAt)
+  assert.notEqual(down.firstFailureAt, down.since)
+  const recovering = await fixture.sample(true)
+  assert.equal(recovering.status, 'recovering')
+  assert.equal(recovering.down, true)
+  assert.equal(recovering.ok, false)
+  const interrupted = await fixture.sample(false)
+  assert.equal(interrupted.status, 'down')
+  assert.equal(interrupted.confirmedFailureCount, 3)
+  assert.equal(interrupted.consecutiveFails, 1)
+  assert.equal((await fixture.sample(true)).down, true)
+  const recovered = await fixture.sample(true)
+  assert.equal(recovered.status, 'healthy')
+  assert.equal(recovered.down, false)
+  assert.equal(recovered.firstFailureAt, null)
+})
+
+test('旧健康样本过期后明确 stale/未知，不能继续输出 ok=true', async () => {
+  const fixture = probeFixture()
+  await fixture.sample(true)
+  await fixture.sample(true)
+  fixture.advance(fixture.monitor.snapshot().staleAfterMs + 1)
+  const snapshot = fixture.monitor.snapshot()
+  assert.equal(snapshot.status, 'stale')
+  assert.equal(snapshot.fresh, false)
+  assert.equal(snapshot.ok, null)
+  assert.equal(snapshot.confirmedOk, true)
+})
+
+test('探针未能执行与实测失败分开，异常不冒充连续连接失败', async () => {
+  const failedExecution = createTunnelProbe({ probe: async () => { throw new Error('private token must not be logged') } })
+  await failedExecution.tick()
+  assert.equal(failedExecution.snapshot().status, 'unknown')
+  assert.equal(failedExecution.snapshot().lastProbeOk, null)
+  assert.equal(failedExecution.snapshot().probeError, 'PROBE_EXECUTION_FAILED')
+  assert.equal(failedExecution.snapshot().consecutiveFails, 0)
+  assert.doesNotMatch(JSON.stringify(failedExecution.snapshot()), /private token/)
+  const malformed = createTunnelProbe({ probe: async () => ({ ok: 'true' }) })
+  await malformed.tick()
+  assert.equal(malformed.snapshot().probeError, 'PROBE_EXECUTION_FAILED')
+  const observedFailure = createTunnelProbe({ probe: async () => ({ ok: false, error: 'ECONNREFUSED' }) })
+  await observedFailure.tick()
+  assert.equal(observedFailure.snapshot().consecutiveFails, 1)
+  assert.equal(observedFailure.snapshot().probeError, null)
+})
+
+test('配置无效时不执行探测且不让控制面进程崩溃；有效配置是正例锚', async () => {
+  let calls = 0
+  const invalid = createTunnelProbe({ recoveryThreshold: 1, intervalMs: NaN, probe: async () => { calls += 1; return { ok: true } } })
+  await invalid.start()
+  invalid.stop()
+  assert.equal(calls, 0)
+  assert.equal(invalid.snapshot().probeError, 'INVALID_PROBE_CONFIGURATION')
+  assert.ok(invalid.snapshot().configurationErrors.includes('recoveryThreshold'))
+  const valid = createTunnelProbe({ probe: async () => { calls += 1; return { ok: true } } })
+  await valid.tick()
+  await valid.tick()
+  assert.equal(valid.snapshot().status, 'healthy')
+  assert.equal(calls, 2)
+})
+
+test('环境配置在构造时读取，默认一分钟；备用状态不得伪装成云端已验收', async () => {
+  const before = process.env.H_TUNNEL_PROBE_INTERVAL_MS
+  process.env.H_TUNNEL_PROBE_INTERVAL_MS = '65000'
+  try {
+    assert.equal(createTunnelProbe().snapshot().intervalMs, 65_000)
+  } finally {
+    if (before === undefined) delete process.env.H_TUNNEL_PROBE_INTERVAL_MS
+    else process.env.H_TUNNEL_PROBE_INTERVAL_MS = before
+  }
+  assert.equal(DEFAULT_TUNNEL_INTERVAL_MS, 60_000)
+  const backup = createTunnelProbe().snapshot().backupVerification
+  assert.equal(backup.observed, false)
+  assert.equal(backup.status, 'unknown')
+  assert.match(backup.reason, /external_authenticated_ssh/)
+})
+
+test('并发 tick 不重复建立探测连接', async () => {
+  let calls = 0
+  let release
+  const monitor = createTunnelProbe({ probe: () => {
+    calls += 1
+    return new Promise((resolve) => { release = resolve })
+  } })
+  const first = monitor.tick()
+  const second = monitor.tick()
+  assert.equal(calls, 1)
+  release({ ok: true })
+  await Promise.all([first, second])
+  assert.equal(monitor.snapshot().consecutiveSuccesses, 1)
 })
 
 after(() => {

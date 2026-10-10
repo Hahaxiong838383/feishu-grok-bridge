@@ -34,6 +34,7 @@ function harness(root = tmp) {
 }
 
 const DOWN = {
+  schemaVersion: 2,
   target: '127.0.0.1:22198',
   ok: false,
   down: true,
@@ -41,14 +42,24 @@ const DOWN = {
   lastOkAt: '2026-07-26T00:40:00.000Z',
   lastError: '连上后被立即关闭（隧道后端无客户端）',
   consecutiveFails: 3,
+  confirmedFailureCount: 3,
+  consecutiveSuccesses: 0,
+  lastProbeOk: false,
+  lastProbeAt: new Date().toISOString(),
+  status: 'down',
+  fresh: true,
+  intervalMs: 60_000,
+  staleAfterMs: 180_000,
+  failThreshold: 3,
+  recoveryThreshold: 2,
 }
-const UP = { ...DOWN, ok: true, down: false, since: '2026-07-26T02:00:00.000Z', lastOkAt: '2026-07-26T02:00:00.000Z', lastError: null }
+const UP = { ...DOWN, ok: true, down: false, status: 'healthy', lastProbeOk: true, consecutiveFails: 0, confirmedFailureCount: 0, consecutiveSuccesses: 2, since: '2026-07-26T02:00:00.000Z', lastOkAt: '2026-07-26T02:00:00.000Z', lastError: null }
 
 // ── 1. 未知不是故障 ──────────────────────────────────────────────
 {
   const h = harness(await fs.mkdtemp(path.join(os.tmpdir(), 'h-ta1-')))
   h.set({ ...DOWN, ok: null, down: false })
-  assert.deepEqual(await h.alert.runOnce(), { skipped: 'unknown' })
+  assert.equal((await h.alert.runOnce()).pending, 'unavailable')
   assert.equal(h.sent.length, 0)
   ok('探针还没出结果时不告警')
 }
@@ -116,7 +127,7 @@ const UP = { ...DOWN, ok: true, down: false, since: '2026-07-26T02:00:00.000Z', 
     controlClient: { enabled: true, fetchTunnelStatus: async () => { throw new Error('ECONNREFUSED') } },
     send: async () => { throw new Error('不该发') },
   })
-  assert.deepEqual(await alert.runOnce(), { skipped: 'fetch-fail' })
+  assert.equal((await alert.runOnce()).pending, 'unavailable')
   ok('控制面拉不到时不误报')
 
   const off = createTunnelAlert({ root: tmp, controlClient: { enabled: false }, send: async () => {} })
@@ -128,8 +139,9 @@ const UP = { ...DOWN, ok: true, down: false, since: '2026-07-26T02:00:00.000Z', 
 {
   const card = buildDownCard(DOWN)
   assert.match(card.body, /dev198-jump/, '修复命令要给出中转那条路——主路已经断了')
-  assert.match(card.body, /ssh -t /, '-t 不能少，否则 sudo 报 A terminal is required')
-  assert.match(card.body, /不受影响/, '要说清 Bot 没事，否则会误以为用户在报障')
+  assert.match(card.body, /dev198-mesh/, '优先独立 Mesh，不依赖同一香港入口')
+  assert.doesNotMatch(card.body, /sudo systemctl restart frpc/, '网络抖动不应默认建议重启共享 FRP')
+  assert.match(card.body, /影响尚未核实/, '业务影响必须如实标注未核实')
   assert.match(card.body, /连上后被立即关闭/, '带上探针看到的现象')
   assert.equal(card.template, 'red')
   ok('断开卡带修复命令与影响面说明')
