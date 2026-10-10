@@ -1,4 +1,4 @@
-# 运维入口与隧道监测首轮修复 · CC 收口交接
+# 运维入口与隧道监测首轮修复 · 发布记录与交接
 
 ## 2026-10-10 用户授权发布
 
@@ -167,3 +167,41 @@ H_TUNNEL_ALERT_UNAVAILABLE_FAILS=3
 - 没在生产故意触发 FRP 断线；故障和恢复分支的本轮证据来自隔离 TCP/HTTP 测试与本地负向注入。
 - 云端不实时探测管理员备用入口，现场工具已提供并真跑；持续外部备用观测留待另行明确范围。
 - 公网断线更底层责任尚未最终确定，不能把本轮运维加固等同于阿里云/运营商/公司出口根因已修复。
+
+## 授权发布最终结果 · 2026-10-10 17:05 CST
+
+### 提交与生产版本
+
+- 功能发布提交：`359a118bd849d85e6a2b0da30f653dcf84128b67`，`main` 已推送，远端同 SHA；精确 19 文件、1544+/81-，没有提交四个排除目录、私有 SSH 配置、生产环境文件或用户数据。
+- 香港控制面 `v1.69.1`，生产 Node `v22.22.2`；线上 52 个运行文件与源提交逐一匹配，公网 release `in_sync`、`mismatchCount=0`。fileSetHash：`539dd9ba3f29ae42c98cfa0bdd0b89e5779890cf4aade1bafe09702baf634517`。
+- 控制面重启前在生产机隔离环境真起服务、真 HTTP 验证：13/13，skipped 0；96 个候选 MJS 逐文件语法通过。临时 DATA_DIR、合成 token/用户、临时 HOME，加载器阻止读取生产 `.env`，未复制生产用户数据。
+- dev198 经在途、队列、Outbox、follow-up 全零及至少 60 秒静默后，由 `LC_ALL=C WORKER_RESTART_NOW=1 ops/deploy-sites.sh dev198` 完成安全双重启。Bridge 新 PID `2645486`（16:54:40）、Runner 新 PID `2645932`（16:54:49）；没有 force 或杀用户任务。
+- dev198 Git HEAD、deploy meta、healthz 版本和 worker-deployed-commit 对撞为发布提交；契约 `2026-10-10.1`、18/18 App connected、Runner registeredApps=18。最终队列/Runner pending·active·children/Outbox pending·retrying 全 0。
+- deploy meta `dirty=false` 的证据：排除 owner 工作区等约定目录后，692 个 tracked 文件 0 不一致/0 缺失；404 个额外文件逐一归类且未知项 0，合计 1096 与 fileCount 一致。额外文件含旧日志、历史回滚/代码/环境备份、既有运维辅助文件、控制面子树依赖与私有脱敏词表；没有清理或把这些旧文件提交。
+- Mini 本轮没有升级或重启。只读回读为 `37e6db55747053172c441ce2053300f93c59a33a`、deployedAt `2026-08-13T09:29:00.822Z`、dirty=false、executionSite=mini、1/1 connected；不能说两执行站同版本。
+
+### 真实消息与模型验收
+
+- Owner Bot 仅向绑定管理员发上线验收卡，飞书返回并实际回读 `om_x100b63abafd880a0c29fef766575b3c`。没有向其他租户或群聊广播。
+- 产品专家请求 `post-release-359a118-1791622675602` completed，2/2 probe ok；消息 ID 为 `om_x100b63abaf23aca4b2c2afd19c6b23d`、`om_x100b63abaf2e80a0b3197fe77d5944c`。`expectText` 留空，仅验模型执行、通道与 ACK，不用固定措辞冒充送达证据。
+- 两任务 task_begin 与配对 task_end 均为 `grok-4.7`、ok=true，实际耗时 9950ms / 9668ms。Outbox 与 TaskSessionLog 的两条 delivery_acked 同 messageId，两个 task_completed 均晚于各自 ACK。
+- 新告警模块已从真实控制面取得 schemaVersion=2 数据并判 healthy；隔离状态文件下 runOnce 正常不发故障卡。这里不是模拟生产故障，也不表示已在生产触发目录自动恢复分支。
+- 最终三条 SSH 入口均真实认证成功、身份/site 一致，三份连接快照均 18/18。16:32 的 FRP 失败记录仍保留；随后恢复不能证明底层抖动根因已消失。
+
+### 回滚与边界
+
+- 控制面代码站外回滚点：`/srv/h-control-backups/app-20261010-164934-maintenance`；旧两份运行文件、旧 provenance、服务/环境哈希及 SHA256SUMS 已保存，部署脚本在失败时恢复旧文件并重启控制面。
+- Provenance 独立回滚点：`/srv/h-control/backups/20261010-164940-h-control-v1.69.1`，由既有 attest 工具创建；不把该目录当现役 app。
+- dev198 代码回滚点：`/home/chuan/local/h-maintenance-rollback-20261010-165018`，保存部署前已提交代码包、原 meta、worker commit、服务信息与环境哈希；代码包不含 owner workspace，没有复制凭据。业务失败时只回退对应代码/运行元数据，仍需安全双重启，不能恢复旧用户会话、Outbox、授权或记忆。
+- 两端 `.env` 哈希发布前后相同；frpc PID `177802`、frps PID `799` 未变。未升级 FRP、切换网卡路由、迁移 owner 或轮换凭据。
+- 本轮成功后未在生产触发回滚，也未故意断 FRP；不以“有回滚包”冒充“真机回滚已跑”。共享记忆另存管理员 Air 的 `0-System`，不写到租户工作区。
+
+### 发布过程保留的失败证据
+
+- 首次云端隔离夹具漏了 fs facade 的 default 导出，测试真实 exit 1；这发生在生产文件覆盖前。补齐夹具后 13/13 全绿，没有改业务源码或跳过测试。
+- 一次窗口编排在 `/tmp` 中用相对部署路径，退出 127、部署脚本未执行；随后从项目目录运行。保留“未执行”证据，不把它记成部署结果。
+- macOS Bash 在 UTF-8 locale 下将 `$worker_reason）` 的非 ASCII 尾部并入变量名，部署脚本在第一次 restart 前 exit 1。当时两旧服务 PID 均未变；隔离复现同表达式为当前 locale exit 127 / `LC_ALL=C` exit 0，采用 C locale 后正式部署 exit 0。源码、meta 曾已更新但进程尚未更新，该中间态没有冒充上线。
+- 轨迹的 task_end 不重复 sessionKey，验证必须先由 task_begin 找 taskId 再配对终态；TaskSessionLog 的 messageId 在 payload 内，不在顶层。最终按真实 schema 对撞，不把取错字段的空结果当业务失败。
+- 第一版额外文件分类未涵盖历史备份与子树依赖，闭合检查真实 exit 1；确认完整类别及既有 gitignore 脱敏词表后重验 exit 0，不删除旧证据来制造干净版本。
+
+最终发布证据目录：`/tmp/h-maintenance-release-20261010-4IrYwv/`。后续仅记录/交接的文档提交不再次重启生产；生产源版本仍以以上功能提交为准。
