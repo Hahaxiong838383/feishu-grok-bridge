@@ -21,6 +21,7 @@ import { createAppPlacementStore } from './lib/app-placement-store.mjs'
 import { inspectArchitectureDrift } from './lib/architecture-drift.mjs'
 import { createArchitectureHistoryStore } from './lib/architecture-history-store.mjs'
 import { buildArchitectureSnapshot } from './lib/architecture-snapshot.mjs'
+import { grokCliJobs } from './lib/grok-cli-jobs.mjs'
 import { createBotStore } from './lib/bot-store.mjs'
 import { createCompanyOntologyApprovalStore } from './lib/company-ontology-approval-store.mjs'
 import { createDigestStore } from './lib/digest-store.mjs'
@@ -759,6 +760,7 @@ async function main() {
   await architectureHistory.load()
   const architectureServerSource = await fs.readFile(path.join(__dirname, 'server.mjs'), 'utf8').catch(() => '')
   const architectureClients = new Set()
+  const cliJobs = grokCliJobs(DATA_DIR)
   let architectureRevision = ''
   async function architectureSnapshot(reason = 'poll', recoveryView = null) {
     const generatedAt = new Date().toISOString()
@@ -1235,6 +1237,11 @@ async function main() {
       // ── internal（执行面，Bearer SERVICE_TOKEN）────────────
       if (p.startsWith('/internal/')) {
         if (!bearerOk(req, SERVICE_TOKEN)) return json(res, 401, { ok: false, error: 'unauthorized' })
+        if (req.method === 'POST' && p === '/internal/grok-cli/dev198') {
+          const body = await readBody(req)
+          try { return json(res, 200, cliJobs.report(body)) }
+          catch (error) { return json(res, 409, { error: error.message }) }
+        }
         if (req.method === 'POST' && p === '/internal/magic-link') {
           const body = await readBody(req)
           const uid = String(body.uid || '').trim()
@@ -2766,6 +2773,16 @@ async function main() {
         }
         if (req.method === 'GET' && p === '/admin/api/architecture') {
           return json(res, 200, { ok: true, architecture: await architectureSnapshot('poll') })
+        }
+        if (p === '/admin/api/grok-cli') {
+          if (!isAdmin) return json(res, 403, {error:'需要管理员权限'})
+          if (req.method === 'GET') return json(res, 200, cliJobs.read())
+          if (req.method === 'POST') {
+            if (req.headers['x-h-admin-action'] !== 'grok-cli') return json(res, 403, {error:'请求来源无效'})
+            const body = await readBody(req)
+            try { return json(res, 202, cliJobs.submit(body)) }
+            catch (error) { return json(res, 409, {error:error.message}) }
+          }
         }
         if (req.method === 'GET' && p === '/admin/api/architecture/events') {
           res.writeHead(200, {

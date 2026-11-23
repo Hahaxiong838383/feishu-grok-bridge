@@ -486,21 +486,18 @@ console.log(`\nsandbox.test: ${passed} assertions passed`)
     'resolve 缓存已死时，bind 源必须沿 symlink 重解析到当前版本（事故回归）')
   ok('bind 源已死 → 沿保留 symlink 重解析到新版本')
 
-  // 正常路径：缓存仍活 → 不改
+  await fs.writeFile(path.join(dl, 'grok-old'), '#!/bin/sh\n', { mode: 0o755 })
+  assert.equal(buildBwrapArgs(spec)[i + 1], path.join(dl, 'grok-new'))
   const spec2 = await resolveSandboxSpec(mkCtx(), { grokBinHost: symlink })
   const args2 = buildBwrapArgs(spec2)
   const i2 = args2.findIndex((a, n) => a === '--ro-bind' && args2[n + 2] === SANDBOX_GROK_BIN)
-  assert.equal(args2[i2 + 1], path.join(dl, 'grok-new'), '缓存有效时用缓存值，不重解析')
-  ok('bind 源仍活 → 用缓存值')
+  assert.equal(args2[i2 + 1], path.join(dl, 'grok-new'), '当前入口指向新版')
+  ok('回滚副本仍在时，新任务绑定当前入口')
 
-  // fail-open：symlink 也死 → 保持原值，让 bwrap 报错（别静默换成别的东西）
   await fs.rm(path.join(dl, 'grok-new'))
   await fs.unlink(symlink)
-  const args3 = buildBwrapArgs(spec)
-  const i3 = args3.findIndex((a, n) => a === '--ro-bind' && args3[n + 2] === SANDBOX_GROK_BIN)
-  assert.equal(args3[i3 + 1], spec.grokBinHost,
-    '重解析也失败 → 保持原值 fail-open（bwrap 会大声报错，不静默吞）')
-  ok('symlink 也死 → 保持原值 fail-open')
+  assert.equal(buildBwrapArgs(spec)[i + 1], symlink)
+  ok('活动入口消失时拒绝复用回滚版本')
 
   await fs.rm(tmp, { recursive: true, force: true })
 }

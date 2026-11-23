@@ -51,6 +51,8 @@ UNITS=(
   h-tenant-parity.timer
   grok-auto-update.service
   grok-auto-update.timer
+  h-grok-cli-poll.service
+  h-grok-cli-poll.timer
   grok-session-gc.service
   grok-session-gc.timer
   grok-xai-refresh.service

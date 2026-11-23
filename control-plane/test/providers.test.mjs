@@ -225,6 +225,26 @@ export async function resolve(specifier, context, next) {
     assert.ok(up, `控制面没起来（这条测试的前提失败，不是端点通过）：${stderr.slice(-800)}`)
 
     const sessions = createSessions({ secret: SESSION_SECRET, baseUrl: base })
+    const cli = base + '/admin/api/grok-cli'
+    const site = base + '/internal/grok-cli/dev198'
+    const operator = { Cookie: sessions.issueAdminCookie(), 'Content-Type': 'application/json', 'X-H-Admin-Action': 'grok-cli' }
+    const worker = { Authorization: 'Bearer test-service-token-0123456789abcdefgh', 'Content-Type': 'application/json' }
+    const post = (url, headers, payload) => fetch(url, {method:'POST', headers, body:JSON.stringify(payload)})
+    assert.equal((await fetch(cli)).status, 401)
+    assert.equal((await post(site, {}, {})).status, 401)
+    assert.equal((await post(cli, operator, { action:'check' })).status, 409)
+    const facts = { current:'1.0.92', sandbox:'1.0.92', previous:'1.0.89' }
+    assert.equal((await post(site, worker, facts)).status, 200)
+    assert.equal((await post(cli, { Cookie: operator.Cookie }, {action:'check'})).status, 403)
+    assert.equal((await post(cli, operator, { action:'install', target:'bad version' })).status, 409)
+    const issued = await post(cli, operator, { action:'rollback' })
+    assert.equal(issued.status, 202)
+    const {job} = await issued.json()
+    assert.equal(job.target, '1.0.89')
+    assert.equal((await post(cli, operator, { action:'check' })).status, 409)
+    assert.equal((await post(site, worker, {...facts,id:'wrong',phase:'done'})).status, 409)
+    assert.equal((await post(site, worker, {...facts,id:job.id,phase:'done'})).status, 200)
+    assert.equal((await (await fetch(cli,{headers:operator})).json()).job.phase, 'done')
     const call = async (uid) => {
       const res = await fetch(`${base}/api/model-state`, {
         headers: uid ? { Cookie: sessions.issueCookie(uid) } : {},

@@ -1301,6 +1301,15 @@ function architecturePaneBody(view = {}) {
   </article>`).join('')}</div>
 </section>
 
+  <details id="grokCliPanel"><summary>执行站点 · Grok CLI 更新</summary>
+    <p>dev198 <output id="cliInfo">等待执行站点上报</output></p>
+    <p>Mini · 待站点接入</p>
+    <input id="cliTarget" placeholder="目标版本，如 1.0.92" aria-label="目标版本">
+    <button type="button" data-cli="check">检查更新</button>
+    <button type="button" data-cli="install">升级到指定版本</button>
+    <button type="button" data-cli="rollback">回滚上一版</button>
+    <p id="cliFeedback" role="status"></p>
+  </details>
   <div class="arch-workbench">
   <div class="arch-toolbar">
     <div class="arch-flow-tabs" id="archFlowTabs">${(view.flows || []).map((flow, index) => `<button type="button" class="arch-flow-btn${index === 0 ? ' on' : ''}" data-arch-flow="${escapeHtml(flow.id)}" title="${escapeHtml(flow.description)}">${escapeHtml(flow.label)}</button>`).join('')}</div>
@@ -2591,6 +2600,30 @@ function connectArchitectureEvents(){
 document.addEventListener('visibilitychange',scheduleArchitectureRefresh)
 window.addEventListener('h:tabchange',function(event){if(event.detail&&event.detail.id==='architecture'&&!ARCH_FITTED){ARCH_FITTED=true;requestAnimationFrame(archFit)}})
 window.addEventListener('resize',function(){const pane=document.getElementById('pane-architecture');if(pane&&pane.classList.contains('on'))requestAnimationFrame(archFit)})
+;(function(){
+ const panel=document.getElementById('grokCliPanel'); if(!panel)return
+ const output=document.getElementById('cliInfo'), feedback=document.getElementById('cliFeedback')
+ let sending=false
+ async function refresh(action){
+   if(!panel.open||sending)return
+   sending=true
+   try{
+     const options=action?{method:'POST',headers:{'Content-Type':'application/json','X-H-Admin-Action':'grok-cli'},body:JSON.stringify({action:action,target:document.getElementById('cliTarget').value.trim()})}:{cache:'no-store'}
+     const response=await fetch('/admin/api/grok-cli',options),state=await response.json()
+     if(!response.ok)throw Error(state.error||'无法读取状态')
+     const r=state.report,j=state.job
+     output.textContent=(Date.now()-state.seen>120000?'上报已过期 · ':'')+'宿主 '+(r.current||'待核验')+' · 沙箱 '+(r.sandbox||'待核验')+' · 上游 '+(r.latest||'待检查')+' · 可回滚 '+(r.previous||'暂无')
+     const labels={queued:'已受理',checking:'检查中',downloading:'准备候选',waiting:'等待空闲',verifying:'沙箱验证中',switching:'切换中',done:'完成',failed:'失败',unchanged:'已经是目标版本'}
+     if(r.checkedAt)output.textContent+=' · 上游检查 '+new Date(r.checkedAt).toLocaleString()
+     if(r.nightly)output.textContent+=' · 定时检查 '+labels[r.nightly]
+     feedback.textContent=j?'任务 '+j.id+' · '+labels[j.phase]+' '+(j.reason||''):''
+   }catch(error){feedback.textContent=error.message}
+   finally{sending=false}
+ }
+ panel.addEventListener('toggle',()=>refresh())
+ panel.addEventListener('click',event=>{const a=event.target.dataset.cli;if(a&&(a==='check'||confirm('确认在 dev198 执行此版本切换？')))refresh(a)})
+ setInterval(()=>refresh(),5000)
+})()
 window.addEventListener('beforeunload',function(){if(architectureEvents)architectureEvents.close();if(architectureTimer)clearTimeout(architectureTimer)})
 renderArchitecture(ARCH_INITIAL);setTimeout(refreshArchitecture,900);scheduleArchitectureRefresh();connectArchitectureEvents()
 ${SKILLS_TABLE_JS}

@@ -4,5 +4,6 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/grok-auto-update.sh
+EnvironmentFile=%h/feishu-grok-bridge/.env
+ExecStart=/usr/bin/python3 %h/feishu-grok-bridge/ops/grok-cli-worker.py auto
 Nice=10
