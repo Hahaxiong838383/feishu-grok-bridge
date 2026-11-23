@@ -84,6 +84,12 @@ journalctl --user -u feishu-grok-bridge -f
 
 见 `.env.example`。配套 `session-gc.sh` / `grok-session-gc.timer` 做日扫。
 
+## 执行站点的 Grok CLI 版本
+
+打开[管理员后台 → 系统架构](https://ai.kidshub.cn/admin#architecture)，在架构图上方展开「执行站点 · Grok CLI 更新」。这不是独立 Tab。先点「检查更新」：它只查版本，不安装。看到本次任务「完成」和新的上游检查时间，再对照宿主、沙箱与上游三个版本。当前接入 dev198；Mini 的占位行不代表已经接入。
+
+准备切换或回退版本时，见[发布、验收与回滚手册](docs/rollbacks/2026-11-23-grok-cli-releases.md)。
+
 ## 运维入口与隧道监测
 
 - 管理员 Air 的 `dev198` 默认走独立 Mesh；`dev198-jump` 走 `mini-mesh` 再到执行机有线地址；公网旧入口保留为 `dev198-frp`。
