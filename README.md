@@ -11,6 +11,8 @@
 
 ## 未完成任务的交付
 
+分段长任务的开通条件、飞书私聊验收及如何退回上一批名单，见[运维 Skill](ops/skills/segmented-task-release/SKILL.md)；[发布记录](docs/rollbacks/2026-11-27-long-task-pilot.md)区分已上线能力与尚未实测的场景。
+
 | Runner 错误码 | TaskSessionLog 终态 | 用户回执 |
 |---|---|---|
 | `GROK_PARTIAL` | `task_partial` | 任务未完成，展示已产出的部分 |
