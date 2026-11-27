@@ -73,6 +73,16 @@ test('业务 4xx（控制面明确说没绑定）不是 transport：照旧 no_xa
   assert.equal(r.ok, false); assert.equal(r.error, 'no_xai_binding'); assert.equal(r.transport, undefined)
 })
 
+test('Grok 仍持有 access 时也原样传递重绑标记，缺失或类型错误不当作 false', async () => {
+  const flags = [false, true, undefined, 'false']
+  const sync = makeCredentialSync({ client: fakeClient(flags.map(flag => ({ ...GROK_OK, xaiNeedRebind: flag }))), spec: {}, engine: 'grok', uid: 'test.reader' })
+  for (const expected of [false, true, null, null]) {
+    const result = await sync()
+    assert.equal(result.ok, true)
+    assert.equal(result.xaiNeedRebind, expected)
+  }
+})
+
 test('isControlTransportError：连接层/超时/5xx 算，业务错误不算', () => {
   for (const m of ['fetch failed', 'The operation was aborted due to timeout', 'control /internal/creds/u: HTTP 502', 'read ECONNRESET', 'getaddrinfo EAI_AGAIN ai.kidshub.cn']) {
     assert.equal(isControlTransportError(m), true, m)

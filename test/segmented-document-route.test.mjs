@@ -36,7 +36,7 @@ async function fixture(t) {
   const file = path.join(root, 'state.sqlite')
   const config = { uid, kind: 'user', engine: 'grok', boundOpenId: creator, sandbox: { kind: 'user', engine: 'grok', runtime: 'bwrap', uid, grokHomeHost: root } }
   const env = { H_SEGMENTED_DOCUMENT_UIDS: 'reader-one, reader.two', H_GROK_SUBSCRIPTION_LOGIN_UIDS: uid }
-  const cred = { ok: true, stale: false, xaiMode: 'device', xaiApiKey: randomUUID(), xaiExpiresAt: '2099-01-01T00:00:00Z' }
+  const cred = { ok: true, stale: false, xaiMode: 'device', xaiNeedRebind: false, xaiApiKey: randomUUID(), xaiExpiresAt: '2099-01-01T00:00:00Z' }
   const state = { batches: [], legacy: 0, syncs: 0, cred, extract: args => rows(args.items) }
   await fs.writeFile(path.join(root, 'config.toml'), '[models]\ndefault = "grok-test"\n')
   function make(register = config) {
@@ -128,6 +128,27 @@ test('订阅全量只扩展租户名单，不代替本人、运行时和实时�
   state.cred = device
   assert.match(await call(), /参考号：om_original/)
   assert.equal(state.batches.length, items.length)
+})
+
+test('新 UID 不改名单：未绑定不运行，绑定后可运行，撤权后即使旧令牌未过期也不能续跑', async t => {
+  const { config, make, env, state } = await fixture(t)
+  const newUid = 'fresh.reader'
+  const run = make({ ...config, uid: newUid, sandbox: { ...config.sandbox, uid: newUid } })
+  env.H_SEGMENTED_DOCUMENT_UIDS = '@bound-subscriptions'
+  env.H_GROK_SUBSCRIPTION_LOGIN_UIDS = 'all'
+  const device = state.cred
+  state.cred = { ok: false, error: 'no_xai_binding' }
+  await assert.rejects(run(), /无法取得当前订阅绑定/)
+  assert.equal(state.batches.length, 0)
+  state.cred = device
+  assert.match(await run(), /参考号：om_original/)
+  assert.equal(state.batches.length, items.length)
+  for (const [flag, reason] of [[true, /请先重新绑定/], [null, /无法确认.*绑定状态/], [undefined, /无法确认.*绑定状态/]]) {
+    state.cred = { ...device, xaiNeedRebind: flag }
+    await assert.rejects(run(body(resume)), reason)
+  }
+  assert.equal(state.batches.length, items.length)
+  assert.equal(state.legacy, 0)
 })
 
 test('显式摘要与继续：仅允许注册绑定的本人；拦截时不取订阅、不写检查点', async t => {
@@ -348,7 +369,7 @@ test('真实注册 worker / Unix RPC：调度 hold 不提前读；旋转绑定�
   const control = createServer((req, res) => {
     reads++
     res.setHeader('content-type', 'application/json')
-    res.end(JSON.stringify({ ok: req.url === '/internal/creds/' + uid, xai: {
+    res.end(JSON.stringify({ ok: req.url === '/internal/creds/' + uid, xaiNeedRebind: false, xai: {
       mode: 'device', access: state.cred.xaiApiKey, expires_at: state.cred.xaiExpiresAt,
     } }))
   })
