@@ -9,6 +9,15 @@
 3. mini xray 代理可用（Grok 访问 xAI）
 4. Kimi 用户需在控制面绑定自己的 Kimi Code 订阅；Kimi 直连，不走 xray
 
+## 未完成任务的交付
+
+| Runner 错误码 | TaskSessionLog 终态 | 用户回执 |
+|---|---|---|
+| `GROK_PARTIAL` | `task_partial` | 任务未完成，展示已产出的部分 |
+| `H_AWAITING_CONFIRMATION` | `task_awaiting_confirmation` | 结果待确认，先核对实际执行情况 |
+
+这两种状态都结束本轮执行，不是成功，也不是自动续跑信号。RPC 重放保留错误码、原因和片段；飞书消息 ACK 只记录送达。重启后 Outbox 补发原回执或补记 ACK，不重新执行任务。普通异常即使携带输出片段，也不会因此被归类为部分成果。
+
 ## 运行（dev198）
 
 ```bash

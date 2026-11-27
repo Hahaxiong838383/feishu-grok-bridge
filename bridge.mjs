@@ -159,14 +159,15 @@ import {
 import { createForegroundYieldController } from './lib/foreground-yield-controller.mjs'
 import { parseWeightMap } from './lib/fair-capacity-scheduler.mjs'
 import { createBackgroundRegistry, fmtElapsed } from './lib/background-tasks.mjs'
-import { deliverFinalResult } from './lib/task-delivery.mjs'
+import { deliverFinalResult, deliverIncompleteCard } from './lib/task-delivery.mjs'
 import { runWithSelfBackgroundGuard } from './lib/self-background-guard.mjs'
 import { resolveReminderFactLine } from './lib/reminder-receipt.mjs'
 import { createTaskSessionLog } from './lib/task-session-log.mjs'
 import { createDeliveryOutbox } from './lib/delivery-outbox.mjs'
-import { createRecoveryPlanner } from './lib/recovery-planner.mjs'
+import { createRecoveryPlanner, recoverIncompleteFollowUps } from './lib/recovery-planner.mjs'
 import { boundedRequestId, createRunnerRpc } from './lib/runner-rpc.mjs'
 import { createRunnerWorkerClient } from './lib/runner-worker-ipc.mjs'
+import { DOCUMENT_PROMPT, documentInventoryEligible, documentRequestFromInbound } from './lib/segmented-document-route.mjs'
 import { estimateRunnerRpcTimeoutMs } from './lib/runner-timeout.mjs'
 import { createOrphanRecoveryCoordinator } from './lib/orphan-recovery-coordinator.mjs'
 import { classifyFollowUp, createDurableFollowUpQueue } from './lib/durable-follow-up.mjs'
@@ -180,6 +181,7 @@ import { buildScopeTableCard } from './lib/lark-scope-card.mjs'
 import { createReauthFollowUp } from './lib/lark-reauth-followup.mjs'
 import { ensureLarkCliConfig } from './lib/lark-cli-scaffold.mjs'
 import { presentTaskFailure } from './lib/task-failure.mjs'
+import { incompleteDelivery, incompleteLabel, incompleteStatus } from './lib/incomplete-outcome.mjs'
 import { appendFriction } from './lib/evolve-log.mjs'
 import { appendUserFriction, classifyFailure } from './lib/user-friction.mjs'
 import { recordAlertTarget, loadAlertTarget } from './lib/alert-target.mjs'
@@ -1051,6 +1053,9 @@ async function startApp(cred, ctx, shared) {
       kind,
       background: Boolean(background),
     })
+    if (incompleteLabel(outboxRecord.terminalEvent?.type.slice(5))) {
+      await taskJournal.event(outboxRecord.terminalEvent.type, outboxRecord.terminalEvent.payload)
+    }
     let deliveryResult = null
     const attempt = await deliveryOutbox.attempt(
       deliveryScope,
@@ -1063,6 +1068,7 @@ async function startApp(cred, ctx, shared) {
       },
       {
         onAck: async (delivery) => {
+          const terminalEvent = delivery.terminalEvent
           await taskJournal.event('delivery_acked', {
             deliveryId,
             messageId: delivery.messageId,
@@ -1079,10 +1085,25 @@ async function startApp(cred, ctx, shared) {
       return { pending: false, result: deliveryResult || messageId, messageId }
     }
     if (!throwPending) return { pending: true, error: attempt.error }
-    const pendingError = new Error('任务已完成，结果进入可靠补发队列')
+    const pendingError = new Error('任务回执进入可靠补发队列')
     pendingError.code = 'DELIVERY_PENDING'
     pendingError.cause = attempt.error
     throw pendingError
+  }
+
+  function deliverIncomplete(outcome, { taskJournal, receiveId, receiveIdType, title = outcome.card.title,
+    streamCard = null, streaming = false, backgroundHandle = null }) {
+    const payload = { ...outcome.card, title }
+    return runDurableDelivery({
+      taskJournal, receiveId, receiveIdType, kind: outcome.status,
+      deliveryId: boundedRequestId(`incomplete:${taskJournal.taskId}`, 128),
+      background: outcome.terminalEvent.payload.background,
+      payload, terminalEvent: outcome.terminalEvent, throwPending: false,
+      deliver: (record) => deliverIncompleteCard(record, {
+        streamCard, streaming, backgroundHandle,
+        sendStored: (delivery) => sender.sendStoredDelivery(client, delivery),
+      }),
+    })
   }
 
   let replayPendingDeliveriesInflight = null
@@ -1236,6 +1257,17 @@ async function startApp(cred, ctx, shared) {
               message: '原 Bot 已通过真实 Runner 重跑，结果已送达或进入可靠补发队列',
             }
           } catch (error) {
+            const incomplete = incompleteDelivery(error, { durationMs: Date.now() - started, background: true })
+            if (incomplete) {
+              await deliverIncomplete(incomplete, { taskJournal, receiveId: replayRecord.receiveId })
+              if (replayRecord.requestId) await followUpQueue.ack(deliveryScope, replayRecord.requestId, incomplete.status)
+              if (rpcRecord?.requestId) await runnerRpc.resolve(deliveryScope, rpcRecord.requestId, error)
+              const originalTaskId = replayRecord.taskId || rpcRecord?.taskId
+              if (originalTaskId) await taskSessionLog.append(ctx.uid || '', {
+                taskId: originalTaskId, engine: replayRecord.engine || ctx.engine, ...incomplete.terminalEvent,
+              })
+              return { ok: false, code: error.code, message: incomplete.card.title }
+            }
             if (!runnerCompleted) {
               await taskJournal.event('task_failed', {
                 durationMs: Date.now() - started,
@@ -1292,6 +1324,16 @@ async function startApp(cred, ctx, shared) {
     return plan
   }
 
+  function recoveryJournal(record) {
+    return {
+      taskId: record.taskId,
+      runId: null,
+      event: (type, payload = {}) => taskSessionLog.append(ctx.kind === 'user' ? ctx.uid : '', {
+        taskId: record.taskId, engine: record.engine || ctx.engine, type, payload,
+      }),
+    }
+  }
+
   async function replayPendingFollowUps() {
     const pending = (await followUpQueue.pending(deliveryScope)).slice(
       0,
@@ -1299,16 +1341,7 @@ async function startApp(cred, ctx, shared) {
     )
     const results = []
     for (const record of pending) {
-      const taskJournal = {
-        taskId: record.taskId,
-        runId: null,
-        event: (type, payload = {}) => taskSessionLog.append(ctx.kind === 'user' ? ctx.uid : '', {
-          taskId: record.taskId,
-          engine: record.engine || ctx.engine,
-          type,
-          payload,
-        }),
-      }
+      const taskJournal = recoveryJournal(record)
       await followUpQueue.markApplied(deliveryScope, record.requestId, record.taskId)
       const started = Date.now()
       try {
@@ -1354,6 +1387,13 @@ async function startApp(cred, ctx, shared) {
         if (err?.code === 'DELIVERY_PENDING') {
           await followUpQueue.ack(deliveryScope, record.requestId, 'delivery_pending')
           results.push({ requestId: record.requestId, ok: true, deliveryPending: true })
+          continue
+        }
+        const incomplete = incompleteDelivery(err, { durationMs: Date.now() - started, background: true })
+        if (incomplete) {
+          await deliverIncomplete(incomplete, { taskJournal, receiveId: record.receiveId })
+          await followUpQueue.ack(deliveryScope, record.requestId, incomplete.status)
+          results.push({ requestId: record.requestId, ok: false, status: incomplete.status })
           continue
         }
         const terminalEvent = {
@@ -2770,6 +2810,7 @@ async function startApp(cred, ctx, shared) {
   }
   const runnerWorkerKey = createHash('sha256').update(deliveryScope).digest('hex')
   await runnerWorkerClient.registerApp(runnerWorkerKey, {
+    ...(ctx.kind === 'user' && ctx.engine === 'grok' ? { boundOpenId: cred.openId || '' } : {}),
     engine: ctx.engine,
     uid: ctx.kind === 'user' ? ctx.uid : '',
     // v1.51.0：runner-worker 据此给 owner（sandbox=null）也建凭据通道
@@ -2819,7 +2860,7 @@ async function startApp(cred, ctx, shared) {
         requestId,
         taskId: runnerTaskId,
         method: 'runText',
-        args: { prompt, options: { ...options, runnerTaskId } },
+        args: { prompt, options: { ...options, runnerTaskId, ...(options.segmentedDocument ? { segmentedDocument: null, replayable: false } : {}) } },
         timeoutMs: requestTimeoutMs,
       },
       { volatileArgs: { prompt, options: { ...options, runnerTaskId } } },
@@ -3154,6 +3195,14 @@ async function startApp(cred, ctx, shared) {
       }
     } catch (error) {
       if (error?.code === 'DELIVERY_PENDING') throw error
+      const incomplete = incompleteDelivery(error, { durationMs: Date.now() - started, background: true })
+      if (incomplete) {
+        const receipt = await deliverIncomplete(incomplete, {
+          taskJournal, receiveId: normalizedReceiveId, receiveIdType,
+        })
+        error.messageId = receipt.messageId || null
+        throw error
+      }
       const failure = presentTaskFailure(error?.message, error?.partialOutput)
       const terminalEvent = {
         type: 'task_failed',
@@ -3419,11 +3468,12 @@ async function startApp(cred, ctx, shared) {
         if (!rec?.result?.digest) {
           return { toast: { type: 'warning', content: '该任务没有可召回的结果（可能因重启丢失）' } }
         }
+        const label = incompleteLabel(rec.result.status || rec.status)
         void sendCard(client, chatId, {
-          title: rec.result.ok
+          title: label ? `🔁 召回 · #${h} · ${label}` : rec.result.ok
             ? `🔁 召回 · 任务 #${h}${rec.result.sec != null ? ` · 当时耗时 ${rec.result.sec}s` : ''}`
             : `🔁 召回 · 任务 #${h}（当时执行失败）`,
-          template: rec.result.ok ? 'green' : 'red',
+          template: label ? 'orange' : rec.result.ok ? 'green' : 'red',
           body: rec.result.digest,
         }).catch((e) => log('bg recall card fail', String(e?.message || e).slice(0, 100)))
         return { toast: { type: 'success', content: '已重新发送该任务结果' } }
@@ -3611,7 +3661,12 @@ async function startApp(cred, ctx, shared) {
         }
 
         const parsed = parseInboundContent(message)
-        let text = parsed.text
+        const segmentedDocument = documentRequestFromInbound({
+          text: parsed.text, msgType: senderType === 'user' ? message?.message_type || message?.msg_type : null,
+          chatType, chatId, messageId, senderOpenId,
+          eligible: !!cred.openId && cred.openId === senderOpenId && sandbox?.runtime === 'bwrap' && documentInventoryEligible(ctx),
+        })
+        let text = segmentedDocument ? DOCUMENT_PROMPT : parsed.text
         const resources = parsed.resources
 
         if (!hasTaskPayload(message)) {
@@ -3751,7 +3806,7 @@ async function startApp(cred, ctx, shared) {
         })
         const stickyEntry = ctx.roleEnabled ? await roleSticky.get(rKey) : null
         // 角色解析用纯文本（去掉媒体块），避免附件说明干扰
-        const textOnlyRaw = extractText(message)
+        const textOnlyRaw = segmentedDocument ? DOCUMENT_PROMPT : extractText(message)
           .replace(/@_user_\d+/g, '')
           .replace(/^(?:\/grok|@grok|grok[:：]\s*)/i, '')
           .trim()
@@ -4113,11 +4168,12 @@ async function startApp(cred, ctx, shared) {
 
         void inboundDebounce
           .push(
-            sessionKey,
+            segmentedDocument ? `document:${sessionKey}:${messageId || randomUUID()}` : sessionKey,
             {
               text: body,
               messageId,
               meta: {
+                ...(segmentedDocument ? { segmentedDocument } : {}),
                 chatId,
                 cwd,
                 senderOpenId,
@@ -4253,6 +4309,8 @@ async function startApp(cred, ctx, shared) {
                 let streamCard = null
                 /** F5：转后台后的句柄；work 内的标题/心跳按它标注 */
                 let bgHandle = null
+                let bgRegistration = null
+                let incompleteRun = false
                 const heartbeat = setInterval(() => {
                   if (streaming) return
                   beat += 1
@@ -4292,7 +4350,7 @@ async function startApp(cred, ctx, shared) {
                 let userActionSeen = false
                 let pendingAuthRetry = null
                 const retryAfterAuth = async (reason = '飞书授权') => {
-                  if (authRetryStarted) return
+                  if (authRetryStarted || incompleteRun) return
                   // F5.3 门闸：原任务还在跑就不重跑——授权一完成，原进程里的
                   // lark-cli 轮询自己就通了；从零再起一份=双倍额度+撞同一堵墙
                   //（尉鸿轩 07-28 实锤：原任务与授权重跑并行，双双 12min 超时）。
@@ -4367,6 +4425,20 @@ async function startApp(cred, ctx, shared) {
                   } catch (retryErr) {
                     if (retryErr?.code === 'DELIVERY_PENDING') {
                       log('auth retry result pending delivery', `uid=${ctx.uid}`, reason)
+                      return
+                    }
+                    const incomplete = incompleteDelivery(retryErr, {
+                      durationMs: Date.now() - started, background: Boolean(bgHandle), authRetry: true,
+                    })
+                    if (incomplete) {
+                      const retryJournal = mainRunOk ? await taskSessionLog.accept({
+                        uid: ctx.kind === 'user' ? ctx.uid : '', engine: ctx.engine, taskMode,
+                        taskId: `${taskJournal.taskId}:auth-retry`, parentTaskId: taskJournal.taskId, intent: 'follow_up',
+                      }) : taskJournal
+                      if (bgHandle) bgTasks.recordResult(bgHandle, {
+                        ok: false, status: incomplete.status, reply: incomplete.card.body,
+                      })
+                      await deliverIncomplete(incomplete, { taskJournal: retryJournal, receiveId: taskChatId })
                       return
                     }
                     authRetryStarted = false
@@ -4526,6 +4598,7 @@ async function startApp(cred, ctx, shared) {
                   memoryGauge.recall(recall)
 
                   const runOptions = {
+                    ...(meta.segmentedDocument ? { segmentedDocument: meta.segmentedDocument, senderOpenId: taskOpenId, replayable: false } : {}),
                     runnerTaskId: taskJournal.taskId,
                     sessionKey,
                     chatId: taskChatId,
@@ -4909,6 +4982,27 @@ async function startApp(cred, ctx, shared) {
                     for (const id of ids) await dedupe.commit(id)
                     return
                   }
+                  if (incompleteStatus(err)) {
+                    incompleteRun = true
+                    followUpOutcome = null
+                    for (const id of ids) await dedupe.commit(id)
+                    if (bgRegistration) await bgRegistration
+                    const incomplete = incompleteDelivery(err, { durationMs: Date.now() - started, background: Boolean(bgHandle) })
+                    if (bgHandle) bgTasks.recordResult(bgHandle, {
+                      ok: false, status: incomplete.status, sec: Math.round((Date.now() - started) / 1000), reply: incomplete.card.body,
+                    })
+                    try {
+                      const receipt = await deliverIncomplete(incomplete, {
+                        taskJournal, receiveId: taskChatId, streamCard, streaming, backgroundHandle: bgHandle,
+                        title: bt(taskBadge, incomplete.card.title + (bgHandle ? ` · 后台 #${bgHandle}` : '')),
+                      })
+                      if (!receipt.pending) streaming = false
+                      followUpOutcome = incomplete.status
+                    } catch (deliveryError) {
+                      log('incomplete receipt enqueue failed', `task=${taskJournal.taskId}`, deliveryError?.code || 'unknown')
+                    }
+                    return
+                  }
                   health.lastError = msg
                   health.lastErrorAt = Date.now()
                   log('handle error', msg)
@@ -5059,7 +5153,7 @@ async function startApp(cred, ctx, shared) {
                       .catch(() => {})
                   }
                   sessionRuntime.clearStop(sessionKey)
-                  await followUpQueue.ack(deliveryScope, taskJournal.taskId, followUpOutcome).catch((err) =>
+                  if (followUpOutcome) await followUpQueue.ack(deliveryScope, taskJournal.taskId, followUpOutcome).catch((err) =>
                     log('follow-up ack fail', String(err?.message || err).slice(0, 120)),
                   )
                 }
@@ -5101,18 +5195,20 @@ async function startApp(cred, ctx, shared) {
                 ])
                 clearTimeout(yieldTimer)
                 yieldLease.closeSignal()
-                if (outcome.type !== 'yield' || workDone) {
+                if (incompleteRun) await work
+                if (outcome.type !== 'yield' || workDone || incompleteRun) {
                   // workDone 兜住「完成与窗口同刻」的竞态——完成卡都发了
                   // 就别再补一张「已转后台」惹人困惑
                   return
                 }
-                bgHandle = await bgTasks.register({
+                bgRegistration = bgTasks.register({
                   uid: ctx.uid || '',
                   chatId: taskChatId,
                   sessionKey,
                   prompt: mergedBody,
                   taskId: taskJournal.taskId,
                 })
+                bgHandle = await bgRegistration
                 await taskJournal.event('background_yielded', {
                   handle: bgHandle,
                   elapsedMs: Date.now() - started,
@@ -5273,7 +5369,13 @@ async function startApp(cred, ctx, shared) {
           log('bg orphan scan fail', String(err?.message || err).slice(0, 100))
         }
       }
-      void runRecoveryCycle(recoveredBackgroundOrphans)
+      const recoveredIncomplete = recoverIncompleteFollowUps({
+        scope: deliveryScope, deliveryOutbox, followUpQueue, runnerRpc,
+        deliver: (record, outcome) => deliverIncomplete(outcome, {
+          taskJournal: recoveryJournal(record), receiveId: record.receiveId,
+        }),
+      })
+      void recoveredIncomplete.then(() => runRecoveryCycle(recoveredBackgroundOrphans))
         .then(async (plan) => {
           for (const action of plan.actions) {
             if (action.type !== 'orphaned_compute' || !action.chatId) continue
@@ -5293,7 +5395,7 @@ async function startApp(cred, ctx, shared) {
           health.lastErrorAt = Date.now()
           log('recovery planner fail', String(err?.message || err).slice(0, 160))
         })
-      void replayPendingFollowUps().catch((err) => {
+      void recoveredIncomplete.then(() => replayPendingFollowUps()).catch((err) => {
         health.lastError = 'follow-up recovery failed'
         health.lastErrorAt = Date.now()
         log('follow-up recovery fail', String(err?.message || err).slice(0, 160))

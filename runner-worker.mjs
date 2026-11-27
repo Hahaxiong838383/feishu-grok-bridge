@@ -9,6 +9,7 @@ import { createLiveSessionTracker, createArchiveHelpers } from './lib/grok-sessi
 import { createKimiRunner } from './lib/kimi-runner.mjs'
 import { createOmpRunner } from './lib/omp-runner.mjs'
 import { createRunnerAdapter } from './lib/runner-adapter.mjs'
+import { createSegmentedDocumentRoute } from './lib/segmented-document-route.mjs'
 import { createRunnerRpcWorker } from './lib/runner-rpc.mjs'
 import { createRunnerWorkerServer } from './lib/runner-worker-ipc.mjs'
 import { isOmpEngine } from './lib/sandbox.mjs'
@@ -101,11 +102,16 @@ async function createAppExecutor(config = {}) {
           sandbox,
           syncCredentials,
         })
-  const adapter = createRunnerAdapter({ engine, runner, sandbox, sessionRuntime, log })
+  const documentRoute = createSegmentedDocumentRoute({
+    config, syncCredentials,
+    file: process.env.H_SQLITE_STATE_FILE || path.join(ROOT, 'workspace', '.state', 'h-state.v1.sqlite'),
+  })
+  const adapter = createRunnerAdapter({ engine, runner: documentRoute.wrapRunner(runner), sandbox, sessionRuntime, log })
   const worker = createRunnerRpcWorker({ adapter, defaultOptions: { sessionRuntime, mapStore } })
   return {
-    execute: worker.execute,
+    execute: (method, args) => documentRoute.execute(worker.execute, method, args),
     dispose: async () => {
+      documentRoute.stop()
       for (const key of sessionRuntime.listKeys()) sessionRuntime.stop(key)
     },
   }

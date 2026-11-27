@@ -4,7 +4,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { createDeliveryOutbox } from '../lib/delivery-outbox.mjs'
-import { createTaskSessionLog } from '../lib/task-session-log.mjs'
+import { createTaskSessionLog, TASK_TERMINAL_EVENT_TYPES } from '../lib/task-session-log.mjs'
 
 const ref = (value) => crypto.createHash('sha256').update(String(value || '')).digest('hex').slice(0, 12)
 const validDate = (value) => {
@@ -52,7 +52,7 @@ export async function verifyB3({
   const yielded = taskEvents.find((event) => event.type === 'background_yielded')
   const deliveryStarted = taskEvents.find((event) => event.type === 'delivery_started' && event.payload?.kind === 'success')
   const deliveryAcked = taskEvents.find((event) => event.type === 'delivery_acked' && event.payload?.deliveryId === deliveryStarted?.payload?.deliveryId)
-  const terminalEvents = taskEvents.filter((event) => ['task_completed', 'task_failed', 'task_cancelled'].includes(event.type))
+  const terminalEvents = taskEvents.filter((event) => TASK_TERMINAL_EVENT_TYPES.has(event.type))
   const completed = terminalEvents.find((event) => event.type === 'task_completed')
   const appId = await appIdForUid(usersFile, normalizedUid)
   const scope = `${appId}:${normalizedUid}`
