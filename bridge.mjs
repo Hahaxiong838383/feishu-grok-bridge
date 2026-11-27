@@ -171,6 +171,7 @@ import { DOCUMENT_PROMPT, documentInventoryEligible, documentRequestFromInbound 
 import { estimateRunnerRpcTimeoutMs } from './lib/runner-timeout.mjs'
 import { createOrphanRecoveryCoordinator } from './lib/orphan-recovery-coordinator.mjs'
 import { classifyFollowUp, createDurableFollowUpQueue } from './lib/durable-follow-up.mjs'
+import { isQuoteSession, quotePilotEnabled, resolveDmQuote } from './lib/dm-quote-task.mjs'
 import { createSqliteEventStore } from './lib/sqlite-event-store.mjs'
 import { readSqliteMaintenanceStatus } from './lib/sqlite-maintenance.mjs'
 import { createNativeKimiShadow } from './lib/kimi-native-shadow.mjs'
@@ -1169,6 +1170,7 @@ async function startApp(cred, ctx, shared) {
           }
         },
         rerun: async ({ replayRecord, rpcRecord, identity }) => {
+          if (isQuoteSession(replayRecord?.sessionKey)) return { ok: false, code: 'REPLAY_UNAVAILABLE', message: '请在原私聊重新引用原任务；不能无上下文重跑。' }
           if (!replayRecord?.prompt || !replayRecord?.receiveId) {
             return { ok: false, code: 'REPLAY_UNAVAILABLE', message: '缺少私有任务重放胶囊' }
           }
@@ -1345,6 +1347,7 @@ async function startApp(cred, ctx, shared) {
       await followUpQueue.markApplied(deliveryScope, record.requestId, record.taskId)
       const started = Date.now()
       try {
+        if (isQuoteSession(record.sessionKey)) throw new Error('未恢复引用上下文；请在原私聊回复原结果，未自动执行。')
         const taskMode = classifyMode(record.prompt, { hasMedia: false })
         const reply = await runTask(record.prompt, {
           runnerTaskId: record.taskId,
@@ -3661,12 +3664,32 @@ async function startApp(cred, ctx, shared) {
         }
 
         const parsed = parseInboundContent(message)
+        const quotePilot = quotePilotEnabled(ctx, cred.appId)
+        const quote = quotePilot && await resolveDmQuote({
+          enabled: true, message, senderType, senderOpenId, boundOpenId: cred.openId, appId: cred.appId,
+          instruction: parsed.text,
+          getMessage: async parent => (await client.im.message.get({ path: { message_id: parent } })).data?.items?.[0],
+          deliveries: () => deliveryOutbox.list(deliveryScope, { statuses: ['acked'] }),
+          getRequest: taskId => followUpQueue.getRequest(deliveryScope, taskId),
+        })
+        if (quote?.stop) {
+          await sendText(client, chatId, quote.stop)
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
+        const documentText = quote?.resumeReference ? '/继续分段 ' + quote.resumeReference : quote ? '' : parsed.text
         const segmentedDocument = documentRequestFromInbound({
-          text: parsed.text, msgType: senderType === 'user' ? message?.message_type || message?.msg_type : null,
+          text: documentText, msgType: senderType === 'user' ? message?.message_type || message?.msg_type : null,
           chatType, chatId, messageId, senderOpenId,
           eligible: !!cred.openId && cred.openId === senderOpenId && sandbox?.runtime === 'bwrap' && documentInventoryEligible(ctx),
         })
-        let text = segmentedDocument ? DOCUMENT_PROMPT : parsed.text
+        if (quote?.resumeReference && segmentedDocument?.kind !== 'resume-document-v1') {
+          await sendText(client, chatId, '当前不能核对分段续跑资格；未启动普通任务。')
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
+        const routeText = quote ? '处理本次引用回复' : ''
+        let text = segmentedDocument ? DOCUMENT_PROMPT : routeText || parsed.text
         const resources = parsed.resources
 
         if (!hasTaskPayload(message)) {
@@ -3806,7 +3829,7 @@ async function startApp(cred, ctx, shared) {
         })
         const stickyEntry = ctx.roleEnabled ? await roleSticky.get(rKey) : null
         // 角色解析用纯文本（去掉媒体块），避免附件说明干扰
-        const textOnlyRaw = segmentedDocument ? DOCUMENT_PROMPT : extractText(message)
+        const textOnlyRaw = segmentedDocument ? DOCUMENT_PROMPT : routeText || extractText(message)
           .replace(/@_user_\d+/g, '')
           .replace(/^(?:\/grok|@grok|grok[:：]\s*)/i, '')
           .trim()
@@ -3939,7 +3962,7 @@ async function startApp(cred, ctx, shared) {
           return 'ok'
         }
 
-        const sessionKey = stickyMapKey({
+        const dmKey = stickyMapKey({
           chatType: chatType || 'p2p',
           chatId,
           openId: senderOpenId,
@@ -3949,6 +3972,7 @@ async function startApp(cred, ctx, shared) {
           groupSessionsPerUser: groupSessionsPerUser(),
           groupSessionScope: groupSessionScope(),
         })
+        const sessionKey = quote ? dmKey + ':quote:' + quote.sessionSuffix : dmKey
 
         if (resolved.isStop && resolved.stopHandle) {
           // F5：「停 #ab12」——按句柄精确停后台任务，不碰当前会话的前台任务
@@ -4146,6 +4170,7 @@ async function startApp(cred, ctx, shared) {
           )
         }
 
+        if (quote && !segmentedDocument) body = parsed.text.trim()
         const hasMedia = resources.length > 0 || (mediaResult.files || []).length > 0
         const modeHint = classifyMode(body, { hasMedia })
         log(
@@ -4206,7 +4231,7 @@ async function startApp(cred, ctx, shared) {
               const taskMode = classifyMode(mergedBody, { hasMedia: taskHasMedia })
               const activeRunner = runnerAdapter.active(sessionKey)
               const backgroundRunner = bgTasks.listByChat(taskChatId).running.at(-1) || null
-              const followUpIntent = classifyFollowUp(mergedBody, {
+              const followUpIntent = quote ? { kind: quote.taskId ? 'follow_up' : 'new_task', parentTaskId: quote.taskId } : classifyFollowUp(mergedBody, {
                 activeTaskId: activeRunner?.taskId || '',
                 backgroundTaskId: backgroundRunner?.taskId || '',
               })
@@ -4223,6 +4248,8 @@ async function startApp(cred, ctx, shared) {
               await followUpQueue.enqueue(deliveryScope, {
                 requestId: taskJournal.taskId,
                 taskId: taskJournal.taskId,
+                ...(quotePilot && ['document-v1','resume-document-v1'].includes(meta.segmentedDocument?.kind)
+                  ? { documentReference: meta.segmentedDocument.reference || meta.segmentedDocument.messageId } : {}),
                 parentTaskId: followUpIntent.parentTaskId,
                 kind: followUpIntent.kind,
                 prompt: mergedBody,
@@ -4377,9 +4404,10 @@ async function startApp(cred, ctx, shared) {
                       cwd: taskCwd,
                       mapStore,
                       // F5.3：把主跑的半成品带上衔接，别让引擎从零重做
-                      historyText: mainRunPartial
+                      historyText: [quote?.history, mainRunPartial
                         ? `（权限已补齐，这是上一轮未完成的输出片段，请衔接推进）\n${mainRunPartial.slice(-3000)}`
-                        : '',
+                        : ''].filter(Boolean).join('\n'),
+                      ...(quote ? { replayable: false } : {}),
                       sessionRuntime,
                       role: taskRole,
                       hasMedia: taskHasMedia,
@@ -4503,6 +4531,7 @@ async function startApp(cred, ctx, shared) {
                   // 2026-08-11 活人感改版：任务在前，cwd/模式/session 等技术元数据
                   // 压成尾部小注（诊断仍用得上，别再当正文怼给用户）。
                   const startBody = [
+                    quote?.label,
                     '**接到，这就干：**',
                     taskPreview,
                     batch.texts.length > 1 ? `（你连发的 ${batch.texts.length} 条我合并成一件事了）` : '',
@@ -4540,6 +4569,7 @@ async function startApp(cred, ctx, shared) {
 
                   const prepP = (async () => {
                     await ensureWorkspaceScaffold(taskCwd)
+                    if (quote) return quote.history
                     // short 模式默认不注 history，减 prompt 体积与磁盘 IO
                     const injectHist =
                       taskMode.mode !== 'short' ||
@@ -4586,7 +4616,7 @@ async function startApp(cred, ctx, shared) {
                   // 用租户自己的 ai-memory 检索 top-k 拼成「相关记忆」块，随 runOptions 送到
                   // Runner，在历史块之后、当前任务之前注入。只对沙箱租户、私聊；超时/异常
                   // 一律跳过（recallForTask 永不抛），任务主链不等它出错。
-                  const recall = await recallForTask({
+                  const recall = quote ? { items: 0, text: '', reason: 'quoted-task' } : await recallForTask({
                     uid: ctx.uid,
                     kind: ctx.kind,
                     chatType: meta.chatType || chatType,
@@ -4598,6 +4628,7 @@ async function startApp(cred, ctx, shared) {
                   memoryGauge.recall(recall)
 
                   const runOptions = {
+                    ...(quote ? { replayable: false } : {}),
                     ...(meta.segmentedDocument ? { segmentedDocument: meta.segmentedDocument, senderOpenId: taskOpenId, replayable: false } : {}),
                     runnerTaskId: taskJournal.taskId,
                     sessionKey,
