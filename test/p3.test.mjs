@@ -8,6 +8,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { Readable } from 'node:stream'
 
 import {
   buildStatusCard,
@@ -24,7 +25,9 @@ import {
 import {
   downloadInboundMedia,
   formatMediaPrompt,
+  prepareInboundAttachments,
 } from '../lib/media-inbound.mjs'
+import { toSandboxPath } from '../lib/sandbox.mjs'
 import {
   buildHealthSnapshot,
   createHealthState,
@@ -142,6 +145,71 @@ async function testMediaPrompt() {
   }
 }
 
+async function testAttachmentBatch() {
+  const parse = (type, value) => parseInboundContent({ message_type: type, content: JSON.stringify(value) })
+  const file = key => ({ file_key: key, file_name: '同名.md', is_folder: false })
+  const content = [[{ tag: 'text', text: '对比两份附件' }]]
+  const post = { content, content_v2: content, files: [file('one'), file('two')] }
+  const parsed = parse('post', post)
+  assert.equal(parsed.text, '对比两份附件')
+  assert.deepEqual(parsed.resources.map(item => item.fileKey), ['one', 'two'])
+  assert.deepEqual(parse('post', { files: post.files }).resources, parsed.resources)
+  assert.equal(parse('post', { content: [], content_v2: [[{ tag: 'md', text: '说明' }]], files: post.files }).text, '说明')
+  ok('rich-text files sibling: caption once, both files even without caption')
+
+  const inline = [[{ tag: 'img', image_key: 'picture' }, { tag: 'media', ...file('video') }, { tag: 'file', ...file('one') }]]
+  const mixed = parse('post', { en_us: { content: inline, content_v2: inline, files: post.files } })
+  assert.deepEqual(mixed.resources.map(item => [item.type, item.fileKey]), [['image','picture'],['file','video'],['file','one'],['file','two']])
+  for (const type of ['file', 'audio', 'media']) assert.equal(parse(type, file('sample')).resources[0].type, 'file')
+  assert.equal(parse('image', { image_key: 'img' }).resources[0].type, 'image')
+  assert.equal(parse('post', { content: [[{ tag: 'a', href: 'https://example.invalid/', text: '链接' }]] }).resources.length, 0)
+  ok('inline + files + v2 deduplicate; downloads use correct resource types')
+
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-attachment-batch-'))
+  try {
+    const cwd = path.join(root, 'workspace')
+    const requests = []
+    const options = { cwd, messageId: 'om_batch', pathForRunner: dest => toSandboxPath({ userRootHost: root, home: '/home/agent' }, dest),
+      client: { im: { messageResource: { get: async req => {
+        requests.push([req.path.message_id, req.path.file_key, req.params.type])
+        return { getReadableStream: () => Readable.from([Buffer.from(req.path.file_key)]) }
+      } } } } }
+    const result = await prepareInboundAttachments(parsed, options)
+    assert.equal(result.blockedReason, undefined)
+    assert.deepEqual(requests, [['om_batch','one','file'],['om_batch','two','file']])
+    assert.deepEqual(await Promise.all(result.files.map(item => fs.readFile(item.path,'utf8'))), ['one','two'])
+    const prompt = formatMediaPrompt(result, parsed.text)
+    assert.ok(result.files.every(item => prompt.includes(item.runnerPath) && item.runnerPath.startsWith('/home/agent/workspace/')))
+    assert.ok(!prompt.includes(root))
+    for (const [msgType, part, type] of [['image', { image_key: 'picture' }, 'image'], ['audio', file('audio'), 'file'], ['media', { ...file('video'), image_key: 'poster' }, 'file'], ['file', file('doc'), 'file']]) {
+      const before = requests.length
+      const single = await prepareInboundAttachments(parse(msgType, part), { ...options, messageId: 'om_' + msgType })
+      assert.equal(single.files.length, 1)
+      const key = part.file_key || part.image_key
+      assert.deepEqual(requests.slice(before), [['om_' + msgType, key, type]])
+      assert.equal(await fs.readFile(single.files[0].path, 'utf8'), key)
+    }
+    ok('official SDK streams → distinct files → both sandbox paths in prompt')
+
+    const fail = await prepareInboundAttachments(parsed, { ...options, messageId: 'om_partial', maxBytes: 3,
+      client: { im: { messageResource: { get: async req => ({ getReadableStream: () =>
+        Readable.from(req.path.file_key === 'one' ? [Buffer.from('ok')] : [Buffer.from('ab'),Buffer.from('cd')]) }) } } } })
+    assert.match(fail.blockedReason,/1\/2.*exceeds MEDIA_MAX_BYTES/)
+    assert.deepEqual(fail.files, [])
+    const files = await fs.readdir(path.join(path.dirname(path.dirname(result.files[0].path)), 'om_partial'))
+    assert.deepEqual(files,['01-同名.md'])
+    let attempts = 0
+    for (const bad of [parse('post', { ...post, files: [file('ok'), { is_folder: true }] }), parse('file',{}), parse('merge_forward',{}), parse('sticker',{})]) {
+      const rejected = await prepareInboundAttachments(bad, { ...options, client: { request: () => attempts++ } })
+      assert.match(rejected.blockedReason,/未执行/)
+    }
+    assert.equal(attempts,0)
+    ok('partial download never dispatches; oversized file removed; unsupported attachments never fetched')
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+}
+
 async function testHealth() {
   console.log('health-server')
   const health = createHealthState({ connected: true, appId: 'cli_x', botOpenId: 'ou_b' })
@@ -211,6 +279,7 @@ async function main() {
   await testCard()
   await testMessageParse()
   await testMediaPrompt()
+  await testAttachmentBatch()
   await testHealth()
   await testClassifyMediaMode()
   console.log(`\nAll ${n} P3 checks passed.`)

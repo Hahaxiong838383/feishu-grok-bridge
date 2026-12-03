@@ -72,6 +72,7 @@ import {
   resolveSandboxSpec,
   buildBwrapArgs,
   buildSandboxEnv,
+  toSandboxPath,
 } from './lib/sandbox.mjs'
 import { auditLogPathFor, auditedDomains, createLarkAudit } from './lib/lark-audit.mjs'
 import { resolveLarkFactLine } from './lib/delivery-claim-gate.mjs'
@@ -91,12 +92,11 @@ import {
   mergeDebouncedTexts,
 } from './lib/inbound-debounce.mjs'
 import {
-  downloadInboundMedia,
+  prepareInboundAttachments,
   formatMediaPrompt,
 } from './lib/media-inbound.mjs'
 import {
   extractText,
-  hasTaskPayload,
   mentionsBot,
   parseInboundContent,
 } from './lib/message-parse.mjs'
@@ -3692,37 +3692,24 @@ async function startApp(cred, ctx, shared) {
         let text = segmentedDocument ? DOCUMENT_PROMPT : routeText || parsed.text
         const resources = parsed.resources
 
-        if (!hasTaskPayload(message)) {
+        if (chatType === 'group' && !/^(?:\/grok|@grok|grok[:：]\s*|\/cwd\b)/i.test(text) && !mentionsBot(message, botOpenId)) {
+          log('group skip (no bot mention)', chatId)
+          await dedupe.commit(messageId)
+          return 'ok'
+        }
+        const mediaResult = await prepareInboundAttachments(parsed, {
+          client, messageId, cwd: defaultCwd, log, pathForRunner: file => toSandboxPath(sandbox, file),
+        })
+        if (mediaResult.blockedReason || (!parsed.text.trim() && !mediaResult.files.length)) {
           if (chatId) {
             await sendText(
               client,
               chatId,
-              '暂只支持文本 / 图片 / 文件消息。',
+              mediaResult.blockedReason || '暂只支持文本 / 图片 / 文件消息。',
             ).catch(() => {})
           }
           await dedupe.commit(messageId)
           return 'ok'
-        }
-
-        // download media early so path can be part of body
-        let mediaResult = { files: [], errors: [] }
-        if (resources.length > 0 && messageId) {
-          mediaResult = await downloadInboundMedia({
-            client,
-            messageId,
-            resources,
-            cwd: defaultCwd,
-            log,
-          })
-          if (!mediaResult.files.length && !text) {
-            await sendText(
-              client,
-              chatId,
-              `附件下载失败：${(mediaResult.errors || []).join('; ') || 'unknown'}`,
-            ).catch(() => {})
-            await dedupe.commit(messageId)
-            return 'ok'
-          }
         }
 
         // if media-only, synthesize a short task text
@@ -3731,22 +3718,6 @@ async function startApp(cred, ctx, shared) {
         }
 
         const bodyWithMedia = formatMediaPrompt(mediaResult, text)
-
-        if (chatType === 'group') {
-          const forced = /^(?:\/grok|@grok|grok[:：]\s*|\/cwd\b)/i.test(text)
-          const mentioned = mentionsBot(message, botOpenId)
-          // media in group still needs mention unless forced
-          if (!mentioned && !forced && resources.length === 0) {
-            log('group skip (no bot mention)', chatId)
-            await dedupe.commit(messageId)
-            return 'ok'
-          }
-          if (!mentioned && !forced && resources.length > 0) {
-            log('group skip media without mention', chatId)
-            await dedupe.commit(messageId)
-            return 'ok'
-          }
-        }
 
         const cleaned = bodyWithMedia
           .replace(/@_user_\d+/g, '')
