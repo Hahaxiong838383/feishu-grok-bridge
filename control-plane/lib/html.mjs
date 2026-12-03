@@ -4497,6 +4497,9 @@ ${shellPane('overview', {
     ${Object.values(PROVIDERS)
       .map((p) => providerRow(p.id, p.label, (extras.subs && extras.subs[p.id]) || user[p.id], p.desc))
       .join('\n    ')}
+    ${extras.agyLoginReachable === true ? `<div class="row" data-provider="antigravity">
+      <div><b>Google Antigravity</b><div class="tiny">在本人的独立页面授权，不改变当前助手引擎。</div></div>
+      <a class="btn sm" href="/antigravity/personal-login" target="_blank" rel="noopener noreferrer">本人 Google 授权</a></div>` : ''}
     ${(() => {
       // v1.48.0 · grok 的第二种绑定：自定义接口地址（URL + API key）。
       // 灰度关着时**整段不渲染**——给没开放的用户看见一个点了会 403 的入口，

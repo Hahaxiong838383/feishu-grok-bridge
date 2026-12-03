@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import net from 'node:net'
+import { once } from 'node:events'
+import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { lstat, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createSessions } from '../lib/session.mjs'
+import { startLoginApplications } from './fixtures/antigravity-handoff.mjs'
+
+test('正式绑定入口：两个租户分别进入自己的 HTTPS 应用，未登记、身份失效与未就绪均不跳转', {timeout:30000}, async () => {
+  for (const file of ['/srv/h-control/.env',new URL('../.env',import.meta.url)]) {
+    await assert.rejects(lstat(file), {code:'ENOENT'}, '必须在屏蔽真实控制面配置的隔离目录运行')
+  }
+  const scratch = await mkdtemp(path.join(tmpdir(), 'h-portal-release-'))
+  let apps, child
+  try {
+    const ids = ['u-fixture-one','u-fixture-two','u-fixture-unenrolled']
+    const users = Object.fromEntries(ids.map((uid, index) => [
+      uid, {uid, active:true, name:'同名', engine:'xai', appId:'cli_fixture'+index},
+    ]))
+    await writeFile(path.join(scratch, 'users.json'), JSON.stringify({users}))
+    apps = await startLoginApplications(scratch, Object.fromEntries(ids.slice(0,2).map(uid => [
+      uid, 'agent:'+uid+':'+users[uid].appId,
+    ])))
+    const real = new URL('../lib/antigravity-login-handoff.mjs', import.meta.url).href
+    const fixture = pathToFileURL(path.join(scratch, 'receipt.mjs')).href
+    await writeFile(fileURLToPath(fixture), `
+      import {readFile} from 'node:fs/promises'
+      import {join} from 'node:path'
+      import {createLoginHandoff as real} from ${JSON.stringify(real)}
+      export const createLoginHandoff=(rows,base)=>real(rows,base,async seat=>JSON.parse(await readFile(join(${JSON.stringify(scratch)},seat+'.json'),'utf8')))
+    `)
+    const hook = path.join(scratch,'resolve.mjs')
+    await writeFile(hook,`export function resolve(s,c,next){
+      if(s==='qrcode')return {url:'data:text/javascript,export default {}',shortCircuit:true}
+      if(s==='./lib/antigravity-login-handoff.mjs' && c.parentURL.endsWith('/server.mjs'))return {url:${JSON.stringify(fixture)},shortCircuit:true}
+      return next(s,c)
+    }`)
+    const loader = path.join(scratch,'loader.mjs')
+    await writeFile(loader,`import {register} from 'node:module';register(${JSON.stringify(pathToFileURL(hook).href)})`)
+    const portProbe = net.createServer()
+    await new Promise((resolve,reject) => portProbe.once('error',reject).listen(0,'127.0.0.1',resolve))
+    const port = portProbe.address().port
+    await new Promise(resolve => portProbe.close(resolve))
+    const base = 'http://127.0.0.1:'+port
+    const secret = () => randomBytes(32).toString('base64url')
+    const sessionSecret = secret()
+    const admissionToken = secret()
+    const appPath = fileURLToPath(new URL('../server.mjs', import.meta.url))
+    child = spawn(process.execPath,['--import',loader,appPath],{cwd:scratch,stdio:'ignore',env:{
+      HOME:scratch, PATH:path.dirname(process.execPath), HOST:'127.0.0.1',PORT:String(port),BASE_URL:base,
+      DATA_DIR:scratch, VAULT_KEY_FILE:path.join(scratch,'vault'), SERVICE_TOKEN:secret(), ADMIN_PASSWORD:secret(),
+      SESSION_SECRET:sessionSecret, H_AGY_ADMISSION_TOKEN:admissionToken,
+      H_AGY_LOGIN_SEATS:JSON.stringify(ids.slice(0,2).map(uid=>({site:'dev198',owner:'agent:'+uid,seat:uid,appId:users[uid].appId}))),
+      H_AGY_LOGIN_APPLICATIONS:JSON.stringify(apps.registrations),
+    }})
+    const sessions = createSessions({secret:sessionSecret,baseUrl:base})
+    const request = (route,uid,headers={}) => fetch(base+route,{redirect:'manual',
+      headers:{...(uid?{Cookie:sessions.issueCookie(uid).split(';')[0]}:{}),...headers},signal:AbortSignal.timeout(2500)})
+    let ready = false
+    for (let attempt=0; attempt<75 && child.exitCode===null; attempt++) {
+      try { if ((await request('/healthz')).ok) {ready=true;break} } catch {}
+      await delay(80)
+    }
+    assert.ok(ready,'isolated control plane did not start')
+    const entry='/antigravity/personal-login'
+    const row='data-provider="antigravity"'
+    const auth={Authorization:'Bearer '+admissionToken}
+    for (const [index,uid] of ids.slice(0,2).entries()) {
+      const other=ids[1-index]
+      const admission='/internal/antigravity/seat-admission/'+uid
+      assert.equal((await request(admission,uid)).status,404)
+      assert.equal((await request(admission,null,auth)).status,401)
+      assert.equal((await request(admission,other,auth)).status,403)
+      const admitted=await request(admission,uid,auth)
+      assert.equal(admitted.status,204)
+      assert.equal(admitted.headers.get('x-h-agy-group'),'h-agy:'+uid)
+      assert.equal((await request(entry,uid)).status,503)
+      assert.ok(!(await (await request('/dashboard',uid)).text()).includes(row))
+      await apps.attest(uid)
+      const html=await (await request('/dashboard',uid)).text()
+      assert.ok(html.indexOf(row)>html.indexOf('订阅绑定') && html.indexOf(row)<html.indexOf(' 对话引擎</div>'))
+      assert.ok(html.slice(html.indexOf(row),html.indexOf(row)+800).includes('href="'+entry+'"'))
+      const redirect=await request(entry,uid)
+      assert.equal(redirect.status,303)
+      assert.equal(redirect.headers.get('referrer-policy'),'no-referrer')
+      const destination=redirect.headers.get('location')
+      assert.equal(destination,apps.registrations[index].url)
+      assert.equal(await apps.get(destination,uid),200)
+      assert.equal(await apps.get(destination,other),403)
+      assert.equal(await apps.get(destination,null),401)
+      await apps.attest(uid,{checkedAt:Date.now()-301000})
+      assert.equal((await request(entry,uid)).status,503)
+    }
+    for (const uid of [null,ids[2]]) {
+      const denied=await request(entry,uid)
+      assert.equal(denied.status,403)
+      assert.equal(denied.headers.get('location'),null)
+    }
+  } finally {
+    if (child?.pid && child.exitCode===null && child.signalCode===null) {
+      const closed=once(child,'exit')
+      child.kill('SIGTERM')
+      const timer=setTimeout(()=>child.kill('SIGKILL'),2000)
+      try { await closed } finally { clearTimeout(timer) }
+    }
+    if (apps) await apps.close()
+    await rm(scratch,{recursive:true,force:true})
+  }
+})

@@ -46,6 +46,8 @@ import {
   scopeImportHelperPage,
 } from './lib/html.mjs'
 import { createScopeImportStore } from './lib/scope-import-store.mjs'
+import { createAgyLoginSeats } from './lib/antigravity-login-seats.mjs'
+import { createLoginHandoff } from './lib/antigravity-login-handoff.mjs'
 import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
 import {
   diffModelIds,
@@ -568,6 +570,9 @@ async function main() {
     log('person-subs migration error', String(err.message || err).slice(0, 160))
   }
   const sessions = createSessions({ secret: SESSION_SECRET, baseUrl: BASE_URL })
+  const loginSeatFor = createAgyLoginSeats(store, process.env.H_AGY_LOGIN_SEATS, process.env.H_AGY_LOGIN_UIDS, log)
+  const lookupLoginApp = createLoginHandoff(process.env.H_AGY_LOGIN_APPLICATIONS, BASE_URL)
+  const agyAdmissionToken = process.env.H_AGY_ADMISSION_TOKEN || ''
   const flows = createFlows({ vault, store, log })
 
   // 注册流（公网自助建 Bot）。需 FEISHU_CREDENTIAL_SECRET（与 dev198 同值）加密
@@ -1020,6 +1025,36 @@ async function main() {
     const url = new URL(req.url, `http://${req.headers.host || 'local'}`)
     const p = url.pathname
     try {
+      if (p.startsWith('/internal/antigravity/seat-admission/')) {
+        res.setHeader('Cache-Control','no-store')
+        if (!/^[A-Za-z0-9_-]{43,128}$/.test(agyAdmissionToken) || agyAdmissionToken === SERVICE_TOKEN ||
+            !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
+            !bearerOk(req,agyAdmissionToken)) return json(res,404,{ok:false})
+        if (req.method !== 'GET' || req.url !== p) return json(res,403,{ok:false})
+        const user = store.get(sessions.verifyCookie(req.headers.cookie))
+        if (!user) return json(res,401,{ok:false})
+        const seat = loginSeatFor(user)
+        if (!seat || p !== '/internal/antigravity/seat-admission/' + seat) return json(res,403,{ok:false})
+        const owner = user.personId ? 'person:' + user.personId : 'agent:' + user.uid + ':' + user.appId
+        const subject = crypto.createHash('sha256').update('h-agy-admission:v1:' + owner).digest('hex')
+        res.writeHead(204, {'X-H-Agy-Subject':subject+'@h-identity.invalid','X-H-Agy-Group':'h-agy:'+seat})
+        return res.end()
+      }
+      if (p==='/antigravity/personal-login') {
+        res.setHeader('Cache-Control','no-store')
+        res.setHeader('Referrer-Policy','no-referrer')
+        const pilot=store.get(sessions.verifyCookie(req.headers.cookie))
+        const seat = loginSeatFor(pilot)
+        if (req.method!=='GET' || req.url!==p || !seat) return json(res,403,{ok:false})
+        const owner = pilot.personId
+        const appId = pilot.appId
+        const destination = await lookupLoginApp(pilot, seat)
+        if (!destination) return json(res,503,{ok:false,error:'本人的独立授权页面尚未就绪；没有发起 Google 授权。'})
+        const current = store.get(sessions.verifyCookie(req.headers.cookie))
+        if (loginSeatFor(current)!==seat || current.personId!==owner || current.appId!==appId) return json(res,403,{ok:false})
+        res.writeHead(303,{Location:destination})
+        return res.end()
+      }
       // ── public ────────────────────────────────────────────
       if (req.method === 'GET' && p === '/healthz') {
         const release = await releaseProvenance.inspect()
@@ -3113,6 +3148,7 @@ async function main() {
             agents,
             subs,
             schedules: store.listSchedules(uid),
+            agyLoginReachable: Boolean(await lookupLoginApp(user, loginSeatFor(user))),
             // P0b：grok 模型选择器数据（current=用户选择，available=Bot 上报）
             grokModel: {
               current: user.grokModel || '',
