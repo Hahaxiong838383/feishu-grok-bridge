@@ -3,7 +3,7 @@ import test from 'node:test'
 import net from 'node:net'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { lstat, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -11,6 +11,37 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { createSessions } from '../lib/session.mjs'
 import { startLoginApplications } from './fixtures/antigravity-handoff.mjs'
+import { createLoginHandoff, handoffAudience } from '../lib/antigravity-login-handoff.mjs'
+
+test('独立入口只接受规范的 HTTPS 443 或固定 8443；不能靠端口分隔不同租户', async () => {
+  const base = 'https://h.example.test'
+  const site = 'dev198'
+  const seat = 'u-fixture'
+  const user = {uid:seat, appId:'cli_fixture'}
+  const target = 'https://seat.example.test:8443/login'
+  const keys = generateKeyPairSync('ed25519')
+  const pem = pair => pair.publicKey.export({type:'spki', format:'pem'})
+  const record = {seat, url:target, publicKey:pem(keys)}
+  let reads = 0
+  const check = async (rows, proofUrl = target) => createLoginHandoff(JSON.stringify(rows), base, async () => {
+    reads++
+    const payload = JSON.stringify({aud:handoffAudience, owner:'agent:'+seat+':'+user.appId, seat, site,
+      url:proofUrl, checkedAt:Date.now(), ownerStatus:200, anonymousStatus:401, foreignStatus:403})
+    return {payload, signature:sign(null,Buffer.from(payload),keys.privateKey).toString('base64url')}
+  })(user,seat)
+  assert.equal(await check([record]),target)
+  assert.equal(await check([record],'https://seat.example.test/login'),null,'443 proof must not enable 8443')
+  const validReads = reads
+  for (const url of ['http://seat.example.test:8443/login','https://seat.example.test:9443/login',
+    'https://seat.example.test:08443/login','https://seat.example.test:443/login','https://h.example.test:8443/login',
+    'https://sub.h.example.test:8443/login','https://user@seat.example.test:8443/login',target+'?next=/',
+    target+'#fragment','https://127.0.0.1:8443/login']) {
+    assert.equal(await check([{...record,url}],url),null,url)
+  }
+  assert.equal(await check([record,{seat:'u-other',url:'https://seat.example.test/login',
+    publicKey:pem(generateKeyPairSync('ed25519'))}]),null)
+  assert.equal(reads,validReads,'invalid registrations must not open the receipt store')
+})
 
 test('正式绑定入口：两个租户分别进入自己的 HTTPS 应用，未登记、身份失效与未就绪均不跳转', {timeout:30000}, async () => {
   for (const file of ['/srv/h-control/.env',new URL('../.env',import.meta.url)]) {
@@ -91,6 +122,7 @@ test('正式绑定入口：两个租户分别进入自己的 HTTPS 应用，未�
       assert.equal(redirect.headers.get('referrer-policy'),'no-referrer')
       const destination=redirect.headers.get('location')
       assert.equal(destination,apps.registrations[index].url)
+      assert.equal(new URL(destination).port,index===0?'8443':'')
       assert.equal(await apps.get(destination,uid),200)
       assert.equal(await apps.get(destination,other),403)
       assert.equal(await apps.get(destination,null),401)
