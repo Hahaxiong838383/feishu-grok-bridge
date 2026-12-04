@@ -35,13 +35,14 @@ export function createLoginHandoff(registrations, controlOrigin, readReceipt = r
       const { seat, url, publicKey } = row
       const target = new URL(url)
       const host = target.hostname
+      const authority = target.port === '8443' ? host + ':8443' : host
       const key = createPublicKey(publicKey)
       const keyId = key.export({ format: 'der', type: 'spki' }).toString('base64')
       if (!validAgyTenantId(seat) || seats.has(seat) || hosts.has(host) || keyIds.has(keyId) ||
           key.asymmetricKeyType !== 'ed25519' || !publicKey.startsWith('-----BEGIN PUBLIC KEY-----') ||
           host === controlHost || host.endsWith('.' + controlHost) || controlHost.endsWith('.' + host) ||
           !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host) ||
-          /\.(?:localhost|local|internal)$/.test(host) || !entryPaths.some(entry => url === 'https://' + host + entry)) throw new Error()
+          /\.(?:localhost|local|internal)$/.test(host) || !entryPaths.some(entry => url === 'https://' + authority + entry)) throw new Error()
       seats.set(seat, { url, key })
       hosts.add(host)
       keyIds.add(keyId)

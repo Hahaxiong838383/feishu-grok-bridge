@@ -11,7 +11,8 @@ export async function startLoginApplications(dir, owners) {
     const hostname = 'app-' + index + '.example.test'
     const keys = generateKeyPairSync('ed25519')
     const entry = index === 0 ? '/settings/agents?agent=antigravity' : '/login'
-    return { seat, hostname, entry, url: 'https://' + hostname + entry, keys, session: randomUUID() }
+    const authority = index === 0 ? hostname + ':8443' : hostname
+    return { seat, hostname, authority, entry, url: 'https://' + authority + entry, keys, session: randomUUID() }
   })
   const keyFile = path.join(dir, 'fixture-tls.key')
   const certFile = path.join(dir, 'fixture-tls.crt')
@@ -20,7 +21,7 @@ export async function startLoginApplications(dir, owners) {
     '-keyout', keyFile, '-out', certFile], { stdio: 'pipe' })
   const cert = await readFile(certFile)
   const app = https.createServer({key:await readFile(keyFile),cert}, (req, res) => {
-    const record = records.find(entry => entry.hostname === req.headers.host && entry.hostname === req.socket.servername)
+    const record = records.find(entry => entry.authority === req.headers.host && entry.hostname === req.socket.servername)
     if (!record || req.url !== record.entry) return res.writeHead(404).end()
     const cookie = req.headers.cookie
     res.writeHead(!cookie ? 401 : cookie === 'fixture_session=' + record.session ? 200 : 403).end()
