@@ -1,0 +1,24 @@
+--- a/nginx.conf
++++ b/nginx.conf
+@@ -26,7 +26,7 @@
+         default 0;
+         "~^GET:/settings/agents[?]agent=antigravity$" 1;
+         "~^GET:/_next/static/(?:[A-Za-z0-9_@()-][A-Za-z0-9_@().-]*/)*[A-Za-z0-9_@()-][A-Za-z0-9_@().-]*[.](?:js|css|woff2?|ttf|svg|png)$" 1;
+-        "~^POST:/api/(?:health|acp_list_agents|acp_antigravity_login_start|acp_antigravity_login_cancel|acp_antigravity_login_finish)$" 1;
++        "~^POST:/api/(?:health|acp_list_agents)$" 1;
+     }
+     map "$request_method:$http_origin:$http_sec_fetch_site" $origin_allowed {
+         default 0;
+@@ -47,6 +47,12 @@
+         add_header Referrer-Policy "no-referrer" always;
+         if ($ssl_server_name != "agy-seat-01.kidshub.cn") { return 421; }
+         if ($http_host != "agy-seat-01.kidshub.cn:8443") { return 421; }
++        # This marker exists only while the native Google login methods are denied.
++        location = /verify-seat {
++            if ($request_uri != "/verify-seat") { return 404; }
++            if ($request_method != GET) { return 405; }
++            return 303 https://agy-seat-01.kidshub.cn:8443/settings/agents?agent=antigravity;
++        }
+         location = /oauth2/start {
+             if ($request_uri != "/oauth2/start") { return 404; }
+             if ($request_method != GET) { return 405; }

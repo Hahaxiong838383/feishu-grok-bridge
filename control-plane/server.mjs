@@ -571,6 +571,9 @@ async function main() {
   }
   const sessions = createSessions({ secret: SESSION_SECRET, baseUrl: BASE_URL })
   const loginSeatFor = createAgyLoginSeats(store, process.env.H_AGY_LOGIN_SEATS, process.env.H_AGY_LOGIN_UIDS, log)
+  // The verification-only edge serves the native settings and blocks Google's login RPCs.
+  const seatVerificationEnabled = process.env.H_AGY_SEAT01_VERIFY === '1'
+  const canVerifySeat = seat => seatVerificationEnabled && seat === 'rayman.chen'
   const lookupLoginApp = createLoginHandoff(process.env.H_AGY_LOGIN_APPLICATIONS, BASE_URL)
   const agyAdmissionToken = process.env.H_AGY_ADMISSION_TOKEN || ''
   const flows = createFlows({ vault, store, log })
@@ -1040,12 +1043,18 @@ async function main() {
         res.writeHead(204, {'X-H-Agy-Subject':subject+'@h-identity.invalid','X-H-Agy-Group':'h-agy:'+seat})
         return res.end()
       }
-      if (p==='/antigravity/personal-login') {
+      if (p==='/antigravity/personal-login' || p==='/antigravity/verify-seat') {
         res.setHeader('Cache-Control','no-store')
         res.setHeader('Referrer-Policy','no-referrer')
         const pilot=store.get(sessions.verifyCookie(req.headers.cookie))
         const seat = loginSeatFor(pilot)
         if (req.method!=='GET' || req.url!==p || !seat) return json(res,403,{ok:false})
+        if (p==='/antigravity/verify-seat') {
+          if (!canVerifySeat(seat)) return json(res,403,{ok:false})
+          res.writeHead(303,{Location:'https://agy-seat-01.kidshub.cn:8443/verify-seat'})
+          return res.end()
+        }
+        if (canVerifySeat(seat)) return json(res,503,{ok:false,error:'当前仅开放本人席位验证。'})
         const owner = pilot.personId
         const appId = pilot.appId
         const destination = await lookupLoginApp(pilot, seat)
@@ -3135,6 +3144,8 @@ async function main() {
         // bound 两种绑定都写 true 分不出是谁的，所以按 vault 合并读取证——
         // 只出布尔，凭据内容绝不进页面。
         const xaiCreds = await readMergedCreds(vault, user).catch(() => null)
+        const loginSeat = loginSeatFor(user)
+        const agyVerifySeat = canVerifySeat(loginSeat)
         return html(
           res,
           200,
@@ -3148,7 +3159,8 @@ async function main() {
             agents,
             subs,
             schedules: store.listSchedules(uid),
-            agyLoginReachable: Boolean(await lookupLoginApp(user, loginSeatFor(user))),
+            agyVerifySeat,
+            agyLoginReachable: !agyVerifySeat && Boolean(await lookupLoginApp(user, loginSeat)),
             // P0b：grok 模型选择器数据（current=用户选择，available=Bot 上报）
             grokModel: {
               current: user.grokModel || '',
