@@ -43,14 +43,16 @@ test('独立入口只接受规范的 HTTPS 443 或固定 8443；不能靠端口�
   assert.equal(reads,validReads,'invalid registrations must not open the receipt store')
 })
 
-test('正式绑定入口：两个租户分别进入自己的 HTTPS 应用，未登记、身份失效与未就绪均不跳转', {timeout:30000}, async () => {
+for (const verifyOnly of [true,false]) test(
+  verifyOnly ? '本人首次验证与 Google 授权分别鉴权' : '正式绑定只将已就绪租户重定向至本人应用',
+  {timeout:30000}, async () => {
   for (const file of ['/srv/h-control/.env',new URL('../.env',import.meta.url)]) {
     await assert.rejects(lstat(file), {code:'ENOENT'}, '必须在屏蔽真实控制面配置的隔离目录运行')
   }
   const scratch = await mkdtemp(path.join(tmpdir(), 'h-portal-release-'))
   let apps, child
   try {
-    const ids = ['u-fixture-one','u-fixture-two','u-fixture-unenrolled']
+    const ids = ['rayman.chen','u-fixture-two','u-fixture-unenrolled']
     const users = Object.fromEntries(ids.map((uid, index) => [
       uid, {uid, active:true, name:'同名', engine:'xai', appId:'cli_fixture'+index},
     ]))
@@ -87,6 +89,7 @@ test('正式绑定入口：两个租户分别进入自己的 HTTPS 应用，未�
       HOME:scratch, PATH:path.dirname(process.execPath), HOST:'127.0.0.1',PORT:String(port),BASE_URL:base,
       DATA_DIR:scratch, VAULT_KEY_FILE:path.join(scratch,'vault'), SERVICE_TOKEN:secret(), ADMIN_PASSWORD:secret(),
       SESSION_SECRET:sessionSecret, H_AGY_ADMISSION_TOKEN:admissionToken,
+      H_AGY_SEAT01_VERIFY: verifyOnly ? '1' : '0',
       H_AGY_LOGIN_SEATS:JSON.stringify(ids.slice(0,2).map(uid=>({site:'dev198',owner:'agent:'+uid,seat:uid,appId:users[uid].appId}))),
       H_AGY_LOGIN_APPLICATIONS:JSON.stringify(apps.registrations),
     }})
@@ -113,7 +116,20 @@ test('正式绑定入口：两个租户分别进入自己的 HTTPS 应用，未�
       assert.equal(admitted.headers.get('x-h-agy-group'),'h-agy:'+uid)
       assert.equal((await request(entry,uid)).status,503)
       assert.ok(!(await (await request('/dashboard',uid)).text()).includes(row))
+      const verification = '/antigravity/verify-seat'
+      const inPilot = verifyOnly && index === 0
+      const before = await (await request('/dashboard',uid)).text()
+      assert.equal(before.includes('href="'+verification+'"'),inPilot)
+      const verify = await request(verification,uid)
+      assert.equal(verify.status,inPilot?303:403)
+      assert.equal(verify.headers.get('location'),inPilot?'https://agy-seat-01.kidshub.cn:8443/verify-seat':null)
+      assert.equal((await request(verification+'?seat=rayman.chen',uid)).status,403)
       await apps.attest(uid)
+      if (inPilot) {
+        assert.equal((await request(entry,uid)).status,503)
+        assert.ok(!(await (await request('/dashboard',uid)).text()).includes('href="'+entry+'"'))
+        continue
+      }
       const html=await (await request('/dashboard',uid)).text()
       assert.ok(html.indexOf(row)>html.indexOf('订阅绑定') && html.indexOf(row)<html.indexOf(' 对话引擎</div>'))
       assert.ok(html.slice(html.indexOf(row),html.indexOf(row)+800).includes('href="'+entry+'"'))
@@ -130,6 +146,7 @@ test('正式绑定入口：两个租户分别进入自己的 HTTPS 应用，未�
       assert.equal((await request(entry,uid)).status,503)
     }
     for (const uid of [null,ids[2]]) {
+      assert.equal((await request('/antigravity/verify-seat',uid)).status,403)
       const denied=await request(entry,uid)
       assert.equal(denied.status,403)
       assert.equal(denied.headers.get('location'),null)

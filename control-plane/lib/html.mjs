@@ -4497,7 +4497,9 @@ ${shellPane('overview', {
     ${Object.values(PROVIDERS)
       .map((p) => providerRow(p.id, p.label, (extras.subs && extras.subs[p.id]) || user[p.id], p.desc))
       .join('\n    ')}
-    ${extras.agyLoginReachable === true ? `<div class="row" data-provider="antigravity">
+    ${extras.agyVerifySeat === true ? `<div class="row" data-provider="antigravity-verification">
+      <div><b>Google Antigravity</b><div class="tiny">验证本人能否进入专属席位。Google 授权待开放，当前助手引擎保持原设置。</div></div>
+      <a class="btn sm" href="/antigravity/verify-seat" target="_blank" rel="noopener noreferrer">验证本人席位</a></div>` : extras.agyLoginReachable === true ? `<div class="row" data-provider="antigravity">
       <div><b>Google Antigravity</b><div class="tiny">在本人的独立页面授权，不改变当前助手引擎。</div></div>
       <a class="btn sm" href="/antigravity/personal-login" target="_blank" rel="noopener noreferrer">本人 Google 授权</a></div>` : ''}
     ${(() => {
