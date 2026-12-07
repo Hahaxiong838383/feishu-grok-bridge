@@ -45,7 +45,7 @@ def handle(req, directory=CARD, policy=POLICY, now=None):
     now = int(time.time()) if now is None else now
     if req.get('op') == 'check' and set(req) == {'op','scope'}:
         scope = req['scope']
-        if scope not in {'personal-documents','task-log-append','private-attachment'}:
+        if scope not in {'calendar-room-find','calendar-room-book','personal-documents','task-log-append','private-attachment'}:
             raise ValueError('未知授权')
         return {'enabled':scope in scopes.read_policy(policy)[1]}
     catalog = digest(json.dumps(sorted(scopes.SCOPES)))

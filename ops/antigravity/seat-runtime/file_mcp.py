@@ -24,6 +24,8 @@ def prepare_artifact(directory, filename):
     finally:os.close(dfd)
 
 TOOLS = {
+    'find_free_rooms': ('用本人的飞书身份查询公司会议室空闲时段。start、end 需带时区。', ['start','end']),
+    'book_my_room': ('在本人主日历创建单次日程，选空闲会议室，只邀请一个会议室，回读预订结果。起止时间需带时区。', ['start','end','title']),
     'deliver_private_file': ('将本次任务 artifacts 内的文件发回本人和 Bot 的原飞书私聊。', ['filename']),
     'deliver_personal_file': ('将本人「我的文件」中的附件发回同一原私聊。path 是相对路径。', ['path']),
     'write_document': ('在本人「我的文件」内创建或完整更新 txt、md、csv、json 文档，自动建子目录。', ['path','text']),

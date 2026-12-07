@@ -12,6 +12,8 @@ DIRECTORY = Path('/seat/approval-policy')
 SEAT = 'rayman.chen'
 INITIAL = '0' * 32
 SCOPES = {
+    'calendar-room-find': ('日历', '查询会议室空闲'),
+    'calendar-room-book': ('日历', '创建本人日程并预订会议室'),
     'personal-documents': ('文档', '我的文件内建目录、创建或更新文档'),
     'task-log-append': ('日志', '仅追加本人 FEISHU_TASKLOG.md'),
     'private-attachment': ('附件', '仅发回我和此 Bot 的原私聊'),
@@ -108,6 +110,8 @@ def granted(event, selected):
         name = 'mcp_h-private-file_' + str(args.get('ToolName'))
         args = args.get('Arguments')
     tools = {
+        'find_free_rooms': ('calendar-room-find', {'start','end'}),
+        'book_my_room': ('calendar-room-book', {'start','end','title'}),
         'write_document': ('personal-documents', {'path','text'}),
         'make_directory': ('personal-documents', {'path'}),
         'append_task_log': ('task-log-append', {'text'}),

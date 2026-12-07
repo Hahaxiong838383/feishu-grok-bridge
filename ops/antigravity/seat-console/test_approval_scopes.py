@@ -47,6 +47,8 @@ class ApprovalTest(unittest.TestCase):
 
     def test_typed_scopes_and_revocation(self):
         for name,key,args in [
+            ('find_free_rooms','calendar-room-find',{'start':'s','end':'e'}),
+            ('book_my_room','calendar-room-book',{'start':'s','end':'e','title':'本人测试'}),
             ('write_document','personal-documents',{'path':'a.md','text':'好'}),
             ('make_directory','personal-documents',{'path':'reports'}),
             ('append_task_log','task-log-append',{'text':'好'}),
