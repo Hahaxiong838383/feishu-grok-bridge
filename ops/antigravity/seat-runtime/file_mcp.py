@@ -25,6 +25,10 @@ def prepare_artifact(directory, filename):
 
 TOOLS = {
     'read_seat_skill': ('读取本席位已安装的 Skill。name 为技能名；document 为 SKILL.md 或 references 下的 Markdown 文件。', ['name','document']),
+    'office_sources': ('列出本人和 Bot 本私聊最近分享的飞书资料消息来源，以及可用的官方 CLI 多维表格命令。', []),
+    'tenant_lark_cli': ('调用 H 租户官方 lark-cli base。source 为 current 或 office_sources 中的本人消息，link 为链接序号，action 如 +table-list、+record-upsert 或 +dashboard-block-update，options 为参数名（无 --）与值的 JSON。资源和用户身份由 H 指定。写后返回官方回读。', ['source','link','action','options']),
+    'read_xlsx': ('读取已收到的 Excel 原件。request 为 JSON 字符串。mode=list 列出本会话附件；info 传 file；rows 另传 sheet、offset；aggregate 可传 aggregate 对象（group、sum 是列标数组，filter 是列标到允许值数组，date/start/end 限定日期，headerRow 指定表头行）。', ['request']),
+    'read_linked_office': ('用本人身份只读本条消息中的飞书资料。按链接解析文档、电子表格、知识库与多维表格，link、page 从字符串 0 开始。未指定工作表时可指定 tab。', ['link','page']),
     'read_linked_base': ('只读本条本人私聊中的飞书多维表格或仪表盘，link 与 page 均从字符串 0 开始。more 为真才继续翻页。', ['link','page']),
     'find_free_rooms': ('用本人的飞书身份查询公司会议室空闲时段。start、end 需带时区。', ['start','end']),
     'book_my_room': ('在本人主日历创建单次日程，选空闲会议室，只邀请一个会议室，回读预订结果。起止时间需带时区。', ['start','end','title']),
@@ -72,7 +76,10 @@ def read_seat_skill(name, document, roots=('/h-skills/personal','/h-skills/org',
 def tool_list():
     tools = []
     for name, (description, required) in TOOLS.items():
-        properties = {k: {'type':'string','maxLength':98304 if k=='text' else 320} for k in required}
+        properties = {k: {'type':'string','maxLength':98304 if k in ('text','options','request') else 320} for k in required}
+        if name == 'read_linked_office':
+            properties['source'] = {'type':'string','description':'current 或本人私聊中的来源消息 ID'}
+            properties['tab'] = {'type':'string','description':'工作表序号，首项为 0'}
         if name == 'book_my_room':
             properties['description'] = {'type':'string','maxLength':6000,'description':'日程正文，可用换行分段。'}
         tools.append({'name':name,'description':description,'inputSchema':{'type':'object',
@@ -94,6 +101,8 @@ def invoke(path, directory, req):
         args=req['params'].get('arguments',{})
         required = set(TOOLS[tool][1])
         allowed = required | {'description'} if tool == 'book_my_room' else required
+        if tool == 'read_linked_office':
+            allowed = required | {'tab','source'}
         if not isinstance(args,dict) or not required <= args.keys() <= allowed or not all(isinstance(v,str) for v in args.values()):
             raise ValueError('invalid arguments')
         payload={'op':tool,'args':args}

@@ -12,7 +12,7 @@ test('extract only current message links and reject ambiguous or unrecognised sc
   for(const link of [wiki+'&table=tblOther',wiki+'&record=rec1',wiki+'&view=vew123',wiki.replace('tenant.feishu.cn','tenant.feishu.cn.attacker.test'),wiki.replace('https:', 'http:')])assert.deepEqual(linkedBases(msg(link)),[])
   assert.deepEqual(linkedBases({msg_type:'interactive',body:original.body}),[])
   const task='读取销售进展多维表格 '+wiki
-  assert.match(applyTaskHints(task,{},'antigravity').prompt,/read_linked_base/)
+  assert.match(applyTaskHints(task,{},'antigravity').prompt,/read_linked_office/)
   assert.doesNotMatch(applyTaskHints(task,{},'antigravity').prompt,/record-list/)
   assert.match(applyTaskHints(task,{},'grok').prompt,/record-list/)
 })
