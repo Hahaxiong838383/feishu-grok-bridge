@@ -92,3 +92,16 @@ test('ambiguous native id lists cannot verify or post again',async t=>{
   assert.equal((await runTenantBase(args)).verified,false)
   assert.equal(rows.size,1)
 })
+
+test('single select returns one name inside an array and matches by field id as well as name',async t=>{
+  const {args}=await createFixture(t)
+  const nativeGet=async argv=>{
+    if(argv[1]==='+record-upsert')return {created:true,record:{record_id_list:['recSelect']}}
+    return {fields:['型号','金额'],field_id_list:['fldA','fldB'],field_type_list:['select','number'],
+      record_id_list:['recSelect'],data:[[['新型号'],3348.25]]}
+  }
+  for(const field of ['型号','fldA']){
+    const options={'table-id':'tblA','create-key':field,json:{[field]:'新型号','金额':3348.25}}
+    assert.equal((await runTenantBase({...args,options,cli:nativeGet})).verified,true)
+  }
+})
