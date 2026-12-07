@@ -35,7 +35,7 @@ async function createFixture(t) {
         assert.ok(!argv.includes('--record-id'))
         const id='rec'+(rows.size+1)
         rows.set(id,JSON.parse(argv[argv.indexOf('--json')+1]))
-        return {created:true,record:{id}}
+        return {created:true,record:{record_id_list:[id]}}
       }
       assert.equal(argv[1],'+record-get')
       const id=argv[argv.indexOf('--record-id')+1],fields=rows.get(id)
@@ -80,4 +80,15 @@ test('invalid field arrays, caller supplied targets and keys on updates fail wit
     await assert.rejects(runTenantBase({...args,options:{...args.options,...extra}}))
   }
   assert.equal(calls.length,0)
+})
+
+test('ambiguous native id lists cannot verify or post again',async t=>{
+  const {args,rows}=await createFixture(t)
+  const result=await runTenantBase({...args,cli:async a=>{
+    const {record}=await args.cli(a)
+    return {created:true,record:{record_id_list:[...record.record_id_list,'recElse']}}
+  }})
+  assert.equal(result.verified,false)
+  assert.equal((await runTenantBase(args)).verified,false)
+  assert.equal(rows.size,1)
 })
