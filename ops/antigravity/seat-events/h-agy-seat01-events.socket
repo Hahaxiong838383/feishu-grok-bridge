@@ -1,0 +1,12 @@
+[Unit]
+Description=Private Rayman seat verification WebSocket
+
+[Socket]
+ListenStream=/run/h-agy-seat01-backends/events.sock
+DirectoryMode=0711
+SocketUser=hagy-edge-rayman
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

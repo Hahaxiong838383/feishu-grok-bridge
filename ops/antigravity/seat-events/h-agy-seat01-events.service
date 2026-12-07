@@ -1,0 +1,25 @@
+[Unit]
+Description=Read-only Rayman Codeg ready event
+Requisite=h-agy-codeg-personal.service
+After=h-agy-codeg-personal.service
+PartOf=h-agy-codeg-personal.service
+
+[Service]
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/h-agy-seat01-events/seat_events.py
+DynamicUser=yes
+NetworkNamespacePath=/run/netns/h-agy-rayman.chen
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+RestrictAddressFamilies=AF_UNIX AF_INET
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+UMask=0077
+LimitCORE=0
+MemoryMax=96M
+TasksMax=12
+StandardOutput=journal
+StandardError=null
