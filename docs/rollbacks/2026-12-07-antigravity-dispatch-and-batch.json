@@ -1,0 +1,74 @@
+{
+  "calendar": {
+    "worker": "7040d626aa78836a19e6c530ca35c9708ff82f0d",
+    "manifestSha256": "054eb0af6ce395c4d8d3ae4fe5ec89dacd7b31021efdfbd48411be9cec55f39b",
+    "sharedGateway": "e413107bdef83a2bbd64dfecc81203bda3705a97",
+    "gatewayPidUnchanged": true,
+    "botsBefore": 15,
+    "botsAfter": 15,
+    "inFlightBefore": 0,
+    "quietSecondsBefore": 281,
+    "seatPublishedScopes": "9",
+    "ownerScopeCountAtDeploy": 9,
+    "officialCliSha256": "315ce537334df8812d7936b417e2e1adb6327fd4671b1826227b954b8163fb7f",
+    "rollback": "/var/backups/h-agy-calendar-dispatch-7040d626aa78",
+    "rollbackScriptSha256": "884714e76d9deb2c1749484c2dddc6e00bc4830bf8a151659cdc40445a76f70b",
+    "productionPrivateChat": {
+      "events": 1,
+      "userMessage": true,
+      "traceStarted": true,
+      "traceEngine": "antigravity",
+      "nativeHint": true,
+      "finalTrace": true,
+      "botReply": true,
+      "accepted": true,
+      "descriptionLines": 23,
+      "remaining": 0,
+      "roomAvailable": true
+    }
+  },
+  "batch": {
+    "worker": "35ec1218baac6ffbb98806662272d88969961e23",
+    "manifestSha256": "c5451b5f315daea8cc352dcb631ed93bd64622edb35c84af2c6c64065e92b0e9",
+    "sharedGateway": "e413107bdef83a2bbd64dfecc81203bda3705a97",
+    "gatewayPidUnchanged": true,
+    "botsBefore": 15,
+    "botsAfter": 15,
+    "inFlightBefore": 0,
+    "quietSecondsBefore": 293,
+    "seatPublishedScopes": "13",
+    "ownerScopeCountAtDeploy": 9,
+    "officialCliSha256": "315ce537334df8812d7936b417e2e1adb6327fd4671b1826227b954b8163fb7f",
+    "rollback": "/var/backups/h-agy-batch-grants-35ec1218baac",
+    "rollbackScriptSha256": "fa294756fdfdc3998c6d356521d42e18b24918c236ad49aeb265014dbb1bc44c",
+    "candidateDashboard": {
+      "dashboard": true,
+      "blockCount": 4,
+      "matchedLabels": 4,
+      "reviewRequests": 0,
+      "model": "gemini-4-neon-high"
+    },
+    "productionCard": {
+      "bulk": true,
+      "linkedBase": true,
+      "skills": true,
+      "memory": true,
+      "rooms": true,
+      "booking": true,
+      "docs": true,
+      "log": true,
+      "privateAttachment": true,
+      "off": true,
+      "confirm": true,
+      "receipt": true,
+      "bound": true,
+      "verifiedPrivateChat": true,
+      "readback": true
+    },
+    "activationAtCardIssue": {
+      "selected": 9,
+      "available": 13,
+      "requiresOwnerSelection": true
+    }
+  }
+}
