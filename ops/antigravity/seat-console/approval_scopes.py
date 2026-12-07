@@ -13,7 +13,7 @@ SEAT = 'rayman.chen'
 INITIAL = '0' * 32
 SCOPES = {
     'seat-skills-read': ('Skills', '读取本席位已挂载的 Skill 和参考文档'),
-    'office-base-write': ('飞书业务', '在本人原私聊分享的多维表格中核对底表、更新现有记录和图表'),
+    'office-base-write': ('飞书业务', '在本人原私聊分享的多维表格中核对底表、新增记录、更新已有记录和图表'),
     'xlsx-read': ('Excel', '读取和汇总本会话收到的 Excel 原件'),
     'linked-office-read': ('飞书资料', '只读本人在此私聊分享的云文档、电子表格、知识库与多维表格'),
     'linked-base-read': ('表格', '只读本条私聊中的多维表格、视图或仪表盘'),
