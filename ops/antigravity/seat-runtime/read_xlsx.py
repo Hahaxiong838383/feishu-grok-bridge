@@ -66,6 +66,22 @@ def column(ref):
     return value
 
 
+def calendar_day(value):
+    """Compare the calendar day as written in the workbook, including for timestamps."""
+    if not isinstance(value, str):
+        raise ValueError('日期需要年、月、日')
+    parts = re.split(r'[T\s]+', value.strip(), maxsplit=1)
+    match = re.fullmatch(r'([0-9]{4})([-/])([0-9]{1,2})\2([0-9]{1,2})', parts[0])
+    if not match:
+        raise ValueError('日期需要年、月、日')
+    if len(parts) == 2:
+        hour, colon, rest = parts[1].partition(':')
+        if not colon:
+            raise ValueError('时间格式无效')
+        datetime.time.fromisoformat(hour.zfill(2) + ':' + rest.replace('Z', '+00:00'))
+    return datetime.date(int(match[1]), int(match[3]), int(match[4]))
+
+
 def read_workbook(root, args):
     mode=args['mode']
     if mode=='list':
@@ -124,6 +140,12 @@ def read_workbook(root, args):
         if not isinstance(group,list) or not isinstance(sums,list) or not isinstance(filt,dict) or len(group)>4 or len(sums)>12:raise ValueError('字段无效')
         for k in [*group,*sums,*filt,*([date] if date else [])]:
             if not isinstance(k,str) or not re.fullmatch(r'[A-Z]{1,3}',k):raise ValueError('字段使用 Excel 列标')
+        if ('start' in spec or 'end' in spec) and not date:
+            raise ValueError('日期筛选需要指定日期列')
+        start_day = calendar_day(spec['start']) if 'start' in spec else datetime.date.min
+        end_day = calendar_day(spec['end']) if 'end' in spec else datetime.date.max
+        if start_day > end_day:
+            raise ValueError('开始日期晚于结束日期')
         header=int(spec.get('headerRow',1))
         totals={};matched=0; skipped={k:0 for k in sums}
         for row in rows:
@@ -132,8 +154,9 @@ def read_workbook(root, args):
             if not v or any(v.get(k) not in allowed for k,allowed in filt.items() if isinstance(allowed,list)):continue
             if any(not isinstance(a,list) for a in filt.values()):raise ValueError('筛选值必须是数组')
             if date:
-                dt=(v.get(date) or '')[:10].replace('/','-')
-                if not dt or dt<spec.get('start','') or dt>spec.get('end','9999-12-31'):continue
+                value = v.get(date, '').strip()
+                if not value or not start_day <= calendar_day(value) <= end_day:
+                    continue
             key=tuple(v.get(k,'') for k in group)
             counts=totals.setdefault(key,[0]+[Decimal(0) for _ in sums]);counts[0]+=1;matched+=1
             if len(totals)>500:raise ValueError('分组过多，请缩小范围')
@@ -158,4 +181,3 @@ if __name__=='__main__':
         print(out)
     except Exception:
         sys.exit(2)
-

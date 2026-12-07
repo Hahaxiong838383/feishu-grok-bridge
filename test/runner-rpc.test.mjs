@@ -303,10 +303,17 @@ test('daily 跨天经 boundedRequestId 后不再命中重放缓存，重启后�
 
 test('派发保持：run 在 waitForRelease 放行前不碰 worker；status 不受保持影响（2026-09-06 4b）', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-hold-'))
-  let release
+  let release, markHeld
   const gate = new Promise((resolve) => { release = resolve })
-  const seen = []
-  const dispatchHold = { waitForRelease: async (tag) => { seen.push(tag); await gate; return { held: true, waitedMs: 1 } }, snapshot: () => ({}) }
+  const held = new Promise((resolve) => { markHeld = resolve })
+  const dispatchHold = {
+    async waitForRelease(tag) {
+      markHeld(tag)
+      await gate
+      return { held: true, waitedMs: 1 }
+    },
+    snapshot: () => ({}),
+  }
   let executed = 0
   const worker = {
     execute: async (method, args) => {
@@ -316,11 +323,13 @@ test('派发保持：run 在 waitForRelease 放行前不碰 worker；status 不�
   }
   const rpc = createRunnerRpc({ root, worker, dispatchHold })
   const p = rpc.call('scope', { requestId: 'held-1', taskId: 't1', method: 'runText', args: { prompt: '排队' } })
-  await new Promise((r) => setTimeout(r, 30))
-  assert.equal(executed, 0, '保持未撤，worker 不该被调用')
-  assert.deepEqual(seen, ['runText:held-1'])
-  assert.deepEqual(await rpc.call('scope', { requestId: 's-1', taskId: 't1', method: 'status', args: { taskId: 't1' } }), { status: 'idle' }, 'status 不排队')
-  release()
+  try {
+    assert.equal(await Promise.race([held, p]), 'runText:held-1')
+    assert.equal(executed, 0, '保持未撤，worker 不该被调用')
+    assert.deepEqual(await rpc.call('scope', { requestId: 's-1', taskId: 't1', method: 'status', args: { taskId: 't1' } }), { status: 'idle' }, 'status 不排队')
+  } finally {
+    release()
+  }
   assert.equal(await p, '完成:排队')
   assert.equal(executed, 2)
 })
@@ -340,6 +349,8 @@ test('孤儿明细与过期回收：listOrphans 给年龄；expireOrphans 只回
     () => rpc.call('scope', { requestId: 'stuck-1', taskId: 'task-1', method: 'runText', args: { prompt: '任务' } }),
     (error) => error.code === 'RUNNER_RPC_TIMEOUT_AFTER_ACK',
   )
+  // The timeout can reach the caller while the worker's ACK is still being written.
+  assert.equal((await rpc.inspect('scope')).orphaned, 1)
   const listed = rpc.listOrphans({ now: Date.now() + 5_000 })
   assert.equal(listed.total, 1)
   assert.equal(listed.items[0].requestId, 'stuck-1')

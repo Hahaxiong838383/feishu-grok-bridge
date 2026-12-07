@@ -18,22 +18,28 @@ const ALWAYS = ['package.json', 'package-lock.json']
 const IMPORT_RE = /^\s*import\s+(?:[^'"]+?\s+from\s+)?['"](\.{1,2}\/[^'"]+)['"]/gm
 const DYN_IMPORT_RE = /import\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g
 const EXPORT_FROM_RE = /^\s*export\s+(?:\*|\{[^}]*\})\s+from\s+['"](\.{1,2}\/[^'"]+)['"]/gm
+// Python programs executed from a module-relative URL are packaged as files, not JS modules.
+const PYTHON_URL_RE = /\bnew\s+URL\(\s*['"](\.{1,2}\/[^'"\n]+\.py)['"]\s*,\s*import\.meta\.url\s*\)/g
 
 export function workerDependencyTree(root = DEFAULT_ROOT, entry = 'runner-worker.mjs') {
   const seen = new Set()
+  const resources = new Set()
   const queue = [path.resolve(root, entry)]
   while (queue.length) {
     const file = queue.shift()
     if (seen.has(file) || !fs.existsSync(file)) continue
     seen.add(file)
     const text = fs.readFileSync(file, 'utf8')
+    for (const match of text.matchAll(PYTHON_URL_RE)) {
+      resources.add(path.resolve(path.dirname(file), match[1]))
+    }
     for (const re of [IMPORT_RE, DYN_IMPORT_RE, EXPORT_FROM_RE]) {
       re.lastIndex = 0
       let m
       while ((m = re.exec(text))) queue.push(path.resolve(path.dirname(file), m[1]))
     }
   }
-  const rel = [...seen].map((f) => path.relative(root, f).split(path.sep).join('/'))
+  const rel = [...seen, ...resources].map((f) => path.relative(root, f).split(path.sep).join('/'))
   return [...new Set([...rel, ...ALWAYS])].sort()
 }
 
