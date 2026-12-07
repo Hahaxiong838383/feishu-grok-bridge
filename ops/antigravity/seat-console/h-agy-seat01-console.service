@@ -1,0 +1,27 @@
+[Unit]
+Description=Rayman CLI settings and readback forms
+Requires=h-agy-seat01-query.socket
+After=h-agy-seat01-query.socket
+[Service]
+User=hagy-rayman
+Group=hagy-rayman
+RootDirectory=/usr/share/h-agy-codeg-sandbox/root
+TemporaryFileSystem=/seat
+BindReadOnlyPaths=/usr:/usr /run/h-agy-seat01-query:/seat/query
+BindPaths=/var/lib/h-agy-personal-web/antigravity-cli:/seat/config
+ReadWritePaths=/seat/config
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/h-agy-seat01-console/console.py
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+UMask=0077
+LimitCORE=0
+MemoryMax=100M
+TasksMax=24
+StandardOutput=null
+StandardError=null

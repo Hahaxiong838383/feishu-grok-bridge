@@ -1,0 +1,10 @@
+[Unit]
+Description=Rayman fixed official CLI read requests
+[Socket]
+ListenStream=/run/h-agy-seat01-query/read.sock
+SocketUser=hagy-rayman
+SocketMode=0600
+DirectoryMode=0711
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes

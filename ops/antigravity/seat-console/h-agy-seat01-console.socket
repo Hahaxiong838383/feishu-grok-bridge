@@ -1,0 +1,8 @@
+[Unit]
+Description=Authenticated Rayman CLI console socket
+[Socket]
+ListenStream=/run/h-agy-seat01-backends/cli-console.sock
+SocketUser=hagy-edge-rayman
+SocketMode=0600
+DirectoryMode=0711
+RemoveOnStop=yes

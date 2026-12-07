@@ -4317,8 +4317,40 @@ memLoad(); setInterval(memLoad, 45000)
 rtLoad()
 `
 
+function agyConsolePanel(catalog, preference) {
+  const date = stamp => new Intl.DateTimeFormat('zh-CN', { timeZone:'Asia/Shanghai', month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false }).format(stamp)
+  const labels = { 'Gemini Models':'Gemini', 'Claude and GPT models':'Claude 和 GPT', 'Weekly Limit Remaining':'每周额度', 'Five Hour Limit Remaining':'五小时额度' }
+  const label = name => escapeHtml(Object.hasOwn(labels,name) ? labels[name] : name)
+  const saved = catalog.models.some(m => m.id === preference)
+  const groups = catalog.quota.map(g => `<div style="flex:1;min-width:14rem">
+    <b>${label(g.label)}</b>${g.buckets.map(b => {
+      const percent = new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:1}).format(b.remaining)
+      return `<div style="margin:.55rem 0"><div>${label(b.label)} · 剩余 ${percent}</div><progress max="1" value="${b.remaining}" aria-label="${label(g.label)} ${label(b.label)}" style="width:100%;accent-color:var(--accent)"></progress>${b.resetAt ? '<div class="tiny">重置时间 '+date(b.resetAt)+'（北京时间）</div>' : ''}</div>`
+    }).join('')}</div>`).join('')
+  return `<details open id="agy-console" style="margin:1rem 0"><summary><strong>Antigravity 控制台</strong></summary>
+    <div class="tiny" style="margin:.5rem 0">官方 CLI 最近回读于 ${date(catalog.checkedAt)}（北京时间）${catalog.stale ? ' · 数据待更新' : ''}</div>
+    <details open><summary>模型与设置</summary>
+      <label for="agy-pref">本助手的 Antigravity 模型</label>
+      <select class="in" id="agy-pref" ${catalog.stale ? 'disabled' : ''}>
+        <option value="">未指定</option>${catalog.models.map(m => `<option value="${escapeHtml(m.id)}" ${m.id === preference ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+      </select> <button class="btn ghost sm" type="button" onclick="saveAgyPreference(this)" ${catalog.stale ? 'disabled' : ''}>保存模型偏好</button>
+      <p class="tiny" id="agy-pref-status" role="status">${preference && !saved ? '上次保存的模型已离开目录。' : '偏好仅保存在本助手，启用引擎前继续使用当前模型。'}</p>
+    </details>
+    <details open><summary>账户额度 <code>/usage</code></summary>
+      <div style="display:flex;gap:1.5rem;flex-wrap:wrap;margin:.75rem 0">${groups}</div>
+    </details>
+    <details><summary>原生命令与设置</summary>
+      <p class="tiny">在本人席位实时查询模型、额度和 CLI 显示设置。</p>
+      <a class="btn ghost sm" href="https://agy-seat-01.kidshub.cn:8443/cli-console/" target="_blank" rel="noopener noreferrer">打开本人席位控制台</a>
+      <button class="btn ghost sm" type="button" onclick="const frame=this.nextElementSibling;frame.src='https://agy-seat-01.kidshub.cn:8443/cli-console/';frame.hidden=false;this.disabled=true">在本页操作</button>
+      <iframe hidden title="本人的 Antigravity 原生设置与额度" referrerpolicy="no-referrer" style="width:100%;height:34rem;border:0"></iframe>
+    </details>
+  </details>`
+}
+
 export function dashboardPage(user, extras = {}) {
   const trialUntil = Number(process.env.H_AGY_SEAT01_CLI_TRIAL_UNTIL) * 1000
+  const agyCatalog = extras.agyVerifySeat === true && extras.agyCatalog
   const showSeatCliLogin = extras.agyVerifySeat === true && Number.isSafeInteger(trialUntil)
     && trialUntil > Date.now() && trialUntil - Date.now() <= 4 * 3600_000
   // H-P3.3：本部门负责人可发布到公司部门层（服务端 canWriteLayer 复核）
@@ -4500,7 +4532,10 @@ ${shellPane('overview', {
     ${Object.values(PROVIDERS)
       .map((p) => providerRow(p.id, p.label, (extras.subs && extras.subs[p.id]) || user[p.id], p.desc))
       .join('\n    ')}
-    ${showSeatCliLogin ? `<div class="row" data-provider="antigravity-cli-trial">
+    ${agyCatalog ? `<div class="row" data-provider="antigravity-catalog">
+      <div><b>Google Antigravity</b> <span class="badge ${agyCatalog.stale ? 'b-pend' : 'b-ok'}">${agyCatalog.stale ? '已授权 · 待更新' : '已授权'}</span>
+        <div class="tiny">本人席位已读到 ${agyCatalog.models.length} 个模型，额度见下方控制台。</div></div>
+      <div><button class="btn ghost sm" type="button" onclick="const panel=document.getElementById('agy-console');panel.open=true;panel.scrollIntoView()">查看控制台</button>${showSeatCliLogin ? ' <a class="btn ghost sm" href="https://agy-seat-01.kidshub.cn:8443/cli-login/" target="_blank" rel="noopener noreferrer">重新授权</a>' : ''}</div></div>` : showSeatCliLogin ? `<div class="row" data-provider="antigravity-cli-trial">
       <div><b>Google Antigravity</b><div class="tiny">在个人席位运行官方 CLI。授权后可以继续使用当前助手引擎。</div></div>
       <a class="btn sm" href="https://agy-seat-01.kidshub.cn:8443/cli-login/" target="_blank" rel="noopener noreferrer">本人 Google 授权</a></div>` : extras.agyVerifySeat === true ? `<div class="row" data-provider="antigravity-verification">
       <div><b>Google Antigravity</b><div class="tiny">验证本人能否进入专属席位。Google 授权待开放，当前助手引擎保持原设置。</div></div>
@@ -4557,7 +4592,9 @@ ${shellPane('overview', {
             `<label><input type="radio" name="engine" value="${id}" ${engine === id ? 'checked' : ''} onchange="setEngine('${id}')"><span>${engineLabel(id)}</span></label>`,
         )
         .join('\n      ')}
+      ${agyCatalog ? '<label title="助手兼容验收进行中"><input type="radio" name="engine" value="antigravity" disabled><span>Antigravity · 待验收</span></label>' : ''}
     </div>
+    ${agyCatalog ? agyConsolePanel(agyCatalog,user.antigravityModelPreference || '') : ''}
     ${(() => {
       // v1.62.0 · grok 线路一键切换（订阅 ⇄ 自定义接口）。只在**两份配置都在**
       // 时渲染——只有一份时没得切，入口噪音比没有入口更糟。切换只改指针，
@@ -4873,6 +4910,18 @@ async function api(path, body, method) {
     : { method: m, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
   if (res.status === 401) { location.href = '/'; throw new Error('未登录') }
   return res.json()
+}
+async function saveAgyPreference(button) {
+  const feedback = document.getElementById('agy-pref-status')
+  const select = document.getElementById('agy-pref')
+  const model = select.value
+  button.disabled = true
+  select.disabled = true
+  try {
+    const result = await api('/api/antigravity/model-preference', {model})
+    feedback.textContent = result.ok && result.model === model ? '已保存，当前引擎继续使用原模型。' : result.error || '保存失败'
+  } catch { feedback.textContent = '未收到保存结果，请刷新核对' }
+  finally { button.disabled = false; select.disabled = false }
 }
 async function setEngine(engine) {
   const el = document.getElementById('engineMsg')

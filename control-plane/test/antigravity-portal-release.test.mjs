@@ -69,8 +69,19 @@ for (const mode of ['verify','signed','trial','expired']) test(
       import {createLoginHandoff as real} from ${JSON.stringify(real)}
       export const createLoginHandoff=(rows,base)=>real(rows,base,async seat=>JSON.parse(await readFile(join(${JSON.stringify(scratch)},seat+'.json'),'utf8')))
     `)
+    const catalogFixture = pathToFileURL(path.join(scratch, 'catalog.mjs')).href
+    const catalogLib = new URL('../lib/antigravity-catalog.mjs', import.meta.url).href
+    await writeFile(fileURLToPath(catalogFixture), `
+      import { catalogFor } from ${JSON.stringify(catalogLib)}
+      export const readSeatCatalog = (user,seat) => catalogFor({
+        schema:1,site:'dev198',seat:'rayman.chen',owner:'agent:rayman.chen:cli_fixture0',
+        accountStatus:'SUCCESS',checkedAt:Date.now(),models:[{id:'model-test',label:'Model Test'}],
+        quota:[{label:'Gemini Models',buckets:[{label:'Weekly Limit Remaining',remaining:0.75,resetAt:null}]}],
+      },user,seat)
+    `)
     const hook = path.join(scratch,'resolve.mjs')
     await writeFile(hook,`export function resolve(s,c,next){
+      if(s==='./lib/antigravity-catalog.mjs' && c.parentURL.endsWith('/server.mjs') && ${mode==='trial'})return {url:${JSON.stringify(catalogFixture)},shortCircuit:true}
       if(s==='qrcode')return {url:'data:text/javascript,export default {}',shortCircuit:true}
       if(s==='./lib/antigravity-login-handoff.mjs' && c.parentURL.endsWith('/server.mjs'))return {url:${JSON.stringify(fixture)},shortCircuit:true}
       return next(s,c)
@@ -123,6 +134,30 @@ for (const mode of ['verify','signed','trial','expired']) test(
       const before = await (await request('/dashboard',uid)).text()
       assert.equal(before.includes('href="'+verification+'"'),inPilot && mode!=='trial')
       assert.equal(before.includes('href="https://agy-seat-01.kidshub.cn:8443/cli-login/"'),inPilot && mode==='trial')
+      if (mode === 'trial') {
+        const save = (who,body,origin=base) => fetch(base+'/api/antigravity/model-preference',{
+          method:'POST',headers:{Origin:origin,'Content-Type':'application/json',
+            ...(who ? {Cookie:sessions.issueCookie(who).split(';')[0]} : {})},body:JSON.stringify(body)})
+        assert.equal(before.includes('data-provider="antigravity-catalog"'),inPilot)
+        if (inPilot) {
+          assert.match(before, /value="antigravity" disabled/)
+          assert.match(before, /剩余 75%/)
+          assert.match(before, /data-provider="antigravity-catalog"/)
+          for (const script of before.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(script[1])
+          assert.equal((await save(null,{model:'model-test'})).status,401)
+          assert.equal((await save(uid,{model:'model-test'},'https://invalid.example')).status,403)
+          assert.equal((await save(uid,{model:'not-a-model'})).status,409)
+          assert.equal((await save(uid,{uid:other,model:'model-test'})).status,400)
+          assert.equal((await save(uid,{model:'model-test'})).status,200)
+          const refreshed = await (await request('/dashboard',uid)).text()
+          assert.match(refreshed,/value="model-test" selected/)
+          assert.match(refreshed,/value="xai" checked/)
+          assert.equal((await save(uid,{model:''})).status,200)
+        } else {
+          assert.equal((await save(uid,{model:'model-test'})).status,403)
+          assert.ok(!before.includes('Model Test'))
+        }
+      }
       const verify = await request(verification,uid)
       assert.equal(verify.status,inPilot?303:403)
       assert.equal(verify.headers.get('location'),inPilot?'https://agy-seat-01.kidshub.cn:8443/verify-seat':null)
@@ -164,4 +199,18 @@ for (const mode of ['verify','signed','trial','expired']) test(
     if (apps) await apps.close()
     await rm(scratch,{recursive:true,force:true})
   }
+})
+
+test('模型目录只描述对应所有者的最近 CLI 回读，过期目录不能保存新选择', async () => {
+  const {catalogFor} = await import('../lib/antigravity-catalog.mjs')
+  const user = {uid:'a',personId:'p-example',active:true}
+  const record = {schema:1,seat:'rayman.chen',owner:'person:p-example',site:'dev198',checkedAt:1000,accountStatus:'SUCCESS',
+    models:[{id:'model-a',label:'Test model'}],quota:[{label:'Gemini',buckets:[{label:'Week',remaining:1,resetAt:null}]}]}
+  assert.equal(catalogFor(record,user,record.seat,1000).stale,false)
+  assert.equal(catalogFor(record,user,record.seat,86401000).stale,true)
+  assert.equal(catalogFor(record,{...user,personId:'different'},record.seat,1000),null)
+  assert.equal(catalogFor(record,user,'wrong-seat',1000),null)
+  assert.equal(catalogFor({...record,accountStatus:'ERROR'},user,record.seat,1000),null)
+  assert.equal(catalogFor({...record,models:[...record.models,...record.models]},user,record.seat,1000),null)
+  assert.equal(catalogFor({...record,quota:[{label:'<html>',buckets:[]}]},user,record.seat,1000),null)
 })

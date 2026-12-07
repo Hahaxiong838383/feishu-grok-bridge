@@ -46,6 +46,7 @@ import {
   scopeImportHelperPage,
 } from './lib/html.mjs'
 import { createScopeImportStore } from './lib/scope-import-store.mjs'
+import { readSeatCatalog } from './lib/antigravity-catalog.mjs'
 import { createAgyLoginSeats } from './lib/antigravity-login-seats.mjs'
 import { createLoginHandoff } from './lib/antigravity-login-handoff.mjs'
 import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
@@ -3160,6 +3161,7 @@ async function main() {
             subs,
             schedules: store.listSchedules(uid),
             agyVerifySeat,
+            agyCatalog: agyVerifySeat ? await readSeatCatalog(user, loginSeat) : null,
             agyLoginReachable: !agyVerifySeat && Boolean(await lookupLoginApp(user, loginSeat)),
             // P0b：grok 模型选择器数据（current=用户选择，available=Bot 上报）
             grokModel: {
@@ -3221,6 +3223,22 @@ async function main() {
         // 已知可用列表内（列表来自 Bot 上报的 models_cache，随 CLI 自动更新——
         // grok-4.6 上线后无需改平台代码即可被选）。列表还没上报时只做形状校验，
         // 钉入端 ensureGrokModelPin 仍会按池校验兜底，不会把不存在的名字写死。
+        if (req.method === 'POST' && p === '/api/antigravity/model-preference') {
+          if (req.headers.origin !== new URL(BASE_URL).origin ||
+              req.headers['content-type']?.split(';')[0].trim() !== 'application/json')
+            return json(res, 403, { ok:false, error:'请在本人后台保存' })
+          const seat = loginSeatFor(user)
+          const catalog = canVerifySeat(seat) && await readSeatCatalog(user, seat)
+          if (!catalog) return json(res, 403, { ok:false, error:'当前助手没有已核验的 Antigravity 席位' })
+          const body = await readBody(req)
+          if (!body || Object.keys(body).length !== 1 || typeof body.model !== 'string')
+            return json(res, 400, { ok:false, error:'请选择本席位的模型' })
+          if (body.model && (catalog.stale || !catalog.models.some(m => m.id === body.model)))
+            return json(res, 409, { ok:false, error:'模型目录已变化，请重新核对' })
+          await store.upsert(uid, { antigravityModelPreference:body.model })
+          return json(res, 200, { ok:true, model:body.model })
+        }
+
         if (req.method === 'POST' && p === '/api/model') {
           const body = await readBody(req)
           const v = String(body.model || '').trim()

@@ -1,0 +1,22 @@
+[Unit]
+Description=Limited transport during an official Rayman CLI read
+StopWhenUnneeded=yes
+[Service]
+Type=exec
+User=hagy-seat-out
+Group=hagy-seat-out
+RuntimeDirectory=h-agy-seat01-query-egress
+RuntimeDirectoryMode=0700
+ExecStart=/var/lib/h-agy-login-pilot/haproxy -db -f /usr/local/lib/h-agy-seat01-console/egress.cfg
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+TimeoutStopSec=3s
+LimitCORE=0
+UMask=0077

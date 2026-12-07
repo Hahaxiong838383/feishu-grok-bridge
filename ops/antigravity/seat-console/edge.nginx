@@ -1,0 +1,34 @@
+        location = /cli-console-sso {
+            if ($request_method != GET) { return 405; }
+            if ($request_uri != "/cli-console-sso") { return 404; }
+            include /etc/h-platform/antigravity/seat01/oidc.inc;
+            proxy_pass http://seat_oidc/oauth2/start?rd=%2Fcli-console%2F;
+        }
+        location @console_sign_in { return 302 https://agy-seat-01.kidshub.cn:8443/cli-console-sso; }
+        location = /cli-console/ {
+            if ($request_uri != "/cli-console/") { return 404; }
+            if ($request_method != GET) { return 405; }
+            auth_request /_check;
+            error_page 401 = @console_sign_in;
+            proxy_pass_request_headers off;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_set_header X-H-Console-Seat rayman.chen;
+            include /etc/h-platform/antigravity/seat01/cli-console-headers.inc;
+            proxy_pass http://unix:/run/h-agy-seat01-backends/cli-console.sock:;
+        }
+        location = /cli-console/action {
+            if ($request_uri != "/cli-console/action") { return 404; }
+            if ($request_method != POST) { return 405; }
+            if ($http_origin != "https://agy-seat-01.kidshub.cn:8443") { return 403; }
+            auth_request /_check;
+            client_max_body_size 1k;
+            proxy_pass_request_headers off;
+            proxy_set_header Content-Length $content_length;
+            proxy_set_header Content-Type $content_type;
+            proxy_set_header Origin $http_origin;
+            proxy_set_header X-H-Console-Seat rayman.chen;
+            proxy_read_timeout 55s;
+            include /etc/h-platform/antigravity/seat01/cli-console-headers.inc;
+            proxy_pass http://unix:/run/h-agy-seat01-backends/cli-console.sock:;
+        }
