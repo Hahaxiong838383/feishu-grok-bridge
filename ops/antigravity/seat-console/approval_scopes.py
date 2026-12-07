@@ -1,0 +1,122 @@
+"""Rayman's opt-in grants for fixed workspace inspection operations."""
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import sys
+import tempfile
+
+DIRECTORY = Path('/seat/approval-policy')
+SEAT = 'rayman.chen'
+INITIAL = '0' * 32
+SCOPES = {
+    'task-pwd': ('pwd', '显示当前任务目录'),
+    'task-list': ('ls', '列出当前任务目录'),
+    'workspace-list': ('ls', '列出本人助手工作区顶层'),
+    'tasklog-info': ('ls / stat', '查看本人工作区 FEISHU_TASKLOG.md 的文件信息'),
+}
+TASKLOG = '/h-workspace/FEISHU_TASKLOG.md'
+COMBINED = 'ls -la && ls -la ' + TASKLOG + ' 2>/dev/null || true'
+
+
+def read_policy(directory):
+    try:
+        fd = os.open(directory / 'policy.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return INITIAL, set()
+    with os.fdopen(fd, 'rb') as stream:
+        st = os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.geteuid()
+                or st.st_mode & 0o077 or st.st_size > 1024):
+            raise ValueError('授权记录权限不正确')
+        doc = json.loads(stream.read(1025))
+    if not isinstance(doc, dict) or doc.get('seat') != SEAT or doc.get('schema') != 1:
+        raise ValueError('授权记录格式不正确')
+    version, scopes = doc.get('version'), doc.get('scopes')
+    if (not isinstance(version, str) or not re.fullmatch('[0-9a-f]{32}', version)
+            or not isinstance(scopes, list) or not all(isinstance(s, str) and s in SCOPES for s in scopes)
+            or len(set(scopes)) != len(scopes)):
+        raise ValueError('授权记录不可用')
+    return version, set(scopes)
+
+
+def save_policy(directory, selected, version, *, disable=False, compare_version=False):
+    from native_settings import edit_lock
+    if not selected <= SCOPES.keys() or (not disable and not selected) or (disable and selected):
+        raise ValueError('请选择工具和范围')
+    with edit_lock(directory):
+        if (not disable or compare_version) and read_policy(directory)[0] != version:
+            raise ValueError('授权已更新，请刷新后重新选择')
+        record = {'schema': 1, 'seat': SEAT, 'version': secrets.token_hex(16), 'scopes': sorted(selected)}
+        fd, name = tempfile.mkstemp(dir=directory)
+        try:
+            with os.fdopen(fd, 'w') as stream:
+                json.dump(record, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(name, directory / 'policy.json')
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            Path(name).unlink(missing_ok=True)
+
+
+def required_scopes(command):
+    # Only complete command strings. Never split or evaluate caller-provided shell.
+    if command == COMBINED:
+        return {'task-list', 'tasklog-info'}
+    for tool in ('ls', '/usr/bin/ls', '/bin/ls'):
+        for flags in ('', ' -l', ' -a', ' -la', ' -al'):
+            invocation = tool + flags
+            if command in (invocation, invocation + ' .'):
+                return {'task-list'}
+            if command in (invocation + ' /h-workspace', invocation + ' /h-workspace/'):
+                return {'workspace-list'}
+            if flags in (' -l', ' -la', ' -al') and command == invocation + ' ' + TASKLOG:
+                return {'tasklog-info'}
+    if command in ('pwd', '/usr/bin/pwd', '/bin/pwd'):
+        return {'task-pwd'}
+    if command in ('stat ' + TASKLOG, '/usr/bin/stat ' + TASKLOG):
+        return {'tasklog-info'}
+    return set()
+
+
+def granted(event, selected):
+    if not selected or not isinstance(event, dict) or event.get('hookEventName') != 'PreToolUse':
+        return False
+    cwd = event.get('cwd')
+    if not isinstance(cwd, str) or not re.fullmatch('/work/[0-9a-f]{64}', cwd):
+        return False
+    call = event.get('toolCall')
+    if not isinstance(call, dict) or call.get('name') != 'run_command':
+        return False
+    args = call.get('args')
+    if not isinstance(args, dict) or args.keys() - {'CommandLine', 'Cwd', 'WaitMsBeforeAsync', 'toolSummary'}:
+        return False
+    if args.get('Cwd', cwd) not in (cwd, '.') or not isinstance(args.get('CommandLine'), str):
+        return False
+    wait = args.get('WaitMsBeforeAsync', 0)
+    if type(wait) is not int or not 0 <= wait <= 30000 or not isinstance(args.get('toolSummary', ''), str):
+        return False
+    needed = required_scopes(args['CommandLine'])
+    return bool(needed) and needed <= selected
+
+
+def main():
+    decision = 'allow'  # Continue with the official CLI's normal approval policy.
+    try:
+        raw = sys.stdin.buffer.read(256 * 1024 + 1)
+        if len(raw) <= 256 * 1024 and granted(json.loads(raw), read_policy(DIRECTORY)[1]):
+            decision = 'auto_approve'
+    except (OSError, ValueError, TypeError, RecursionError):
+        pass
+    print(json.dumps({'decision': decision}))
+
+
+if __name__ == '__main__':
+    main()

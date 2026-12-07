@@ -1,0 +1,12 @@
+{
+  "h-rayman-workspace-inspection": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {"type": "command", "command": "/usr/bin/python3 -IB /native/h-approval-scopes.py", "timeout": 2}
+        ]
+      }
+    ]
+  }
+}

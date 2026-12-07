@@ -12,6 +12,7 @@
  * L: 身份通道 leader 默认 · 产品/AI 短粘滞 · 自然前缀
  * H-P1: 多 App 连接池（owner + 内测 user）· users.json 注册表 · 显式 owner 锚定
  */
+import { clickScopeCard, raymanCardIdentity, scopeCardCommand, sendScopeCard } from './lib/antigravity-scope-card.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import { readFileSync, realpathSync } from 'node:fs'
@@ -3336,6 +3337,8 @@ async function startApp(cred, ctx, shared) {
       log('card action', `cmd=${cmd}`, `chat=${String(chatId).slice(0, 12)}`, `by=${String(openId).slice(0, 12)}`)
       if (!cmd || !chatId) return { toast: { type: 'error', content: '按钮参数缺失' } }
 
+      if (cmd === scopeCardCommand) return clickScopeCard(ctx, cred, data)
+
       if (['evolve_accept', 'evolve_detail', 'evolve_ignore', 'evolve_apply'].includes(cmd)) {
         return handleEvolveCardAction(client, chatId, data, cmd)
       }
@@ -3739,6 +3742,14 @@ async function startApp(cred, ctx, shared) {
         // 文本 —— 再 gate 住就会让 owner 点气泡后消息掉进 agent。owner 走管理台
         // 分支（与 card.action.trigger 里既有的 owner 兜底同一套）。
         {
+          if (cleaned === '自动批准' && ctx.uid === 'rayman.chen') {
+            if (senderType === 'user' && chatType === 'p2p' && !quote && raymanCardIdentity(ctx,cred,senderOpenId)) {
+              await sendScopeCard(client,{app:cred.appId,actor:senderOpenId,chat:chatId}).catch(() =>
+                sendText(client,chatId,'授权卡暂时不可用，请稍后发送「自动批准」重试。'))
+            }
+            await dedupe.commit(messageId)
+            return 'ok'
+          }
           const hit = matchCommand(cleaned)
           if (hit === 'config' || hit === 'memory') {
             await handleConfigCommand(client, chatId, senderOpenId, hit)
