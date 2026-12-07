@@ -1,0 +1,135 @@
+{
+  "executingSite": "dev198",
+  "seat": "Rayman",
+  "branch": "codex/h-portal-tenant-release",
+  "releaseTag": "release/rayman-antigravity-tenant-lark-20261207",
+  "production": {
+    "liveSeat": {
+      "nativeInitialize": true,
+      "readOnlyMountsVerified": true,
+      "ui": "1 16",
+      "selectedCount": 16,
+      "socketEnabled": "enabled",
+      "socketActive": "active"
+    },
+    "policyMatchesExplicitOwnerRequest": true,
+    "activeScopeCount": 16,
+    "gateway": "e413107bdef83a2bbd64dfecc81203bda3705a97",
+    "worker": "09363195fd4ee63467653515ad2620e85e351862",
+    "processManifest": "60b6f7c59842cf164c6aa8e2bac6637f1f0d00dad2071ffafe889ab8f01425e0",
+    "connected": 15,
+    "bots": 15,
+    "workerConnected": true,
+    "ownerEngine": "antigravity",
+    "ownerModel": "gemini-4-neon-high"
+  },
+  "approvalBasis": "explicit owner request; version-checked operator activation",
+  "productionCalendar": "See 2026-12-07-antigravity-dispatch-and-batch.json",
+  "originatingDashboardRead": {
+    "engine": "antigravity",
+    "sourceBlocks": 4,
+    "matchedNamesInBotReply": 4,
+    "deliveredToOwner": true
+  },
+  "testBaseThroughPrivateChat": {
+    "engine": "antigravity",
+    "traceStarted": true,
+    "traceEnded": true,
+    "recordExact": true,
+    "chartExact": true,
+    "replyToOwner": true,
+    "replyMentionsExcelCounts": true
+  },
+  "testChartDataConfiguration": {
+    "verified": true,
+    "readbackChanged": true,
+    "sort": "desc"
+  },
+  "realInboundExcel": {
+    "files": [
+      {
+        "bytes": 498269,
+        "sheets": 14,
+        "rowsFirstSheet": 141,
+        "nonemptyDataRows": 140,
+        "firstPageRead": 25
+      },
+      {
+        "bytes": 15317,
+        "sheets": 2,
+        "rowsFirstSheet": 7,
+        "nonemptyDataRows": 6,
+        "firstPageRead": 7
+      },
+      {
+        "bytes": 49316,
+        "sheets": 4,
+        "rowsFirstSheet": 69,
+        "nonemptyDataRows": 66,
+        "firstPageRead": 25
+      }
+    ],
+    "count": 3,
+    "allRead": true
+  },
+  "realDocument": {
+    "boundSource": true,
+    "sourceBlocks": 15,
+    "engine": "antigravity",
+    "traceComplete": true,
+    "matchedSourceFragmentsInBotReply": 2
+  },
+  "directOfficialCLI": {
+    "planned": true,
+    "hasOfficialDocument": true,
+    "containsContent": true
+  },
+  "testBaseRemoved": {
+    "deletedReceipt": true,
+    "readable": false,
+    "exit": 1,
+    "code": null,
+    "reason": [
+      "deleted"
+    ]
+  },
+  "rollback": {
+    "backup": "/var/backups/h-agy-linked-office-09363195fd4e",
+    "restoreSha": "c349e9b1ba0e6512011ab1734e6b9ed87f36bebbd18b62ba0d29ccde0b8b84ea",
+    "scheduled": true
+  },
+  "priorWorker": "35ec1218baac6ffbb98806662272d88969961e23",
+  "cliSha256": "315ce537334df8812d7936b417e2e1adb6327fd4671b1826227b954b8163fb7f",
+  "siteSourceHashes": {
+    "approval_scopes.py": "ad6fb057cfe5e48b5da5ebbc2d21ab7d0a9976e89558a56d674a11b0adadd516",
+    "console.py": "ae0cab06e05e1f317f51b45d9a8ea27a4814696e4dc04ca02f8efd7c9313685e",
+    "scope_card.py": "632e4ca88ef54813a52a38b5bc4a9fe0c12762e1c06945c2ead74ddcfba96eff",
+    "scoped-hooks.json": "1bd47a0debe6a999a1871af27fc0503e276abf01b7274c32787df6d2f92a975b",
+    "file_mcp.py": "36838f0064ba1abbb573c2f18e2377948e0b8d78d7f4d1556f20e048e19d1978"
+  },
+  "tests": {
+    "focusedNode": 35,
+    "focusedNodeFailed": 0,
+    "linuxPython": {
+      "seat-console": {
+        "exit": 0,
+        "tests": [
+          "11"
+        ],
+        "summary": [
+          "OK"
+        ]
+      },
+      "seat-runtime": {
+        "exit": 0,
+        "tests": [
+          "9"
+        ],
+        "summary": [
+          "OK"
+        ]
+      }
+    }
+  },
+  "independentSecondTenant": "deferred"
+}
