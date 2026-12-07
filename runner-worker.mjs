@@ -18,7 +18,8 @@ import { createSessionRuntime } from './lib/session-runtime.mjs'
 import { installSafeProcessHandlers } from './lib/safe-logger.mjs'
 import { startEnvHotReload } from './lib/env-hot-reload.mjs'
 
-const ROOT = path.dirname(fileURLToPath(import.meta.url))
+const SOURCE_ROOT = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = process.env.H_BRIDGE_STATE_ROOT || SOURCE_ROOT
 const privateLabels = new Set()
 
 async function loadEnvFile(filePath) {
@@ -90,7 +91,7 @@ async function createAppExecutor(config = {}) {
     memorySink: !sandbox,
   }).archiveSessionDir
   const runner = engine === 'antigravity'
-    ? await (await import('./lib/antigravity-runner.mjs')).qualifiedSeatRunner(config, ROOT)
+    ? await (await import('./lib/antigravity-runner.mjs')).qualifiedSeatRunner(config, SOURCE_ROOT)
     : sandbox && engine === 'kimi'
     ? createKimiRunner({ log, liveTracker, sandbox, extraEnv: config.extraEnv || {}, syncCredentials })
     : sandbox && isOmpEngine(engine)

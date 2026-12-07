@@ -229,7 +229,8 @@ import {
 } from './lib/role-identity.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const ROOT = __dirname
+// A versioned executable can reuse the existing state paths and Feishu session keys.
+const ROOT = process.env.H_BRIDGE_STATE_ROOT || __dirname
 
 // ─── env / log ───────────────────────────────────────────────
 
@@ -5461,7 +5462,7 @@ async function main() {
   const BOOT_JOBS_DELAY_MS = Number(process.env.H_BOOT_JOBS_DELAY_MS || 30_000)
   const BOOT_JOBS_STAGGER_MS = Number(process.env.H_BOOT_JOBS_STAGGER_MS || 1_500)
   const checkOnly = process.argv.includes('--check')
-  const deployMeta = await loadDeployMeta(ROOT, { log })
+  const deployMeta = await loadDeployMeta(__dirname, { log })
 
   const defaultCwd = path.resolve(
     (process.env.GROK_CWD || path.join(ROOT, 'workspace')).replace(
