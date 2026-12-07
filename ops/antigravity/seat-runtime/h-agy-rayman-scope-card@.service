@@ -1,0 +1,19 @@
+[Unit]
+Description=Rayman Feishu approval settings request
+[Service]
+User=hagy-rayman
+Group=hagy-rayman
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/h-agy-seat01-console/scope_card.py
+StandardInput=socket
+StandardOutput=socket
+ProtectSystem=strict
+ReadWritePaths=/var/lib/h-agy-seat-scopes/rayman.chen /var/lib/h-agy-scope-cards/rayman.chen
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+RuntimeMaxSec=5s
+UMask=0077

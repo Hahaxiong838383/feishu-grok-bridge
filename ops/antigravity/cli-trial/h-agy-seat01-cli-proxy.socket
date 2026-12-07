@@ -1,0 +1,9 @@
+[Unit]
+Description=Private edge connection to the single CLI sign-in window
+
+[Socket]
+ListenStream=/run/h-agy-seat01-backends/cli-trial.sock
+SocketUser=hagy-edge-rayman
+SocketMode=0600
+DirectoryMode=0711
+RemoveOnStop=yes

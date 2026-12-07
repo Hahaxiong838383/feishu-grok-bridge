@@ -1,0 +1,23 @@
+[Unit]
+Description=One Rayman H memory operation
+[Service]
+User=chuan
+LoadCredential=token:/srv/h-platform/memory/rayman.chen/auth.token
+LoadCredential=ports:/srv/h-platform/memory/ports.json
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/h-agy-seat-runtime/memory_bridge.py host rayman.chen hagy-rayman
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+RuntimeMaxSec=20s
+MemoryMax=96M
+LimitCORE=0
+UMask=0077

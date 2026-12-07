@@ -1,0 +1,34 @@
+[Unit]
+Description=One official Antigravity seat read
+Requires=h-agy-seat01-query-forward.service
+After=h-agy-seat01-query-forward.service
+[Service]
+User=hagy-rayman
+Group=hagy-rayman
+NetworkNamespacePath=/run/netns/h-agy-rayman.chen
+RootDirectory=/usr/share/h-agy-codeg-sandbox/root
+WorkingDirectory=/seat
+BindReadOnlyPaths=/usr:/usr /etc/ssl/certs:/etc/ssl/certs /run/h-agy-identities/rayman.chen/bus:/seat/bus /usr/lib/h-agy-personal-web/agy:/native/bin/agy
+BindPaths=/var/lib/h-agy-personal-web:/seat/.gemini
+Environment=HOME=/seat PATH=/usr/bin:/bin LANG=C.UTF-8 DBUS_SESSION_BUS_ADDRESS=unix:path=/seat/bus
+Environment=HTTP_PROXY=http://127.0.0.1:11809 HTTPS_PROXY=http://127.0.0.1:11809 NO_PROXY=localhost,127.0.0.1
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/h-agy-seat01-console/cli_read.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+ProtectSystem=strict
+ReadWritePaths=/seat/.gemini
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+RuntimeMaxSec=48s
+TimeoutStopSec=3s
+MemoryMax=768M
+TasksMax=96
+LimitCORE=0
+UMask=0077

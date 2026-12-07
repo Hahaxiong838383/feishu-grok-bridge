@@ -43,9 +43,10 @@ test('独立入口只接受规范的 HTTPS 443 或固定 8443；不能靠端口�
   assert.equal(reads,validReads,'invalid registrations must not open the receipt store')
 })
 
-for (const verifyOnly of [true,false]) test(
-  verifyOnly ? '本人首次验证与 Google 授权分别鉴权' : '正式绑定只将已就绪租户重定向至本人应用',
+for (const mode of ['verify','signed','trial','expired']) test(
+  mode==='trial' || mode==='expired' ? '单席官方 CLI 入口 '+mode : mode==='verify' ? '本人首次验证与 Google 授权分别鉴权' : '正式绑定只将已就绪租户重定向至本人应用',
   {timeout:30000}, async () => {
+  const verifyOnly = mode !== 'signed'
   for (const file of ['/srv/h-control/.env',new URL('../.env',import.meta.url)]) {
     await assert.rejects(lstat(file), {code:'ENOENT'}, '必须在屏蔽真实控制面配置的隔离目录运行')
   }
@@ -68,8 +69,23 @@ for (const verifyOnly of [true,false]) test(
       import {createLoginHandoff as real} from ${JSON.stringify(real)}
       export const createLoginHandoff=(rows,base)=>real(rows,base,async seat=>JSON.parse(await readFile(join(${JSON.stringify(scratch)},seat+'.json'),'utf8')))
     `)
+    const catalogKeys = generateKeyPairSync('ed25519')
+    const catalogFixture = pathToFileURL(path.join(scratch, 'catalog.mjs')).href
+    const catalogLib = new URL('../lib/antigravity-catalog.mjs', import.meta.url).href
+    await writeFile(fileURLToPath(catalogFixture), `
+      import { readSeatCatalog as read,acceptCatalogReadback as accept } from ${JSON.stringify(catalogLib)}
+      const base = {
+        readbackKey:${JSON.stringify(catalogKeys.publicKey.export({format:'pem',type:'spki'}))},
+        schema:1,site:'dev198',seat:'rayman.chen',owner:'agent:rayman.chen:cli_fixture0',
+        accountStatus:'SUCCESS',checkedAt:Date.now()-60000,models:[{id:'model-test',label:'Model Test'}],
+        quota:[{label:'Gemini Models',buckets:[{label:'Weekly Limit Remaining',remaining:0.75,resetAt:null}]}],
+      }
+      export const readSeatCatalog = (u,s)=>read(u,s,async()=>base)
+      export const acceptCatalogReadback = (store,u,s,body)=>accept(store,u,s,body,async()=>base)
+    `)
     const hook = path.join(scratch,'resolve.mjs')
     await writeFile(hook,`export function resolve(s,c,next){
+      if(s==='./lib/antigravity-catalog.mjs' && c.parentURL.endsWith('/server.mjs') && ${mode==='trial'})return {url:${JSON.stringify(catalogFixture)},shortCircuit:true}
       if(s==='qrcode')return {url:'data:text/javascript,export default {}',shortCircuit:true}
       if(s==='./lib/antigravity-login-handoff.mjs' && c.parentURL.endsWith('/server.mjs'))return {url:${JSON.stringify(fixture)},shortCircuit:true}
       return next(s,c)
@@ -89,6 +105,7 @@ for (const verifyOnly of [true,false]) test(
       HOME:scratch, PATH:path.dirname(process.execPath), HOST:'127.0.0.1',PORT:String(port),BASE_URL:base,
       DATA_DIR:scratch, VAULT_KEY_FILE:path.join(scratch,'vault'), SERVICE_TOKEN:secret(), ADMIN_PASSWORD:secret(),
       SESSION_SECRET:sessionSecret, H_AGY_ADMISSION_TOKEN:admissionToken,
+      H_AGY_SEAT01_CLI_TRIAL_UNTIL: ['trial','expired'].includes(mode) ? String(Math.floor(Date.now()/1000)+(mode==='trial'?3600:-60)) : '',
       H_AGY_SEAT01_VERIFY: verifyOnly ? '1' : '0',
       H_AGY_LOGIN_SEATS:JSON.stringify(ids.slice(0,2).map(uid=>({site:'dev198',owner:'agent:'+uid,seat:uid,appId:users[uid].appId}))),
       H_AGY_LOGIN_APPLICATIONS:JSON.stringify(apps.registrations),
@@ -119,7 +136,46 @@ for (const verifyOnly of [true,false]) test(
       const verification = '/antigravity/verify-seat'
       const inPilot = verifyOnly && index === 0
       const before = await (await request('/dashboard',uid)).text()
-      assert.equal(before.includes('href="'+verification+'"'),inPilot)
+      assert.equal(before.includes('href="'+verification+'"'),inPilot && mode!=='trial')
+      assert.equal(before.includes('href="https://agy-seat-01.kidshub.cn:8443/cli-login/"'),inPilot && mode==='trial')
+      if (mode === 'trial') {
+        const save = (who,body,origin=base) => fetch(base+'/api/antigravity/model-preference',{
+          method:'POST',headers:{Origin:origin,'Content-Type':'application/json',
+            ...(who ? {Cookie:sessions.issueCookie(who).split(';')[0]} : {})},body:JSON.stringify(body)})
+        assert.equal(before.includes('data-provider="antigravity-catalog"'),inPilot)
+        if (inPilot) {
+          assert.match(before, /value="antigravity" disabled/)
+          assert.match(before, /剩余 75%/)
+          assert.match(before, /data-provider="antigravity-catalog"/)
+          for (const script of before.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(script[1])
+          assert.equal((await save(null,{model:'model-test'})).status,401)
+          assert.equal((await save(uid,{model:'model-test'},'https://invalid.example')).status,403)
+          assert.equal((await save(uid,{model:'not-a-model'})).status,409)
+          assert.equal((await save(uid,{uid:other,model:'model-test'})).status,400)
+          assert.equal((await save(uid,{model:'model-test'})).status,200)
+          const refreshed = await (await request('/dashboard',uid)).text()
+          assert.match(refreshed,/value="model-test" selected/)
+          assert.match(refreshed,/value="xai" checked/)
+          assert.equal((await save(uid,{model:''})).status,200)
+          const payload = Buffer.from(JSON.stringify({aud:'h-seat-catalog-v1',seat:uid,op:'models',at:Date.now(),
+            result:[{id:'updated-model',label:'Updated model'}]}))
+          const signed = {body:payload.toString('base64url'),signature:sign(null,payload,catalogKeys.privateKey).toString('base64url')}
+          const push = (who,body) => fetch(base+'/api/antigravity/catalog-readback',{method:'POST',headers:{
+            Origin:base,'Content-Type':'application/json',Cookie:sessions.issueCookie(who).split(';')[0]},body:JSON.stringify(body)})
+          assert.equal((await push(other,signed)).status,403)
+          assert.equal((await push(uid,{...signed,body:signed.body.slice(0,-4)})).status,409)
+          assert.equal((await push(uid,signed)).status,200)
+          const updated = await (await request('/dashboard',uid)).text()
+          assert.ok(updated.includes('Updated model') && updated.includes('剩余 75%'))
+          assert.equal((await save(uid,{model:'model-test'})).status,409)
+          assert.equal((await save(uid,{model:'updated-model'})).status,200)
+          assert.match(updated,/value="xai" checked/)
+
+        } else {
+          assert.equal((await save(uid,{model:'model-test'})).status,403)
+          assert.ok(!before.includes('Model Test'))
+        }
+      }
       const verify = await request(verification,uid)
       assert.equal(verify.status,inPilot?303:403)
       assert.equal(verify.headers.get('location'),inPilot?'https://agy-seat-01.kidshub.cn:8443/verify-seat':null)
@@ -161,4 +217,18 @@ for (const verifyOnly of [true,false]) test(
     if (apps) await apps.close()
     await rm(scratch,{recursive:true,force:true})
   }
+})
+
+test('模型目录只描述对应所有者的最近 CLI 回读，过期目录不能保存新选择', async () => {
+  const {catalogFor} = await import('../lib/antigravity-catalog.mjs')
+  const user = {uid:'a',personId:'p-example',active:true}
+  const record = {schema:1,seat:'rayman.chen',owner:'person:p-example',site:'dev198',checkedAt:1000,accountStatus:'SUCCESS',
+    models:[{id:'model-a',label:'Test model'}],quota:[{label:'Gemini',buckets:[{label:'Week',remaining:1,resetAt:null}]}]}
+  assert.equal(catalogFor(record,user,record.seat,1000).stale,false)
+  assert.equal(catalogFor(record,user,record.seat,86401000).stale,true)
+  assert.equal(catalogFor(record,{...user,personId:'different'},record.seat,1000),null)
+  assert.equal(catalogFor(record,user,'wrong-seat',1000),null)
+  assert.equal(catalogFor({...record,accountStatus:'ERROR'},user,record.seat,1000),null)
+  assert.equal(catalogFor({...record,models:[...record.models,...record.models]},user,record.seat,1000),null)
+  assert.equal(catalogFor({...record,quota:[{label:'<html>',buckets:[]}]},user,record.seat,1000),null)
 })

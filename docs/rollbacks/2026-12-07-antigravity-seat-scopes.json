@@ -1,0 +1,131 @@
+{
+  "scope": "Rayman / dev198",
+  "releaseRef": "refs/tags/release/rayman-antigravity-seat-20261207",
+  "maintainerBranch": "codex/h-portal-tenant-release",
+  "priorSeven": {
+    "checkedAt": "2026-12-07T13:25:09+08:00",
+    "policyWrittenAt": "2026-12-07T13:22:52+08:00",
+    "selected": [
+      "personal-documents",
+      "private-attachment",
+      "task-list",
+      "task-log-append",
+      "task-pwd",
+      "tasklog-info",
+      "workspace-list"
+    ],
+    "sameVersion": true,
+    "originalCardMatched": true,
+    "hook": {
+      "task-pwd": "auto_approve",
+      "task-list": "auto_approve",
+      "workspace-list": "auto_approve",
+      "tasklog-info": "auto_approve",
+      "personal-documents": "auto_approve",
+      "task-log-append": "auto_approve",
+      "private-attachment": "auto_approve"
+    },
+    "broker": {
+      "personal-documents": true,
+      "task-log-append": true,
+      "private-attachment": true
+    }
+  },
+  "incident": {
+    "time": "2026-12-07T13:26:13+08:00",
+    "waitingTool": "run_command",
+    "requestedOperation": "search four directories for lark-schedule-collab",
+    "skillReadable": true,
+    "nativeSandboxLarkCliOnPath": false
+  },
+  "production": {
+    "checkedAt": "2026-12-07T13:39:19+08:00",
+    "policyWrittenAt": "2026-12-07T13:39:12+08:00",
+    "policySeat": true,
+    "selected": [
+      "calendar-room-book",
+      "calendar-room-find",
+      "personal-documents",
+      "private-attachment",
+      "task-list",
+      "task-log-append",
+      "task-pwd",
+      "tasklog-info",
+      "workspace-list"
+    ],
+    "confirmedSelection": true,
+    "sameVersion": true,
+    "catalogMatches": true,
+    "originalCardMatched": true,
+    "hook": {
+      "task-pwd": "auto_approve",
+      "task-list": "auto_approve",
+      "workspace-list": "auto_approve",
+      "tasklog-info": "auto_approve",
+      "personal-documents": "auto_approve",
+      "task-log-append": "auto_approve",
+      "private-attachment": "auto_approve",
+      "calendar-room-find": "auto_approve",
+      "calendar-room-book": "auto_approve"
+    },
+    "unlistedCommand": "allow",
+    "broker": {
+      "personal-documents": true,
+      "task-log-append": true,
+      "private-attachment": true,
+      "calendar-room-find": true,
+      "calendar-room-book": true
+    },
+    "readOnlyMounts": 4,
+    "phase": "installed",
+    "cliSha256": "315ce537334df8812d7936b417e2e1adb6327fd4671b1826227b954b8163fb7f",
+    "gateMatches": true,
+    "artifacts": {
+      "approval_scopes.py": "acc806a3ed718d598bba53af38794522fa390e6c85d22f8d381a213d09f274f2",
+      "console.py": "39d9bbf76f3c372b517ecd5e9132c4b5fa1bbdbb52cf41a7b29908f89b967c23",
+      "scope_card.py": "d0914e6314f011124baa219003328443ec3524d58607465a0a3ccf57a4fcaf0d",
+      "scoped-hooks.json": "038d99051aeaba035dd3d949de3f9ebc901da6acc14febd9485c9e83263b2280",
+      "file_mcp.py": "9e76ffa7e1b3b35b0ebbd134cecedb9dfee0069bb3f402469ec274021744598b"
+    },
+    "components": {
+      "bridge.mjs": {
+        "commit": "e413107bdef83a2bbd64dfecc81203bda3705a97",
+        "manifestSha256": "d9997cac1b3b44a712bf9ba28258bb9e9e48ea4ea3480d846c1e43dcbdd2deee"
+      },
+      "runner-worker.mjs": {
+        "commit": "22a4bc92d4ebbcc10d3c1668ee9de461b4766070",
+        "manifestSha256": "a76abbdabe0594676c6094ff1d4622aaeed72c2253a0be68b34014950a4db70c"
+      }
+    },
+    "bots": 15,
+    "online": 15,
+    "workerConnected": true,
+    "engine": "antigravity",
+    "model": "gemini-4-neon-high",
+    "rollbackSha256": "9cc998294f6a2b7de28a824606265ac4474d9ea9a832a1dfe30afc3409fff913"
+  },
+  "releaseCheck": {
+    "activeAtDeployment": 7,
+    "quietSeconds": 773,
+    "inFlight": 0,
+    "sameGatewayPid": true,
+    "sameBots": true,
+    "newCardReadBack": true
+  },
+  "calendarAcceptance": {
+    "owner": true,
+    "queryShowsRealRoom": true,
+    "titleMatched": true,
+    "reserved": true,
+    "sameEvent": true,
+    "reviewRequests": 0,
+    "commit": "22a4bc92d4ebbcc10d3c1668ee9de461b4766070",
+    "cliSha256": "315ce537334df8812d7936b417e2e1adb6327fd4671b1826227b954b8163fb7f"
+  },
+  "cleanup": {
+    "removed": 1,
+    "matchingEventsBefore": 1,
+    "remaining": 0,
+    "roomAvailable": true
+  }
+}

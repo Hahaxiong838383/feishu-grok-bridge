@@ -1,0 +1,36 @@
+[Unit]
+Description=Official Antigravity login for Rayman's H seat
+After=h-agy-personal-egress.service h-agy-personal-keyring.service
+Requisite=h-agy-personal-egress.service h-agy-personal-keyring.service
+
+[Service]
+User=hagy-rayman
+Group=hagy-rayman
+NetworkNamespacePath=/run/netns/h-agy-rayman.chen
+RootDirectory=/usr/share/h-agy-codeg-sandbox/root
+WorkingDirectory=/seat
+BindReadOnlyPaths=/usr:/usr /etc/ssl/certs:/etc/ssl/certs /run/h-agy-identities/rayman.chen/bus:/seat/bus /usr/lib/h-agy-personal-web/agy:/native/bin/agy
+BindPaths=/var/lib/h-agy-personal-web:/seat/.gemini
+Environment=HOME=/seat PATH=/usr/bin:/bin LANG=C.UTF-8 DBUS_SESSION_BUS_ADDRESS=unix:path=/seat/bus
+Environment=HTTP_PROXY=http://127.0.0.1:11808 HTTPS_PROXY=http://127.0.0.1:11808 NO_PROXY=localhost,127.0.0.1
+ExecStart=/usr/local/lib/h-agy-seat01-cli-trial/gotty --config /usr/local/lib/h-agy-seat01-cli-trial/session.conf --address 127.0.0.1 --port 3190 --path /cli-login/ --title-format Antigravity --index /usr/local/lib/h-agy-seat01-cli-trial/login.html --ws-origin ^https://agy-seat-01[.]kidshub[.]cn:8443$ --max-connection 1 --permit-write /usr/bin/timeout -k 2s 300s /native/bin/agy acp --login --disable-telemetry --log-file /dev/null
+Restart=no
+ProtectSystem=strict
+ReadWritePaths=/seat/.gemini
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+RuntimeMaxSec=4h
+KillMode=control-group
+TimeoutStopSec=5
+MemoryMax=640M
+TasksMax=96
+LimitCORE=0
+UMask=0077
+StandardOutput=null
+StandardError=null

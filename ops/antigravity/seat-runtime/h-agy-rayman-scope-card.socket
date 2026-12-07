@@ -1,0 +1,11 @@
+[Unit]
+Description=Rayman Feishu approval settings
+[Socket]
+ListenStream=/run/h-agy-rayman-scope-card.sock
+SocketUser=chuan
+SocketMode=0600
+Accept=yes
+RemoveOnStop=yes
+MaxConnections=4
+[Install]
+WantedBy=sockets.target

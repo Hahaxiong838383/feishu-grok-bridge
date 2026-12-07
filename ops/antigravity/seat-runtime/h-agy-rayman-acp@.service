@@ -1,0 +1,41 @@
+[Unit]
+Description=Rayman's official Antigravity ACP session
+Requires=h-agy-seat01-query-forward.service h-agy-rayman-memory.socket
+After=h-agy-seat01-query-forward.service h-agy-rayman-memory.socket
+[Service]
+User=hagy-rayman
+Group=hagy-rayman
+NetworkNamespacePath=/run/netns/h-agy-rayman.chen
+RootDirectory=/usr/share/h-agy-codeg-sandbox/root
+WorkingDirectory=/work
+TemporaryFileSystem=/seat
+BindReadOnlyPaths=/usr:/usr /etc/ssl/certs:/etc/ssl/certs /run/h-agy-identities/rayman.chen/bus:/seat/bus /usr/lib/h-agy-personal-web/agy:/native/bin/agy
+BindReadOnlyPaths=/usr/local/lib/h-agy-seat-runtime/memory_bridge.py:/native/h-memory.py /usr/local/lib/h-agy-seat-runtime/file_mcp.py:/native/h-file.py /run/h-agy-rayman-memory/memory.sock:/run/h-agy/memory.sock
+BindReadOnlyPaths=/srv/h-platform/users/rayman.chen/workspace:/h-workspace /srv/h-platform/users/rayman.chen/.grok/skills:/h-skills/personal /srv/h-platform/shared/skills:/h-skills/platform
+BindReadOnlyPaths=-/srv/h-platform/orgs/d-aea827/skills:/h-skills/org
+BindReadOnlyPaths=/run/h-agy-rayman-exec-files:/h-file-sockets
+BindPaths=/var/lib/h-agy-rayman-runtime/work:/work /var/lib/h-agy-rayman-runtime/native:/seat/.gemini
+Environment=HOME=/seat PATH=/usr/bin:/bin LANG=C.UTF-8 DBUS_SESSION_BUS_ADDRESS=unix:path=/seat/bus
+Environment=HTTP_PROXY=http://127.0.0.1:11809 HTTPS_PROXY=http://127.0.0.1:11809 NO_PROXY=localhost,127.0.0.1
+ExecStart=/native/bin/agy acp --disable-telemetry
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+ProtectSystem=strict
+ReadWritePaths=/work /seat/.gemini
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivatePIDs=yes
+ProtectProc=invisible
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+RuntimeMaxSec=45min
+TimeoutStopSec=3s
+MemoryMax=1G
+TasksMax=120
+LimitCORE=0
+UMask=0007
