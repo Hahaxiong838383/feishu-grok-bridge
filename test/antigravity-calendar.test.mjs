@@ -17,7 +17,10 @@ async function fixture(t) {
     const [,method,endpoint]=args
     const data=args.includes('--data')?JSON.parse(args.at(-1)):undefined
     if(endpoint.endsWith('/primary'))return {calendars:[{calendar:{calendar_id:'mine',role:'owner',type:'primary'}}]}
-    if(endpoint.includes('idempotency_key')){event={...data,event_id:'test',status:'confirmed'};return {event}}
+    assert.ok(!endpoint.includes('?'))
+    if(method==='POST' && endpoint.endsWith('/events')){
+      assert.match(JSON.parse(args[args.indexOf('--params')+1]).idempotency_key,/^[0-9a-f-]{36}$/)
+      event={...data,event_id:'test',status:'confirmed'};return {event}}
     if(endpoint.endsWith('/attendees')){
       if(method==='POST'){assert.deepEqual(data.attendees,[{type:'resource',room_id:'omm_office'}]);assert.equal(data.is_enable_admin,false);attendees=[{...data.attendees[0],rsvp_status:'accept'}]}
       return {items:attendees}
@@ -46,7 +49,7 @@ test('booking resolves a real room, confirms resource RSVP, and retries the same
   assert.equal((await roomCalendar(op)).reservation,'accepted')
   assert.equal((await roomCalendar(op)).reservation,'accepted')
   assert.equal((await roomCalendar({...op,args:{...op.args,title:'更改'}})).verified,false)
-  const creates=cfg.log.filter(a=>a[2]?.includes('idempotency_key'))
+  const creates=cfg.log.filter(a=>a[1]==='POST' && a[2]?.endsWith('/events'))
   assert.equal(creates.length,1)
   assert.equal(JSON.parse(creates[0].at(-1)).description,description)
   assert.equal(cfg.log.filter(a=>a[1]==='POST' && a[2].endsWith('/attendees')).length,1)
