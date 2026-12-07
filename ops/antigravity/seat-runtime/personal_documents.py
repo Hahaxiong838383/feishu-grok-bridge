@@ -33,6 +33,9 @@ def parts(name):
 @contextlib.contextmanager
 def directory(parent, names, *, create):
     fd = os.dup(parent)
+    # Search-only ancestors are intentional on dev198. Pin their directory entries
+    # without requiring a directory listing. Writers need a regular fd for fsync.
+    flags = DIR if create else getattr(os, 'O_PATH', os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
     try:
         for name in names:
             if create:
@@ -40,7 +43,7 @@ def directory(parent, names, *, create):
                     os.mkdir(name, 0o700, dir_fd=fd)
                 except FileExistsError:
                     pass
-            child = os.open(name, DIR, dir_fd=fd)
+            child = os.open(name, flags, dir_fd=fd)
             os.close(fd)
             fd = child
         yield fd

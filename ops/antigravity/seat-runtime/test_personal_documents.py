@@ -43,4 +43,17 @@ class DocumentTest(unittest.TestCase):
             docs.operate(self.fd,'append_task_log',{'text':'x'},'om_12345678')
         self.assertEqual(f.read_text(),'original')
 
+    @unittest.skipUnless(hasattr(os, 'O_PATH') and os.getuid() != 0, 'requires unprivileged Linux')
+    def test_read_through_search_only_ancestor(self):
+        parent = self.root / 'service'
+        folder = parent / 'artifacts'
+        folder.mkdir(parents=True)
+        (folder / 'report.txt').write_bytes(b'ready')
+        parent.chmod(0o111)
+        self.addCleanup(parent.chmod, 0o700)
+        with self.assertRaises(PermissionError):
+            os.listdir(parent)
+        with docs.directory(self.fd, ['service', 'artifacts'], create=False) as fd:
+            self.assertEqual(docs.read_file(fd, 'report.txt'), b'ready')
+
 if __name__=='__main__':unittest.main()
