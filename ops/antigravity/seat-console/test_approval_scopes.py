@@ -45,6 +45,33 @@ class ApprovalTest(unittest.TestCase):
         ev=self.event('pwd');ev['toolCall']['name']='another-tool'
         self.assertFalse(scopes.granted(ev,self.all))
 
+    def test_typed_scopes_and_revocation(self):
+        for name,key,args in [
+            ('write_document','personal-documents',{'path':'a.md','text':'好'}),
+            ('make_directory','personal-documents',{'path':'reports'}),
+            ('append_task_log','task-log-append',{'text':'好'}),
+            ('deliver_private_file','private-attachment',{'filename':'a.md'}),
+            ('deliver_personal_file','private-attachment',{'path':'周报/a.md'})]:
+            event=self.event('unused')
+            event['toolCall']={'name':'mcp_h-private-file_'+name,'args':args}
+            self.assertTrue(scopes.granted(event,{key}))
+            self.assertFalse(scopes.granted(event,self.all-{key}))
+            event['toolCall']['args']={**args,'recipient':'someone'}
+            self.assertFalse(scopes.granted(event,self.all))
+        scopes.save_policy(self.policy,self.all,scopes.INITIAL)
+        self.assertTrue(card.handle({'op':'check','scope':'task-log-append'},self.cards,self.policy)['enabled'])
+        scopes.save_policy(self.policy,set(),None,disable=True)
+        self.assertFalse(card.handle({'op':'check','scope':'private-attachment'},self.cards,self.policy)['enabled'])
+
+    def test_old_card_cannot_select_new_scopes(self):
+        req={'app':'cli_a','actor':'ou_a','chat':'oc_a'}
+        first=card.handle(dict(req,op='issue'),self.cards,self.policy)
+        saved=json.loads((self.cards/'card.json').read_text());saved.pop('catalog')
+        (self.cards/'card.json').write_text(json.dumps(saved))
+        with self.assertRaises(ValueError):
+            card.handle(dict(req,op='click',message='om_a',nonce=first['nonce'],action='all'),self.cards,self.policy)
+        self.assertEqual(scopes.read_policy(self.policy)[1],set())
+
     def test_http_seat_origin_select_all_save_close(self):
         with patch.object(scopes,'DIRECTORY',self.policy):
             server=HTTPServer(('127.0.0.1',0),console.Handler)

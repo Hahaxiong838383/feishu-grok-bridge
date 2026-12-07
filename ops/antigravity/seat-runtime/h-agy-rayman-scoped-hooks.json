@@ -2,7 +2,7 @@
   "h-rayman-workspace-inspection": {
     "PreToolUse": [
       {
-        "matcher": "run_command",
+        "matcher": "run_command|call_mcp_tool|mcp_h-private-file_.*",
         "hooks": [
           {"type": "command", "command": "/usr/bin/python3 -IB /native/h-approval-scopes.py", "timeout": 2}
         ]

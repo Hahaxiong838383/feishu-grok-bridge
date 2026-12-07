@@ -23,6 +23,21 @@ def prepare_artifact(directory, filename):
         finally:os.close(fd)
     finally:os.close(dfd)
 
+TOOLS = {
+    'deliver_private_file': ('将本次任务 artifacts 内的文件发回本人和 Bot 的原飞书私聊。', ['filename']),
+    'deliver_personal_file': ('将本人「我的文件」中的附件发回同一原私聊。path 是相对路径。', ['path']),
+    'write_document': ('在本人「我的文件」内创建或完整更新 txt、md、csv、json 文档，自动建子目录。', ['path','text']),
+    'make_directory': ('在本人「我的文件」内创建子目录。', ['path']),
+    'append_task_log': ('向本人工作区的 FEISHU_TASKLOG.md 追加一条记录。', ['text']),
+}
+
+
+def tool_list():
+    return [{'name':name,'description':desc,'inputSchema':{'type':'object',
+             'properties':{k:{'type':'string','maxLength':98304 if k=='text' else 320} for k in fields},
+             'required':fields,'additionalProperties':False}} for name,(desc,fields) in TOOLS.items()]
+
+
 def invoke(path, directory, req):
     rid = req.get('id')
     method = req.get('method')
@@ -31,18 +46,20 @@ def invoke(path, directory, req):
         result = {'protocolVersion':version if version in ['2024-11-05','2025-03-26','2025-06-18','2025-11-25'] else '2025-06-18',
                   'capabilities':{'tools':{}},'serverInfo':{'name':'h-private-file','version':'1'}}
     elif method == 'tools/list':
-        result = {'tools':[{'name':'deliver_private_file','description':'Send a file generated in this task’s artifacts folder to the bound user in this original private Feishu chat, after personal approval.',
-                   'inputSchema':{'type':'object','properties':{'filename':{'type':'string','maxLength':120}},
-                                  'required':['filename'],'additionalProperties':False}}]}
-    elif method == 'tools/call' and req.get('params',{}).get('name')=='deliver_private_file':
+        result = {'tools':tool_list()}
+    elif method=='tools/call' and req.get('params',{}).get('name') in TOOLS:
+        tool=req['params']['name']
         args=req['params'].get('arguments',{})
-        if set(args)!={'filename'} or not isinstance(args['filename'],str) or len(args['filename'])>120:
-            raise ValueError('invalid filename')
-        prepare_artifact(directory,args['filename'])
+        if not isinstance(args,dict) or set(args)!=set(TOOLS[tool][1]) or not all(isinstance(v,str) for v in args.values()):
+            raise ValueError('invalid arguments')
+        payload={'op':tool,'args':args}
+        if tool=='deliver_private_file':
+            prepare_artifact(directory,args['filename'])
+            payload=args
         with socket.socket(socket.AF_UNIX) as conn:
             conn.settimeout(290)
             conn.connect(path)
-            conn.sendall((json.dumps(args)+'\n').encode())
+            conn.sendall((json.dumps(payload,ensure_ascii=False)+'\n').encode())
             with conn.makefile('rb') as reader:
                 reply=json.loads(reader.readline(8193))
         result={'content':[{'type':'text','text':json.dumps(reply,ensure_ascii=False)}],'isError':reply.get('verified') is not True}
@@ -57,9 +74,9 @@ if __name__=='__main__':
             not re.fullmatch(r'/work/[a-f0-9]{64}/artifacts',sys.argv[2])):
         sys.exit(2)
     while True:
-        line=sys.stdin.buffer.readline(65537)
+        line=sys.stdin.buffer.readline(640*1024+1)
         if not line:break
-        if len(line)>65536 or not line.endswith(b'\n'):sys.exit(2)
+        if len(line)>640*1024 or not line.endswith(b'\n'):sys.exit(2)
         req=json.loads(line)
         if not isinstance(req,dict) or req.get('id') is None:continue
         try:reply=invoke(sys.argv[1],sys.argv[2],req)

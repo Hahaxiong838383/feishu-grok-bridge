@@ -141,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         length=self.headers.get('Content-Length','')
         if not length.isdecimal() or not 0<int(length)<=1024:return self.reply(400)
         try:
-            body=parse_qs(self.rfile.read(int(length)).decode('ascii'),strict_parsing=True,max_num_fields=8)
+            body=parse_qs(self.rfile.read(int(length)).decode('ascii'),strict_parsing=True,max_num_fields=max(4, 3+len(scopes.SCOPES)))
             if any(len(v)!=1 for v in body.values()):return self.reply(400)
             op=body.get('op',[''])[0]
             if op=='scope_off' and set(body)=={'op'}:

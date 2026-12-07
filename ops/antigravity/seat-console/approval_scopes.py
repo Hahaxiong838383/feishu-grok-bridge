@@ -12,6 +12,9 @@ DIRECTORY = Path('/seat/approval-policy')
 SEAT = 'rayman.chen'
 INITIAL = '0' * 32
 SCOPES = {
+    'personal-documents': ('文档', '我的文件内建目录、创建或更新文档'),
+    'task-log-append': ('日志', '仅追加本人 FEISHU_TASKLOG.md'),
+    'private-attachment': ('附件', '仅发回我和此 Bot 的原私聊'),
     'task-pwd': ('pwd', '显示当前任务目录'),
     'task-list': ('ls', '列出当前任务目录'),
     'workspace-list': ('ls', '列出本人助手工作区顶层'),
@@ -93,9 +96,31 @@ def granted(event, selected):
     if not isinstance(cwd, str) or not re.fullmatch('/work/[0-9a-f]{64}', cwd):
         return False
     call = event.get('toolCall')
-    if not isinstance(call, dict) or call.get('name') != 'run_command':
+    if not isinstance(call, dict):
         return False
+    name = call.get('name')
     args = call.get('args')
+    if not isinstance(args, dict) or not isinstance(name, str):
+        return False
+    if name == 'call_mcp_tool' and args.get('ServerName') == 'h-private-file':
+        if args.keys() - {'ServerName','ToolName','Arguments','toolSummary'}:
+            return False
+        name = 'mcp_h-private-file_' + str(args.get('ToolName'))
+        args = args.get('Arguments')
+    tools = {
+        'write_document': ('personal-documents', {'path','text'}),
+        'make_directory': ('personal-documents', {'path'}),
+        'append_task_log': ('task-log-append', {'text'}),
+        'deliver_private_file': ('private-attachment', {'filename'}),
+        'deliver_personal_file': ('private-attachment', {'path'}),
+    }
+    prefix = 'mcp_h-private-file_'
+    if name.startswith(prefix) and name[len(prefix):] in tools:
+        scope, fields = tools[name[len(prefix):]]
+        return (scope in selected and isinstance(args, dict) and args.keys()-{'toolSummary'} == fields
+                and all(isinstance(args[k], str) for k in fields))
+    if name != 'run_command':
+        return False
     if not isinstance(args, dict) or args.keys() - {'CommandLine', 'Cwd', 'WaitMsBeforeAsync', 'toolSummary'}:
         return False
     if args.get('Cwd', cwd) not in (cwd, '.') or not isinstance(args.get('CommandLine'), str):

@@ -43,6 +43,12 @@ def view(state, active):
 
 def handle(req, directory=CARD, policy=POLICY, now=None):
     now = int(time.time()) if now is None else now
+    if req.get('op') == 'check' and set(req) == {'op','scope'}:
+        scope = req['scope']
+        if scope not in {'personal-documents','task-log-append','private-attachment'}:
+            raise ValueError('未知授权')
+        return {'enabled':scope in scopes.read_policy(policy)[1]}
+    catalog = digest(json.dumps(sorted(scopes.SCOPES)))
     keys = {'app': r'cli_[a-zA-Z0-9]+', 'actor': r'ou_[a-zA-Z0-9]+', 'chat': r'oc_[a-zA-Z0-9]+'}
     if not all(isinstance(req.get(k), str) and re.fullmatch(pattern, req[k]) for k, pattern in keys.items()):
         raise ValueError('身份不匹配')
@@ -50,12 +56,12 @@ def handle(req, directory=CARD, policy=POLICY, now=None):
     with edit_lock(directory):
         version, active = scopes.read_policy(policy)
         if req['op'] == 'issue':
-            state = {'identity': identity, 'nonce': secrets.token_hex(20), 'version': version,
+            state = {'identity': identity, 'catalog': catalog, 'nonce': secrets.token_hex(20), 'version': version,
                      'selected': sorted(active), 'expires': now+TTL, 'message': None}
             store(directory, state)
             return view(state, active)
         state = json.loads((directory/'card.json').read_bytes())
-        if (state['identity'] != identity or state['expires'] <= now or state['version'] != version
+        if (state.get('catalog') != catalog or state['identity'] != identity or state['expires'] <= now or state['version'] != version
                 or not secrets.compare_digest(state['nonce'], req.get('nonce', ''))):
             raise ValueError('卡片已失效，请发送「自动批准」获取新卡')
         message = req.get('message', '')
