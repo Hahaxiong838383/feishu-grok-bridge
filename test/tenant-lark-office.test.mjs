@@ -5,7 +5,7 @@ const original={msg_type:'text',body:{content:JSON.stringify({text:'https://team
 test('official record update is pinned to the owner-shared base and read back under the same identity',async()=>{
   const calls=[],scopes=[]
   const args={original,link:0,action:'+record-upsert',options:{'table-id':'tblA','record-id':'rec1',json:{金额:9}},check:async s=>scopes.push(s),
-    cli:async argv=>{calls.push(argv);return argv[0]==='api'?{node:{obj_type:'bitable',obj_token:'Base'}}:{records:[]}}}
+    cli:async argv=>{calls.push(argv);return argv[0]==='api'?{node:{obj_type:'bitable',obj_token:'Base'}}:{fields:['金额'],record_id_list:['rec1'],data:[[9]]}}}
   await runTenantBase(args)
   assert.deepEqual(calls.slice(1).map(a=>a[1]),['+record-get','+record-upsert','+record-get'])
   assert.ok(calls.every(a=>a.includes('user')));assert.ok(calls.slice(1).every(a=>a.includes('Base')))

@@ -129,6 +129,7 @@ def granted(event, selected):
                     and args.keys() - {'toolSummary'} <= tool[1])
     tools = {
         'read_seat_skill': ('seat-skills-read', {'name','document'}),
+        'lark_office_read': ('linked-office-read', {'source','link','argv'}),
         'office_sources': ('linked-office-read', set()),
         'read_xlsx': ('xlsx-read', {'request'}),
         'tenant_lark_cli': ('office-base-write', {'source','link','action','options'}),
