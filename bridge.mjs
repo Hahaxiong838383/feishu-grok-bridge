@@ -3704,7 +3704,7 @@ async function startApp(cred, ctx, shared) {
         const mediaResult = await prepareInboundAttachments(parsed, {
           client, messageId, cwd: defaultCwd, log, pathForRunner: file => {
             const name = toSandboxPath(sandbox, file)
-            return ctx.engine === 'antigravity' ? name.replace(/^\/home\/agent\/workspace\//, '/h-workspace/') : name
+            return ctx.engine === 'antigravity' ? './inputs/' + path.relative(path.join(sandbox.cwdHost, '.inbound-media'), file) : name
           },
         })
         if (mediaResult.blockedReason || (!parsed.text.trim() && !mediaResult.files.length)) {
@@ -4608,7 +4608,10 @@ async function startApp(cred, ctx, shared) {
                   const runOptions = {
                     ...(quote ? { replayable: false } : {}),
                     ...(meta.segmentedDocument ? { segmentedDocument: meta.segmentedDocument, senderOpenId: taskOpenId, replayable: false } : {}),
-                    ...(ctx.engine==='antigravity' && ids.length>0 ? {seatDelivery:{messageId:ids[0],sender:taskOpenId,chatType:meta.chatType||chatType}} : {}),
+                    ...(ctx.engine==='antigravity' && ids.length>0 ? {
+                      seatDelivery:{messageId:ids[0],messageIds:ids,sender:taskOpenId,chatType:meta.chatType||chatType},
+                      seatInputs:(meta.mediaFiles || []).map(({path,bytes})=>({path,bytes})),
+                    } : {}),
                     runnerTaskId: taskJournal.taskId,
                     sessionKey,
                     chatId: taskChatId,
