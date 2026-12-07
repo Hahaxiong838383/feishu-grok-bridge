@@ -1,5 +1,7 @@
 d /var/lib/h-agy-rayman-runtime 0751 root root -
 d /var/lib/h-agy-rayman-runtime/work 2750 chuan hagy-rayman -
+# Keep access limited to these two identities across child directories and restrictive umasks.
+a+ /var/lib/h-agy-rayman-runtime/work - - - - d:u:hagy-rayman:rwx,d:u:chuan:rwx
 d /var/lib/h-agy-rayman-runtime/native 0700 hagy-rayman hagy-rayman -
 d /run/h-agy-rayman-review 0711 root root -
 d /run/h-agy-rayman-review/requests 2750 chuan hagy-rayman -

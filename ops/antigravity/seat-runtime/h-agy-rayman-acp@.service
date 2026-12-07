@@ -26,6 +26,7 @@ ReadWritePaths=/work /seat/.gemini
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+PrivatePIDs=yes
 ProtectProc=invisible
 NoNewPrivileges=yes
 CapabilityBoundingSet=
