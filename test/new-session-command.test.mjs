@@ -146,3 +146,41 @@ test('onStage 回调抛错不得反噬会话创建主链', async () => {
   assert.equal(result.ok, true, 'UI 通知失败时会话创建必须照常成功')
   assert.equal(deps.history.length, 1, 'reset marker 照常写入')
 })
+
+test('本人私聊文字和卡片均将真实来源交给席位，卡片从飞书回读', async () => {
+  const { personalNewSessionSource } = await import('../lib/new-session-command.mjs')
+  const { stickyMapKey } = await import('../lib/session-key.mjs')
+  const actor = 'ou_fixture', chatId = 'oc_fixture', messageId = 'om_fixture'
+  const base = { actor, boundOpenId: actor, chatId, messageId, cwd: '/fixture', role: 'leader',
+    sessionKey: stickyMapKey({ openId: actor, cwd: '/fixture' }), appId: 'cli_fixture' }
+  const original = { message_id: messageId, chat_id: chatId, msg_type: 'interactive',
+    sender: { sender_type: 'app', id: base.appId } }
+  const card = { ...base, card: true, cli: async argv =>
+    argv[2].includes('/chats/') ? { chat_mode: 'p2p' } : { items: [original] } }
+  const message = { ...base, chatType: 'p2p', senderType: 'user' }
+  for (const request of [card, message]) {
+    const seatDelivery = await personalNewSessionSource(request)
+    const deps = baseDeps({ seatDelivery, engine: 'antigravity' })
+    deps.runTask = async (_, options) => {
+      assert.deepEqual(options.seatDelivery, { sender: actor, chatType: 'p2p', messageId,
+        source: request.card ? 'card-action' : 'message' })
+      options.onChildSpawn()
+      return '新会话已就绪。'
+    }
+    assert.equal((await executeNewSessionCommand(deps)).ok, true)
+  }
+  for (const request of [{ ...card, actor: 'ou_other' }, { ...card, sessionKey: 'another' },
+    { ...card, cli: async () => ({ chat_mode: 'group' }) },
+    { ...card, appId: 'cli_other' }, { ...card, messageId: 'om_other' },
+    { ...message, senderType: 'app' }, { ...message, chatType: 'group' }]) {
+    await assert.rejects(() => personalNewSessionSource(request), /本人/)
+  }
+})
+
+test('席位初始化收到其他回复时保留原会话', async () => {
+  const deps = baseDeps({engine: 'antigravity'})
+  deps.runTask = async (_, options) => { options.onChildSpawn(); return '请授权' }
+  await assert.rejects(() => executeNewSessionCommand(deps), /未确认/)
+  assert.equal(deps.history.length, 0)
+  assert.equal(deps.mapStore.map.sk.sessionId, 'old-session')
+})
