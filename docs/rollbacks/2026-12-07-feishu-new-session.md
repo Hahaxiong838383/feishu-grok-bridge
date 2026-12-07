@@ -29,3 +29,15 @@
 | --- | --- |
 | 文字命令、就绪卡、校验消息、回复 | `45cfbe7a3cea4137c41c6632a91aa7f2dae63fc55625dedb271b3a5934b7717b`<br>`70993fbcc089095c66724bc40cdaf867e44137a278bc6a2022f374cfa43f5dc3`<br>`22d10c4ead8e234485f9919f31fffa90e89bc2b2e43a0f0da65138ece92d6c9f`<br>`7a1648f9bbaa29338747fcdfdbf9b766ea73377aac265baecd80fd173794183d` |
 | 按钮就绪卡、校验消息、完成卡 | `f48af8f0bb7998097841ed76fe4a65f2318bc90ccafdeb4a48c4a9c890a29ec7`<br>`c6cb44c74211d55311121450e2a4ef6e726e27934798093e7ed4bf60658e1b00`<br>`3299816e64a3e8e40506b7e3a654262118cc0e2c496f1aa515432a6ec60ee8ab` |
+
+## 16:49 基线修复与原私聊复验
+
+| 当时遗漏了什么 | 如何复现与验证 |
+| --- | --- |
+| RPC 用例等 10 毫秒就判定活请求是否会被当成孤儿，执行器可能还没接到请求。 | 将该用例的日志追加延迟 35 毫秒即可复现。修复后先等执行器 ACK，再用 `rpc.inspect` 确认 `running=1`、`inflight=1`，此时才检查扫描和过期回收均未选中它。 |
+| 10 个新增测试文件能单跑，却没有进入日常全量命令。 | 将运行时、租户飞书 CLI 和控制面这三组测试接入 `npm test`，保留原覆盖清单检查。 |
+| 修复前两项后，全量测试暴露了定时任务恢复用例的另一个竞态。它用 30 毫秒模拟已开始执行。 | 等任务真正进入回调，从磁盘读到 `pendingSince`、`startedAt` 后重建调度器，断言任务重跑一次、负责人收到一次告警。 |
+
+修复提交只涉及测试和 npm 测试入口。全量 `npm test` 的 Node 测试运行器共计 1,648 项通过，0 失败，0 跳过；dev198 的 Linux Python 测试 24 项通过。[测试改动](https://github.com/Hahaxiong838383/feishu-grok-bridge/commit/bf72c6ef3be5b240562b287bdf8562db67fc90c1)
+
+16:49:48（北京时间），从 Rayman 本人原私聊发出两段随机字符，回读 Bot 完成卡，拼接结果与同一次 Antigravity 执行轨迹的最终答复逐字相符。发送前后 H 会话和原生 CLI 会话均相同，15 个 Bot 在线。本次沿用上文记录的生产网关和执行器。本人测试消息 ID 的 SHA-256 为 `7c8dd7a4fac31c5a7a07fa3dd38313997dc64ef775ab8cae13ed695deccb2510`，Bot 完成卡 ID 的 SHA-256 为 `d059b10f62b2dfe0543bac86abc45ddc9245aa277af21a30a649d0c1aa4a8a02`。
