@@ -19,9 +19,10 @@ const root = path.join('/srv/h-platform/users', uid), cwd = path.join(root, 'wor
 const spec = await resolveSandboxSpec({kind:'user', uid, engine:user.engine, org:user.org, allowedRoots:[root], cwd})
 const cli = createTenantLarkCli(spec)
 const get = (api, params) => cli(['api','GET',api,'--as','user',...(params ? ['--params', JSON.stringify(params)] : [])])
-const items = async () => (await get('/open-apis/im/v1/messages', {container_id_type:'chat',container_id:chatId,
+const items = async () => (await get('/open-apis/im/v1/messages', {container_id_type:'chat',container_id:chatId,card_msg_content_type:'user_card_content',
   page_size:50,sort_type:'ByCreateTimeDesc'})).items.filter(m => m.chat_id === chatId)
 const fromUser = m => m.sender?.sender_type === 'user' && m.sender?.id === user.feishuOpenId
+const cardTitle = m => JSON.parse(m.body.content).header?.title?.content || ''
 const fromBot = m => m.sender?.sender_type === 'app' && m.sender?.id === user.appId
 assert.equal((await get('/open-apis/authen/v1/user_info')).open_id, user.feishuOpenId)
 assert.equal((await get('/open-apis/im/v1/chats/'+chatId)).chat_mode, 'p2p')
@@ -57,8 +58,8 @@ const startId = await send('/new','reset')
 mark('本人 /new 已送达')
 const init = await wait('新会话回执', async () => {
   const fresh = (await items()).filter(m => !seen.has(m.message_id) && fromBot(m) && Number(m.create_time)>=Number(since)-2000)
-  assert.ok(!fresh.some(m => /新会话未开启|无法核实此次点击/.test(JSON.parse(m.body.content).title || '')), '飞书返回新会话失败卡')
-  return fresh.find(m => /新会话已就绪/.test(JSON.parse(m.body.content).title || '') && /已实际启动/.test(m.body.content))
+  assert.ok(!fresh.some(m => /新会话未开启|无法核实此次点击/.test(cardTitle(m))), '飞书返回新会话失败卡')
+  return fresh.find(m => /新会话已就绪/.test(cardTitle(m)) && /已实际启动/.test(m.body.content))
 })
 const rotated = await map()
 const sessionId = rotated[key]?.sessionId
