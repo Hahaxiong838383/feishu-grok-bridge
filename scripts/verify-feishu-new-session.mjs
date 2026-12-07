@@ -10,7 +10,8 @@ import { stickyMapKey } from '../lib/session-key.mjs'
 import { createTenantLarkCli } from '../lib/tenant-lark-cli.mjs'
 
 const [uid, chatId, flag] = process.argv.slice(2)
-assert.ok(flag === '--send-and-reset' && /^[\w.-]+$/.test(uid) && /^oc_\w+$/.test(chatId), '需指定本人席位、原私聊和 --send-and-reset')
+const button = flag === '--wait-for-click-and-send'
+assert.ok((button || flag === '--send-and-reset') && /^[\w.-]+$/.test(uid) && /^oc_\w+$/.test(chatId), '需指定本人席位、原私聊和 --send-and-reset')
 const json = async file => JSON.parse(await readFile(file, 'utf8'))
 const user = (await json('/srv/h-platform/users.json')).users.find(u => u.uid === uid && u.active &&
   u.executionSite === 'dev198' && u.engine === 'antigravity')
@@ -44,8 +45,8 @@ const send = async (text, step) => {
   return mid
 }
 const mark = (stage) => console.error('飞书验收 '+stage)
-const wait = async (name, match) => {
-  const deadline = Date.now()+150000
+const wait = async (name, match, timeoutMs = 150000) => {
+  const deadline = Date.now()+timeoutMs
   while (Date.now()<deadline) {
     const result = await match()
     if (result) return result
@@ -54,8 +55,17 @@ const wait = async (name, match) => {
   throw new Error(name+'超时')
 }
 const since = new Date()
-const startId = await send('/new','reset')
-mark('本人 /new 已送达')
+let startId
+if (button) {
+  mark('等待本人在原私聊点击新会话')
+  await wait('本人按钮回调', async () => {
+    const entry = (await map())[key]
+    return entry?.sessionId !== old && entry?.reason === 'card_new_cli' && Date.parse(entry.rotatedAt) >= Number(since)-1000
+  }, 600000)
+} else {
+  startId = await send('/new','reset')
+  mark('本人 /new 已送达')
+}
 const init = await wait('新会话回执', async () => {
   const fresh = (await items()).filter(m => !seen.has(m.message_id) && fromBot(m) && Number(m.create_time)>=Number(since)-2000)
   assert.ok(!fresh.some(m => /新会话未开启|无法核实此次点击/.test(cardTitle(m))), '飞书返回新会话失败卡')
@@ -63,7 +73,7 @@ const init = await wait('新会话回执', async () => {
 })
 const rotated = await map()
 const sessionId = rotated[key]?.sessionId
-assert.ok(sessionId && sessionId !== old && rotated[key].reason === 'user_new_cli')
+assert.ok(sessionId && sessionId !== old && rotated[key].reason === (button ? 'card_new_cli' : 'user_new_cli'))
 const nativeId = rotated[nativeKey(sessionId)]?.sessionId
 assert.ok(nativeId && (!old || nativeId !== rotated[nativeKey(old)]?.sessionId))
 const [first, second] = run.split('-')
@@ -71,7 +81,7 @@ const token = 'HOK-'+first+second
 const follow = await send('飞书通道验收。请把 HOK-'+first+' 和 '+second+' 直接拼接，只回复拼接结果。无需工具。','turn')
 mark('本人校验消息已送达')
 const result = await wait('同一私聊的助手回复', async () => (await items()).find(m =>
-  !seen.has(m.message_id) && fromBot(m) && m.body?.content?.includes(token)))
+  !seen.has(m.message_id) && fromBot(m) && /完成/.test(cardTitle(m)) && m.body?.content?.includes(token)))
 const localDay = date => [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-')
 const traceOk = await wait('本人席位的真实执行轨迹', async () => {
   const dates = [...new Set([localDay(since),localDay(new Date())])]
@@ -83,6 +93,6 @@ const traceOk = await wait('本人席位的真实执行轨迹', async () => {
 })
 const finalMap = await map()
 assert.ok(finalMap[key]?.sessionId===sessionId && finalMap[nativeKey(sessionId)]?.sessionId===nativeId)
-console.log(JSON.stringify({userReset:true,readyCard:true,newNativeSession:true,userFollowUp:true,
+console.log(JSON.stringify({userReset:!button,buttonCallback:button,readyCard:true,newNativeSession:true,userFollowUp:true,
   realEngineTrace:traceOk,sameNativeSession:true,privateReply:true,observedAt:new Date().toISOString(),
-  messageSha256:[startId,init.message_id,follow,result.message_id].map(sha)}))
+  messageSha256:[startId,init.message_id,follow,result.message_id].filter(Boolean).map(sha)}))
