@@ -14,6 +14,7 @@ from urllib.parse import parse_qs
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from native_settings import DEFAULT,FIELDS,read,save
+from reviews import decide as decide_tool, panel as review_panel
 
 ORIGIN='https://agy-seat-01.kidshub.cn:8443'
 SEAT='rayman.chen'
@@ -91,7 +92,7 @@ def page(message='',op='',data=None):
     return ('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<title>Antigravity 席位控制台</title><style>'+CSS+'</style><main><h1>Antigravity 席位控制台</h1>'
         '<p><small>Rayman · dev198 个人席位</small></p>'+('<p role="status">'+escape(message)+'</p>' if message else '')+
-        '<section><h2>模型与额度</h2><form method="post" action="/cli-console/action"><button name="op" value="models">查询可用模型</button>'
+        review_panel()+'<section><h2>模型与额度</h2><form method="post" action="/cli-console/action"><button name="op" value="models">查询可用模型</button>'
         '<button name="op" value="usage">查询当前额度 /usage</button></form>'+content+'</section>'
         '<section><h2>CLI 显示设置 <code>/config</code></h2><small>保存在本人 CLI 配置中。可在任意一项选择「跟随 CLI 默认」恢复。</small>'+block+'</section>'
         '<section><h2>命令帮助 <code>/help</code></h2><a href="https://antigravity.google/docs/cli/reference/" target="_blank" rel="noopener noreferrer">Google 官方斜杠命令与参数</a></section></main></html>').encode()
@@ -123,6 +124,9 @@ class Handler(BaseHTTPRequestHandler):
             op=body.get('op',[''])[0]
             if set(body)=={'op'} and op in ('usage','models'):
                 return self.reply(200,page(op=op,data=fixed_query(op)))
+            if op=='review' and set(body)=={'op','id','digest','choice'}:
+                if not decide_tool(body['id'][0],body['digest'][0],body['choice'][0]):return self.reply(409,page('请求已过期或已处理。'))
+                return self.reply(200,page('已记录本次工具决定。'))
             if op=='settings' and set(body)=={'op','version','key','value'}:
                 save(SETTINGS,body['key'][0],body['value'][0],body['version'][0])
                 self.send_response(303)

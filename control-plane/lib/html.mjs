@@ -2714,7 +2714,7 @@ start()
 }
 
 /** 引擎值 → 用户可读短名（值域 = providers.mjs 的 ENGINES）。 */
-const ENGINE_LABELS = { grok: 'Grok', kimi: 'Kimi', zhipu: 'GLM（智谱）', minimax: 'MiniMax' }
+const ENGINE_LABELS = { antigravity:'Antigravity', grok: 'Grok', kimi: 'Kimi', zhipu: 'GLM（智谱）', minimax: 'MiniMax' }
 export function engineLabel(v) {
   return ENGINE_LABELS[v] || 'Grok'
 }
@@ -4317,11 +4317,12 @@ memLoad(); setInterval(memLoad, 45000)
 rtLoad()
 `
 
-function agyConsolePanel(catalog, preference) {
+function agyConsolePanel(catalog, preference, ready, active) {
   const date = stamp => new Intl.DateTimeFormat('zh-CN', { timeZone:'Asia/Shanghai', month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false }).format(stamp)
   const labels = { 'Gemini Models':'Gemini', 'Claude and GPT models':'Claude 和 GPT', 'Weekly Limit Remaining':'每周额度', 'Five Hour Limit Remaining':'五小时额度' }
   const label = name => escapeHtml(Object.hasOwn(labels,name) ? labels[name] : name)
-  const saved = catalog.models.some(m => m.id === preference)
+  const offered = ready ? catalog.models.filter(m => m.id.startsWith('gemini-')) : catalog.models
+  const saved = offered.some(m => m.id === preference)
   const groups = catalog.quota.map(g => `<div style="flex:1;min-width:14rem">
     <b>${label(g.label)}</b>${g.buckets.map(b => {
       const percent = new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:1}).format(b.remaining)
@@ -4332,10 +4333,10 @@ function agyConsolePanel(catalog, preference) {
     <div class="tiny" style="margin:.5rem 0">北京时间 · 模型目录 ${date(catalog.modelsAt || catalog.checkedAt)} · 额度 ${date(catalog.quotaAt || catalog.checkedAt)}${catalog.stale ? ' · 请在下方「在本页操作」查询模型以更新目录' : ''}</div>
     <details open><summary>模型与设置</summary>
       <label for="agy-pref">本助手的 Antigravity 模型</label>
-      <select class="in" id="agy-pref" ${catalog.stale ? 'disabled' : ''}>
-        <option value="">未指定</option>${catalog.models.map(m => `<option value="${escapeHtml(m.id)}" ${m.id === preference ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
+      <select class="in" id="agy-pref" data-active="${active?'1':'0'}" ${catalog.stale ? 'disabled' : ''}>
+        <option value="">跟随官方默认</option>${offered.map(m => `<option value="${escapeHtml(m.id)}" ${m.id === preference ? 'selected' : ''}>${escapeHtml(m.label)}</option>`).join('')}
       </select> <button class="btn ghost sm" type="button" onclick="saveAgyPreference(this)" ${catalog.stale ? 'disabled' : ''}>保存模型偏好</button>
-      <p class="tiny" id="agy-pref-status" role="status">${preference && !saved ? '上次保存的模型已离开目录。' : '偏好仅保存在本助手，启用引擎前继续使用当前模型。'}</p>
+      <p class="tiny" id="agy-pref-status" role="status">${preference && !saved ? '请从本助手可用的模型中重新选择。' : active ? '保存后从本助手的下一次任务生效。' : ready ? '模型偏好保存在本助手。选择上方 Antigravity 后生效。' : '偏好仅保存在本助手，启用引擎前继续使用当前模型。'}</p>
     </details>
     <details open><summary>账户额度 <code>/usage</code></summary>
       <div style="display:flex;gap:1.5rem;flex-wrap:wrap;margin:.75rem 0">${groups}</div>
@@ -4594,9 +4595,11 @@ ${shellPane('overview', {
             `<label><input type="radio" name="engine" value="${id}" ${engine === id ? 'checked' : ''} onchange="setEngine('${id}')"><span>${engineLabel(id)}</span></label>`,
         )
         .join('\n      ')}
-      ${agyCatalog ? '<label title="助手兼容验收进行中"><input type="radio" name="engine" value="antigravity" disabled><span>Antigravity · 待验收</span></label>' : ''}
+      ${agyCatalog ? (extras.agyExecutionReady
+        ? `<label><input type="radio" name="engine" value="antigravity" ${engine==='antigravity'?'checked':''} onchange="setEngine('antigravity')"><span>Antigravity</span></label>`
+        : '<label title="助手兼容验收进行中"><input type="radio" name="engine" value="antigravity" disabled><span>Antigravity · 待验收</span></label>') : ''}
     </div>
-    ${agyCatalog ? agyConsolePanel(agyCatalog,user.antigravityModelPreference || '') : ''}
+    ${agyCatalog ? agyConsolePanel(agyCatalog,user.antigravityModelPreference || '',extras.agyExecutionReady,engine==='antigravity') : ''}
     ${(() => {
       // v1.62.0 · grok 线路一键切换（订阅 ⇄ 自定义接口）。只在**两份配置都在**
       // 时渲染——只有一份时没得切，入口噪音比没有入口更糟。切换只改指针，
@@ -4664,6 +4667,7 @@ ${shellPane('overview', {
       }
       // v1.19.0 · apikey 型引擎的模型选择：列表来自厂商 /models 动态发现，
       // 默认「自动·最新」——钉死旧模型的教训（M3 出了还在跑 M2.1）
+      if (engine === 'antigravity') return ''
       const pv = PROVIDERS[engine]
       if (pv?.authType !== 'apikey') return ''
       const st = (extras.subs && extras.subs[engine]) || {}
@@ -4941,13 +4945,13 @@ async function saveAgyPreference(button) {
   select.disabled = true
   try {
     const result = await api('/api/antigravity/model-preference', {model})
-    feedback.textContent = result.ok && result.model === model ? '已保存，当前引擎继续使用原模型。' : result.error || '保存失败'
+    feedback.textContent = result.ok && result.model === model ? (select.dataset.active==='1' ? '已保存，从下一次任务生效。' : '已保存模型偏好。要启用，请在上方选择 Antigravity。') : result.error || '保存失败'
   } catch { feedback.textContent = '未收到保存结果，请刷新核对' }
   finally { button.disabled = false; select.disabled = false }
 }
 async function setEngine(engine) {
   const el = document.getElementById('engineMsg')
-  var names = { grok: 'Grok', kimi: 'Kimi（直连）', zhipu: 'GLM 智谱（直连）', minimax: 'MiniMax（直连）' }
+  var names = { antigravity:'Antigravity', xai:'Grok', grok: 'Grok', kimi: 'Kimi（直连）', zhipu: 'GLM 智谱（直连）', minimax: 'MiniMax（直连）' }
   try {
     const r = await api('/api/engine', { engine })
     el.textContent = r.ok ? '已切换为 ' + (names[engine] || engine) + '，≤18s 生效' : (r.error || '失败')

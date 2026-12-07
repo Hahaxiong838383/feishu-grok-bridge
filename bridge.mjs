@@ -2769,6 +2769,8 @@ async function startApp(cred, ctx, shared) {
       } catch (err) {
         log('omp harness fail', String(err.message || err).slice(0, 140))
       }
+    } else if (sandbox.engine === 'antigravity') {
+      if (ctx.uid !== 'rayman.chen' || ctx.executionSite !== 'dev198') throw new Error('Antigravity 席位归属不匹配')
     } else {
       await ensureUserGrokScaffold(sandbox, { log })
       // P1（契约 2026-08-03.4）：下发 Stop 验证门 hook——写后未读/零调用交付
@@ -2815,6 +2817,7 @@ async function startApp(cred, ctx, shared) {
   await runnerWorkerClient.registerApp(runnerWorkerKey, {
     ...(ctx.kind === 'user' && ctx.engine === 'grok' ? { boundOpenId: cred.openId || '' } : {}),
     engine: ctx.engine,
+    ...(ctx.engine === 'antigravity' ? { executionSite:ctx.executionSite, appId:cred.appId, boundOpenId:cred.openId } : {}),
     uid: ctx.kind === 'user' ? ctx.uid : '',
     // v1.51.0：runner-worker 据此给 owner（sandbox=null）也建凭据通道
     // （uid='owner' → /internal/creds/owner，管理台绑定的自定义端点）。
@@ -3698,7 +3701,10 @@ async function startApp(cred, ctx, shared) {
           return 'ok'
         }
         const mediaResult = await prepareInboundAttachments(parsed, {
-          client, messageId, cwd: defaultCwd, log, pathForRunner: file => toSandboxPath(sandbox, file),
+          client, messageId, cwd: defaultCwd, log, pathForRunner: file => {
+            const name = toSandboxPath(sandbox, file)
+            return ctx.engine === 'antigravity' ? name.replace(/^\/home\/agent\/workspace\//, '/h-workspace/') : name
+          },
         })
         if (mediaResult.blockedReason || (!parsed.text.trim() && !mediaResult.files.length)) {
           if (chatId) {
@@ -4601,6 +4607,7 @@ async function startApp(cred, ctx, shared) {
                   const runOptions = {
                     ...(quote ? { replayable: false } : {}),
                     ...(meta.segmentedDocument ? { segmentedDocument: meta.segmentedDocument, senderOpenId: taskOpenId, replayable: false } : {}),
+                    ...(ctx.engine==='antigravity' && ids.length>0 ? {seatDelivery:{messageId:ids[0],sender:taskOpenId,chatType:meta.chatType||chatType}} : {}),
                     runnerTaskId: taskJournal.taskId,
                     sessionKey,
                     chatId: taskChatId,

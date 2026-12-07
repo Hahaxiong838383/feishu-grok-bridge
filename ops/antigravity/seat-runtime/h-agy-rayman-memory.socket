@@ -1,0 +1,8 @@
+[Socket]
+ListenStream=/run/h-agy-rayman-memory/memory.sock
+SocketUser=hagy-rayman
+SocketMode=0600
+DirectoryMode=0711
+Accept=yes
+MaxConnections=16
+RemoveOnStop=yes

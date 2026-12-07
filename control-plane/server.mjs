@@ -46,6 +46,7 @@ import {
   scopeImportHelperPage,
 } from './lib/html.mjs'
 import { createScopeImportStore } from './lib/scope-import-store.mjs'
+import { canRunAntigravity } from './lib/antigravity-execution.mjs'
 import { acceptCatalogReadback, readSeatCatalog } from './lib/antigravity-catalog.mjs'
 import { createAgyLoginSeats } from './lib/antigravity-login-seats.mjs'
 import { createLoginHandoff } from './lib/antigravity-login-handoff.mjs'
@@ -1025,6 +1026,11 @@ async function main() {
   const startedAt = new Date().toISOString()
   const releaseProvenance = createRuntimeReleaseProvenanceInspector({ appRoot: __dirname })
 
+  async function executionReady(user,seat) {
+    if (user.uid !== 'rayman.chen' || !canVerifySeat(seat)) return false
+    const release=await releaseProvenance.inspect()
+    return release.state==='in_sync' && await canRunAntigravity({...user,executionSite:user.executionSite||'dev198'},seat,release.sourceCommit)
+  }
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'local'}`)
     const p = url.pathname
@@ -1692,6 +1698,7 @@ async function main() {
             executionSite: String(u.executionSite || 'dev198'),
             // P0b：用户自选 grok 模型（空 = 平台默认）；执行面 merge 后钉进 config
             grokModel: String(u.grokModel || ''),
+            ...(u.antigravityModelPreference ? {antigravityModelPreference:u.antigravityModelPreference} : {}),
             // v1.50.2：端点模式下用户选的模型是**另一个字段**。不推下去的话
             // 执行面拿 grokModel（端点模式恒空）→ ensureGrokModelPin 回退到平台
             // 默认 grok-4.5，而 runner 的 `-m` 走的是端点模型 —— 两者只在
@@ -3161,6 +3168,7 @@ async function main() {
             subs,
             schedules: store.listSchedules(uid),
             agyVerifySeat,
+            agyExecutionReady: await executionReady(user,loginSeat),
             agyCatalog: agyVerifySeat ? await readSeatCatalog(user, loginSeat) : null,
             agyLoginReachable: !agyVerifySeat && Boolean(await lookupLoginApp(user, loginSeat)),
             // P0b：grok 模型选择器数据（current=用户选择，available=Bot 上报）
@@ -3245,6 +3253,7 @@ async function main() {
             return json(res, 400, { ok:false, error:'请选择本席位的模型' })
           if (body.model && (catalog.stale || !catalog.models.some(m => m.id === body.model)))
             return json(res, 409, { ok:false, error:'模型目录已变化，请重新核对' })
+          if(user.engine==='antigravity' && body.model && !body.model.startsWith('gemini-')) return json(res,409,{ok:false,error:'当前 H 执行器支持 Gemini 模型'})
           await store.upsert(uid, { antigravityModelPreference:body.model })
           return json(res, 200, { ok:true, model:body.model })
         }
@@ -3586,7 +3595,16 @@ async function main() {
           const body = await readBody(req)
           // 引擎白名单 = provider 注册表（Phase B 起四值）。与绑定解耦：
           // 允许先切引擎后绑订阅，任务时才提示未绑定——与 grok/kimi 既有语义一致。
-          const engine = ENGINES.includes(body.engine) ? body.engine : null
+          let engine = ENGINES.includes(body.engine) ? body.engine : null
+          if (body.engine==='antigravity') {
+            const seat=loginSeatFor(user)
+            if(req.headers.origin!==new URL(BASE_URL).origin || req.headers['content-type']?.split(';')[0].trim()!=='application/json') return json(res,403,{ok:false,error:'请在本人后台切换'})
+            const catalog=await readSeatCatalog(user,seat)
+            if(!await executionReady(user,seat) || !catalog) return json(res,409,{ok:false,error:'此助手的原生执行器仍在验收'})
+            if(user.antigravityModelPreference && !user.antigravityModelPreference.startsWith('gemini-')) return json(res,409,{ok:false,error:'请先为 H 的官方 ACP 接口选择 Gemini 模型'})
+            if(user.antigravityModelPreference && (catalog.stale || !catalog.models.some(m=>m.id===user.antigravityModelPreference))) return json(res,409,{ok:false,error:'请先刷新模型目录并保存可用模型'})
+            engine='antigravity'
+          }
           if (!engine) return json(res, 400, { ok: false, error: `engine 必须是 ${ENGINES.join('/')}` })
           await store.upsert(uid, { engine })
           log('engine set', `uid=${uid}`, engine)

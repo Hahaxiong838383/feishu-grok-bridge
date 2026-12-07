@@ -109,7 +109,7 @@ export async function discoverModels(provider, key, { timeoutMs = 8000 } = {}) {
 export const ENGINES = Object.keys(PROVIDERS)
 
 export function sanitizeEngine(v) {
-  return ENGINES.includes(v) ? v : 'grok'
+  return v === 'antigravity' || ENGINES.includes(v) ? v : 'grok'
 }
 
 export function apikeyProviders() {

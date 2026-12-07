@@ -74,7 +74,7 @@ async function createAppExecutor(config = {}) {
   // xai:null，grok-runner 的 owner 分支静默 fall through 走本机 auth.json）。
   // makeCredentialSync 的 grok 分支不读 spec，传 null 安全（kimi/omp 才用）。
   const isOwnerGrok = !sandbox && String(config.kind || '') === 'owner' && engine === 'grok'
-  const syncCredentials = (sandbox || isOwnerGrok) && controlClient.enabled
+  const syncCredentials = engine !== 'antigravity' && (sandbox || isOwnerGrok) && controlClient.enabled
     ? makeCredentialSync({
         client: controlClient,
         spec: sandbox,
@@ -89,7 +89,9 @@ async function createAppExecutor(config = {}) {
     grokHomeDir: sandbox?.grokHomeHost,
     memorySink: !sandbox,
   }).archiveSessionDir
-  const runner = sandbox && engine === 'kimi'
+  const runner = engine === 'antigravity'
+    ? await (await import('./lib/antigravity-runner.mjs')).qualifiedSeatRunner(config, ROOT)
+    : sandbox && engine === 'kimi'
     ? createKimiRunner({ log, liveTracker, sandbox, extraEnv: config.extraEnv || {}, syncCredentials })
     : sandbox && isOmpEngine(engine)
       ? createOmpRunner({ log, liveTracker, sandbox, extraEnv: config.extraEnv || {}, syncCredentials })

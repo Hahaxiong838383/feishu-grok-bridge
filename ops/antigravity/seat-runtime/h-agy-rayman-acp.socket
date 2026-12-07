@@ -1,0 +1,12 @@
+[Unit]
+Description=Rayman's private H runner connection to the official Antigravity ACP process
+[Socket]
+ListenStream=/run/h-agy-rayman-exec/cli.sock
+SocketUser=chuan
+SocketMode=0600
+DirectoryMode=0711
+Accept=yes
+MaxConnections=6
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target
