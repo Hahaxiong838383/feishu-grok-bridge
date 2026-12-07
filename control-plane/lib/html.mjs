@@ -4318,6 +4318,9 @@ rtLoad()
 `
 
 export function dashboardPage(user, extras = {}) {
+  const trialUntil = Number(process.env.H_AGY_SEAT01_CLI_TRIAL_UNTIL) * 1000
+  const showSeatCliLogin = extras.agyVerifySeat === true && Number.isSafeInteger(trialUntil)
+    && trialUntil > Date.now() && trialUntil - Date.now() <= 4 * 3600_000
   // H-P3.3：本部门负责人可发布到公司部门层（服务端 canWriteLayer 复核）
   const isLeader = Boolean(user.org) && (user.role === 'leader' || user.role === 'admin')
   const engine = sanitizeEngine(user.engine)
@@ -4497,7 +4500,9 @@ ${shellPane('overview', {
     ${Object.values(PROVIDERS)
       .map((p) => providerRow(p.id, p.label, (extras.subs && extras.subs[p.id]) || user[p.id], p.desc))
       .join('\n    ')}
-    ${extras.agyVerifySeat === true ? `<div class="row" data-provider="antigravity-verification">
+    ${showSeatCliLogin ? `<div class="row" data-provider="antigravity-cli-trial">
+      <div><b>Google Antigravity</b><div class="tiny">在个人席位运行官方 CLI。授权后可以继续使用当前助手引擎。</div></div>
+      <a class="btn sm" href="https://agy-seat-01.kidshub.cn:8443/cli-login/" target="_blank" rel="noopener noreferrer">本人 Google 授权</a></div>` : extras.agyVerifySeat === true ? `<div class="row" data-provider="antigravity-verification">
       <div><b>Google Antigravity</b><div class="tiny">验证本人能否进入专属席位。Google 授权待开放，当前助手引擎保持原设置。</div></div>
       <a class="btn sm" href="/antigravity/verify-seat" target="_blank" rel="noopener noreferrer">验证本人席位</a></div>` : extras.agyLoginReachable === true ? `<div class="row" data-provider="antigravity">
       <div><b>Google Antigravity</b><div class="tiny">在本人的独立页面授权，不改变当前助手引擎。</div></div>

@@ -43,9 +43,10 @@ test('独立入口只接受规范的 HTTPS 443 或固定 8443；不能靠端口�
   assert.equal(reads,validReads,'invalid registrations must not open the receipt store')
 })
 
-for (const verifyOnly of [true,false]) test(
-  verifyOnly ? '本人首次验证与 Google 授权分别鉴权' : '正式绑定只将已就绪租户重定向至本人应用',
+for (const mode of ['verify','signed','trial','expired']) test(
+  mode==='trial' || mode==='expired' ? '单席官方 CLI 入口 '+mode : mode==='verify' ? '本人首次验证与 Google 授权分别鉴权' : '正式绑定只将已就绪租户重定向至本人应用',
   {timeout:30000}, async () => {
+  const verifyOnly = mode !== 'signed'
   for (const file of ['/srv/h-control/.env',new URL('../.env',import.meta.url)]) {
     await assert.rejects(lstat(file), {code:'ENOENT'}, '必须在屏蔽真实控制面配置的隔离目录运行')
   }
@@ -89,6 +90,7 @@ for (const verifyOnly of [true,false]) test(
       HOME:scratch, PATH:path.dirname(process.execPath), HOST:'127.0.0.1',PORT:String(port),BASE_URL:base,
       DATA_DIR:scratch, VAULT_KEY_FILE:path.join(scratch,'vault'), SERVICE_TOKEN:secret(), ADMIN_PASSWORD:secret(),
       SESSION_SECRET:sessionSecret, H_AGY_ADMISSION_TOKEN:admissionToken,
+      H_AGY_SEAT01_CLI_TRIAL_UNTIL: ['trial','expired'].includes(mode) ? String(Math.floor(Date.now()/1000)+(mode==='trial'?3600:-60)) : '',
       H_AGY_SEAT01_VERIFY: verifyOnly ? '1' : '0',
       H_AGY_LOGIN_SEATS:JSON.stringify(ids.slice(0,2).map(uid=>({site:'dev198',owner:'agent:'+uid,seat:uid,appId:users[uid].appId}))),
       H_AGY_LOGIN_APPLICATIONS:JSON.stringify(apps.registrations),
@@ -119,7 +121,8 @@ for (const verifyOnly of [true,false]) test(
       const verification = '/antigravity/verify-seat'
       const inPilot = verifyOnly && index === 0
       const before = await (await request('/dashboard',uid)).text()
-      assert.equal(before.includes('href="'+verification+'"'),inPilot)
+      assert.equal(before.includes('href="'+verification+'"'),inPilot && mode!=='trial')
+      assert.equal(before.includes('href="https://agy-seat-01.kidshub.cn:8443/cli-login/"'),inPilot && mode==='trial')
       const verify = await request(verification,uid)
       assert.equal(verify.status,inPilot?303:403)
       assert.equal(verify.headers.get('location'),inPilot?'https://agy-seat-01.kidshub.cn:8443/verify-seat':null)
