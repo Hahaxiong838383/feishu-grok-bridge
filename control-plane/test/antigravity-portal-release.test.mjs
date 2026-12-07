@@ -69,15 +69,19 @@ for (const mode of ['verify','signed','trial','expired']) test(
       import {createLoginHandoff as real} from ${JSON.stringify(real)}
       export const createLoginHandoff=(rows,base)=>real(rows,base,async seat=>JSON.parse(await readFile(join(${JSON.stringify(scratch)},seat+'.json'),'utf8')))
     `)
+    const catalogKeys = generateKeyPairSync('ed25519')
     const catalogFixture = pathToFileURL(path.join(scratch, 'catalog.mjs')).href
     const catalogLib = new URL('../lib/antigravity-catalog.mjs', import.meta.url).href
     await writeFile(fileURLToPath(catalogFixture), `
-      import { catalogFor } from ${JSON.stringify(catalogLib)}
-      export const readSeatCatalog = (user,seat) => catalogFor({
+      import { readSeatCatalog as read,acceptCatalogReadback as accept } from ${JSON.stringify(catalogLib)}
+      const base = {
+        readbackKey:${JSON.stringify(catalogKeys.publicKey.export({format:'pem',type:'spki'}))},
         schema:1,site:'dev198',seat:'rayman.chen',owner:'agent:rayman.chen:cli_fixture0',
-        accountStatus:'SUCCESS',checkedAt:Date.now(),models:[{id:'model-test',label:'Model Test'}],
+        accountStatus:'SUCCESS',checkedAt:Date.now()-60000,models:[{id:'model-test',label:'Model Test'}],
         quota:[{label:'Gemini Models',buckets:[{label:'Weekly Limit Remaining',remaining:0.75,resetAt:null}]}],
-      },user,seat)
+      }
+      export const readSeatCatalog = (u,s)=>read(u,s,async()=>base)
+      export const acceptCatalogReadback = (store,u,s,body)=>accept(store,u,s,body,async()=>base)
     `)
     const hook = path.join(scratch,'resolve.mjs')
     await writeFile(hook,`export function resolve(s,c,next){
@@ -153,6 +157,20 @@ for (const mode of ['verify','signed','trial','expired']) test(
           assert.match(refreshed,/value="model-test" selected/)
           assert.match(refreshed,/value="xai" checked/)
           assert.equal((await save(uid,{model:''})).status,200)
+          const payload = Buffer.from(JSON.stringify({aud:'h-seat-catalog-v1',seat:uid,op:'models',at:Date.now(),
+            result:[{id:'updated-model',label:'Updated model'}]}))
+          const signed = {body:payload.toString('base64url'),signature:sign(null,payload,catalogKeys.privateKey).toString('base64url')}
+          const push = (who,body) => fetch(base+'/api/antigravity/catalog-readback',{method:'POST',headers:{
+            Origin:base,'Content-Type':'application/json',Cookie:sessions.issueCookie(who).split(';')[0]},body:JSON.stringify(body)})
+          assert.equal((await push(other,signed)).status,403)
+          assert.equal((await push(uid,{...signed,body:signed.body.slice(0,-4)})).status,409)
+          assert.equal((await push(uid,signed)).status,200)
+          const updated = await (await request('/dashboard',uid)).text()
+          assert.ok(updated.includes('Updated model') && updated.includes('剩余 75%'))
+          assert.equal((await save(uid,{model:'model-test'})).status,409)
+          assert.equal((await save(uid,{model:'updated-model'})).status,200)
+          assert.match(updated,/value="xai" checked/)
+
         } else {
           assert.equal((await save(uid,{model:'model-test'})).status,403)
           assert.ok(!before.includes('Model Test'))

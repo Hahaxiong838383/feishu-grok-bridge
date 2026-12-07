@@ -4328,7 +4328,8 @@ function agyConsolePanel(catalog, preference) {
       return `<div style="margin:.55rem 0"><div>${label(b.label)} · 剩余 ${percent}</div><progress max="1" value="${b.remaining}" aria-label="${label(g.label)} ${label(b.label)}" style="width:100%;accent-color:var(--accent)"></progress>${b.resetAt ? '<div class="tiny">重置时间 '+date(b.resetAt)+'（北京时间）</div>' : ''}</div>`
     }).join('')}</div>`).join('')
   return `<details open id="agy-console" style="margin:1rem 0"><summary><strong>Antigravity 控制台</strong></summary>
-    <div class="tiny" style="margin:.5rem 0">官方 CLI 最近回读于 ${date(catalog.checkedAt)}（北京时间）${catalog.stale ? ' · 数据待更新' : ''}</div>
+    <div id="agy-read-state">
+    <div class="tiny" style="margin:.5rem 0">北京时间 · 模型目录 ${date(catalog.modelsAt || catalog.checkedAt)} · 额度 ${date(catalog.quotaAt || catalog.checkedAt)}${catalog.stale ? ' · 请在下方「在本页操作」查询模型以更新目录' : ''}</div>
     <details open><summary>模型与设置</summary>
       <label for="agy-pref">本助手的 Antigravity 模型</label>
       <select class="in" id="agy-pref" ${catalog.stale ? 'disabled' : ''}>
@@ -4339,11 +4340,12 @@ function agyConsolePanel(catalog, preference) {
     <details open><summary>账户额度 <code>/usage</code></summary>
       <div style="display:flex;gap:1.5rem;flex-wrap:wrap;margin:.75rem 0">${groups}</div>
     </details>
+    </div>
     <details><summary>原生命令与设置</summary>
-      <p class="tiny">在本人席位实时查询模型、额度和 CLI 显示设置。</p>
+      <p class="tiny">在本页查询模型或额度后，总览会自动更新。</p>
       <a class="btn ghost sm" href="https://agy-seat-01.kidshub.cn:8443/cli-console/" target="_blank" rel="noopener noreferrer">打开本人席位控制台</a>
       <button class="btn ghost sm" type="button" onclick="const frame=this.nextElementSibling;frame.src='https://agy-seat-01.kidshub.cn:8443/cli-console/';frame.hidden=false;this.disabled=true">在本页操作</button>
-      <iframe hidden title="本人的 Antigravity 原生设置与额度" referrerpolicy="no-referrer" style="width:100%;height:34rem;border:0"></iframe>
+      <iframe id="agy-seat-frame" hidden title="本人的 Antigravity 原生设置与额度" referrerpolicy="no-referrer" style="width:100%;height:34rem;border:0"></iframe>
     </details>
   </details>`
 }
@@ -4532,7 +4534,7 @@ ${shellPane('overview', {
     ${Object.values(PROVIDERS)
       .map((p) => providerRow(p.id, p.label, (extras.subs && extras.subs[p.id]) || user[p.id], p.desc))
       .join('\n    ')}
-    ${agyCatalog ? `<div class="row" data-provider="antigravity-catalog">
+    ${agyCatalog ? `<div class="row" id="agy-binding" data-provider="antigravity-catalog">
       <div><b>Google Antigravity</b> <span class="badge ${agyCatalog.stale ? 'b-pend' : 'b-ok'}">${agyCatalog.stale ? '已授权 · 待更新' : '已授权'}</span>
         <div class="tiny">本人席位已读到 ${agyCatalog.models.length} 个模型，额度见下方控制台。</div></div>
       <div><button class="btn ghost sm" type="button" onclick="const panel=document.getElementById('agy-console');panel.open=true;panel.scrollIntoView()">查看控制台</button>${showSeatCliLogin ? ' <a class="btn ghost sm" href="https://agy-seat-01.kidshub.cn:8443/cli-login/" target="_blank" rel="noopener noreferrer">重新授权</a>' : ''}</div></div>` : showSeatCliLogin ? `<div class="row" data-provider="antigravity-cli-trial">
@@ -4911,6 +4913,26 @@ async function api(path, body, method) {
   if (res.status === 401) { location.href = '/'; throw new Error('未登录') }
   return res.json()
 }
+window.addEventListener('message', async event => {
+  const frame = document.getElementById('agy-seat-frame')
+  if (!frame || event.source !== frame.contentWindow || event.origin !== 'https://agy-seat-01.kidshub.cn:8443' ||
+      event.data?.type !== 'h-agy-readback') return
+  try {
+    const answer = await api('/api/antigravity/catalog-readback',{body:event.data.body,signature:event.data.signature})
+    if (!answer.ok) throw Error()
+    const response = await fetch('/dashboard',{cache:'no-store'})
+    if (!response.ok) throw Error()
+    const page = new DOMParser().parseFromString(await response.text(),'text/html')
+    for (const selector of ['#agy-read-state','#agy-binding']) {
+      const next = page.querySelector(selector)
+      const previous = document.querySelector(selector)
+      if (next && previous) previous.replaceWith(next)
+    }
+  } catch {
+    const status = document.getElementById('agy-pref-status')
+    if (status) status.textContent = '席位查询结果可在下方查看，总览同步未完成。'
+  }
+})
 async function saveAgyPreference(button) {
   const feedback = document.getElementById('agy-pref-status')
   const select = document.getElementById('agy-pref')

@@ -46,7 +46,7 @@ import {
   scopeImportHelperPage,
 } from './lib/html.mjs'
 import { createScopeImportStore } from './lib/scope-import-store.mjs'
-import { readSeatCatalog } from './lib/antigravity-catalog.mjs'
+import { acceptCatalogReadback, readSeatCatalog } from './lib/antigravity-catalog.mjs'
 import { createAgyLoginSeats } from './lib/antigravity-login-seats.mjs'
 import { createLoginHandoff } from './lib/antigravity-login-handoff.mjs'
 import { H_ADDONS_REV, fetchBotProfile } from './lib/feishu-register.mjs'
@@ -3223,6 +3223,16 @@ async function main() {
         // 已知可用列表内（列表来自 Bot 上报的 models_cache，随 CLI 自动更新——
         // grok-4.6 上线后无需改平台代码即可被选）。列表还没上报时只做形状校验，
         // 钉入端 ensureGrokModelPin 仍会按池校验兜底，不会把不存在的名字写死。
+        if (req.method === 'POST' && p === '/api/antigravity/catalog-readback') {
+          const seat = loginSeatFor(user)
+          if (!canVerifySeat(seat) || req.headers.origin !== new URL(BASE_URL).origin ||
+              req.headers['content-type']?.split(';')[0].trim() !== 'application/json')
+            return json(res,403,{ok:false})
+          const body = await readBody(req,45000)
+          const ok = await acceptCatalogReadback(store,user,seat,body)
+          return json(res,ok ? 200 : 409,{ok})
+        }
+
         if (req.method === 'POST' && p === '/api/antigravity/model-preference') {
           if (req.headers.origin !== new URL(BASE_URL).origin ||
               req.headers['content-type']?.split(';')[0].trim() !== 'application/json')

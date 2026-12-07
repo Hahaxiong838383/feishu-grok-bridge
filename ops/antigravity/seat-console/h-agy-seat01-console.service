@@ -3,6 +3,7 @@ Description=Rayman CLI settings and readback forms
 Requires=h-agy-seat01-query.socket
 After=h-agy-seat01-query.socket
 [Service]
+LoadCredential=catalog-signing-key:/etc/h-platform/antigravity/seat01/catalog-signing-key.pem
 User=hagy-rayman
 Group=hagy-rayman
 RootDirectory=/usr/share/h-agy-codeg-sandbox/root

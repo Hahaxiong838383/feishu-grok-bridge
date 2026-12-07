@@ -1,7 +1,10 @@
 from datetime import datetime,timezone,timedelta
 from html import escape
 from http.server import BaseHTTPRequestHandler
+import base64
 import json
+import subprocess
+import tempfile
 import os
 from pathlib import Path
 import socket
@@ -17,6 +20,22 @@ SEAT='rayman.chen'
 SETTINGS=Path('/seat/config')
 QUERY='/seat/query/read.sock'
 CST=timezone(timedelta(hours=8))
+OPENSSL='/usr/bin/openssl'
+RELAY="if(window.parent!==window){const e=document.getElementById('h-readback');if(e)window.parent.postMessage({type:'h-agy-readback',body:e.dataset.body,signature:e.dataset.signature},'https://ai.kidshub.cn')}"
+def encode(raw):
+    return base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+
+def evidence(op,data):
+    payload=json.dumps({'aud':'h-seat-catalog-v1','seat':SEAT,'op':op,'at':data['at']*1000,'result':data['result']},ensure_ascii=False,separators=(',',':')).encode()
+    if len(payload)>30000:raise ValueError('回读过大')
+    key=Path(os.environ['CREDENTIALS_DIRECTORY'])/'catalog-signing-key'
+    with tempfile.NamedTemporaryFile() as source:
+        source.write(payload);source.flush()
+        signed=subprocess.run([OPENSSL,'pkeyutl','-sign','-rawin','-inkey',str(key),'-in',source.name],
+                              capture_output=True,timeout=4)
+    if signed.returncode or len(signed.stdout)!=64:raise ValueError('回读签名不可用')
+    return '<i hidden id="h-readback" data-body="'+encode(payload)+'" data-signature="'+encode(signed.stdout)+'"></i><script>'+RELAY+'</script>'
+
 CSS='''*{box-sizing:border-box}body{font:16px/1.55 system-ui,sans-serif;color:#20252a;background:#fafaf9;margin:0}main{max-width:60rem;margin:auto;padding:clamp(16px,4vw,40px)}h1{font-size:1.6rem;margin:0}h2{font-size:1.1rem;margin:0 0 .5rem}section{background:white;border:1px solid #ddd;border-radius:12px;margin:1rem 0;padding:1rem}label{display:grid;gap:.3rem}select,button{font:inherit;border-radius:7px;padding:.45rem .7rem;border:1px solid #c9c9c9}button{color:white;background:#1d252b;cursor:pointer}.row,form{display:flex;align-items:end;gap:.6rem;flex-wrap:wrap}form{margin:.6rem 0}p{margin:.45rem 0}small{color:#575e65}ul{padding-left:1.4rem}code{font-size:.83rem;overflow-wrap:anywhere}progress{accent-color:#325eee}a{color:#194ca9}'''
 def options(values,current):
     result=[]
@@ -68,7 +87,7 @@ def page(message='',op='',data=None):
                 '<select name="value">'+extra+options(values,val)+'</select></label><button>保存'+text+'</button></form>')
     except (OSError,ValueError):
         block='<p>当前设置无法读取。</p>'
-    content=results(op,data) if data else ''
+    content=results(op,data)+evidence(op,data) if data else ''
     return ('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<title>Antigravity 席位控制台</title><style>'+CSS+'</style><main><h1>Antigravity 席位控制台</h1>'
         '<p><small>Rayman · dev198 个人席位</small></p>'+('<p role="status">'+escape(message)+'</p>' if message else '')+
