@@ -367,23 +367,34 @@ test('孤儿明细与过期回收：listOrphans 给年龄；expireOrphans 只回
   assert.deepEqual(await rpc.expireOrphans({ olderThanMs: 0, now: Date.now() + 20_000 }), [])
 })
 
-test('过期回收不碰活句柄：仍在 inflight 的 running 请求不算孤儿也不会被过期', async () => {
+test('过期回收不碰活句柄：仍在 inflight 的 running 请求不算孤儿也不会被过期', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-runner-rpc-orphan-live-'))
-  let release
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  let markStarted, release
+  const started = new Promise((resolve) => { markStarted = resolve })
+  const work = new Promise((resolve) => { release = resolve })
   const worker = {
     supportsAck: true,
-    async execute(_method, _args, { onAck }) {
+    execute(_method, _args, { onAck }) {
       onAck()
-      return new Promise((resolve) => { release = resolve })
+      markStarted()
+      return work
     },
   }
   const rpc = createRunnerRpc({ root, worker, timeoutMs: 60_000 })
   const pending = rpc.call('scope', { requestId: 'live-1', taskId: 'task-live', method: 'runText', args: { prompt: '任务' } })
-  await new Promise((resolve) => setTimeout(resolve, 10))
-  assert.equal(rpc.listOrphans().total, 0)
-  assert.deepEqual(await rpc.expireOrphans({ olderThanMs: 0, now: Date.now() + 99_000_000 }), [])
-  release('done')
-  assert.equal(await pending, 'done')
+  try {
+    await Promise.race([started, pending])
+    // inspect 等待此前入队的 ACK 落盘；此刻必须真的有一条 running 请求。
+    const state = await rpc.inspect('scope')
+    assert.equal(state.running, 1)
+    assert.equal(state.inflight, 1)
+    assert.equal(rpc.listOrphans().total, 0)
+    assert.deepEqual(await rpc.expireOrphans({ olderThanMs: 0, now: Date.now() + 99_000_000 }), [])
+  } finally {
+    release('done')
+    assert.equal(await pending, 'done')
+  }
   assert.equal((await rpc.inspect('scope')).running, 0)
 })
 

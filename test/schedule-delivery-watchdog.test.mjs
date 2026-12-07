@@ -150,24 +150,32 @@ test('重启恢复①：已判定未 fire（handle 未连接时被判定）→ �
 
 test('重启恢复②：正在 fire 时被杀（startedAt 已落盘）→ 重启后重跑 + 告警 owner', async () => {
   const def = makeDef({ expectDelivery: false })
-  let release
+  let release, markStarted
+  const started = new Promise((resolve) => { markStarted = resolve })
   const hang = new Promise((r) => { release = r })
   // 进程 A：runProactiveTask 挂住不返回，模拟「跑到一半进程被 SIGTERM」
-  const a = await harness({ def, runProactiveTask: () => hang })
+  const a = await harness({ def, runProactiveTask: () => {
+    markStarted()
+    return hang
+  } })
   await a.sched.tickOnce(); a.advance(2 * 60_000)
   const inflight = a.sched.tickOnce()            // 不 await：它会卡在 fireDaily 里
-  await new Promise((r) => setTimeout(r, 30))    // 让 fireDaily 跑到 saveState(startedAt)
-  const st = await a.readState()
-  const entry = st.entries['u-t:daily:晨报']
-  assert.ok(entry.pendingSince && entry.startedAt, '开跑必须落盘 startedAt')
-  // 进程 B：重建
-  const b = await harness({ def, dir: a.dir })
-  await b.sched.tickOnce()
-  assert.equal(b.proactiveCalls.length, 1, '被杀的任务必须重跑')
-  assert.equal(b.ownerNotes.length, 1, '进行中被中断要告警 owner（可能重复发送）')
-  assert.match(b.ownerNotes[0], /重启时被中断/)
-  release({ messageId: 'late' }); await inflight
-  await a.cleanup()
+  try {
+    await Promise.race([started, inflight])  // 进入任务回调前，调度器必须已经保存 startedAt
+    const st = await a.readState()
+    const entry = st.entries['u-t:daily:晨报']
+    assert.ok(entry.pendingSince && entry.startedAt, '开跑必须落盘 startedAt')
+    // 进程 B：重建
+    const b = await harness({ def, dir: a.dir })
+    await b.sched.tickOnce()
+    assert.equal(b.proactiveCalls.length, 1, '被杀的任务必须重跑')
+    assert.equal(b.ownerNotes.length, 1, '进行中被中断要告警 owner（可能重复发送）')
+    assert.match(b.ownerNotes[0], /重启时被中断/)
+  } finally {
+    release({ messageId: 'late' })
+    await inflight
+    await a.cleanup()
+  }
 })
 
 test('重启恢复③负锚：正常跑完的任务，重启后不得再跑', async () => {
