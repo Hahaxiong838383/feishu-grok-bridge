@@ -35,9 +35,14 @@ TOOLS = {
 
 
 def tool_list():
-    return [{'name':name,'description':desc,'inputSchema':{'type':'object',
-             'properties':{k:{'type':'string','maxLength':98304 if k=='text' else 320} for k in fields},
-             'required':fields,'additionalProperties':False}} for name,(desc,fields) in TOOLS.items()]
+    tools = []
+    for name, (description, required) in TOOLS.items():
+        properties = {k: {'type':'string','maxLength':98304 if k=='text' else 320} for k in required}
+        if name == 'book_my_room':
+            properties['description'] = {'type':'string','maxLength':6000,'description':'日程正文，可用换行分段。'}
+        tools.append({'name':name,'description':description,'inputSchema':{'type':'object',
+                      'properties':properties,'required':required,'additionalProperties':False}})
+    return tools
 
 
 def invoke(path, directory, req):
@@ -52,7 +57,9 @@ def invoke(path, directory, req):
     elif method=='tools/call' and req.get('params',{}).get('name') in TOOLS:
         tool=req['params']['name']
         args=req['params'].get('arguments',{})
-        if not isinstance(args,dict) or set(args)!=set(TOOLS[tool][1]) or not all(isinstance(v,str) for v in args.values()):
+        required = set(TOOLS[tool][1])
+        allowed = required | {'description'} if tool == 'book_my_room' else required
+        if not isinstance(args,dict) or not required <= args.keys() <= allowed or not all(isinstance(v,str) for v in args.values()):
             raise ValueError('invalid arguments')
         payload={'op':tool,'args':args}
         if tool=='deliver_private_file':

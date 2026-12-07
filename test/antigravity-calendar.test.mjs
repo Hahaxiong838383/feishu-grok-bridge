@@ -41,10 +41,13 @@ test('booking resolves a real room, confirms resource RSVP, and retries the same
   const cfg=await fixture(t)
   const query=await roomCalendar({...cfg,op:'find_free_rooms',args:slot})
   assert.deepEqual(query.rooms,[{room:'会议室',floor:'F2'}])
-  const op={...cfg,op:'book_my_room',args:{...slot,title:'测试'}}
+  const description='测试目的\n\n确认会议室可用'
+  const op={...cfg,op:'book_my_room',args:{...slot,title:'测试',description}}
   assert.equal((await roomCalendar(op)).reservation,'accepted')
   assert.equal((await roomCalendar(op)).reservation,'accepted')
   assert.equal((await roomCalendar({...op,args:{...op.args,title:'更改'}})).verified,false)
-  assert.equal(cfg.log.filter(a=>a[2]?.includes('idempotency_key')).length,1)
+  const creates=cfg.log.filter(a=>a[2]?.includes('idempotency_key'))
+  assert.equal(creates.length,1)
+  assert.equal(JSON.parse(creates[0].at(-1)).description,description)
   assert.equal(cfg.log.filter(a=>a[1]==='POST' && a[2].endsWith('/attendees')).length,1)
 })

@@ -120,7 +120,10 @@ def granted(event, selected):
     }
     prefix = 'mcp_h-private-file_'
     if name.startswith(prefix) and name[len(prefix):] in tools:
-        scope, fields = tools[name[len(prefix):]]
+        tool = name[len(prefix):]
+        scope, fields = tools[tool]
+        if tool == 'book_my_room' and isinstance(args, dict) and 'description' in args:
+            fields = fields | {'description'}
         return (scope in selected and isinstance(args, dict) and args.keys()-{'toolSummary'} == fields
                 and all(isinstance(args[k], str) for k in fields))
     if name != 'run_command':
