@@ -18,9 +18,9 @@ test('wiki document uses the resolved object, honours a block anchor and revocat
   await assert.rejects(run('docx/Actual',{},cli,async()=>{throw Error('off')}))
 })
 test('sheet pages never leave the linked tab or cell range',async()=>{
-  const calls=[];const cli=async argv=>{calls.push(argv);return argv[1]==='+info' ? {sheets:[{sheet_id:'tab1',title:'private'},{sheet_id:'tab2',title:'active',row_count:1000,column_count:80}]}:{values:[['X']]}}
+  const calls=[];const cli=async argv=>{calls.push(argv);return argv[1]==='+workbook-info' ? {sheets:[{sheet_id:'tab1',title:'private'},{sheet_id:'tab2',title:'active',row_count:1000,column_count:80}]} : {ranges:[{range:'O23:O25',actual_range:'O23:O25',row_indices:[23,24,25],col_indices:['O'],cells:[[{value:'X'}],[{}],[{value:0}]]}]}}
   const r=await run('sheets/Workbook?sheet=tab2&range=C3%3AO25',{page:'3'},cli)
-  assert.equal(r.range,'O23:O25');assert.equal(r.more,false);assert.equal(calls[1].includes('tab2'),true);assert.equal(r.tabs,undefined)
+  assert.deepEqual(r.values,[['X'],[null],[0]]);assert.equal(calls[1][1],'+cells-get');assert.equal(r.range,'O23:O25');assert.equal(r.more,false);assert.equal(calls[1].includes('tab2'),true);assert.equal(r.tabs,undefined)
   await assert.rejects(run('sheets/Workbook?sheet=tab2',{tab:'1'},cli))
   await assert.rejects(run('sheets/Workbook?sheet=tab2&range=a1',{},cli))
 })
@@ -33,4 +33,13 @@ test('document pagination stays on the bound document',async()=>{
     return {items:[{block_type:2,text:{elements:[{text_run:{content:'第二页'}}]}}],has_more:false}
   })
   assert.equal(r.blocks[0].text,'第二页');assert.equal(r.more,false)
+})
+test('readback rejects clipped or shifted Sheets results and preserves empty cells',async()=>{
+  const part={range:'A1:A1',actual_range:'A1:A1',row_indices:[1],col_indices:['A'],cells:[[{value:false}]]}
+  const read=body=>run('sheets/Workbook?sheet=tab1&range=A1',{},async argv=>argv[1]==='+workbook-info'?
+    {sheets:[{sheet_id:'tab1',sheet_name:'工作表一',row_count:20,column_count:20}]}:body)
+  const r=await read({ranges:[part]});assert.equal(r.sheet,'工作表一');assert.deepEqual(r.values,[[false]])
+  for(const body of [{ranges:[part],has_more:true},{ranges:[{...part,truncated:true}]},{ranges:[{...part,row_indices:[2]}]},
+    {ranges:[{...part,col_indices:['B']}]},{ranges:[{...part,actual_range:'A2:A2'}]},{ranges:[{...part,cells:[]}]}])
+    await assert.rejects(read(body))
 })
