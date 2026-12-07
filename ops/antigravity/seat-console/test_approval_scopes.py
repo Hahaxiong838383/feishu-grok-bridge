@@ -99,6 +99,36 @@ class ApprovalTest(unittest.TestCase):
             finally:
                 server.shutdown();server.server_close();thread.join()
 
+    def test_all_registered_mcp_operations_have_selectable_grants(self):
+        import importlib.util
+        runtime = Path(__file__).resolve().parents[1] / 'seat-runtime'
+        def tools(name):
+            spec = importlib.util.spec_from_file_location(name, runtime / (name+'.py'))
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module.TOOLS
+        for server, entries in [('h-private-file', tools('file_mcp')), ('h-seat-memory', tools('memory_bridge'))]:
+            for tool, details in entries.items():
+                fields = details[1] if server == 'h-private-file' else details
+                args = {key:'value' for key in fields}
+                e = self.event('ls')
+                e['toolCall'] = {'name':'call_mcp_tool','args':{'ServerName':server,'ToolName':tool,'Arguments':args}}
+                self.assertTrue(scopes.granted(e,self.all), tool)
+                self.assertFalse(scopes.granted(e,set()), tool)
+                args['workspace']='other'
+                self.assertFalse(scopes.granted(e,self.all), tool)
+
+    def test_one_click_bulk_is_bound_and_revocable(self):
+        identity={'app':'cli_1','actor':'ou_1','chat':'oc_1'}
+        def req(op, **args):
+            return card.handle(dict(identity,op=op,**args),self.cards,self.policy,100)
+        issued=req('issue')
+        args={'message':'om_1','nonce':issued['nonce']}
+        req('bind',**args)
+        state=req('click',action='enable_all',**args)
+        self.assertEqual(set(state['active']),self.all)
+        self.assertFalse(req('click',action='off',message='om_1',nonce=state['nonce'])['active'])
+
     def test_card_binding_replay_expiry_and_web_revocation(self):
         identity={'app':'cli_1','actor':'ou_1','chat':'oc_1'}
         def req(op, now=100, **more):

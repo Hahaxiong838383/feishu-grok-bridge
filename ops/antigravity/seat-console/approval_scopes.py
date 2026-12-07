@@ -12,6 +12,10 @@ DIRECTORY = Path('/seat/approval-policy')
 SEAT = 'rayman.chen'
 INITIAL = '0' * 32
 SCOPES = {
+    'seat-skills-read': ('Skills', '读取本席位已挂载的 Skill 和参考文档'),
+    'linked-base-read': ('表格', '只读本条私聊中的多维表格、视图或仪表盘'),
+    'seat-memory-read': ('记忆', '读取和检索本人席位记忆'),
+    'seat-memory-write': ('记忆', '写入本人席位记忆'),
     'calendar-room-find': ('日历', '查询会议室空闲'),
     'calendar-room-book': ('日历', '创建本人日程并预订会议室'),
     'personal-documents': ('文档', '我的文件内建目录、创建或更新文档'),
@@ -104,12 +108,25 @@ def granted(event, selected):
     args = call.get('args')
     if not isinstance(args, dict) or not isinstance(name, str):
         return False
-    if name == 'call_mcp_tool' and args.get('ServerName') == 'h-private-file':
+    if name == 'call_mcp_tool' and args.get('ServerName') in ('h-private-file', 'h-seat-memory'):
         if args.keys() - {'ServerName','ToolName','Arguments','toolSummary'}:
             return False
-        name = 'mcp_h-private-file_' + str(args.get('ToolName'))
+        name = 'mcp_' + args['ServerName'] + '_' + str(args.get('ToolName'))
         args = args.get('Arguments')
+    memory = {
+        'memory_query': ('seat-memory-read', {'query', 'limit'}),
+        'memory_read_page': ('seat-memory-read', {'path', 'query'}),
+        'memory_recent': ('seat-memory-read', {'limit'}),
+        'memory_status': ('seat-memory-read', set()),
+        'memory_write_page': ('seat-memory-write', {'path','title','body','tier','tags','pinned'}),
+    }
+    if name.startswith('mcp_h-seat-memory_'):
+        tool = memory.get(name[len('mcp_h-seat-memory_'):])
+        return bool(tool and tool[0] in selected and isinstance(args, dict)
+                    and args.keys() - {'toolSummary'} <= tool[1])
     tools = {
+        'read_seat_skill': ('seat-skills-read', {'name','document'}),
+        'read_linked_base': ('linked-base-read', {'link','page'}),
         'find_free_rooms': ('calendar-room-find', {'start','end'}),
         'book_my_room': ('calendar-room-book', {'start','end','title'}),
         'write_document': ('personal-documents', {'path','text'}),

@@ -93,7 +93,7 @@ def scope_panel(draft=False):
             '<form class="scopes" method="post" action="/cli-console/action">'
             '<input type="hidden" name="version" value="'+version+'">'+rows+
             '<div class="row"><button name="op" value="scope_all">全选</button>'
-            '<button name="op" value="scope_save">保存并开启</button></div></form>'+close_form+'</section>')
+            '<button name="op" value="scope_enable_all">全选并开启</button><button name="op" value="scope_save">保存并开启</button></div></form>'+close_form+'</section>')
 
 def page(message='',op='',data=None,scope_draft=False):
     block=''
@@ -147,14 +147,14 @@ class Handler(BaseHTTPRequestHandler):
             if op=='scope_off' and set(body)=={'op'}:
                 scopes.save_policy(scopes.DIRECTORY,set(),None,disable=True)
                 return self.reply(200,page('自动批准已关闭。'))
-            if op in ('scope_save','scope_all'):
+            if op in ('scope_save','scope_all','scope_enable_all'):
                 if not scopes.DIRECTORY.is_dir():return self.reply(404)
                 selected={k[2:] for k in body if k.startswith('s_')}
                 if (set(body)!={'op','version'}|{'s_'+k for k in selected} or not selected<=scopes.SCOPES.keys()
                         or any(body['s_'+k]!=['1'] for k in selected)):return self.reply(400)
                 if op=='scope_all':
                     return self.reply(200,page('已勾选全部范围，保存后生效。',scope_draft=True))
-                scopes.save_policy(scopes.DIRECTORY,selected,body['version'][0])
+                scopes.save_policy(scopes.DIRECTORY,set(scopes.SCOPES) if op=='scope_enable_all' else selected,body['version'][0])
                 return self.reply(200,page('已保存自动批准范围。'))
             if set(body)=={'op'} and op in ('usage','models'):
                 return self.reply(200,page(op=op,data=fixed_query(op)))

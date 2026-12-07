@@ -24,6 +24,8 @@ def prepare_artifact(directory, filename):
     finally:os.close(dfd)
 
 TOOLS = {
+    'read_seat_skill': ('读取本席位已安装的 Skill。name 为技能名；document 为 SKILL.md 或 references 下的 Markdown 文件。', ['name','document']),
+    'read_linked_base': ('只读本条本人私聊中的飞书多维表格或仪表盘，link 与 page 均从字符串 0 开始。more 为真才继续翻页。', ['link','page']),
     'find_free_rooms': ('用本人的飞书身份查询公司会议室空闲时段。start、end 需带时区。', ['start','end']),
     'book_my_room': ('在本人主日历创建单次日程，选空闲会议室，只邀请一个会议室，回读预订结果。起止时间需带时区。', ['start','end','title']),
     'deliver_private_file': ('将本次任务 artifacts 内的文件发回本人和 Bot 的原飞书私聊。', ['filename']),
@@ -32,6 +34,39 @@ TOOLS = {
     'make_directory': ('在本人「我的文件」内创建子目录。', ['path']),
     'append_task_log': ('向本人工作区的 FEISHU_TASKLOG.md 追加一条记录。', ['text']),
 }
+
+
+def read_seat_skill(name, document, roots=('/h-skills/personal','/h-skills/org','/h-skills/platform')):
+    if not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,100}', name):
+        raise ValueError('无效的技能名')
+    if document != 'SKILL.md' and not re.fullmatch(r'references/(?:[a-zA-Z0-9_-]+/){0,4}[a-zA-Z0-9_.-]+\.md', document):
+        raise ValueError('仅支持技能说明与参考文档')
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    for root in roots:
+        try:
+            fd = os.open(root, directory_flags)
+        except FileNotFoundError:
+            continue
+        try:
+            try:
+                child = os.open(name, directory_flags, dir_fd=fd)
+            except FileNotFoundError:
+                continue
+            os.close(fd)
+            fd = child
+            parts = document.split('/')
+            for component in parts[:-1]:
+                child = os.open(component, directory_flags, dir_fd=fd)
+                os.close(fd)
+                fd = child
+            with os.fdopen(os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), 'rb') as stream:
+                meta = os.fstat(stream.fileno())
+                if not stat.S_ISREG(meta.st_mode) or meta.st_size > 96 * 1024:
+                    raise ValueError('技能文档过大或无法读取')
+                return stream.read(96 * 1024 + 1).decode('utf-8')
+        finally:
+            os.close(fd)
+    raise ValueError('此席位未安装该技能')
 
 
 def tool_list():
@@ -70,7 +105,9 @@ def invoke(path, directory, req):
             conn.connect(path)
             conn.sendall((json.dumps(payload,ensure_ascii=False)+'\n').encode())
             with conn.makefile('rb') as reader:
-                reply=json.loads(reader.readline(8193))
+                reply=json.loads(reader.readline(128 * 1024 + 1))
+        if tool == 'read_seat_skill' and reply.get('verified') is True:
+            reply = {'verified':True,'document':read_seat_skill(args['name'], args['document'])}
         result={'content':[{'type':'text','text':json.dumps(reply,ensure_ascii=False)}],'isError':reply.get('verified') is not True}
     elif method=='ping':
         result={}
