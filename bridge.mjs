@@ -148,6 +148,7 @@ import { maybeSnapshot, listSnapshots, restoreSnapshot } from './lib/config-snap
 import { createFeishuSender } from './lib/feishu-send.mjs'
 import { claimsLarkAuthTriggered } from './lib/interactive-wait.mjs'
 import { createSendRateLimiter } from './lib/send-rate.mjs'
+import { createTenantLarkCli } from './lib/tenant-lark-cli.mjs'
 import { stickyMapKey } from './lib/session-key.mjs'
 import { SessionMapStore } from './lib/session-map.mjs'
 import { createSessionQueue } from './lib/session-queue.mjs'
@@ -156,6 +157,7 @@ import {
   buildNewSessionSuccessBody,
   engineCliLabel,
   executeNewSessionCommand,
+  personalNewSessionSource,
 } from './lib/new-session-command.mjs'
 import { createForegroundYieldController } from './lib/foreground-yield-controller.mjs'
 import { parseWeightMap } from './lib/fair-capacity-scheduler.mjs'
@@ -2877,7 +2879,7 @@ async function startApp(cred, ctx, shared) {
 
   const newSessionJobs = new Map()
 
-  function queueNewSessionCommand({ sessionKey, chatId, cwd, role = 'leader', reason, resetMarker }) {
+  function queueNewSessionCommand({ sessionKey, chatId, cwd, role = 'leader', reason, resetMarker, seatDelivery }) {
     const existing = newSessionJobs.get(sessionKey)
     if (existing) return { job: existing.job, statusCardId: existing.statusCardId, started: false }
     sessionRuntime.stop(sessionKey)
@@ -2905,6 +2907,7 @@ async function startApp(cred, ctx, shared) {
         role,
         reason,
         resetMarker,
+        seatDelivery,
         mapStore,
         sessionRuntime,
         runTask,
@@ -2938,11 +2941,12 @@ async function startApp(cred, ctx, shared) {
   }
 
   async function sendNewSessionResult({ chatId, job, statusCardId = null, title = '🆕 新会话已就绪' }) {
-    const statusMid = await Promise.resolve(statusCardId).catch(() => '')
+    const status = Promise.resolve(statusCardId).catch(() => '')
     let result
     try {
       result = await job
     } catch (error) {
+      const statusMid = await status
       log('new session cli fail', String(error?.message || error).slice(0, 160))
       // 失败：状态卡改终态（清掉悬空的「创建中」）+ 另发新消息强提醒——
       // 用户可能已切走，patch 不产生推送，失败必须有提醒。
@@ -2970,6 +2974,7 @@ async function startApp(cred, ctx, shared) {
       return
     }
 
+    const statusMid = await status
     // 成功：优先把状态卡原地更新为终态（单卡 ⏳→🚀→✅，不刷屏）；
     // 状态卡缺失或 patch 失败时回退为发新卡（旧行为），保证结果必达。
     if (statusMid) {
@@ -3399,24 +3404,31 @@ async function startApp(cred, ctx, shared) {
             })
             log('card new_session fallback key', key.slice(0, 48))
           }
-          const queued = queueNewSessionCommand({
-            sessionKey: key,
-            chatId,
-            cwd,
-            reason: 'card_new_cli',
-            resetMarker: '(session reset by 新会话按钮)',
-          })
-          if (queued.started) {
-            void sendNewSessionResult({ chatId, job: queued.job, statusCardId: queued.statusCardId })
+          const start = (seatDelivery) => {
+            const queued = queueNewSessionCommand({
+              sessionKey: key, chatId, cwd, seatDelivery,
+              reason: 'card_new_cli',
+              resetMarker: '(session reset by 新会话按钮)',
+            })
+            if (queued.started) void sendNewSessionResult({ chatId, job: queued.job, statusCardId: queued.statusCardId })
+            return queued.started
           }
-          return {
-            toast: {
-              type: 'info',
-              content: queued.started
-                ? `正在让 ${engineCliLabel(ctx.engine)}执行新会话（/new）…`
-                : '新会话正在创建中，请稍候，完成后状态卡会更新。',
-            },
+          if (ctx.engine === 'antigravity') {
+            if (!openId || openId !== cred.openId) return { toast: { type: 'error', content: '仅限本人原私聊' } }
+            const messageId = data?.context?.open_message_id
+            void personalNewSessionSource({
+              actor: openId, boundOpenId: cred.openId, appId: cred.appId, chatId, messageId,
+              cwd, role: 'leader', sessionKey: key, card: true, cli: createTenantLarkCli(sandbox),
+            }).then(start).catch(error => {
+              log('new session card origin failed', error?.name || 'Error')
+              return sendText(client, chatId, '无法核实此次点击来自本人原私聊，原会话已保留。').catch(() => {})
+            })
+            return { toast: { type: 'info', content: '正在核对原私聊并开启新会话…' } }
           }
+          const started = start()
+          return { toast: { type: 'info', content: started
+            ? `正在让 ${engineCliLabel(ctx.engine)}执行新会话（/new）…`
+            : '新会话正在创建中，请稍候，完成后状态卡会更新。' } }
         } catch (err) {
           log('card new_session fail', String(err.message || err).slice(0, 140))
           return { toast: { type: 'error', content: '新会话命令未进入执行队列，请稍后重试' } }
@@ -3919,7 +3931,7 @@ async function startApp(cred, ctx, shared) {
           : ctx.cwd
         let body = taskText
         try {
-          const forCwd = (resolved.body || textOnlyRaw || taskText).trim()
+          const forCwd = (resolved.isNewTopic ? resolved.body : resolved.body || textOnlyRaw || taskText).trim()
           const parsedCwd = parseCwdDirective(forCwd, cwd, {
             allowedRoots: ctx.allowedRoots,
           })
@@ -3941,7 +3953,7 @@ async function startApp(cred, ctx, shared) {
           return 'ok'
         }
 
-        if (!String(body || '').trim() && !mediaResult.files?.length) {
+        if (!resolved.isNewTopic && !String(body || '').trim() && !mediaResult.files?.length) {
           await sendCard(client, chatId, {
             title: bt(badge, '空消息'),
             template: 'grey',
@@ -4118,12 +4130,26 @@ async function startApp(cred, ctx, shared) {
         }
 
         if (resolved.isNewTopic) {
+          let seatDelivery
+          if (ctx.engine === 'antigravity') {
+            try {
+              seatDelivery = await personalNewSessionSource({
+                actor: senderOpenId, boundOpenId: cred.openId, chatId, messageId,
+                cwd, role, sessionKey, chatType, senderType,
+              })
+            } catch {
+              await sendText(client, chatId, '新会话仅限本人原私聊，原会话已保留。')
+              await dedupe.commit(messageId)
+              return 'ok'
+            }
+          }
           if (!String(body || '').trim()) {
             const queued = queueNewSessionCommand({
               sessionKey,
               chatId,
               cwd,
               role,
+              seatDelivery,
               reason: 'user_new_cli',
               resetMarker: '(session reset by /new)',
             })
