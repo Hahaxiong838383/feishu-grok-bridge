@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveSeatSchedule } from '../lib/antigravity-schedule.mjs'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { resolveSeatSchedule, runScheduledText } from '../lib/antigravity-schedule.mjs'
 import { runHours } from '../lib/antigravity-hours.mjs'
 import { applyTaskHints } from '../lib/task-hints.mjs'
 import { scheduledPrompt } from '../lib/schedule-runner.mjs'
@@ -39,4 +42,27 @@ test('non-workday, full day, lost scope, partial approval and uncertain submit',
   f=fixture();f.args.revalidate=async()=>{throw Error('revoked')};await assert.rejects(runHours(f.args));assert.deepEqual(f.writes,[])
   f=fixture();f.services.approve=async()=>({successIds:[],failedItems:[7]});await assert.rejects(runHours(f.args),/部分确认/)
   f=fixture();f.services.submit=async()=>{throw Error('uncertain')};await assert.rejects(runHours(f.args),/uncertain/);await assert.rejects(runHours(f.args),/claimed/);assert.deepEqual(f.writes,[])
+})
+
+test('scheduled CLI text turns get a new empty workspace and clean it up on success or failure', async t => {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'h-scheduled-text-'))
+  t.after(() => rm(work, {recursive:true, force:true}))
+  const paths = new Set()
+  for (const fail of [false, true]) {
+    const run = runScheduledText({work, instruction:'输出校验文字', turn:async options => {
+      assert.equal(path.dirname(options.cwd), '/work')
+      assert.ok(!paths.has(options.cwd))
+      paths.add(options.cwd)
+      assert.deepEqual(await readdir(path.join(work, path.basename(options.cwd))), [])
+      assert.deepEqual(options.servers, [])
+      assert.equal(await options.review({}), false)
+      assert.equal(options.previousId, null)
+      assert.match(options.prompt, /输出校验文字$/)
+      if (fail) throw Error('临时测试失败')
+      return {text:'来自 CLI 的正文'}
+    }})
+    if (fail) await assert.rejects(run, /临时测试失败/)
+    else assert.equal(await run, '来自 CLI 的正文')
+    assert.deepEqual(await readdir(work), [])
+  }
 })
