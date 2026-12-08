@@ -3014,6 +3014,7 @@ async function startApp(cred, ctx, shared) {
     failureTitle = '任务执行失败',
     template = 'blue',
     source = 'operator',
+    seatSchedule,
     sessionKey = '',
     taskId = '',
     requestUuid = '',
@@ -3067,6 +3068,8 @@ async function startApp(cred, ctx, shared) {
         runnerRpcRequestId: normalizedRequestUuid,
         sessionKey: proactiveSessionKey,
         chatId: `proactive:${source}`,
+        ...(ctx.engine === 'antigravity' && source === 'schedule' && receiveIdType === 'open_id' &&
+          normalizedReceiveId === cred.openId && seatSchedule?.recipient === cred.openId ? { seatSchedule } : {}),
         cwd: ctx.cwd,
         mapStore,
         sessionRuntime: null,

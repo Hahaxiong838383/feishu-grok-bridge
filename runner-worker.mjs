@@ -91,7 +91,7 @@ async function createAppExecutor(config = {}) {
     memorySink: !sandbox,
   }).archiveSessionDir
   const runner = engine === 'antigravity'
-    ? await (await import('./lib/antigravity-runner.mjs')).qualifiedSeatRunner(config, SOURCE_ROOT)
+    ? await (await import('./lib/antigravity-runner.mjs')).qualifiedSeatRunner(config, SOURCE_ROOT, controlClient.fetchSchedules)
     : sandbox && engine === 'kimi'
     ? createKimiRunner({ log, liveTracker, sandbox, extraEnv: config.extraEnv || {}, syncCredentials })
     : sandbox && isOmpEngine(engine)
