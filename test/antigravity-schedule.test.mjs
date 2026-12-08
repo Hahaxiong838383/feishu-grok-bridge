@@ -4,7 +4,7 @@ import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { resolveSeatSchedule, runScheduledText } from '../lib/antigravity-schedule.mjs'
-import { runHours } from '../lib/antigravity-hours.mjs'
+import { readOwnerTasks, runHours } from '../lib/antigravity-hours.mjs'
 import { applyTaskHints } from '../lib/task-hints.mjs'
 import { scheduledPrompt } from '../lib/schedule-runner.mjs'
 const config={uid:'rayman.chen',appId:'cli_test',boundOpenId:'ou_owner'}
@@ -65,4 +65,27 @@ test('scheduled CLI text turns get a new empty workspace and clean it up on succ
     else assert.equal(await run, '来自 CLI 的正文')
     assert.deepEqual(await readdir(work), [])
   }
+})
+
+test('P2 reads stay in the saved view and fetch details only for its verified owner', async () => {
+  const requested = []
+  const row = (id, owner) => ({record_id:id, fields:{'责任人 (B2)':[ {id:owner} ]}})
+  let assignee = 'me'
+  const api = async (verb, route, q) => {
+    assert.equal(verb, 'GET')
+    if (route === '/records') {
+      assert.equal(q.view_id, 'vewtyrXFIV')
+      assert.equal(q.filter, undefined)
+      assert.deepEqual(JSON.parse(q.field_names), ['责任人 (B2)'])
+      if (!q.page_token) return {items:[row('other', 'them')], has_more:true, page_token:'next'}
+      return {items:[row('mine','me')], has_more:false}
+    }
+    requested.push(route)
+    return {record:row('mine',assignee)}
+  }
+  const read = () => readOwnerTasks({api, recordPath:'/records', owner:'me'})
+  assert.equal((await read()).length, 1)
+  assert.deepEqual(requested, ['/records/mine'])
+  assignee = 'them'
+  await assert.rejects(read(), /责任人已变化/)
 })
