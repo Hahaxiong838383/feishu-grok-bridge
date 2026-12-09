@@ -1,0 +1,44 @@
+{
+  "site": "dev198",
+  "stage": "candidate-deployed",
+  "components": {
+    "feishu-grok-bridge": {
+      "commit": "f33305fd6af079406091048464698a3a4716ccce",
+      "fileCount": 395,
+      "manifestSha256": "1836b877a507af44b0e732def73398426c9a00092ee27dabac62413221694bdb",
+      "sourceRef": "refs/heads/codex/h-portal-tenant-release"
+    },
+    "feishu-grok-runner-worker": {
+      "commit": "37db2e4a97184f3ba9bff116ea641825bb95306b",
+      "fileCount": 396,
+      "manifestSha256": "3ae986b9c66ea1398cf7779bdad2a6408562a1723982d1b15ec64763e3f94bb9",
+      "sourceRef": "refs/heads/codex/h-portal-tenant-release"
+    }
+  },
+  "seatFiles": {
+    "approval_scopes.py": "0d59624f1a376b5247bde9fff9af1af131df4d7b740ee2d83d3c0932afac3059",
+    "file_mcp.py": "a9f3928299722e2084d23221efd1113fb4bdff43788e8f9630acfb8b0dc02879"
+  },
+  "backup": "/var/backups/h-dev198-office-edit-8w7i5ctx",
+  "rollbackScriptSha256": "387922a9742b198d80e470f2f0797035f723e93effc5dad7c078941cfea0c428",
+  "previousWorker": "f33305fd6af079406091048464698a3a4716ccce",
+  "quietWindow": {
+    "count": 2,
+    "retained": 2,
+    "other": 0,
+    "same": true,
+    "quiet": 883,
+    "workers": true,
+    "continuousIdleSeconds": 61
+  },
+  "botsOnline": 15,
+  "acceptedBeforeOwnerCard": [
+    "candidate dedicated test sheet: 5 keyed rows x 6 fields, retain A-C, range update, repeat, stale value",
+    "candidate dedicated test document: paragraph replacement and append",
+    "node tests: 1677 passed, 0 skipped",
+    "python tests: local 3, dev198 runtime 13 and console 11"
+  ],
+  "scopeCardDelivered": "2026-12-09T09:51:54.966Z",
+  "nativeCliChecks": 9,
+  "ownerChatEdits": "awaiting owner grants and test completion at publication"
+}
