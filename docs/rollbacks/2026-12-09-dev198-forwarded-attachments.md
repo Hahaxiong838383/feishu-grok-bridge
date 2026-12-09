@@ -10,4 +10,6 @@
 
 从原飞书私聊逐条转发 XLSX 和 TXT，两项文件校验值只出现在文件内。核对原私聊中两张完成卡与执行器任务记录，附件任务和第二个任务的执行时间重叠 6663 毫秒。两项均返回预期结果，后续主会话映射一致。本次实测范围为逐条转发文件，其他格式的内容解析取决于各自的读取工具。[生产回执](2026-12-09-dev198-forwarded-attachments.json)
 
+Rayman 在私聊实发验收后反馈“现在可以了”。文件类型及并行时长以本页回执记录的两项测试为准。
+
 dev198 回滚点为 `/var/backups/h-dev198-schedule-ua5a73kq`。管理员运行 `python3 -IB /var/backups/h-dev198-schedule-ua5a73kq/release.py operator-restore`，按原先的静默窗口恢复网关、执行器与席位选择记录，然后核对 15 个 Bot，以及两条重试的持久化状态。
