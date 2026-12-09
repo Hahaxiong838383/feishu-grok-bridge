@@ -89,6 +89,7 @@ import { createBaseIntakeWorker, parseIntakeTargets } from './lib/base-intake-wo
 import { createProactiveAcceptanceRunner } from './lib/proactive-acceptance.mjs'
 import { createReleaseAnnouncementDelivery } from './lib/release-announcement-delivery.mjs'
 import {
+  createArrivalBatches,
   createInboundDebounce,
   mergeDebouncedTexts,
 } from './lib/inbound-debounce.mjs'
@@ -686,6 +687,7 @@ async function startApp(cred, ctx, shared) {
     appPlacement,
     sendOwnerAlert,
   } = shared
+  const arrivals = createArrivalBatches({delayMs:debounceMs, maxBatch:Math.max(1, Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH) || 8)})
   const { sendText, sendCard, updateCard, sendActionCard, sendRawCard, sendReply, sendJsonFile } = sender
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
   const feedbackUrl = String(process.env.H_FEEDBACK_FORM_URL || '').trim()
@@ -3622,6 +3624,7 @@ async function startApp(cred, ctx, shared) {
       return { toast: { type: 'warning', content: `未知命令：${cmd}` } }
     },
     'im.message.receive_v1': async (data) => {
+      let arrival
       try {
         const message = data?.message || data
         const senderInfo = data?.sender || {}
@@ -3645,6 +3648,10 @@ async function startApp(cred, ctx, shared) {
         const inboundLagMs = restartReport.noteInbound({ createTime: message?.create_time })
         if (inboundLagMs !== null && inboundLagMs > 5_000) log('inbound lag', `ms=${inboundLagMs}`, messageId || '')
 
+        if (ctx.engine === 'antigravity' && chatType === 'p2p' && senderType === 'user' &&
+            senderOpenId && senderOpenId === cred.openId && chatId && messageId && !threadId) {
+          arrival = arrivals.reserve(chatId, (message.message_type || message.msg_type) !== 'text')
+        }
         const claim = await dedupe.claim(messageId)
         if (claim === 'duplicate' || claim === 'inflight') {
           log('dedupe', claim, messageId)
@@ -3726,6 +3733,7 @@ async function startApp(cred, ctx, shared) {
           },
         })
         if (mediaResult.blockedReason || (!parsed.text.trim() && !mediaResult.files.length)) {
+          if (mediaResult.blockedReason) arrival?.cancel(true)
           if (chatId) {
             await sendText(
               client,
@@ -4209,7 +4217,7 @@ async function startApp(cred, ctx, shared) {
           resources.length ? `media=${resources.length}` : '',
         )
 
-        void inboundDebounce
+        void (arrival || inboundDebounce)
           .push(
             segmentedDocument ? `document:${sessionKey}:${messageId || randomUUID()}` : sessionKey,
             {
@@ -5300,6 +5308,7 @@ async function startApp(cred, ctx, shared) {
             log('debounce/queue error', String(err.message || err).slice(0, 200))
           })
       } catch (err) {
+        arrival?.cancel(true)
         log('handler crash', String(err.message || err).slice(0, 300))
         health.lastError = String(err.message || err).slice(0, 300)
         health.lastErrorAt = Date.now()
@@ -5310,6 +5319,8 @@ async function startApp(cred, ctx, shared) {
         if (crashChatId) {
           await maybeSendPermissionCard(client, crashChatId, err).catch(() => {})
         }
+      } finally {
+        arrival?.cancel()
       }
       return 'ok'
     },

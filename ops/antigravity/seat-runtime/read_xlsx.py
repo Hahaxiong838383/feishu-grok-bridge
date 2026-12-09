@@ -29,7 +29,9 @@ def xml(book, name):
 
 def listed(root):
     out = []
-    for file in sorted(root.glob('*/*/*.xlsx')):
+    for file in sorted(root.glob('*/*/*')):
+        if file.suffix.lower() != '.xlsx':
+            continue
         rel = file.relative_to(root)
         if re.fullmatch(r'\d{4}-?\d\d-?\d\d', rel.parts[0]) and re.fullmatch(r'om_[\w-]+', rel.parts[1]) and not any(p.is_symlink() for p in [file,*file.parents] if p != root.parent):
             if file.is_file() and 0 < file.stat().st_size <= MAX_FILE:

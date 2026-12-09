@@ -20,3 +20,32 @@ test('copy only the current message file into the native seat',async()=>{
   await assert.rejects(projectInboundFiles([{path:alias,bytes:6}],[id],base,job))
  } finally {await rm(base,{recursive:true,force:true})}
 })
+
+import {createArrivalBatches} from '../lib/inbound-debounce.mjs'
+import {acquireSeatTurn} from '../lib/antigravity-runner.mjs'
+test('forwarded file events and instruction retain receipt order when downloads finish later', async () => {
+  const batches = createArrivalBatches({delayMs:0,maxBatch:3})
+  const a=batches.reserve('owner-chat',true), b=batches.reserve('owner-chat',true), text=batches.reserve('owner-chat',false)
+  const seen=[]
+  const send=(s,id,files)=>s.push('session',{messageId:id,text:id,meta:{mediaFiles:files}},batch=>seen.push(batch))
+  const done=[send(text,'instruction',[]), send(b,'csv',['sheet.csv'])]
+  await new Promise(r=>setTimeout(r,10))
+  assert.equal(seen.length,0)
+  done.push(send(a,'xlsx',['orders.xlsx']))
+  await Promise.all(done)
+  assert.equal(seen.length,1)
+  assert.deepEqual(seen[0].messageIds,['xlsx','csv','instruction'])
+  assert.deepEqual(seen[0].meta.mediaFiles,['orders.xlsx','sheet.csv'])
+})
+test('independent seat turns keep separate workspaces and a duplicate message cannot re-enter', () => {
+  const a=acquireSeatTurn('primary',['file-a']), b=acquireSeatTurn('primary',['file-b'])
+  try {
+    assert.equal(a.parallel,false)
+    assert.equal(b.parallel,true)
+    assert.notEqual(a.workKey,b.workKey)
+    assert.throws(()=>acquireSeatTurn('primary',['file-b']),/已在处理中/)
+    assert.throws(()=>acquireSeatTurn('primary',null),/任务在运行/)
+  } finally {b.release();a.release()}
+  const next=acquireSeatTurn('primary',['new'])
+  assert.equal(next.workKey,'primary');next.release()
+})
