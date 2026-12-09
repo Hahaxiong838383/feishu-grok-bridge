@@ -23,7 +23,7 @@ test('only the owner’s active saved schedule can run its exact instruction',as
   await assert.rejects(call(def,opts,'arbitrary'))
 })
 function fixture(){
-  let total=5,pending=[{actionable:true,approvalRecordId:7,workHourId:900,submitterName:'验收'}],claimed=false
+  let total=5,pending=[{actionable:true,approvalStage:'DIRECT_LEADER',approvalRecordId:7,workHourId:900,submitterName:'验收'}],claimed=false
   const writes=[]
   const services={workday:async()=>true,sources:async()=>({tasks:[['任务','状态','']],acceptedCalendar:[]}),total:async()=>total,
     submit:async row=>{writes.push(row);total+=row.hours},pending:async()=>pending,
@@ -88,4 +88,31 @@ test('P2 reads stay in the saved view and fetch details only for its verified ow
   assert.deepEqual(requested, ['/records/mine'])
   assignee = 'them'
   await assert.rejects(read(), /责任人已变化/)
+})
+
+test('an approval ID can progress to the same owner’s next role, and is counted once', async () => {
+  const f = fixture()
+  const initial = await f.services.pending()
+  const manager = initial.map(row => ({...row, approvalStage:'PROJECT_MANAGER'}))
+  const pages = [initial, initial, manager, [{...manager[0], actionable:false}]]
+  const calls = []
+  f.services.pending = async () => pages.shift()
+  f.services.approve = async ids => { calls.push(ids); return {successIds:ids, failedItems:[]} }
+  const result = await runHours(f.args)
+  assert.match(result, /已审批 1 条（验收），剩余待审 1 条/)
+  assert.deepEqual(calls, [[7], [7]])
+})
+test('stale, regressed and unknown approval stages never repeat a business write', async () => {
+  for (const [stages, expected, count] of [
+    [['DIRECT_LEADER'], /同一节点/, 1],
+    [['PROJECT_MANAGER', 'DIRECT_LEADER'], /节点回退/, 1],
+    [['OTHER'], /节点无法核对/, 0],
+  ]) {
+    const f = fixture()
+    let calls = 0
+    f.services.pending = async () => [{approvalRecordId:11, actionable:true, approvalStage:stages[Math.min(calls, stages.length-1)]}]
+    f.services.approve = async ids => { calls++; return {successIds:ids, failedItems:[]} }
+    await assert.rejects(runHours(f.args), expected)
+    assert.equal(calls, count)
+  }
 })
