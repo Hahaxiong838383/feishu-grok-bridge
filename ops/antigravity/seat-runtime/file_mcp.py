@@ -119,7 +119,8 @@ def invoke(path, directory, req):
                 reply=json.loads(reader.readline(128 * 1024 + 1))
         if tool == 'read_seat_skill' and reply.get('verified') is True:
             reply = {'verified':True,'document':read_seat_skill(args['name'], args['document'])}
-        result={'content':[{'type':'text','text':json.dumps(reply,ensure_ascii=False)}],'isError':reply.get('verified') is not True}
+        conflict = tool == 'append_sheet_row' and reply.get('status') == 'conflict' and reply.get('created') is False
+        result={'content':[{'type':'text','text':json.dumps(reply,ensure_ascii=False)}],'isError':reply.get('verified') is not True and not conflict}
     elif method=='ping':
         result={}
     else:

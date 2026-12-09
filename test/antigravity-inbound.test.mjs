@@ -73,3 +73,44 @@ test('Word attachments expose only readable main-body text; invalid files leave 
     assert.deepEqual(await readFile(path.join(job,'inputs',invalid.file)), await readFile(file))
   } finally {await rm(base,{recursive:true,force:true})}
 })
+
+import {createForwardedMediaIntake,forwardedMembers} from '../lib/forwarded-media-batch.mjs'
+const sourceTime=Date.parse('2026-12-09T07:12:13.668Z')
+function mediaSource(i,ms,type) {
+  return {message_id:'om_case'+i,chat_id:'dm',sender:{id:'owner',sender_type:'user'},create_time:String(sourceTime+ms),
+    msg_type:type,body:{content:type==='text'?'{"text":"读取这些附件"}':'{}'}}
+}
+const forwarded=[0,7,14,21,28,34,660].map((ms,i)=>mediaSource(i,ms,['file','file','image','image','image','image','text'][i]))
+test('source cohort waits for two late Feishu callbacks and starts a single task with all six files',async()=>{
+  const flushes=[],late=[],pending=[]
+  const intake=createForwardedMediaIntake({list:async()=>forwarded,onIncomplete:()=>assert.fail('unexpected timeout'),settleMs:0})
+  for (const [i,arrivalLag] of [[6,0],[0,0],[2,0],[3,0],[4,0],[1,12733],[5,17855]]) {
+    // These callbacks were separate, well beyond H’s original 1.2 s debounce. Dispatch must be driven by membership.
+    if(arrivalLag) {assert.equal(flushes.length,0);late.push(arrivalLag)}
+    const m=forwarded[i], s=await intake('dm','owner',{...m,content:m.body.content})
+    pending.push(s.push('session',{messageId:m.message_id,text:'message '+i,meta:{mediaFiles:i===6?[]:[i]}},b=>flushes.push(b)))
+    s.cancel()
+    await Promise.resolve()
+  }
+  await Promise.all(pending)
+  assert.equal(flushes.length,1)
+  assert.deepEqual(flushes[0].messageIds,forwarded.map(m=>m.message_id))
+  assert.deepEqual(flushes[0].meta.mediaFiles,[0,1,2,3,4,5]);assert.equal(late.length,2)
+  const redelivery=await intake('dm','owner',forwarded[1])
+  await redelivery.push('session',{},()=>assert.fail('duplicate'))
+})
+test('different sender, private chat, reply, command and later instruction cannot join a forwarded cohort',()=>{
+  const extras=[{...mediaSource(7,700,'text'),sender:{id:'other',sender_type:'user'}},{...mediaSource(8,800,'image'),chat_id:'elsewhere'},
+    {...mediaSource(9,900,'image'),parent_id:'om_reply'},mediaSource(10,5000,'text'),{...mediaSource(11,850,'text'),body:{content:'{"text":"/new"}'}}]
+  const rows=[...forwarded,...extras]
+  for(const row of extras)assert.deepEqual(forwardedMembers(rows,'dm','owner',row.message_id),[])
+  assert.deepEqual(forwardedMembers(rows,'dm','owner',forwarded[0].message_id),forwarded.map(m=>m.message_id))
+})
+test('a missing callback reports a single incomplete batch; its late media never runs standalone',async()=>{
+  let notices=0,runs=0
+  const intake=createForwardedMediaIntake({list:async()=>forwarded,onIncomplete:(k,n,all)=>{assert.equal(n,1);assert.equal(all,7);notices++},settleMs:0,waitMs:30})
+  const first=await intake('dm','owner',forwarded[0])
+  await first.push('session',{text:'file'},()=>runs++)
+  const late=await intake('dm','owner',forwarded[1]);await late.push('session',{text:'file'},()=>runs++)
+  assert.equal(notices,1);assert.equal(runs,0)
+})

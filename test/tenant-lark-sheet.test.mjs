@@ -42,7 +42,10 @@ test('new rows and concurrent repeats perform one append, confirmed against the 
   await Promise.all([f.run(),f.run()])
   assert.equal(f.posts(),1);assert.equal(f.rows.length,2)
   assert.deepEqual(await f.run(),{verified:true,created:false,range:'Tab1!A2:B2'})
-  assert.equal((await f.run({request:{...f.args.request,values:['ID-01','更改']}})).verified,false)
+  const conflict=await f.run({request:{...f.args.request,values:['ID-01','更改']}})
+  assert.equal(conflict.verified,false);assert.equal(conflict.created,false)
+  assert.equal(conflict.status,'conflict');assert.equal(conflict.range,'Tab1!A2:B2')
+  assert.deepEqual(f.rows[1],['ID-01','虚构简介'])
   assert.equal(f.posts(),1)
 })
 

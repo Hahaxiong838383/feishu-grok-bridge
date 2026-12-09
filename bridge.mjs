@@ -121,6 +121,7 @@ import { conflictStats } from './lib/memory-conflict.mjs'
 import { startEnvHotReload } from './lib/env-hot-reload.mjs'
 import { createRestartReporter } from './lib/restart-report.mjs'
 import { createPersistedMap } from './lib/persisted-map.mjs'
+import { createForwardedMediaIntake } from './lib/forwarded-media-batch.mjs'
 import { runInBatches } from './lib/batched.mjs'
 import { createWorkerRestartStateReader } from './lib/worker-restart-state.mjs'
 import { createDispatchHold } from './lib/dispatch-hold.mjs'
@@ -689,6 +690,16 @@ async function startApp(cred, ctx, shared) {
   } = shared
   const arrivals = createArrivalBatches({delayMs:debounceMs, maxBatch:Math.max(1, Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH) || 8)})
   const { sendText, sendCard, updateCard, sendActionCard, sendRawCard, sendReply, sendJsonFile } = sender
+  const reserveForwarded = createForwardedMediaIntake({
+    list: async (chat, start, end) => {
+      const result = await client.im.message.list({params:{container_id_type:'chat',container_id:chat,
+        start_time:String(start),end_time:String(end),sort_type:'ByCreateTimeAsc',page_size:50}})
+      if (result.code !== 0 || result.data?.has_more || !Array.isArray(result.data?.items)) throw Error('无法核对飞书附件清单')
+      return result.data.items
+    },
+    onIncomplete: (chat, received, expected) => sendText(client,chat,
+      `本批飞书消息已就绪 ${received}/${expected} 条，未提交给助手。请重新转发整批附件及说明。`),
+  })
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
   const feedbackUrl = String(process.env.H_FEEDBACK_FORM_URL || '').trim()
 
@@ -3692,6 +3703,19 @@ async function startApp(cred, ctx, shared) {
             .catch(() => {})
         }
 
+        if (arrival) {
+          try {
+            const forwarded = await reserveForwarded(chatId,senderOpenId,message)
+            if (forwarded) { arrival.cancel(); arrival = forwarded }
+          } catch {
+            if (['file','image','audio','media'].includes(message.message_type || message.msg_type)) {
+              arrival.cancel(true)
+              await sendText(client,chatId,'本次未能核对飞书附件清单，附件任务尚未启动。请稍后重发整批消息。')
+              await dedupe.commit(messageId)
+              return 'ok'
+            }
+          }
+        }
         const parsed = parseInboundContent(message)
         const quotePilot = quotePilotEnabled(ctx, cred.appId)
         const quote = quotePilot && await resolveDmQuote({
