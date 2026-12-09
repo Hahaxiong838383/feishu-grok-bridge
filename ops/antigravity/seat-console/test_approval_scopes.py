@@ -47,6 +47,7 @@ class ApprovalTest(unittest.TestCase):
 
     def test_typed_scopes_and_revocation(self):
         for name,key,args in [
+            ('append_sheet_row','office-sheet-append',{'source':'current','link':'0','request':'{}'}),
             ('find_free_rooms','calendar-room-find',{'start':'s','end':'e'}),
             ('book_my_room','calendar-room-book',{'start':'s','end':'e','title':'本人测试'}),
             ('book_my_room','calendar-room-book',{'start':'s','end':'e','title':'本人测试','description':'分段\n正文'}),

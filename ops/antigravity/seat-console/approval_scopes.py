@@ -13,6 +13,7 @@ SEAT = 'rayman.chen'
 INITIAL = '0' * 32
 SCOPES = {
     'seat-skills-read': ('Skills', '读取本席位已挂载的 Skill 和参考文档'),
+    'office-sheet-append': ('飞书电子表格', '向本人在原私聊分享的工作表追加纯文本行，按业务键查重并回读'),
     'office-base-write': ('飞书业务', '在本人原私聊分享的多维表格中核对底表、新增记录、更新已有记录和图表'),
     'xlsx-read': ('Excel', '读取和汇总本会话收到的 Excel 原件'),
     'linked-office-read': ('飞书资料', '只读本人在此私聊分享的云文档、电子表格、知识库与多维表格'),
@@ -132,6 +133,7 @@ def granted(event, selected):
         'lark_office_read': ('linked-office-read', {'source','link','argv'}),
         'office_sources': ('linked-office-read', set()),
         'read_xlsx': ('xlsx-read', {'request'}),
+        'append_sheet_row': ('office-sheet-append', {'source','link','request'}),
         'tenant_lark_cli': ('office-base-write', {'source','link','action','options'}),
         'read_linked_office': ('linked-office-read', {'link','page'}),
         'read_linked_base': ('linked-base-read', {'link','page'}),
