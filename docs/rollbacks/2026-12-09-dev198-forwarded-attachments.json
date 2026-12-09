@@ -1,0 +1,102 @@
+{
+  "site": "dev198",
+  "scope": "Rayman",
+  "workerBefore": "47637f186ad92d5b122c3725f22f0eb82d31cf65",
+  "gatewayBefore": "78952b78b3b4c3f5bd188a0515c8f96b7d29b3b8",
+  "release": "c5fe485e8bd30c461be804ba8e3434142e090747",
+  "rollback": "/var/backups/h-dev198-schedule-ua5a73kq",
+  "entryDependencies": {
+    "entries": [
+      "bridge.mjs",
+      "runner-worker.mjs"
+    ],
+    "files": 160,
+    "sha256": "67366a2131d3c3b135856580da3ed7532b04a040a30ce99a0cec929c69eda2a3"
+  },
+  "qualifiedScenarios": [
+    "harness",
+    "long-task",
+    "memory",
+    "model",
+    "owner-routing",
+    "permission",
+    "private-file",
+    "skills",
+    "switch-back"
+  ],
+  "pythonSuites": [
+    12,
+    11
+  ],
+  "officialCliHash": "315ce537334df8812d7936b417e2e1adb6327fd4671b1826227b954b8163fb7f",
+  "nodeTests": 1665,
+  "additionalPythonSuite": 3,
+  "recoveredWorkbooks": {
+    "verifiedAgainstFeishu": true,
+    "files": [
+      {
+        "bytes": 539862,
+        "sheets": 15,
+        "firstSheetRows": 141,
+        "rowsReadable": true
+      },
+      {
+        "bytes": 50014,
+        "sheets": 4,
+        "firstSheetRows": 75,
+        "rowsReadable": true
+      },
+      {
+        "bytes": 15317,
+        "sheets": 2,
+        "firstSheetRows": 7,
+        "rowsReadable": true
+      }
+    ]
+  },
+  "workerQuietSeconds": 241,
+  "gatewayQuietSeconds": 247,
+  "otherInflight": 0,
+  "retainedDurableRetries": 2,
+  "candidate": {
+    "candidate": "c5fe485e8bd30c461be804ba8e3434142e090747",
+    "ownerRoute": true,
+    "otherSenderDenied": true,
+    "actualModelsMatched": 2,
+    "independentCliSessions": 2,
+    "independentWorkDirs": 2,
+    "exactReplies": 2,
+    "primaryContinued": true,
+    "harnessMatched": true,
+    "skillCount": 49,
+    "at": "2026-12-09T05:32:13.176Z"
+  },
+  "feishu": {
+    "candidate": "c5fe485e8bd30c461be804ba8e3434142e090747",
+    "checkedAt": "2026-12-09T05:38:47.461Z",
+    "matchedFileContents": true,
+    "overlappingTurns": true,
+    "overlapMs": 6663,
+    "distinctMessages": true,
+    "mainSessionPreserved": true,
+    "forwardedTypes": [
+      "xlsx",
+      "txt"
+    ],
+    "distinctWorkDirs": true,
+    "observedBotReplies": 2,
+    "connectedBots": 15,
+    "forwarded": [
+      "1da04500113ef1e26c0883c144785a065bae002c1d2fdc390f8dbdfb3fbb47fd",
+      "9749ce95044c6cbab9ffa1b91d46410693c6a4d649659faea9f67a239ce12b4a"
+    ],
+    "requests": [
+      "2477abb5c2b0a5500a309659b2b2e91d1bac3b54d74ae75600978dd984e166ba",
+      "11ff89047044ba053d86eedce4331676429b4244ed70b15c4edacd88674c763c"
+    ],
+    "responses": [
+      "6bd8a4d788a83090e7e72c257d576a9a487dd8cbd99bd255c99a85fcd6ee9191",
+      "0b0b3c7ea37c273893fb5d86a4eb2b147b2c066882e0c9855f24d4d957c76c40"
+    ]
+  }
+}
