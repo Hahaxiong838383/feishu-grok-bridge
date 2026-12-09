@@ -49,3 +49,27 @@ test('independent seat turns keep separate workspaces and a duplicate message ca
   const next=acquireSeatTurn('primary',['new'])
   assert.equal(next.workKey,'primary');next.release()
 })
+
+test('Word attachments expose only readable main-body text; invalid files leave their originals available',async()=>{
+  const {execFileSync}=await import('node:child_process')
+  const base=await mkdtemp(path.join(await realpath(tmpdir()),'agy-word-'))
+  const msg='om_word_fixture', folder=path.join(base,'.inbound-media','20261209',msg),job=path.join(base,'job')
+  try {
+    await mkdir(folder,{recursive:true})
+    const name='01-资料.DOCX',file=path.join(folder,name)
+    const pack=xml=>{execFileSync('/usr/bin/python3',['-IB','-c',[
+      'import sys,zipfile',
+      'with zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED) as z:',
+      ' z.writestr("word/document.xml",sys.stdin.buffer.read())',
+      ' z.writestr("word/comments.xml","PRIVATE-COMMENT")',
+    ].join('\n'),file],{input:xml})}
+    const project=async()=>projectInboundFiles([{path:file,bytes:(await readFile(file)).length}],[msg],base,job)
+    pack('<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Hello</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>表格</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>')
+    const [ok]=await project()
+    assert.equal(await readFile(path.join(job,ok.text),'utf8'),'Hello\n表格')
+    pack('<!DOCTYPE x [<!ENTITY a "ignored">]><x/>')
+    const [invalid]=await project()
+    assert.ok(invalid.error && !invalid.text)
+    assert.deepEqual(await readFile(path.join(job,'inputs',invalid.file)), await readFile(file))
+  } finally {await rm(base,{recursive:true,force:true})}
+})

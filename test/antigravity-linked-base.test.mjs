@@ -37,3 +37,22 @@ test('records preserve table, view and pagination and never accept model-selecte
   await assert.rejects(run({args:{link:'1',page:'0'}}))
   await assert.rejects(run({check:async()=>{throw Error('revoked')}}))
 })
+
+test('a forwarded file batch resolves the owner’s wiki share in the instruction', async () => {
+  const {currentOfficeMessage, linkedResources}=await import('../lib/antigravity-linked-base.mjs')
+  const owner={sender_type:'user',id:'owner'}
+  const file={message_id:'file',chat_id:'dm',sender:owner,msg_type:'file'}
+  const original=text=>({...msg(text),message_id:'caption',chat_id:'dm',sender:owner})
+  const wiki=host+'/wiki/Node?create_from=create_doc_to_wiki'
+  const caption=original('<p>读取 '+wiki+'</p>')
+  assert.equal(linkedResources(caption)[0].key,'Node')
+  assert.equal(await currentOfficeMessage(file,['file','caption'],async()=>caption),caption)
+  assert.deepEqual(linkedResources(original(wiki+'&unknown=1')),[])
+  assert.deepEqual(linkedResources(original(wiki+'&create_from=other')),[])
+  assert.deepEqual(linkedResources(original(wiki.replace('create_doc_to_wiki','other'))),[])
+  assert.equal(linkedResources(original(wiki+'&sheet=Tab&range=A1'))[0].range,'A1')
+  for(const unsafe of [{chat_id:'other'},{sender:{...owner,id:'other'}},{message_id:'unexpected'}]){
+    await assert.rejects(currentOfficeMessage(file,['caption'],async()=>({...caption,...unsafe})),/本人身份/)
+  }
+  await assert.rejects(currentOfficeMessage(caption,['second'],async()=>({...caption,message_id:'second'})),/选择来源/)
+})
