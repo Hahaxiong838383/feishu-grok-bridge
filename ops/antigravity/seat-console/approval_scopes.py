@@ -13,6 +13,7 @@ SEAT = 'rayman.chen'
 INITIAL = '0' * 32
 SCOPES = {
     'seat-skills-read': ('Skills', '读取本席位已挂载的 Skill 和参考文档'),
+    'office-business': ('本人飞书业务命令', '使用本人飞书身份查询或修改可访问的业务资料，包括建表建字段；高风险操作单独确认'),
     'office-sheet-edit': ('电子表格原地编辑', '在原私聊分享的工作表按唯一键或区域更新单元格，核对原值并回读'),
     'office-doc-edit': ('云文档正文编辑', '在原私聊分享的新版文档追加纯文本段落或替换指定段落，按版本核对并回读'),
     'office-sheet-append': ('飞书电子表格', '向本人在原私聊分享的工作表追加纯文本行，按业务键查重并回读'),
@@ -135,6 +136,7 @@ def granted(event, selected):
         'lark_office_read': ('linked-office-read', {'source','link','argv'}),
         'office_sources': ('linked-office-read', set()),
         'read_xlsx': ('xlsx-read', {'request'}),
+        'lark_business': ('office-business', {'request'}),
         'edit_sheet_cells': ('office-sheet-edit', {'source','link','request'}),
         'edit_doc_text': ('office-doc-edit', {'source','link','request'}),
         'append_sheet_row': ('office-sheet-append', {'source','link','request'}),

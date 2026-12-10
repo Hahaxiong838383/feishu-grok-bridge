@@ -47,6 +47,7 @@ class ApprovalTest(unittest.TestCase):
 
     def test_typed_scopes_and_revocation(self):
         for name,key,args in [
+            ('lark_business','office-business',{'request':'{}'}),
             ('edit_sheet_cells','office-sheet-edit',{'source':'current','link':'0','request':'{}'}),
             ('edit_doc_text','office-doc-edit',{'source':'current','link':'0','request':'{}'}),
             ('append_sheet_row','office-sheet-append',{'source':'current','link':'0','request':'{}'}),
