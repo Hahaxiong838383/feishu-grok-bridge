@@ -1,0 +1,52 @@
+{
+  "phase": "accepted",
+  "gatewayReloads": 1,
+  "workerPidUnchanged": true,
+  "retainedRetryIdsMatch": true,
+  "retainedRetries": 3,
+  "idleSeconds": 61,
+  "botsOnline": 15,
+  "rollback": "/var/backups/h-dev198-help-2jxmorwf/release.py",
+  "rollbackSha256": "1667500109a22eeb2ac197f9b30de4190062023cb37712cdfdcaa02f246983bb",
+  "components": {
+    "feishu-grok-bridge": {
+      "commit": "3f71d1b7cae1237b885aff32de80079bd56ec58c",
+      "sha256": "24fbd49af16c7e7ee9392634d9d23eaf1b07c753d0625995794575c406410d1b",
+      "fileCount": 401,
+      "sourceRef": "refs/heads/codex/h-portal-tenant-release"
+    },
+    "feishu-grok-runner-worker": {
+      "commit": "d95b4604e7ce0040984ab247e4e0c9a89fb9a262",
+      "sha256": "7d0e47bf4b6f812015733980f8bef09fac52f1827fe943884daef341550ac4f2",
+      "fileCount": 399,
+      "sourceRef": "refs/heads/codex/h-portal-tenant-release"
+    }
+  },
+  "privateChat": {
+    "ownRequestVerified": true,
+    "botCardVerified": true,
+    "chatType": "p2p",
+    "command": "/help",
+    "title": "🛠 执行型 Antigravity",
+    "model": "gemini-4-neon-high",
+    "roundMs": [
+      480000,
+      900000,
+      1800000,
+      2700000
+    ],
+    "debounceMs": 300,
+    "requestSha256": "93428365e5e318a34af95a829f280ad338d07be4da421e5d88b15153c47ab1f7",
+    "responseSha256": "871a416c5ecb5121a4d269a1f930aa264efa296aea67d358959c32ba78b09d21",
+    "checkedAt": "2026-12-10T02:30:55.620Z"
+  },
+  "tests": {
+    "command": "npm test",
+    "umask": "022",
+    "nodePassed": 1687,
+    "skipped": 0,
+    "pythonPassed": 3,
+    "priorIssue": "在 umask 077 下，新旧两版的 Grok 配置文件原子替换用例均将 0644 收紧为 0600。"
+  },
+  "verifiedGatewayFiles": 6
+}
