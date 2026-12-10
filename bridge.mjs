@@ -14,6 +14,7 @@ import { LARK_PERMISSION_REQUIRED } from './lib/tenant-lark-permission.mjs'
  * L: 身份通道 leader 默认 · 产品/AI 短粘滞 · 自然前缀
  * H-P1: 多 App 连接池（owner + 内测 user）· users.json 注册表 · 显式 owner 锚定
  */
+import { buildHelpCard } from './lib/help-card.mjs'
 import { clickScopeCard, raymanCardIdentity, scopeCardCommand, sendScopeCard } from './lib/antigravity-scope-card.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -1542,10 +1543,10 @@ async function startApp(cred, ctx, shared) {
   // 引擎切换触发 hot-reload → 重新走这里 → 映射自动更新）。
   if (ctx.kind === 'user' && ctx.uid) engineByUid.set(ctx.uid, ctx.engine)
 
-  function helpBody() {
+  function helpControls() {
     if (!ctx.roleEnabled) {
       return [
-        '可改文件 / 跑命令，直接下任务即可。支持图片/文件附件。',
+        ctx.engine === 'antigravity' ? '可在本人席位处理任务和附件，工具按已授范围运行。' : '可改文件 / 跑命令，直接下任务即可。支持图片/文件附件。',
         '',
         '**口语控制**',
         '- `停` — 中止当前任务',
@@ -1557,9 +1558,7 @@ async function startApp(cred, ctx, shared) {
         '',
         `**兼容命令** /stop /new /help${ctx.kind === 'user' ? ' /skill' : ''}`,
         '',
-        `工作区：\`${ctx.cwd}\``,
-        `max_turns=${process.env.GROK_MAX_TURNS || 40}（短问 ${process.env.GROK_SHORT_MAX_TURNS || 8}）`,
-        `timeout=${process.env.GROK_TIMEOUT_MS || 600000}ms · debounce=${debounceMs}ms`,
+        ...(ctx.engine === 'antigravity' ? [] : [`工作区：\`${ctx.cwd}\``]),
       ].join('\n')
     }
     const mins = Math.round(stickyMs() / 60000)
@@ -1585,8 +1584,6 @@ async function startApp(cred, ctx, shared) {
       `默认管理 cwd：\`${cwdForRole('leader', { root: ROOT, defaultCwd })}\``,
       `产品 cwd：\`${cwdForRole('pm', { root: ROOT, defaultCwd })}\``,
       `AI cwd：\`${cwdForRole('ai', { root: ROOT, defaultCwd })}\``,
-      `max_turns=${process.env.GROK_MAX_TURNS || 40}（短问 ${process.env.GROK_SHORT_MAX_TURNS || 8}）`,
-      `timeout=${process.env.GROK_TIMEOUT_MS || 600000}ms · debounce=${debounceMs}ms`,
       `parallel=${parallelPolicy.effectiveMax()}/${parallelPolicy.cap} · health=:${healthPort || 'off'}`,
     ].join('\n')
   }
@@ -3869,11 +3866,8 @@ async function startApp(cred, ctx, shared) {
         const resolved = resolveRole({ text: roleSource, stickyEntry })
 
         if (resolved.isHelp) {
-          await sendCard(client, chatId, {
-            title: ctx.roleEnabled ? '🛠 执行型 Grok · 方案 L' : '🛠 执行型 Grok',
-            template: 'blue',
-            body: helpBody(),
-          })
+          const card = await buildHelpCard(ctx, cred, helpControls(), debounceMs)
+          await sendCard(client, chatId, card)
           await dedupe.commit(messageId)
           return 'ok'
         }
