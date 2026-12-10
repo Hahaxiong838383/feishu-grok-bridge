@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { createLarkPermissionWaits } from './lib/lark-permission-waits.mjs'
+import { LARK_PERMISSION_REQUIRED } from './lib/tenant-lark-permission.mjs'
 /**
  * feishu-grok-bridge
  * 飞书 PersonalAgent Bot (WS 长连接) ↔ Grok Build headless
@@ -1811,20 +1813,17 @@ async function startApp(cred, ctx, shared) {
     // 接上（2026-08-11 测试 bot 真机：用户授权完说继续，只收到状态卡，任务死在
     // 半路）。重试闭包在信箱里；过期(24h)只清不跑。
     const wantsResume = /已授权|授权好了|授权完成|继续/.test(String(text || ''))
-    const pending = pendingAuthRetry.get(chatId)
-    if (pending && wantsResume) {
-      pendingAuthRetry.delete(chatId)
-      if (Date.now() - pending.at < 24 * 3600 * 1000) {
-        await sendCard(client, chatId, {
-          title: '▶️ 正在续跑刚才被权限拦住的任务',
-          template: 'green',
-          body: '收到。正在自动重新执行上一个因权限中断的任务，不用重新发送；如果权限仍有缺口，会再收到精确的申请卡。',
-        }).catch(() => {})
-        void Promise.resolve()
-          .then(() => pending.retry('飞书权限授权'))
-          .catch((e) => log('auth resume retry fail', `uid=${ctx.uid}`, String(e?.message || e).slice(0, 120)))
-        return
-      }
+    const pending = permissionWaits.forChat(chatId)
+    if (pending.length && wantsResume) {
+      await sendCard(client, chatId, {
+        title: '▶️ 正在续跑刚才被权限拦住的任务',
+        template: 'green',
+        body: '收到。正在自动重新执行上一个因权限中断的任务，不用重新发送；如果权限仍有缺口，会再收到精确的申请卡。',
+      }).catch(() => {})
+      void Promise.resolve()
+        .then(() => Promise.allSettled(pending.map(entry=>entry.resume())))
+        .catch((e) => log('auth resume retry fail', `uid=${ctx.uid}`, String(e?.message || e).slice(0, 120)))
+      return
     }
     if (ctx.kind !== 'user' || !controlClient?.enabled) {
       await sendText(client, chatId, '这个账号没有平台授权状态可查。').catch(() => {})
@@ -2134,21 +2133,21 @@ async function startApp(cred, ctx, shared) {
    * 同一类权限 30 分钟内只推一次，避免连续失败刷屏。
    * @returns {boolean} 是否确实是权限问题（是则调用方不用再发通用报错）
    */
-  const permNotifiedAt = new Map()
+  const permissionWaits = createLarkPermissionWaits()
   // 授权后续跑信箱（2026-08-11）：console 缺口场景不起 device flow、没有
   // onComplete 回调——用户在后台导入+审批完成后说「已授权，你继续」，网关
   // 代答只回了状态卡，原任务断在半路（测试 bot 真机实锤）。缺权失败时把
   // 重试闭包存这里，AUTH 代答命中完成式消息时取出续跑。内存态：重启丢失
   // = 退化为用户重发，可接受；取用时校验 24h TTL 防陈旧任务复活。
-  const pendingAuthRetry = new Map() // chatId -> { retry, at }
   async function maybeSendPermissionCard(client, chatId, err, { onAuthorized } = {}) {
+    let notification
     try {
       const cls = classifyThrown(err)
       if (cls.kind === 'none') return false
-      const key = `${chatId}:${cls.kind}:${cls.scopes.join(',')}`
-      const last = permNotifiedAt.get(key) || 0
-      if (Date.now() - last < 30 * 60 * 1000) return true
-      permNotifiedAt.set(key, Date.now())
+      const key = JSON.stringify([cls.kind,cls.identity,cls.domain || '',[...cls.scopes].sort()])
+      const {entry,fresh} = permissionWaits.join(chatId,key,onAuthorized)
+      if (!fresh) return entry.ready
+      notification = entry
       let userAuthUrl = ''
       let authGuidance = null
       const authPlan = authorizationPlanForPermission(cls)
@@ -2159,18 +2158,17 @@ async function startApp(cred, ctx, shared) {
             userRoot: larkAuthTarget.userRoot,
             ...authPlan,
             onComplete: async ({ ok }) => {
-              permNotifiedAt.delete(key)
               if (ok) {
-                pendingAuthRetry.delete(chatId) // flow 路径续跑了，信箱同一闭包必须清（防「继续」双跑）
                 await sendCard(client, chatId, {
                   title: '✅ 飞书权限已生效，正在自动续跑',
                   template: 'green',
                   body: '平台已收到用户身份授权，正在自动重新执行刚才的任务；不用重新发送。',
-                })
+                }).catch(() => {})
                 // 窄流刚通、注意力在场——跟发「一次补齐」对账卡（不阻塞续跑）
                 void followUpFullReauth(chatId)
-                await onAuthorized?.()
+                await entry.resume()
               } else {
+                entry.discard()
                 await sendCard(client, chatId, {
                   title: '⚠️ 飞书权限授权未完成',
                   template: 'orange',
@@ -2191,16 +2189,12 @@ async function startApp(cred, ctx, shared) {
         dashboardUrl: await dashboardUrl(),
         userAuthUrl,
       })
-      if (!card) return false
-      // 无论走 flow 还是 consoleOnly，都把重试闭包压进信箱——flow 成功续跑时
-      // 会清掉；console 路径（后台导入+审批）这是唯一的续跑通路。
-      if (typeof onAuthorized === 'function') {
-        pendingAuthRetry.set(chatId, { retry: onAuthorized, at: Date.now() })
-      }
+      if (!card) throw Error('授权卡生成失败')
       const messageId = await sendActionCard(client, chatId, card)
       // 应用侧就没配的权限，点这张授权卡是拿不到的（2026-07-31 某租户连点三轮）。
       // 单独发一条把「为什么点了没用 + 去哪改 + 粘什么」说清楚，不改授权卡本身。
-      await deliverConsoleGuidance(chatId, authGuidance)
+      entry.delivered(true)
+      await deliverConsoleGuidance(chatId, authGuidance).catch(() => {})
       log(
         'permission card sent',
         cls.kind,
@@ -2209,6 +2203,8 @@ async function startApp(cred, ctx, shared) {
       )
       return true
     } catch (e) {
+      notification?.discard()
+      notification?.delivered(false)
       log('permission card fail', String(e.message || e).slice(0, 120))
       return false
     }
@@ -4417,6 +4413,11 @@ async function startApp(cred, ctx, shared) {
                 // 转后台后它继续在后台跑完，完成/失败卡照推、记账照做，
                 // **不抄第二份交付代码**（抄了必然漂移）。
                 const work = (async () => {
+                const seatContext = ctx.engine==='antigravity' && ids.length>0 ? {
+                  seatDelivery:{messageId:ids[0],messageIds:ids,sender:taskOpenId,chatType:meta.chatType||chatType},
+                  seatInputs:(meta.mediaFiles || []).map(({path,bytes})=>({path,bytes})),
+                } : {}
+                let retryAttempt = 0
                 let authRetryStarted = false
                 let followUpOutcome = 'failed'
                 // F5.3：主跑是否已收场/成功 + 半成品 + 「主跑期间授权完成」的
@@ -4427,7 +4428,7 @@ async function startApp(cred, ctx, shared) {
                 let userActionSeen = false
                 let pendingAuthRetry = null
                 const retryAfterAuth = async (reason = '飞书授权') => {
-                  if (authRetryStarted || incompleteRun) return
+                  if (authRetryStarted || incompleteRun || sessionRuntime.wasStopRequested(sessionKey)) return
                   // F5.3 门闸：原任务还在跑就不重跑——授权一完成，原进程里的
                   // lark-cli 轮询自己就通了；从零再起一份=双倍额度+撞同一堵墙
                   //（尉鸿轩 07-28 实锤：原任务与授权重跑并行，双双 12min 超时）。
@@ -4444,11 +4445,13 @@ async function startApp(cred, ctx, shared) {
                     return
                   }
                   authRetryStarted = true
-                  const retrySessionKey = `${sessionKey}:auth-retry:${Date.now()}`
+                  const retrySessionKey = seatContext.seatDelivery ? sessionKey : `${sessionKey}:auth-retry:${Date.now()}`
+                  const attempt = ++retryAttempt
                   try {
                     const retryReply = await runTask(mergedBody, {
-                      runnerTaskId: `${taskJournal.taskId}:auth-retry`,
-                      runnerRpcRequestId: `${taskJournal.runId}:auth-retry`,
+                      ...seatContext,
+                      runnerTaskId: `${taskJournal.taskId}:auth-retry:${attempt}`,
+                      runnerRpcRequestId: `${taskJournal.runId}:auth-retry:${attempt}`,
                       sessionKey: retrySessionKey,
                       chatId: taskChatId,
                       cwd: taskCwd,
@@ -4680,10 +4683,7 @@ async function startApp(cred, ctx, shared) {
                   const runOptions = {
                     ...(quote ? { replayable: false } : {}),
                     ...(meta.segmentedDocument ? { segmentedDocument: meta.segmentedDocument, senderOpenId: taskOpenId, replayable: false } : {}),
-                    ...(ctx.engine==='antigravity' && ids.length>0 ? {
-                      seatDelivery:{messageId:ids[0],messageIds:ids,sender:taskOpenId,chatType:meta.chatType||chatType},
-                      seatInputs:(meta.mediaFiles || []).map(({path,bytes})=>({path,bytes})),
-                    } : {}),
+                    ...seatContext,
                     runnerTaskId: taskJournal.taskId,
                     sessionKey,
                     chatId: taskChatId,
@@ -5066,6 +5066,20 @@ async function startApp(cred, ctx, shared) {
                     log('result pending durable delivery', `task=${taskJournal.taskId}`)
                     for (const id of ids) await dedupe.commit(id)
                     return
+                  }
+                  if (err?.code === LARK_PERMISSION_REQUIRED && !sessionRuntime.wasStopRequested(sessionKey)) {
+                    const sent = await maybeSendPermissionCard(client, taskChatId, err, {onAuthorized:retryAfterAuth})
+                    if (sent) {
+                      userActionSeen = true
+                      followUpOutcome = null
+                      await taskJournal.event('task_auth_pending', {retryable:true})
+                      for (const id of ids) await dedupe.commit(id)
+                      if (streaming && streamCard) {
+                        streaming=false
+                        await streamCard.finish({heading:bt(taskBadge,'🔐 等待飞书授权'),body:'请查看本私聊中的权限卡。授权后接着处理原消息。',template:'orange'}).catch(()=>{})
+                      }
+                      return
+                    }
                   }
                   if (incompleteStatus(err)) {
                     incompleteRun = true
