@@ -1,10 +1,13 @@
+import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from read_xlsx import read_workbook
+import file_mcp
 
 
 class SalesDateTest(unittest.TestCase):
@@ -38,6 +41,31 @@ class SalesDateTest(unittest.TestCase):
     def aggregate(self, **bounds):
         return read_workbook(self.root, {'mode': 'aggregate', 'file': self.name,
                              'aggregate': {'date': 'A', 'sum': ['B'], **bounds}})
+
+    def test_mcp_reads_by_name_index_and_explicit_numeric_name(self):
+        self.workbook([('2026/12/07', 100), ('2026/12/07', 200)])
+        def exchange(path, payload):
+            self.assertEqual((path, payload['op']), ('seat-socket', 'read_xlsx'))
+            request = json.loads(payload['args']['request'])
+            self.assertEqual(request['file'], self.name)
+            result = read_workbook(self.root, request)
+            if request['mode'] == 'info':
+                result['sheets'].extend(['其他', '2026'])
+            return {'verified': True, **result}
+        def read(mode, **args):
+            return file_mcp.read_xlsx('seat-socket', {'request':json.dumps({'mode':mode,'file':self.name,**args})})
+        with patch.object(file_mcp, 'exchange', side_effect=exchange) as broker:
+            self.assertEqual(read('rows', sheet='Orders', offset=0)['rows'], read('rows', sheet='0')['rows'])
+            self.assertEqual(read('aggregate', sheet='Orders', aggregate={'sum':['B'], 'headerRow':1})['matched'], 2)
+            self.assertFalse(read('rows', sheet='缺少的表')['verified'])
+            self.assertEqual(json.loads(broker.call_args.args[1]['args']['request'])['mode'], 'info')
+        with patch.object(file_mcp, 'exchange', side_effect=[{'verified':True,'sheets':['第一页','0']},
+                                                            {'verified':True,'rows':[]}]) as broker:
+            self.assertTrue(read('rows', sheetName='0')['verified'])
+            self.assertEqual(json.loads(broker.call_args.args[1]['args']['request'])['sheet'], 1)
+        with patch.object(file_mcp, 'exchange', return_value={'verified':False}) as broker:
+            self.assertFalse(read('rows', sheet='Orders')['verified'])
+            broker.assert_called_once()
 
     def test_same_day_counts_both_orders(self):
         self.workbook([('2026/12/07', 100), ('2026/12/7', 200),

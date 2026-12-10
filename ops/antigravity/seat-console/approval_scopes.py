@@ -102,19 +102,7 @@ def required_scopes(command):
     return set()
 
 
-def granted(event, selected):
-    if not selected or not isinstance(event, dict) or event.get('hookEventName') != 'PreToolUse':
-        return False
-    cwd = event.get('cwd')
-    if not isinstance(cwd, str) or not re.fullmatch('/work/[0-9a-f]{64}', cwd):
-        return False
-    call = event.get('toolCall')
-    if not isinstance(call, dict):
-        return False
-    name = call.get('name')
-    args = call.get('args')
-    if not isinstance(args, dict) or not isinstance(name, str):
-        return False
+def granted_tool(name, args, cwd, selected):
     if name == 'call_mcp_tool' and args.get('ServerName') in ('h-private-file', 'h-seat-memory'):
         if args.keys() - {'ServerName','ToolName','Arguments','toolSummary'}:
             return False
@@ -176,15 +164,49 @@ def granted(event, selected):
     return bool(needed) and needed <= selected
 
 
+def attachment_inspection(command):
+    # This match only redirects the model. It never authorizes its Python code.
+    return (isinstance(command, str)
+            and re.match(r'^\s*(?:/usr/bin/)?python(?:3(?:\.\d+)?)?\s', command)
+            and './inputs' in command and '.xlsx' in command.lower()
+            and re.search(r'\b(load_workbook|read_excel|ExcelFile)\s*\(', command)
+            and not re.search(r'\b(save|to_excel|ExcelWriter|write|write_bytes|write_text)\s*\(', command))
+
+
+def hook_response(event, selected):
+    fallback = {'decision': 'allow'}  # Delegate to the official CLI policy.
+    if not selected or not isinstance(event, dict) or event.get('hookEventName') != 'PreToolUse':
+        return fallback
+    cwd, call = event.get('cwd'), event.get('toolCall')
+    if not isinstance(cwd, str) or not re.fullmatch('/work/[0-9a-f]{64}', cwd) or not isinstance(call, dict):
+        return fallback
+    name, args = call.get('name'), call.get('args')
+    if not isinstance(name, str) or not isinstance(args, dict):
+        return fallback
+    if granted_tool(name, args, cwd, selected):
+        return {'decision': 'auto_approve'}
+    if (name == 'run_command' and 'xlsx-read' in selected and args.get('Cwd', cwd) in (cwd, '.')
+            and attachment_inspection(args.get('CommandLine'))):
+        return {'decision': 'deny', 'reason':
+                '请继续本次任务。本人已授权 h-private-file 的 read_xlsx 读取 Excel 附件。'
+                '调用 read_xlsx，request 为 JSON 字符串。先用 {"mode":"list"} 获取 file，'
+                '再用 info 查看工作表，或用 rows 和工作表序号读取数据。'}
+    return fallback
+
+
+def granted(event, selected):
+    return hook_response(event, selected)['decision'] == 'auto_approve'
+
+
 def main():
-    decision = 'allow'  # Continue with the official CLI's normal approval policy.
+    response = {'decision': 'allow'}
     try:
         raw = sys.stdin.buffer.read(256 * 1024 + 1)
-        if len(raw) <= 256 * 1024 and granted(json.loads(raw), read_policy(DIRECTORY)[1]):
-            decision = 'auto_approve'
+        if len(raw) <= 256 * 1024:
+            response = hook_response(json.loads(raw), read_policy(DIRECTORY)[1])
     except (OSError, ValueError, TypeError, RecursionError):
         pass
-    print(json.dumps({'decision': decision}))
+    print(json.dumps(response))
 
 
 if __name__ == '__main__':
