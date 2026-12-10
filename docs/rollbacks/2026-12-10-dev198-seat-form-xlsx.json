@@ -1,0 +1,76 @@
+{
+  "site": "dev198",
+  "seat": "rayman.chen",
+  "commit": "063163d6241fa55e53e1979a4fb17f8a2a1d6487",
+  "branch": "codex/h-portal-tenant-release",
+  "backup": "/var/backups/h-seat-form-xlsx-xammi0u2",
+  "rollback": "python3 -IB /var/backups/h-seat-form-xlsx-xammi0u2/transaction.py rollback",
+  "rollbackProgramSha256": "03de7228d9b72986fc444eecedea99909b383353693d070fbf0c30d763a06ed6",
+  "filesSha256": {
+    "approval_scopes.py": "e16c51c311cdf3b6127898dba9e7b5a23f30ed0f06e00c31303173addcdb3776",
+    "cli-console-headers.inc": "fab5eff26d0394e2149ad917797480e4cbfac7f5f9711ad83a242e15f6b88c4e",
+    "file_mcp.py": "a8e59c57f76cba6c0280cfbd61c3c071c25de2002491862040504f9c832f28bf"
+  },
+  "reloaded": "h-agy-seat01-edge.service (SIGHUP)",
+  "gatewayCommit": "3f71d1b7cae1237b885aff32de80079bd56ec58c",
+  "workerCommit": "d95b4604e7ce0040984ab247e4e0c9a89fb9a262",
+  "verifiedAt": "2026-12-10T12:09:07.638529+08:00",
+  "tests": {
+    "nodePassed": 1687,
+    "nodeFailed": 0,
+    "nodeSkipped": 0,
+    "linuxUnprivileged": [
+      [
+        "seat-console",
+        0,
+        [
+          "Ran 13 tests in 0.519s",
+          "OK"
+        ]
+      ],
+      [
+        "seat-runtime",
+        0,
+        [
+          "Ran 14 tests in 0.010s",
+          "OK"
+        ]
+      ]
+    ],
+    "isolatedBrowserReview": {
+      "no-referrer": {
+        "status": 403,
+        "accepted": false,
+        "decisionWritten": false
+      },
+      "same-origin": {
+        "status": 200,
+        "accepted": true,
+        "decisionWritten": true
+      }
+    }
+  },
+  "production": {
+    "edgeAnonymousSameOriginPost": [
+      "401",
+      [
+        "same-origin"
+      ]
+    ],
+    "signedInBrowserClick": "未取得本人生产浏览器回执",
+    "ownerFeishuFixture": {
+      "private": true,
+      "ownerForward": true,
+      "engine": "antigravity",
+      "verifiedCell": true,
+      "approvals": 0,
+      "request": "677e1dd4c2ed20e8f1d91d5867cdc21e3c909be5bcc80d55accaef0e267f7121",
+      "response": "ac45566fd0764d493eb0a49f5e34e194846112046821e111b549e0190cebf464",
+      "elapsedSeconds": 29,
+      "time": "2026-12-10T04:08:39.163Z"
+    },
+    "readsWithWorksheetName": 1,
+    "botsOnline": 15,
+    "enabledScopes": 20
+  }
+}
