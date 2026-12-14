@@ -49,7 +49,7 @@ async function task({root,dirs}, overrides={}) {
   await Promise.race([published,result])
   const buttons=card?.elements.at(-1).actions || []
   return {result,ref,card,message,controller,progress,
-    click:choice=>clickToolReview(ctx,cred,event(buttons.find(b=>b.value.choice===choice).value,message),root)}
+    click:choice=>clickToolReview(ctx,cred,event(buttons.find(b=>b.text.content===(choice==='allow'?'单次允许':'拒绝')).value,message),root)}
 }
 
 for (const choice of ['allow','deny']) test('本人原私聊的'+choice+'只结算该次等待中的操作',async t=>{
@@ -70,7 +70,7 @@ for (const choice of ['allow','deny']) test('本人原私聊的'+choice+'只结�
 test('并行任务互不串单，校验席位、发起消息、Bot、私聊、原卡、期限和摘要',async t=>{
   const f=await fixture(t)
   const [a,b]=await Promise.all([task(f),task(f)])
-  const value=a.card.elements.at(-1).actions[0].value
+  const value=a.card.elements.at(-1).actions.find(b=>b.text.content==='单次允许').value
   const original=event(value,a.message)
   const click=(e,c=cred,context=ctx)=>clickToolReview(context,c,e,f.root)
   for(const bad of [
@@ -85,7 +85,7 @@ test('并行任务互不串单，校验席位、发起消息、Bot、私聊、�
   for (const patch of [{chatType:'group'},{source:'om_wrong'},{chat:'oc_wrong'}]) {
     await assert.rejects(sendToolReview(null,ctx,cred,{...target,...patch},a.ref,f.root))
   }
-  const file=path.join(f.dirs.pending,a.ref.id+'.json')
+  const file=path.join(f.dirs.pending,a.ref.id+'.dm.json')
   const req=JSON.parse(await readFile(file))
   await writeFile(file,JSON.stringify({...req,expires:Date.now()-1}))
   assert.equal((await click(original)).toast.type,'error')
@@ -96,7 +96,7 @@ test('并行任务互不串单，校验席位、发起消息、Bot、私聊、�
   assert.equal((await click(original)).toast.type,'error')
 })
 
-test('网页先确认时飞书不能覆盖，发卡失败或回执失配时清理请求',async t=>{
+test('旧回执不能被飞书覆盖，发卡失败或回执失配时清理请求',async t=>{
   const f=await fixture(t)
   const a=await task(f)
   await writeFile(path.join(f.dirs.decisions,a.ref.id+'.json'),JSON.stringify({...a.ref,allow:false}),{flag:'wx'})
@@ -122,7 +122,7 @@ test('网关和执行器通过实际 IPC 传递飞书回执，审批卡隐藏凭
     const onUserActionRequired=request=>sendToolReview({im:{message:{create:async({data})=>{
       assert.ok(!data.content.includes('example-private-value'))
       const buttons=JSON.parse(data.content).elements.at(-1).actions
-      received=event(buttons[0].value,'om_ipctest')
+      received=event(buttons.find(b=>b.text.content==='单次允许').value,'om_ipctest')
       return {code:0,data:{message_id:'om_ipctest'}}
     }}}},ctx,cred,target,request,root)
     let bound
@@ -135,4 +135,45 @@ test('网关和执行器通过实际 IPC 传递飞书回执，审批卡隐藏凭
     assert.equal((await clickToolReview(ctx,cred,received,root)).toast.type,'success')
     assert.equal(await run,true)
   } finally { controller.abort(); ipc.close(); await server.close() }
+})
+
+test('按卡面文字区分两条回调，篡改拒绝、交换凭据或旧卡重放都不能放行',async t=>{
+  const f=await fixture(t), a=await task(f), b=await task(f)
+  const buttons=a.card.elements.at(-1).actions
+  const allow=buttons.find(x=>x.text.content==='单次允许')
+  const deny=buttons.find(x=>x.text.content==='拒绝')
+  assert.equal(allow.value.cmd,'agy_review_allow_once')
+  assert.equal(deny.value.cmd,'agy_review_deny')
+  assert.match(allow.confirm.title.content,/允许/)
+  assert.equal(deny.confirm,undefined)
+  assert.ok(deny.value.proof && allow.value.proof && deny.value.proof!==allow.value.proof)
+  const other=b.card.elements.at(-1).actions.find(x=>x.text.content==='单次允许')
+  for (const value of [
+    {...deny.value,choice:'allow'}, {...deny.value,cmd:allow.value.cmd},
+    {...allow.value,proof:deny.value.proof}, {...allow.value,proof:other.value.proof},
+    {...allow.value,proof:undefined}, {...allow.value,cmd:'agy_review_once'},
+  ]) {
+    const result=await clickToolReview(ctx,cred,event(value,a.message),f.root)
+    assert.equal(result.toast.type,'error')
+    assert.deepEqual(await readdir(f.dirs.decisions),[])
+  }
+  assert.equal((await a.click('deny')).toast.content,'已拒绝')
+  assert.equal((await a.click('allow')).toast.type,'error')
+  assert.equal((await b.click('allow')).toast.content,'已单次允许')
+  assert.deepEqual(await Promise.all([a.result,b.result]),[false,true])
+})
+
+test('执行器独立校验原卡和允许凭据，拒绝仅凭布尔值放行',async t=>{
+  const f=await fixture(t)
+  for(const mutate of [
+    ack=>({id:ack.id,sha:ack.sha,allow:true}),
+    ack=>({...ack,allow:true}), ack=>({...ack,allow:true,choice:'allow',cmd:'agy_review_allow_once'}),
+    (ack,yes)=>({...yes,message:'om_wrong'}), (ack,yes)=>({...yes,allow:false}),
+  ]) {
+    const a=await task(f)
+    const vote=label=>({...a.card.elements.at(-1).actions.find(b=>b.text.content===label).value,
+      message:a.message,allow:label==='单次允许'})
+    await writeFile(path.join(f.dirs.decisions,a.ref.id+'.json'),JSON.stringify(mutate(vote('拒绝'),vote('单次允许'))),{flag:'wx'})
+    assert.equal(await a.result,false)
+  }
 })
