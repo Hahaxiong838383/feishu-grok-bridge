@@ -15,6 +15,7 @@ import { LARK_PERMISSION_REQUIRED } from './lib/tenant-lark-permission.mjs'
  * H-P1: 多 App 连接池（owner + 内测 user）· users.json 注册表 · 显式 owner 锚定
  */
 import { buildHelpCard } from './lib/help-card.mjs'
+import { clickToolReview, sendToolReview, toolReviewCommand } from './lib/antigravity-review-card.mjs'
 import { clickScopeCard, raymanCardIdentity, scopeCardCommand, sendScopeCard } from './lib/antigravity-scope-card.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -3351,6 +3352,7 @@ async function startApp(cred, ctx, shared) {
       log('card action', `cmd=${cmd}`, `chat=${String(chatId).slice(0, 12)}`, `by=${String(openId).slice(0, 12)}`)
       if (!cmd || !chatId) return { toast: { type: 'error', content: '按钮参数缺失' } }
 
+      if (cmd === toolReviewCommand) return clickToolReview(ctx, cred, data)
       if (cmd === scopeCardCommand) return clickScopeCard(ctx, cred, data)
 
       if (['evolve_accept', 'evolve_detail', 'evolve_ignore', 'evolve_apply'].includes(cmd)) {
@@ -4727,6 +4729,11 @@ async function startApp(cred, ctx, shared) {
                     // 一发现链接就发会话底部新卡，runner 保持运行等待授权完成。
                     onUserActionRequired: async (request) => {
                       userActionSeen = true
+                      if (request.kind === 'antigravity_permission') {
+                        return sendToolReview(client, ctx, cred, {
+                          actor: taskOpenId, chat: taskChatId, chatType: meta.chatType || chatType, source: ids[0],
+                        }, request)
+                      }
                       let actionUrl = request.kind === 'feishu_cli_auth' ? '' : request.url || ''
                       let actionBody = request.message || '任务正在等待你的操作，完成后会自动继续。'
                       let authGuidance = null
