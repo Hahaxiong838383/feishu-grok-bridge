@@ -1,0 +1,69 @@
+{
+  "title": "工时日历的非工作日退出码",
+  "source": "92250c3de8b289a8c4c1e4c0fdf1e298ffbd52a5",
+  "sourceRef": "refs/heads/fix/h-antigravity-workday-receipt",
+  "maintainerBranch": "codex/h-portal-tenant-release",
+  "baseline": {
+    "worker": "d95b4604e7ce0040984ab247e4e0c9a89fb9a262",
+    "gateway": "3f71d1b7cae1237b885aff32de80079bd56ec58c"
+  },
+  "live": {
+    "gateway": "3f71d1b7cae1237b885aff32de80079bd56ec58c",
+    "worker": "92250c3de8b289a8c4c1e4c0fdf1e298ffbd52a5",
+    "liveHoursSha256": "efbfefa5d54f4c867a4c5414008354f6ccc07474bbf60085d07f5d0a1bf67366",
+    "gatewayPidUnchanged": true,
+    "runningWorkerChanged": true,
+    "connected": 15,
+    "total": 15,
+    "otherInflight": 0,
+    "quiet": 79327,
+    "continuousSeconds": 61,
+    "verifiedRetained": 6
+  },
+  "backup": "/var/backups/h-dev198-schedule-7m7ovq8v",
+  "rollback": "python3 -IB /var/backups/h-dev198-schedule-7m7ovq8v/release.py operator-restore",
+  "manifest": "8d3ca019f363f17387e106f8323f1e7533c5e09c92a1bd5c37d43f45d4d570b9",
+  "affected": [
+    "2026-12-12",
+    "2026-12-13"
+  ],
+  "calendarReplay": {
+    "rev": "92250c3de8b289a8c4c1e4c0fdf1e298ffbd52a5",
+    "actualWrites": 0,
+    "days": {
+      "2026-12-12": false,
+      "2026-12-13": false,
+      "2026-12-11": true,
+      "2026-12-14": true,
+      "2026-10-01": false,
+      "2026-10-10": true
+    },
+    "receipts": {
+      "2026-12-12": "今天非工作日，不催工时",
+      "2026-12-13": "今天非工作日，不催工时",
+      "2026-10-01": "今天非工作日，不催工时"
+    },
+    "hours": {
+      "2026-12-11": 8,
+      "2026-12-12": 0,
+      "2026-12-13": 0
+    }
+  },
+  "dm": {
+    "ownerRequest": true,
+    "matchedReply": true,
+    "userMessageSha256": "065907d1b477a4c1a78883678e557324a53b14fd4b6be874004f25d8b757f5e2",
+    "botMessageSha256": "4aa4f767f78cd2a881b51a8c74a020b62876e8ac0fb66c3dacaf58483b46ea6f",
+    "result": "星期六 星期日",
+    "engine": "antigravity",
+    "gateway": "3f71d1b7cae1237b885aff32de80079bd56ec58c",
+    "connectedBots": 15,
+    "at": "2026-12-14T00:14:26.948Z"
+  },
+  "nodeTests": 1688,
+  "dev198PythonTests": [
+    13,
+    11
+  ],
+  "note": "两晚在工作日检查阶段停止，均无当日任务写入锁。使用真实日历脚本和只读当日汇总验收。私聊核对本人发出的日期题与 Bot 完成卡。未重放业务任务。"
+}
