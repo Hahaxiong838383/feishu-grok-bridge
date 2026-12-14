@@ -3,6 +3,8 @@ import test from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
+import net from 'node:net'
+import { runSeatTurn } from '../lib/antigravity-acp.mjs'
 import path from 'node:path'
 import { createRunnerWorkerClient, createRunnerWorkerServer } from '../lib/runner-worker-ipc.mjs'
 import { humanReview } from '../lib/antigravity-runner.mjs'
@@ -26,7 +28,7 @@ function event(value,message) {
   return {operator:{open_id:cred.openId},context:{open_chat_id:target.chat,open_message_id:message},action:{value}}
 }
 
-async function task({root,dirs}, overrides={}) {
+async function task({root,dirs}, overrides={}, request=tool, signal) {
   const controller=new AbortController()
   const message='om_'+randomUUID()
   let card,ref,sent,progress
@@ -44,7 +46,7 @@ async function task({root,dirs}, overrides={}) {
       ref=request
       return sendToolReview(client,ctx,cred,target,request,root)
     },...overrides}
-  const result=humanReview(tool,controller.signal,options,dirs,cred.appId)
+  const result=humanReview(request,signal || controller.signal,options,dirs,cred.appId)
   // A failed or missing IPC delivery must never be mistaken for a published interactive card.
   await Promise.race([published,result])
   const buttons=card?.elements.at(-1).actions || []
@@ -176,4 +178,53 @@ test('执行器独立校验原卡和允许凭据，拒绝仅凭布尔值放行',
     await writeFile(path.join(f.dirs.decisions,a.ref.id+'.json'),JSON.stringify(mutate(vote('拒绝'),vote('单次允许'))),{flag:'wx'})
     assert.equal(await a.result,false)
   }
+})
+
+// Observe the actual protocol response on a private socket. Never infer an ACP
+// option from the toast, from a button's position, or from model-generated text.
+test('拒绝传至 ACP 后只选 reject_once，缺少该项时取消，不会回退为允许',async t=>{
+  const f=await fixture(t)
+  const socketPath=path.join(f.root,'acp.sock')
+  const sessionId=randomUUID(), model='gemini-test'
+  const configOptions=[{category:'model',id:'model',currentValue:model,options:[{value:model}]}]
+  const options=[{kind:'allow_always',optionId:'always'},{kind:'allow_once',optionId:'once'},
+    {kind:'reject_once',optionId:'no'}]
+  const answers=[]
+  const server=net.createServer(socket=>{
+    const send=msg=>socket.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n')
+    let buffer='',promptId
+    socket.setEncoding('utf8')
+    socket.on('data',chunk=>{
+      const lines=(buffer+chunk).split('\n')
+      buffer=lines.pop()
+      for(const line of lines){
+        const {method,id,result}=JSON.parse(line)
+        if(method==='initialize') send({id,result:{protocolVersion:1}})
+        else if(method==='session/new'||method==='session/set_config_option') send({id,result:{sessionId,configOptions}})
+        else if(method==='session/prompt'){
+          promptId=id
+          send({id:99,method:'session/request_permission',params:{...tool,sessionId,
+            options:answers.length===1?options.slice(0,2):options}})
+        }else if(id===99){
+          answers.push(result.outcome)
+          send({method:'session/update',params:{sessionId,update:{sessionUpdate:'agent_message_chunk',
+            content:{type:'text',text:'done'}}}})
+          send({id:promptId,result:{stopReason:'end_turn'}})
+        }
+      }
+    })
+  })
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(socketPath,resolve)})
+  try {
+    for(const choice of ['deny','deny','allow']){
+      await runSeatTurn({socketPath,cwd:'/work',prompt:'fixture',model,servers:[],timeoutMs:5000,
+        review:async (params,signal)=>{
+          const active=await task(f,{},params,signal)
+          assert.equal((await active.click(choice)).toast.type,'success')
+          return active.result
+        }})
+    }
+    assert.deepEqual(answers,[{outcome:'selected',optionId:'no'},{outcome:'cancelled'},
+      {outcome:'selected',optionId:'once'}])
+  } finally {server.close()}
 })
