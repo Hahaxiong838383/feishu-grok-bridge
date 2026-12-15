@@ -1,0 +1,11 @@
+[Unit]
+Description=Check official Antigravity CLI and handle validated H update requests
+After=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/h-agy-update/update.py
+TimeoutStartSec=12min
+PrivateTmp=yes
+NoNewPrivileges=yes
+UMask=0077
+LimitCORE=0

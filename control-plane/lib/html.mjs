@@ -4317,7 +4317,110 @@ memLoad(); setInterval(memLoad, 45000)
 rtLoad()
 `
 
-function agyConsolePanel(catalog, preference, ready, active) {
+function agyEnginePanel(appId) {
+  return `<div id="agy-engine" data-app="${escapeHtml(appId)}" style="padding:12px 0;border-bottom:1px solid var(--line)">
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px">
+      <label for="agy-mode"><b>执行模式</b></label>
+      <select id="agy-mode" class="in" style="width:auto;max-width:100%" disabled>
+        <option value="default">Default · 逐次确认</option>
+        <option value="accept-edits">Accept Edits · 自动编辑</option>
+        <option value="plan">Plan · 先做计划</option>
+        <option value="turbo">Turbo · 自动执行</option>
+      </select>
+      <button type="button" id="agy-save-mode" class="btn sm" disabled>保存模式</button>
+    </div>
+    <p class="tiny" id="agy-mode-help"></p>
+    <p class="tiny" role="status" id="agy-mode-status">正在读取当前模式…</p>
+    <p class="tiny">与飞书私聊同步，从下次任务生效。发送 <code>/mode</code> 查看或切换，例如 <code>/mode accept-edits</code>。</p>
+    <div style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:14px">
+      <b>Antigravity CLI</b>
+      <span class="mono" id="agy-versions">正在读取版本…</span>
+      <button type="button" id="agy-update" class="btn ghost sm" disabled>立即更新</button>
+    </div>
+    <p class="tiny" id="agy-update-status" role="status"></p>
+    <p class="tiny">系统自动检测新版，点击确认后才会安装。<span id="agy-update-time"></span></p>
+  </div>`
+}
+
+const AGY_ENGINE_SCRIPT = `
+;(function () {
+  const panel = document.getElementById('agy-engine')
+  if (!panel) return
+  const field = id => document.getElementById('agy-' + id)
+  const mode = field('mode'), save = field('save-mode'), update = field('update')
+  const help = field('mode-help'), feedback = field('mode-status'), status = field('update-status')
+  const hints = {
+    'default':'编辑工作区文件或执行命令前按权限规则确认。',
+    'accept-edits':'允许自动编辑工作区文件。执行命令仍按权限规则确认。',
+    'plan':'先分析需求并拟定计划，适合在改动前核对方案。',
+    'turbo':'自动批准原生工具调用，可能修改或删除工作区文件、执行命令。H 平台隔离和高风险业务审批仍然生效。'
+  }
+  let view = null, busy = false, dirty = false
+  function controls() {
+    mode.disabled = busy || !view
+    save.disabled = mode.disabled || !dirty
+    update.disabled = busy || !view?.canUpdate
+    help.textContent = view ? hints[mode.value] : ''
+    help.style.color = mode.value === 'turbo' ? 'var(--warn-fg)' : ''
+  }
+  function render(result, op) {
+    view = result
+    if (!dirty || op === 'mode' || mode.value === view.mode) {
+      mode.value = view.mode
+      dirty = false
+    }
+    const current = Array.from(mode.options).find(opt => opt.value === view.mode)
+    feedback.textContent = (op === 'mode' ? '已保存，' : '') + '当前模式为 ' + current.textContent +
+      (dirty ? '。所选模式尚未保存。' : '')
+    const r = view.report
+    field('versions').textContent = r ? '当前 ' + (r.current || '未知') + ' · 最新 ' + (r.latest || '未知') : '等待版本上报'
+    field('update-time').textContent = r ? '上次检测 ' + new Date(r.checkedAt).toLocaleString('zh-CN') : ''
+    update.textContent = view.pending ? '等待更新完成' : '立即更新'
+    if (view.pending) status.textContent = (r?.status === 'updating' ? '正在更新至 ' : '已提交更新至 ') + view.pending + (view.stale ? '，等待新的状态上报。' : '。')
+    else if (!r) status.textContent = '尚未收到执行端的自动检测结果。'
+    else if (view.stale) status.textContent = '版本信息已过期，请等待下一次自动检测。'
+    else if (r.status === 'error') status.textContent = r.message || '更新或检测失败，请等待下一次自动检测。'
+    else if (r.status === 'checking') status.textContent = '正在检测新版本…'
+    else if (r.status === 'updating') status.textContent = '正在更新…'
+    else status.textContent = view.canUpdate ? '发现新版本。' : r.status === 'success' ? '更新完成。' : '已是最新版本。'
+  }
+  async function send(body) {
+    if (busy) return
+    busy = true
+    controls()
+    try {
+      const r = await api('/api/antigravity/engine',{appId:panel.dataset.app,...body})
+      if (!r.ok) throw Error(r.error || '读取失败')
+      render(r,body.op)
+    } catch (err) {
+      view = null
+      feedback.textContent = err.message + '，请刷新后核对。'
+      status.textContent = '暂时无法确认版本状态。'
+    } finally {
+      busy = false
+      controls()
+    }
+  }
+  mode.onchange = () => { dirty = mode.value !== view.mode; render(view,'get'); controls() }
+  save.onclick = () => {
+    const body = {op:'mode',mode:mode.value}
+    if (body.mode === 'turbo') {
+      if (!window.confirm('为当前助手开启 Turbo？' + hints.turbo + '此设置将持续生效，直到你切换模式。')) return
+      body.confirmTurbo = true
+    }
+    send(body)
+  }
+  update.onclick = () => {
+    if (!view?.canUpdate) return
+    const version = view.report.latest
+    if (window.confirm('确认更新 Antigravity CLI 至 ' + version + '？')) send({op:'update',version})
+  }
+  send({op:'get'})
+  setInterval(() => { if (!document.hidden && document.activeElement !== mode) send({op:'get'}) },15000)
+})()
+`
+
+function agyConsolePanel(catalog, preference, ready, active, appId) {
   const date = stamp => new Intl.DateTimeFormat('zh-CN', { timeZone:'Asia/Shanghai', month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false }).format(stamp)
   const labels = { 'Gemini Models':'Gemini', 'Claude and GPT models':'Claude 和 GPT', 'Weekly Limit Remaining':'每周额度', 'Five Hour Limit Remaining':'五小时额度' }
   const label = name => escapeHtml(Object.hasOwn(labels,name) ? labels[name] : name)
@@ -4329,6 +4432,7 @@ function agyConsolePanel(catalog, preference, ready, active) {
       return `<div style="margin:.55rem 0"><div>${label(b.label)} · 剩余 ${percent}</div><progress max="1" value="${b.remaining}" aria-label="${label(g.label)} ${label(b.label)}" style="width:100%;accent-color:var(--accent)"></progress>${b.resetAt ? '<div class="tiny">重置时间 '+date(b.resetAt)+'（北京时间）</div>' : ''}</div>`
     }).join('')}</div>`).join('')
   return `<details open id="agy-console" style="margin:1rem 0"><summary><strong>Antigravity 控制台</strong></summary>
+    ${ready ? agyEnginePanel(appId) : ''}
     <div id="agy-read-state">
     <div class="tiny" style="margin:.5rem 0">北京时间 · 模型目录 ${date(catalog.modelsAt || catalog.checkedAt)} · 额度 ${date(catalog.quotaAt || catalog.checkedAt)}${catalog.stale ? ' · 请在下方「在本页操作」查询模型以更新目录' : ''}</div>
     <details open><summary>模型与设置</summary>
@@ -4599,7 +4703,7 @@ ${shellPane('overview', {
         ? `<label><input type="radio" name="engine" value="antigravity" ${engine==='antigravity'?'checked':''} onchange="setEngine('antigravity')"><span>Antigravity</span></label>`
         : '<label title="助手兼容验收进行中"><input type="radio" name="engine" value="antigravity" disabled><span>Antigravity · 待验收</span></label>') : ''}
     </div>
-    ${agyCatalog ? agyConsolePanel(agyCatalog,user.antigravityModelPreference || '',extras.agyExecutionReady,engine==='antigravity') : ''}
+    ${agyCatalog ? agyConsolePanel(agyCatalog,user.antigravityModelPreference || '',extras.agyExecutionReady,engine==='antigravity',user.appId) : ''}
     ${(() => {
       // v1.62.0 · grok 线路一键切换（订阅 ⇄ 自定义接口）。只在**两份配置都在**
       // 时渲染——只有一份时没得切，入口噪音比没有入口更糟。切换只改指针，
@@ -4937,6 +5041,7 @@ window.addEventListener('message', async event => {
     if (status) status.textContent = '席位查询结果可在下方查看，总览同步未完成。'
   }
 })
+${agyCatalog && extras.agyExecutionReady ? AGY_ENGINE_SCRIPT : ''}
 async function saveAgyPreference(button) {
   const feedback = document.getElementById('agy-pref-status')
   const select = document.getElementById('agy-pref')
