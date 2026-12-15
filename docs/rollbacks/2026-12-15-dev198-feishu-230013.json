@@ -1,0 +1,145 @@
+{
+  "outcome": "accepted",
+  "site": "dev198",
+  "maintenanceCommit": "3fc9a9d295ea6b227fbb8035b51bf651811f61f6",
+  "maintainerBranch": "codex/h-portal-tenant-release",
+  "cause": "同一已不可用的收件人仍有每日定时任务。12 月 8 日至 15 日的 8 条回执在卡片和备用文字发送时均收到飞书 230013。内层已放弃，持久投递队列仍对所有错误重复退避。核对两端身份、官方目录状态和逐条网关日志后确认无需重发。",
+  "change": "只有明确的飞书 230013 被记作 blocked。复用旧版可识别的 delivery_cancelled 事件并追加 feishuCode，保留原始投递和未送达状态。只看到 HTTP 400 时不套用此策略。识别 SDK 的异常和普通非零返回，跳过同一收件人的备用文字，不触发任务重算或伪造送达。",
+  "schedule": {
+    "enabled": false,
+    "scope": "仅暂停经批准的单一 09:00 任务。写入前该 Bot 已在控制面停用。保留账号、原任务和历史，不改其他人的定时设置。",
+    "sameDefinition": true,
+    "otherSchedulesUnchanged": true,
+    "sourceCommit": "27e1e617dc6d732e54ee3d2c7f19194b78e37b49",
+    "backupDir": "HK 私有备份目录，按原任务文件 SHA256 定位",
+    "backupSha256": "faec0c1271165152456db0cb495d858788f5ec576c5dc1180d9688f45549f054"
+  },
+  "gateway": {
+    "source_commit": "7c8ef0b0cb84d6edddedc708b4825617ce7d887c",
+    "source_ref": "refs/tags/release/dev198-delivery-blocked-gateway-20261215",
+    "maintainer_branch": "codex/h-portal-tenant-release",
+    "sha256": "6b06a9fe8300bd951256ca3b09ce48134ac568cd11fda892609ee94a457729cd",
+    "entry": "bridge.mjs",
+    "entrySha256": "c95a475e100fe8bfbdb960d151ebec64388f9b6d869440fe6bb8120a59f5ffae",
+    "files": 403,
+    "baseline": "c484355a60af1b702da0d93dc83f28f0b5f5fde3",
+    "changed": [
+      "bridge.mjs",
+      "lib/feishu-send.mjs",
+      "lib/recovery-planner.mjs",
+      "lib/delivery-outbox.mjs",
+      "lib/send-rate.mjs"
+    ],
+    "proof": "通过 systemd MainPID 读取 /proc/<pid>/cmdline，逐组件重算源码目录 lib/deploy-meta.mjs 的 buildDeployManifest。递归按 localeCompare 排序，逐条拼接相对路径、换行、内容 SHA256 小写十六进制、换行，再取 SHA256。符号链接内容为 symlink: 加链接目标。排除 .git、.env、.deploy-meta.json、data、node_modules、workspace、.DS_Store、AppleDouble。另列入口文件摘要。"
+  },
+  "unchangedWorker": "f6f8a93110ceb1343dd4bb9df1fae9cd41ddf6f7",
+  "window": {
+    "count": 8,
+    "retained": 8,
+    "other": 0,
+    "same": true,
+    "quiet": 1732,
+    "workers": true,
+    "continuousIdleSeconds": 60
+  },
+  "sameWorker": true,
+  "connected": 14,
+  "sameActiveBots": true,
+  "behaviorContract": "2026-12-10.1",
+  "outbox": {
+    "pending": 0,
+    "retrying": 0,
+    "blocked": 8,
+    "oldestAgeMs": 0
+  },
+  "validation": {
+    "tests": [
+      {
+        "command": "/bin/sh 执行 package.json scripts.test，顶层 node --test 加 --test-concurrency=3，子 npm run 保持原命令",
+        "nodePassed": 1717,
+        "pythonPassed": 4,
+        "exit": 0,
+        "logSha256": "64faf1e9489ad59749a0ea0ab198dfa73abd8da9ea55559e9848f107978c951a"
+      },
+      {
+        "command": "node --test test/{durable-chaos,delivery-outbox,delivery-outbox-wiring,feishu-send,feishu-send-idempotency,send-rate,recovery-planner,sqlite-durable-integration,ops-inflight-count,schedule-runner}.test.mjs",
+        "passed": 69,
+        "exit": 0
+      },
+      {
+        "command": "node --test test/runner-rpc.test.mjs",
+        "passed": 18,
+        "exit": 0
+      }
+    ],
+    "timing": "首次 npm test 的进程恢复用例受子进程启动耗时影响，改用可控的投递时钟，保留真实进程退出，并核对退避前 1 毫秒和到期两个时点。第二次运行一个 80 毫秒的 RPC 断言超时，单测复跑和限制并发后的全量均通过。未调整生产超时。",
+    "linux": {
+      "command": "node --test test/delivery-outbox.test.mjs test/recovery-planner.test.mjs test/feishu-send.test.mjs test/feishu-send-idempotency.test.mjs test/send-rate.test.mjs test/sqlite-durable-integration.test.mjs test/schedule-runner.test.mjs",
+      "passed": 61,
+      "exit": 0,
+      "sha256": "e069fa8d660992f26172bb3ecab34eb6949a8eb57ba86c6926c353a96a91506a"
+    },
+    "offline": {
+      "bridgeHealth": 503,
+      "release": "7c8ef0b0cb84d6edddedc708b4825617ce7d887c",
+      "workerIpc": true,
+      "realBots": 0,
+      "fixtureApps": 1,
+      "privateNetwork": true,
+      "liveFeishuConnected": false
+    },
+    "rehearsal": {
+      "count": 17893,
+      "mirrorSha256": "cd76a9a9c07cef8feba455a53b829cd12c7d6dd2a2dfa45b8e0c29fa71d27cd5",
+      "unmodifiedPrefix": true,
+      "blocked": 8,
+      "noAck": true,
+      "identicalStores": true,
+      "oldRelease": {
+        "pending": 0,
+        "cancelled": 8,
+        "ack": 332
+      }
+    },
+    "projection": {
+      "blocked": 8,
+      "readyAfterDays": 30,
+      "ready": 0,
+      "rollbackReady": 0,
+      "plannerReplay": 0,
+      "readOnly": true
+    },
+    "live": {
+      "verifiedBlocked": 8,
+      "priorAcks": 332,
+      "remaining": 0,
+      "iterationsSinceMigration": 383,
+      "samePolicies": true,
+      "sameWorker": true,
+      "botListEqual": true,
+      "postReleaseRetries": 0,
+      "unchangedAttempts": 8441,
+      "postReleaseSeconds": 109,
+      "journalErrors": 0,
+      "checkedAt": "2026-12-15T07:01:06.589691+00:00"
+    },
+    "scopeJournal": {
+      "identicalStores": true,
+      "unchangedPrefix": true,
+      "blocked": 8,
+      "acknowledged": 0,
+      "afterSha256": "d35254bf3cd0c6c694f482bc2d625864545b5bb3eeff6d9fe07ac38f734abdc4",
+      "recordCount": 17893
+    },
+    "noExtraMessages": true
+  },
+  "rollback": {
+    "directory": "/var/backups/h-dev198-outbox-0b5t3phr",
+    "snapshotSha256": "dc34ef48af87ff6b51d5317eb24c23647d8545b2d3ec9abb8ccbd78147c51a4a",
+    "programSha256": "9e100d9e9fb807ad9a88b6ea9b8a5a71bc6d0a9d125a6b20469dc061dbe36672",
+    "mirrorBeforeSha256": "076453005f75267932b4fbcac24c638bf525826229edc60dd5c512dba63fecff",
+    "originalEvents": 17885,
+    "method": "确认无后续发布、备份和脚本摘要一致、业务在途清零后，使用 /usr/bin/python3 -IB <directory>/release.py restore。只回退网关，旧版也不会重放这 8 条。保存原始日志，不覆盖现有数据库。任务如需重新开启，需先确认目标帐号可用并获得授权。"
+  },
+  "retention": "维护分支和发布标签继续保留，用于定位正在运行的网关及回滚。待替换版本完成验收后再检查归档条件。"
+}
