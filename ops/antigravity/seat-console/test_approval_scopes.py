@@ -30,6 +30,23 @@ class ApprovalTest(unittest.TestCase):
         return {'hookEventName':'PreToolUse','cwd':'/work/'+'0'*64,'toolCall':{'name':'run_command',
                 'args':{'CommandLine':command,**args}}}
 
+    def test_excel_inspection_uses_the_granted_attachment_reader(self):
+        event = self.event("python3 - <<'PY'\nfrom openpyxl import load_workbook\n"
+                           "print(load_workbook('./inputs/example.xlsx').sheetnames)\nPY")
+        decision = scopes.hook_response(event, {'xlsx-read'})
+        self.assertEqual(decision['decision'], 'deny')
+        self.assertIn('read_xlsx', decision['reason'])
+        self.assertEqual(scopes.hook_response(event, set()), {'decision':'allow'})
+        event['cwd'] = '/other'
+        self.assertEqual(scopes.hook_response(event, self.all), {'decision':'allow'})
+        for command in ("python3 report.py", "python3 -c \"print('xlsx')\"",
+                        "python3 -c \"load_workbook('./inputs/a.xlsx').save('artifacts/b.xlsx')\""):
+            self.assertEqual(scopes.hook_response(self.event(command), self.all), {'decision':'allow'})
+        event = self.event('pwd')
+        self.assertEqual(scopes.hook_response(event, self.all), {'decision':'auto_approve'})
+        event['toolCall'] = {'name':'mcp_h-private-file_read_xlsx','args':{'request':'{"mode":"list"}'}}
+        self.assertEqual(scopes.hook_response(event, self.all), {'decision':'auto_approve'})
+
     def test_scope_and_arguments(self):
         cases={'pwd':'task-pwd','ls -la':'task-list','/usr/bin/ls -al /h-workspace':'workspace-list',
                '/usr/bin/stat '+scopes.TASKLOG:'tasklog-info'}
@@ -47,6 +64,10 @@ class ApprovalTest(unittest.TestCase):
 
     def test_typed_scopes_and_revocation(self):
         for name,key,args in [
+            ('lark_business','office-business',{'request':'{}'}),
+            ('edit_sheet_cells','office-sheet-edit',{'source':'current','link':'0','request':'{}'}),
+            ('edit_doc_text','office-doc-edit',{'source':'current','link':'0','request':'{}'}),
+            ('append_sheet_row','office-sheet-append',{'source':'current','link':'0','request':'{}'}),
             ('find_free_rooms','calendar-room-find',{'start':'s','end':'e'}),
             ('book_my_room','calendar-room-book',{'start':'s','end':'e','title':'本人测试'}),
             ('book_my_room','calendar-room-book',{'start':'s','end':'e','title':'本人测试','description':'分段\n正文'}),

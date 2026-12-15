@@ -44,6 +44,7 @@ const taskLog = createTaskSessionLog({ usersRoot: path.join(root, 'users'), even
 const outbox = createDeliveryOutbox({
   root: path.join(root, 'outbox'),
   eventStore: store,
+  now: () => 1700000000000 + Number(process.argv[4] || 0),
   retryBaseMs: 500,
   retryMaxMs: 500,
 })

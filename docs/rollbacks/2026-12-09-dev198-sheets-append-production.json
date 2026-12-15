@@ -1,0 +1,108 @@
+{
+  "status": "accepted",
+  "site": "dev198",
+  "scope": "Rayman 已登记本人席位，经本人原飞书私聊勾选",
+  "approvedExceptions": {
+    "count": 2,
+    "type": "既有持久化飞书 HTTP 400 卡片投递重试",
+    "sameIdentifiersBeforeAndAfter": true
+  },
+  "qualification": {
+    "gate": "52a3fac4b31ceb10bbd0b15237db9b59bd0c1672e1eb35fdb80a47c8654f9586",
+    "checks": 9,
+    "dependencies": 164,
+    "manifest": "85700f2590e569814ade9d6dd4bd5132690df336de89a14cb31e6d84870af708",
+    "cli": "315ce537334df8812d7936b417e2e1adb6327fd4671b1826227b954b8163fb7f"
+  },
+  "releaseWindow": {
+    "count": 2,
+    "retained": 2,
+    "other": 0,
+    "same": true,
+    "quiet": 1370,
+    "workers": true,
+    "continuousIdleSeconds": 61
+  },
+  "components": {
+    "feishu-grok-bridge": {
+      "commit": "c5fe485e8bd30c461be804ba8e3434142e090747",
+      "manifestSha256": "7a27b42ed29b2db59743b2425fedfdc954b05e450104207ca15293bfd58aac16",
+      "fileCount": 392,
+      "sourceRef": "refs/heads/codex/h-portal-tenant-release"
+    },
+    "feishu-grok-runner-worker": {
+      "commit": "08be37f9e800268aa906524e40dffbb2b137a27c",
+      "manifestSha256": "85700f2590e569814ade9d6dd4bd5132690df336de89a14cb31e6d84870af708",
+      "fileCount": 394,
+      "sourceRef": "refs/heads/codex/h-portal-tenant-release"
+    }
+  },
+  "nativeFiles": {
+    "approval_scopes.py": "c8e4b32b846d17be488923817086803b327685d471843781e6d397dbb8b4f12c",
+    "file_mcp.py": "b499aed5ff6683a552c677858751adc5205e6322eb3edcc031ad8efafc5593b7"
+  },
+  "botCount": 15,
+  "card": {
+    "chatConfirmed": true,
+    "sourceMessageSha256": "2bd1d5bf7fe353f3552a8915dc24e4471ef34c18493124231e10fe8a7bfc8f23",
+    "callbackEvents": 2,
+    "policyVersionChanged": true,
+    "activeScopes": 17
+  },
+  "realPrivateChatTests": {
+    "worker": "08be37f9e800268aa906524e40dffbb2b137a27c",
+    "added": true,
+    "unique": true,
+    "rowMatched": true,
+    "repeatExisting": true,
+    "originalPrivateChat": true,
+    "dedicated": true,
+    "steps": [
+      {
+        "operation": "首次新增",
+        "postCalls": 1,
+        "lookupCalls": 3,
+        "readCalls": 3,
+        "created": true,
+        "verified": true,
+        "rangeRows": 1,
+        "row": 4,
+        "uniqueMatches": 1,
+        "wholeRowMatched": true,
+        "inbound": "60e82500bb7005ba88267c848fbe05d446659cc2529d123d1cd7184ce46289b7",
+        "botCard": "ebe90b01404ec3712b5eae15f07d298e312fb0d9c78f0aabd6e14c47df176117",
+        "execution": "fc23b5f48d32bebb053c19c4ca140083dcedbf5a8bcf8a22d5e25d9aeb1997fa"
+      },
+      {
+        "operation": "重复提交",
+        "postCalls": 0,
+        "lookupCalls": 1,
+        "readCalls": 2,
+        "created": false,
+        "verified": true,
+        "rangeRows": 1,
+        "row": 4,
+        "uniqueMatches": 1,
+        "wholeRowMatched": true,
+        "inbound": "9260065e89452a9e1a3b94ee3b4d869643944d10ad2c9737e79cd76bf560092d",
+        "botCard": "4e99201496dac425fbb65f1f2dc908953f055245da8d62728a84ea6b420c0d30",
+        "execution": "1a3b9a008b849d278261c16964ac5ade22e503680360222d8ceaff26625bd66f"
+      }
+    ],
+    "at": "2026-12-09T07:10:25.788Z",
+    "actualOwnerCard": true,
+    "callbackEvents": 2
+  },
+  "rollback": {
+    "path": "/var/backups/h-dev198-sheets-append-njcpvcod",
+    "snapshotSha256": "23ef848beb863f1708f2d03ee91295f4e42be06b726588f557c41e3dbacdea34",
+    "files": 15,
+    "scriptSha256": "eb0f40f2b2324c45608368ad8fe8c10897e08f54476522a290b7d9aeb3fdeecd"
+  },
+  "businessTableWrites": 0,
+  "finalAudit": {
+    "approvedRetryIdsMatched": true,
+    "dedicatedSheetPost": 1,
+    "otherSheetMutations": 0
+  }
+}

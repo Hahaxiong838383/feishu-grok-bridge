@@ -1,0 +1,55 @@
+{
+  "scope": "dev198 Rayman",
+  "worker": "d7fb9f309cac30a76be3e34a62fd178856d3ee80",
+  "gateway": "c5fe485e8bd30c461be804ba8e3434142e090747",
+  "gatewaySamePid": true,
+  "workerManifest": "dbfb6aa2b697db9a7f91c73b32b9a0ecdce0a5736170caeeff651aa75e47a1e3",
+  "dependencies": {
+    "entries": [
+      "bridge.mjs",
+      "runner-worker.mjs"
+    ],
+    "files": 161,
+    "sha256": "bb79d1a4d1f5c57f9a6a6d948e21ff037770243ec59bf0fc3ad76a2a795bc4f2"
+  },
+  "rollback": "/var/backups/h-dev198-word-batch-nmr__d_l",
+  "quietSeconds": 639,
+  "retainedDeliveryRetries": 2,
+  "otherInflight": 0,
+  "originalReadOnly": {
+    "realDocxCharacters": 2528,
+    "realSheetResolved": true,
+    "ownerMatched": true,
+    "originalAttachments": 6
+  },
+  "dm": {
+    "candidate": "d7fb9f309cac30a76be3e34a62fd178856d3ee80",
+    "sameSession": true,
+    "wordCorrect": true,
+    "imageCorrect": true,
+    "pdfCorrect": true,
+    "sheetCorrect": true,
+    "originalDm": true,
+    "mixedInputs": 6,
+    "expected": "fabfebd32f03224e712f28ae5541bf01284866931c6a14c9c91b6074965a8c2d",
+    "received": "fabfebd32f03224e712f28ae5541bf01284866931c6a14c9c91b6074965a8c2d",
+    "connectedBots": 15,
+    "userRequest": "73316235038e349bdb9c62378da5880a7369ba285ad3d5588a46cd6a0a2630e8",
+    "botResponse": "26b1b76dd1d99f00c75a32475202bb9b3dda73502d95d9fcfcb36e2b727c49f1",
+    "sourceReceipts": [
+      "4be95141406a6281bf7225ec620242ba1fa3d3f9511ada718479bac628ebed0b",
+      "f788ec71cb40f40027986f9e0ba8800d3ce4bf97066355a286690413af510465",
+      "dbee7c7b35ed22f1a38be43cf0dc12765577b79369b0483d565c10a7ddb6adb3",
+      "10170ed3c3faa22475fc4530ccdc3046c50494f4dc2c55ad3dd868b4218439f6",
+      "27db84398142c7b10ebe6e052f0130590b538d6e3c712d861e9818b5414272e3",
+      "9923a6724728a7b4ce4abad2f225543034d21743312dc7d75dd7f3d809c8c6e0"
+    ],
+    "checkedAt": "2026-12-09T06:10:04.430Z"
+  },
+  "nodePass": 1667,
+  "pyPackage": [
+    12,
+    11
+  ],
+  "independentPythonSuite": 3
+}

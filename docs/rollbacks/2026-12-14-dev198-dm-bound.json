@@ -1,0 +1,207 @@
+{
+  "site": "dev198",
+  "scope": "Rayman 席位 Antigravity 原飞书私聊单次工具审批",
+  "maintenanceCommit": "f70e81231430d34daf76b9d83be128c7cea5ddd1",
+  "maintainerBranch": "codex/h-portal-tenant-release",
+  "outcome": "rolled-back",
+  "previousAttempt": "2026-12-14-dev198-dm-tool-review.json",
+  "incident": "此前两个测试的决定均为允许。旧回调未区分按钮，无法还原第二次操作。回归另证实旧执行器仅校验请求编号、摘要和允许布尔值。",
+  "change": "两个按钮使用独立命令与一次性随机凭据。允许操作增加飞书内确认。执行器要求原卡、请求编号、摘要、命令、选择、允许凭据与布尔值同时匹配。私聊待审文件仅服务用户可读，旧控制台不再列出。",
+  "validation": {
+    "local": {
+      "command": "umask 022 && npm test",
+      "exitCode": 0,
+      "nodeTestPassed": 1698,
+      "pythonPassed": 4,
+      "logSha256": "fbc347d5b7ab579a44239db2e0b461f0110a909f3fb6f63b298722890c314ca9"
+    },
+    "linux": {
+      "passed": 8,
+      "failed": 0,
+      "artifact": "linux-acp.tap",
+      "sha256": "3f2f87b8065d751ec733ea680e3c762a1f059ef9f622f1bcb38b5ee51b9d7595",
+      "worker": "5c81e97121d4e31ee4c19d2113d0221ce89179c4",
+      "gateway": "f243271800cf25f2333bc6b63c6d34c7836ee16c"
+    },
+    "native": {
+      "worker": "5c81e97121d4e31ee4c19d2113d0221ce89179c4",
+      "officialCli": true,
+      "manualRequests": 1,
+      "deliveryFailureDenied": true,
+      "cleaned": true,
+      "ownerClickSimulated": false
+    },
+    "offline": {
+      "gateway": {
+        "bridgeHealth": 503,
+        "release": "f243271800cf25f2333bc6b63c6d34c7836ee16c",
+        "workerIpc": true,
+        "realBots": 0,
+        "fixtureApps": 1,
+        "privateNetwork": true,
+        "liveFeishuConnected": false
+      },
+      "worker": {
+        "bridgeHealth": 503,
+        "release": "5c81e97121d4e31ee4c19d2113d0221ce89179c4",
+        "workerIpc": true,
+        "realBots": 0,
+        "fixtureApps": 1,
+        "privateNetwork": true,
+        "liveFeishuConnected": false
+      }
+    }
+  },
+  "rollback": {
+    "directory": "/var/backups/h-dev198-dm-review-wo1eq0_7",
+    "snapshotSha256": "fec8e00b1995086a4a71fbeb1acb6977ec038bb1d8527ff111036a6f39760015",
+    "programSha256": "7669d498957718bce83f2b067964551c50b2728d2508497993071ab7906c7c8d"
+  },
+  "proof": "通过 systemd MainPID 读取 /proc/<pid>/cmdline，逐组件重算源码目录 lib/deploy-meta.mjs 的 buildDeployManifest。递归按 localeCompare 排序，逐条拼接相对路径、换行、内容 SHA256 小写十六进制、换行，再取 SHA256。符号链接内容为 symlink: 加链接目标。排除 .git、.env、.deploy-meta.json、data、node_modules、workspace、.DS_Store、AppleDouble。另列入口文件摘要。",
+  "candidate": {
+    "gateway": {
+      "source_commit": "f243271800cf25f2333bc6b63c6d34c7836ee16c",
+      "source_ref": "refs/tags/release/dev198-dm-bound-gateway-20261214",
+      "baseline": "3f71d1b7cae1237b885aff32de80079bd56ec58c",
+      "manifest": "ce9063f7ddf82eaeb4c8f5b18f1052c85ddbd39016e106deebcbd33ae440a3b2",
+      "changed": [
+        "bridge.mjs",
+        "lib/antigravity-review-card.mjs"
+      ]
+    },
+    "worker": {
+      "source_commit": "5c81e97121d4e31ee4c19d2113d0221ce89179c4",
+      "source_ref": "refs/tags/release/dev198-dm-bound-worker-20261214",
+      "baseline": "92250c3de8b289a8c4c1e4c0fdf1e298ffbd52a5",
+      "manifest": "e4aa2d4898f9a9e53dfd47d9043d938ec4dd4b56986587ace42b39ebc28ba521",
+      "changed": [
+        "lib/antigravity-runner.mjs"
+      ]
+    }
+  },
+  "windows": {
+    "gateway": {
+      "retained": 7,
+      "other": 0,
+      "quiet": 336,
+      "continuousIdleSeconds": 60
+    },
+    "worker": {
+      "retained": 7,
+      "other": 0,
+      "quiet": 101,
+      "continuousIdleSeconds": 60
+    }
+  },
+  "gatewayCheck": {
+    "connected": 15,
+    "quiet": 8,
+    "commit": "f243271800cf25f2333bc6b63c6d34c7836ee16c",
+    "worker": true
+  },
+  "postCheck": {
+    "phase": "rolled-back",
+    "observedAt": "2026-12-14T06:37:09.645453+00:00",
+    "releases": {
+      "gateway": {
+        "source_commit": "3f71d1b7cae1237b885aff32de80079bd56ec58c",
+        "source_ref": "refs/tags/release/dev198-dm-bound-gateway-20261214",
+        "maintainer_branch": "codex/h-portal-tenant-release",
+        "sha256": "24fbd49af16c7e7ee9392634d9d23eaf1b07c753d0625995794575c406410d1b",
+        "entry": "bridge.mjs",
+        "entrySha256": "0dadcdaafcd7c378555870363ce7a251811c0f98d1c4a6bdbe55d72f2bee38ca",
+        "files": 401,
+        "deployedBranch": "codex/h-portal-tenant-release"
+      },
+      "worker": {
+        "source_commit": "92250c3de8b289a8c4c1e4c0fdf1e298ffbd52a5",
+        "source_ref": "refs/tags/release/dev198-dm-bound-worker-20261214",
+        "maintainer_branch": "codex/h-portal-tenant-release",
+        "sha256": "8d3ca019f363f17387e106f8323f1e7533c5e09c92a1bd5c37d43f45d4d570b9",
+        "entry": "runner-worker.mjs",
+        "entrySha256": "85a8bd726a6b26a545b679821fd6897928597cfad3e05b4f3de0752bf153cdda",
+        "files": 399,
+        "deployedBranch": "fix/h-antigravity-workday-receipt"
+      }
+    },
+    "connected": 15,
+    "total": 15,
+    "sameBots": true,
+    "contractVersion": "2026-12-10.1",
+    "sameRetryIds": true,
+    "retries": 7,
+    "grants": 20,
+    "sameGrants": true,
+    "temporaryDrainRemoved": true,
+    "holdCleared": true
+  },
+  "testFilesRemoved": true,
+  "miniChanged": false,
+  "mainChanged": false,
+  "reason": "飞书原私聊拒绝卡已回读，240 秒内未收到该卡的按钮回调。任务失败且未返回测试文件校验串，未发允许卡。真人点击验收未完成，已还原两个组件。",
+  "privateChat": {
+    "deny": {
+      "terminal": "task_failed",
+      "callbackCount": 0,
+      "cardHash": "6e53add6753c0a3b424aa74f65329334060d6746347bfd40cf9ba89bf54ea44b",
+      "replyHash": "bc05922b9cba95cca5f25a126c19d2805af9abeae8fb1976e657c90586d7e3b1",
+      "deliveryAck": true,
+      "expiresMs": 1797230110757,
+      "observed": false,
+      "requestRemoved": true,
+      "ackRemoved": true,
+      "fixtureReturned": false,
+      "denialText": true,
+      "failureText": true,
+      "originalChat": true,
+      "cardReadback": {
+        "mode": "deny",
+        "originalChat": true,
+        "botCard": true,
+        "pathShown": true,
+        "allows": true,
+        "denies": true,
+        "hasWebUrl": false
+      }
+    },
+    "allow": {
+      "sent": false
+    }
+  },
+  "beforeRollback": {
+    "phase": "waiting-owner",
+    "observedAt": "2026-12-14T06:30:44.605036+00:00",
+    "releases": {
+      "gateway": {
+        "source_commit": "f243271800cf25f2333bc6b63c6d34c7836ee16c",
+        "source_ref": "refs/tags/release/dev198-dm-bound-gateway-20261214",
+        "maintainer_branch": "codex/h-portal-tenant-release",
+        "sha256": "ce9063f7ddf82eaeb4c8f5b18f1052c85ddbd39016e106deebcbd33ae440a3b2",
+        "entry": "bridge.mjs",
+        "entrySha256": "53e41147cac829a8f2e5d11807ef1254dbab7bb09040fe386ac18ecacebf5cc0",
+        "files": 402
+      },
+      "worker": {
+        "source_commit": "5c81e97121d4e31ee4c19d2113d0221ce89179c4",
+        "source_ref": "refs/tags/release/dev198-dm-bound-worker-20261214",
+        "maintainer_branch": "codex/h-portal-tenant-release",
+        "sha256": "e4aa2d4898f9a9e53dfd47d9043d938ec4dd4b56986587ace42b39ebc28ba521",
+        "entry": "runner-worker.mjs",
+        "entrySha256": "85a8bd726a6b26a545b679821fd6897928597cfad3e05b4f3de0752bf153cdda",
+        "files": 399
+      }
+    },
+    "connected": 15,
+    "total": 15,
+    "sameBots": true,
+    "contractVersion": "2026-12-10.1",
+    "sameRetryIds": true,
+    "retries": 7,
+    "grants": 20,
+    "sameGrants": true,
+    "temporaryDrainRemoved": true,
+    "holdCleared": true
+  },
+  "rollbackSource": "两个恢复版本各为对应候选标签的直接父提交。",
+  "followUp": "本人可在飞书操作时，重新比对生产及重试清单。先验拒绝，再发单次允许。每次核对命令、凭据、原卡、任务终态和原私聊回执。"
+}

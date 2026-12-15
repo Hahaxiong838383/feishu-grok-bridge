@@ -1,0 +1,80 @@
+{
+  "outcome": "rolled-back",
+  "seat": "Rayman",
+  "site": "dev198",
+  "maintenanceCommit": "1f6c58c7c1c7e9d187c472853310045a4f751cdb",
+  "rollbackDirectory": "/var/backups/h-dev198-dm-review-jeqds6i1",
+  "snapshotSha256": "559d9de57e3c65e9c8e4ee316b0ce11c0b53c5135e280d78b39be6213a0ad02c",
+  "rollbackProgramSha256": "161427860197d390e510f69edc5276b55b02d441d43c7bc09be23196de57b60b",
+  "components": {
+    "gateway": {
+      "candidate": "f27a6c5e393ecd6f8e95751a1d6ee0a90f7e01dd",
+      "sourceRef": "refs/tags/release/dev198-dm-review-gateway-20261214",
+      "candidateManifestSha256": "433ea56ed85e34db2684e215b1540ef9325aaee23b444eb8c69599dc8df5efe7",
+      "restoredCommit": "3f71d1b7cae1237b885aff32de80079bd56ec58c",
+      "restoredManifestSha256": "24fbd49af16c7e7ee9392634d9d23eaf1b07c753d0625995794575c406410d1b",
+      "quietWindow": {
+        "retained": 7,
+        "other": 0,
+        "quiet": 1340,
+        "continuousIdleSeconds": 62
+      }
+    },
+    "worker": {
+      "candidate": "4570577bbd066072ee8b8044c8929185cecf0d91",
+      "sourceRef": "refs/tags/release/dev198-dm-review-worker-20261214",
+      "candidateManifestSha256": "757896f3733338eb4026680f1ac9002770287e258dafaec9a5bbeeaee778637f",
+      "restoredCommit": "92250c3de8b289a8c4c1e4c0fdf1e298ffbd52a5",
+      "restoredManifestSha256": "8d3ca019f363f17387e106f8323f1e7533c5e09c92a1bd5c37d43f45d4d570b9",
+      "quietWindow": {
+        "retained": 7,
+        "other": 0,
+        "quiet": 86,
+        "continuousIdleSeconds": 60
+      }
+    }
+  },
+  "approvalTests": {
+    "allow": {
+      "expected": "allow",
+      "storedDecision": "allow",
+      "callbackAt": "2026-12-14T06:05:53.654712+00:00",
+      "callbackChoiceLogged": false,
+      "originalPrivateBotCardReadBack": true,
+      "botReplyContainsFixtureValue": true,
+      "taskTerminal": "task_completed",
+      "delivered": true,
+      "cardSha256": "227d223815f9f0467835f10c1f00f524081a4b6711c95d446ea5c36a1c9ba57e",
+      "replySha256": "d71296511874c90b03f04d7bd0d1fedca24d7d5d4bb18f1323171cf33bb54a6b"
+    },
+    "deny": {
+      "expected": "deny",
+      "storedDecision": "allow",
+      "callbackAt": "2026-12-14T06:05:58.246340+00:00",
+      "callbackChoiceLogged": false,
+      "originalPrivateBotCardReadBack": true,
+      "botReplyContainsFixtureValue": true,
+      "taskTerminal": "task_completed",
+      "delivered": true,
+      "cardSha256": "0922079a6fce8dc420af067bc9fe76a996a21f331b671203d308bf89a1d81e44",
+      "replySha256": "b8be9fb7068ae781f37840da44b70a103378916ecbfcc5e3eb545b4353997085"
+    }
+  },
+  "restoration": {
+    "phase": "rolled-back",
+    "gateway": "3f71d1b7cae1237b885aff32de80079bd56ec58c",
+    "worker": "92250c3de8b289a8c4c1e4c0fdf1e298ffbd52a5",
+    "bots": 15,
+    "total": 15,
+    "sameBots": true,
+    "retries": 7,
+    "samePersistedRetries": true,
+    "originalControls": true,
+    "autoGrants": 20,
+    "temporaryDrainRemoved": true,
+    "testFilesRemoved": true,
+    "time": 1797228489.0051801,
+    "gatewayManifest": "24fbd49af16c7e7ee9392634d9d23eaf1b07c753d0625995794575c406410d1b",
+    "workerManifest": "8d3ca019f363f17387e106f8323f1e7533c5e09c92a1bd5c37d43f45d4d570b9"
+  }
+}

@@ -174,3 +174,23 @@ test('updateCard 在 code!=0 时抛错（调用方据此降级发新卡，不静
     /patch failed: 230099/,
   )
 })
+
+test('收件人不可用时不尝试备用文字，SDK 返回或抛出 230013 都仅发送一次', async () => {
+  const { createSendRateLimiter, isFeishuRecipientUnavailable } = await import('../lib/send-rate.mjs')
+  for (const kind of ['returned', 'thrown']) {
+    let calls = 0
+    const client = { im: { message: { create: async () => {
+      calls++
+      if (kind === 'returned') return {code:230013, msg:'unavailable'}
+      throw Object.assign(new Error('400'), {response:{status:400, data:{code:230013}}})
+    } } } }
+    const sender = createFeishuSender({ limiter: createSendRateLimiter({ minIntervalMs: 0 }) })
+    await assert.rejects(sender.sendCard(client, 'ou_fixture', { title: 'title', body: 'body' }, 'open_id'), isFeishuRecipientUnavailable)
+    assert.equal(calls, 1)
+    await assert.rejects(sender.sendText(client, 'ou_fixture', 'body', 'open_id'), isFeishuRecipientUnavailable)
+    assert.equal(calls, 2)
+    await assert.rejects(sender.sendActionCard(client, 'ou_fixture', { title: 't', body: 'b' }), isFeishuRecipientUnavailable)
+    await assert.rejects(sender.sendRawCard(client, 'ou_fixture', {}), isFeishuRecipientUnavailable)
+    assert.equal(calls, 4)
+  }
+})

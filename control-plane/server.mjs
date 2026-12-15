@@ -47,6 +47,7 @@ import {
 } from './lib/html.mjs'
 import { createScopeImportStore } from './lib/scope-import-store.mjs'
 import { canRunAntigravity } from './lib/antigravity-execution.mjs'
+import { createAntigravityEngine } from './lib/antigravity-engine.mjs'
 import { acceptCatalogReadback, readSeatCatalog } from './lib/antigravity-catalog.mjs'
 import { createAgyLoginSeats } from './lib/antigravity-login-seats.mjs'
 import { createLoginHandoff } from './lib/antigravity-login-handoff.mjs'
@@ -1031,6 +1032,14 @@ async function main() {
     const release=await releaseProvenance.inspect()
     return release.state==='in_sync' && await canRunAntigravity({...user,executionSite:user.executionSite||'dev198'},seat,release.sourceCommit)
   }
+  const agyEngine = createAntigravityEngine({
+    dataDir: DATA_DIR, lookup: uid => store.get(uid), ready: user => executionReady(user,loginSeatFor(user)),
+  })
+  async function handleAgyEngine(req,res,channel,uid) {
+    const body = await readBody(req,4096).catch(() => null)
+    const result = await agyEngine(channel,body,uid)
+    return json(res,result.code,result.body)
+  }
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host || 'local'}`)
     const p = url.pathname
@@ -1288,6 +1297,8 @@ async function main() {
       // ── internal（执行面，Bearer SERVICE_TOKEN）────────────
       if (p.startsWith('/internal/')) {
         if (!bearerOk(req, SERVICE_TOKEN)) return json(res, 401, { ok: false, error: 'unauthorized' })
+        if (req.method === 'POST' && p === '/internal/antigravity/engine') return await handleAgyEngine(req,res,'engine')
+        if (req.method === 'POST' && p === '/internal/antigravity/updates') return await handleAgyEngine(req,res,'updates')
         if (req.method === 'POST' && p === '/internal/grok-cli/dev198') {
           const body = await readBody(req)
           try { return json(res, 200, cliJobs.report(body)) }
@@ -3201,6 +3212,12 @@ async function main() {
         if (!uid) return json(res, 401, { ok: false, error: 'unauthorized' })
         const user = store.get(uid)
         if (!user) return json(res, 401, { ok: false, error: 'unknown user' })
+        if (req.method === 'POST' && p === '/api/antigravity/engine') {
+          if (req.headers.origin !== new URL(BASE_URL).origin ||
+              req.headers['content-type']?.split(';')[0].trim() !== 'application/json')
+            return json(res,403,{ok:false,error:'请在本人后台操作'})
+          return await handleAgyEngine(req,res,'web',uid)
+        }
 
         // 新用户可能先打开后台、后完成第一次 Bot 对话。模型目录由 Grok CLI
         // 在首次任务时生成，再经 context report 回传；页面不能永远停在首次渲染

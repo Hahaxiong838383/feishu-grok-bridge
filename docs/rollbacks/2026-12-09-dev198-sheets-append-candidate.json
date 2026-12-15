@@ -1,0 +1,54 @@
+{
+  "component": "dev198 Rayman Sheets 候选版",
+  "qualification": "isolated-candidate",
+  "sourceCommit": "08be37f9e800268aa906524e40dffbb2b137a27c",
+  "maintainerBranch": "codex/h-portal-tenant-release",
+  "packageManifestSha256": "85700f2590e569814ade9d6dd4bd5132690df336de89a14cb31e6d84870af708",
+  "packageFiles": 394,
+  "runtimeDependencies": 162,
+  "fixture": {
+    "candidate": "08be37f9e800268aa906524e40dffbb2b137a27c",
+    "productionScopeChanged": false,
+    "originalPrivateMessage": true,
+    "dedicatedOnly": true,
+    "agentReturnedCreated": true,
+    "matchedRows": 1,
+    "duplicateReturnedExisting": true,
+    "conflictDenied": true,
+    "fullRowMatched": true,
+    "revokedDenied": true,
+    "checkedAt": "2026-12-09T06:27:12.045Z"
+  },
+  "releaseTests": {
+    "command": "npm test",
+    "exitCode": 0,
+    "nodeTestRunnerPassed": 1670,
+    "xlsxPythonTests": 3,
+    "productionHostCandidatePython": {
+      "seat-runtime": {
+        "total": 12,
+        "fail": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "seat-console": {
+        "total": 11,
+        "fail": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    }
+  },
+  "production": {
+    "gateway": "c5fe485e8bd30c461be804ba8e3434142e090747",
+    "worker": "d7fb9f309cac30a76be3e34a62fd178856d3ee80",
+    "botsConnected": 15,
+    "botsTotal": 15,
+    "scopeEnabled": false
+  },
+  "productionPolicy": {
+    "samePolicy": true,
+    "scopeCount": 16,
+    "newScope": false
+  }
+}

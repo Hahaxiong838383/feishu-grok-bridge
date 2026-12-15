@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { createLarkPermissionWaits } from './lib/lark-permission-waits.mjs'
+import { LARK_PERMISSION_REQUIRED } from './lib/tenant-lark-permission.mjs'
 /**
  * feishu-grok-bridge
  * 飞书 PersonalAgent Bot (WS 长连接) ↔ Grok Build headless
@@ -12,6 +14,9 @@
  * L: 身份通道 leader 默认 · 产品/AI 短粘滞 · 自然前缀
  * H-P1: 多 App 连接池（owner + 内测 user）· users.json 注册表 · 显式 owner 锚定
  */
+import { buildHelpCard } from './lib/help-card.mjs'
+import { clickToolReview, sendToolReview, isToolReviewCommand } from './lib/antigravity-review-card.mjs'
+import { createSeatModeCommand } from './lib/antigravity-mode.mjs'
 import { clickScopeCard, raymanCardIdentity, scopeCardCommand, sendScopeCard } from './lib/antigravity-scope-card.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -89,6 +94,7 @@ import { createBaseIntakeWorker, parseIntakeTargets } from './lib/base-intake-wo
 import { createProactiveAcceptanceRunner } from './lib/proactive-acceptance.mjs'
 import { createReleaseAnnouncementDelivery } from './lib/release-announcement-delivery.mjs'
 import {
+  createArrivalBatches,
   createInboundDebounce,
   mergeDebouncedTexts,
 } from './lib/inbound-debounce.mjs'
@@ -120,6 +126,7 @@ import { conflictStats } from './lib/memory-conflict.mjs'
 import { startEnvHotReload } from './lib/env-hot-reload.mjs'
 import { createRestartReporter } from './lib/restart-report.mjs'
 import { createPersistedMap } from './lib/persisted-map.mjs'
+import { createForwardedMediaIntake } from './lib/forwarded-media-batch.mjs'
 import { runInBatches } from './lib/batched.mjs'
 import { createWorkerRestartStateReader } from './lib/worker-restart-state.mjs'
 import { createDispatchHold } from './lib/dispatch-hold.mjs'
@@ -686,7 +693,19 @@ async function startApp(cred, ctx, shared) {
     appPlacement,
     sendOwnerAlert,
   } = shared
+  const arrivals = createArrivalBatches({delayMs:debounceMs, maxBatch:Math.max(1, Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH) || 8)})
   const { sendText, sendCard, updateCard, sendActionCard, sendRawCard, sendReply, sendJsonFile } = sender
+  const seatModeCommand = createSeatModeCommand({ctx,cred,call:controlClient?.antigravityEngine})
+  const reserveForwarded = createForwardedMediaIntake({
+    list: async (chat, start, end) => {
+      const result = await client.im.message.list({params:{container_id_type:'chat',container_id:chat,
+        start_time:String(start),end_time:String(end),sort_type:'ByCreateTimeAsc',page_size:50}})
+      if (result.code !== 0 || result.data?.has_more || !Array.isArray(result.data?.items)) throw Error('无法核对飞书附件清单')
+      return result.data.items
+    },
+    onIncomplete: (chat, received, expected) => sendText(client,chat,
+      `本批飞书消息已就绪 ${received}/${expected} 条，未提交给助手。请重新转发整批附件及说明。`),
+  })
   const deliveryScope = `${cred.appId}:${ctx.uid || 'owner'}`
   const feedbackUrl = String(process.env.H_FEEDBACK_FORM_URL || '').trim()
 
@@ -1089,6 +1108,13 @@ async function startApp(cred, ctx, shared) {
       const messageId = attempt.messageId || attempt.delivery?.messageId || ''
       return { pending: false, result: deliveryResult || messageId, messageId }
     }
+    if (attempt.delivery?.status === 'blocked') {
+      const error = new Error(attempt.delivery.lastSafeError)
+      error.code = 'DELIVERY_BLOCKED'
+      error.cause = attempt.error
+      if (!throwPending) return { blocked: true, pending: false, error }
+      throw error
+    }
     if (!throwPending) return { pending: true, error: attempt.error }
     const pendingError = new Error('任务回执进入可靠补发队列')
     pendingError.code = 'DELIVERY_PENDING'
@@ -1240,6 +1266,9 @@ async function startApp(cred, ctx, shared) {
                 }, 'chat_id', delivery.requestUuid),
               })
             } catch (error) {
+              if (error?.code === 'DELIVERY_BLOCKED') {
+                return { ok: false, code: error.code, message: error.message }
+              }
               if (error?.code !== 'DELIVERY_PENDING') throw error
             }
             if (replayRecord.requestId) {
@@ -1391,6 +1420,11 @@ async function startApp(cred, ctx, shared) {
         await followUpQueue.ack(deliveryScope, record.requestId, 'completed')
         results.push({ requestId: record.requestId, ok: true })
       } catch (err) {
+        if (err?.code === 'DELIVERY_BLOCKED') {
+          await followUpQueue.ack(deliveryScope, record.requestId, 'delivery_blocked')
+          results.push({ requestId: record.requestId, ok: false, deliveryBlocked: true })
+          continue
+        }
         if (err?.code === 'DELIVERY_PENDING') {
           await followUpQueue.ack(deliveryScope, record.requestId, 'delivery_pending')
           results.push({ requestId: record.requestId, ok: true, deliveryPending: true })
@@ -1527,10 +1561,10 @@ async function startApp(cred, ctx, shared) {
   // 引擎切换触发 hot-reload → 重新走这里 → 映射自动更新）。
   if (ctx.kind === 'user' && ctx.uid) engineByUid.set(ctx.uid, ctx.engine)
 
-  function helpBody() {
+  function helpControls() {
     if (!ctx.roleEnabled) {
       return [
-        '可改文件 / 跑命令，直接下任务即可。支持图片/文件附件。',
+        ctx.engine === 'antigravity' ? '可在本人席位处理任务和附件，工具按已授范围运行。' : '可改文件 / 跑命令，直接下任务即可。支持图片/文件附件。',
         '',
         '**口语控制**',
         '- `停` — 中止当前任务',
@@ -1542,9 +1576,7 @@ async function startApp(cred, ctx, shared) {
         '',
         `**兼容命令** /stop /new /help${ctx.kind === 'user' ? ' /skill' : ''}`,
         '',
-        `工作区：\`${ctx.cwd}\``,
-        `max_turns=${process.env.GROK_MAX_TURNS || 40}（短问 ${process.env.GROK_SHORT_MAX_TURNS || 8}）`,
-        `timeout=${process.env.GROK_TIMEOUT_MS || 600000}ms · debounce=${debounceMs}ms`,
+        ...(ctx.engine === 'antigravity' ? [] : [`工作区：\`${ctx.cwd}\``]),
       ].join('\n')
     }
     const mins = Math.round(stickyMs() / 60000)
@@ -1570,8 +1602,6 @@ async function startApp(cred, ctx, shared) {
       `默认管理 cwd：\`${cwdForRole('leader', { root: ROOT, defaultCwd })}\``,
       `产品 cwd：\`${cwdForRole('pm', { root: ROOT, defaultCwd })}\``,
       `AI cwd：\`${cwdForRole('ai', { root: ROOT, defaultCwd })}\``,
-      `max_turns=${process.env.GROK_MAX_TURNS || 40}（短问 ${process.env.GROK_SHORT_MAX_TURNS || 8}）`,
-      `timeout=${process.env.GROK_TIMEOUT_MS || 600000}ms · debounce=${debounceMs}ms`,
       `parallel=${parallelPolicy.effectiveMax()}/${parallelPolicy.cap} · health=:${healthPort || 'off'}`,
     ].join('\n')
   }
@@ -1798,20 +1828,17 @@ async function startApp(cred, ctx, shared) {
     // 接上（2026-08-11 测试 bot 真机：用户授权完说继续，只收到状态卡，任务死在
     // 半路）。重试闭包在信箱里；过期(24h)只清不跑。
     const wantsResume = /已授权|授权好了|授权完成|继续/.test(String(text || ''))
-    const pending = pendingAuthRetry.get(chatId)
-    if (pending && wantsResume) {
-      pendingAuthRetry.delete(chatId)
-      if (Date.now() - pending.at < 24 * 3600 * 1000) {
-        await sendCard(client, chatId, {
-          title: '▶️ 正在续跑刚才被权限拦住的任务',
-          template: 'green',
-          body: '收到。正在自动重新执行上一个因权限中断的任务，不用重新发送；如果权限仍有缺口，会再收到精确的申请卡。',
-        }).catch(() => {})
-        void Promise.resolve()
-          .then(() => pending.retry('飞书权限授权'))
-          .catch((e) => log('auth resume retry fail', `uid=${ctx.uid}`, String(e?.message || e).slice(0, 120)))
-        return
-      }
+    const pending = permissionWaits.forChat(chatId)
+    if (pending.length && wantsResume) {
+      await sendCard(client, chatId, {
+        title: '▶️ 正在续跑刚才被权限拦住的任务',
+        template: 'green',
+        body: '收到。正在自动重新执行上一个因权限中断的任务，不用重新发送；如果权限仍有缺口，会再收到精确的申请卡。',
+      }).catch(() => {})
+      void Promise.resolve()
+        .then(() => Promise.allSettled(pending.map(entry=>entry.resume())))
+        .catch((e) => log('auth resume retry fail', `uid=${ctx.uid}`, String(e?.message || e).slice(0, 120)))
+      return
     }
     if (ctx.kind !== 'user' || !controlClient?.enabled) {
       await sendText(client, chatId, '这个账号没有平台授权状态可查。').catch(() => {})
@@ -2121,21 +2148,21 @@ async function startApp(cred, ctx, shared) {
    * 同一类权限 30 分钟内只推一次，避免连续失败刷屏。
    * @returns {boolean} 是否确实是权限问题（是则调用方不用再发通用报错）
    */
-  const permNotifiedAt = new Map()
+  const permissionWaits = createLarkPermissionWaits()
   // 授权后续跑信箱（2026-08-11）：console 缺口场景不起 device flow、没有
   // onComplete 回调——用户在后台导入+审批完成后说「已授权，你继续」，网关
   // 代答只回了状态卡，原任务断在半路（测试 bot 真机实锤）。缺权失败时把
   // 重试闭包存这里，AUTH 代答命中完成式消息时取出续跑。内存态：重启丢失
   // = 退化为用户重发，可接受；取用时校验 24h TTL 防陈旧任务复活。
-  const pendingAuthRetry = new Map() // chatId -> { retry, at }
   async function maybeSendPermissionCard(client, chatId, err, { onAuthorized } = {}) {
+    let notification
     try {
       const cls = classifyThrown(err)
       if (cls.kind === 'none') return false
-      const key = `${chatId}:${cls.kind}:${cls.scopes.join(',')}`
-      const last = permNotifiedAt.get(key) || 0
-      if (Date.now() - last < 30 * 60 * 1000) return true
-      permNotifiedAt.set(key, Date.now())
+      const key = JSON.stringify([cls.kind,cls.identity,cls.domain || '',[...cls.scopes].sort()])
+      const {entry,fresh} = permissionWaits.join(chatId,key,onAuthorized)
+      if (!fresh) return entry.ready
+      notification = entry
       let userAuthUrl = ''
       let authGuidance = null
       const authPlan = authorizationPlanForPermission(cls)
@@ -2146,18 +2173,17 @@ async function startApp(cred, ctx, shared) {
             userRoot: larkAuthTarget.userRoot,
             ...authPlan,
             onComplete: async ({ ok }) => {
-              permNotifiedAt.delete(key)
               if (ok) {
-                pendingAuthRetry.delete(chatId) // flow 路径续跑了，信箱同一闭包必须清（防「继续」双跑）
                 await sendCard(client, chatId, {
                   title: '✅ 飞书权限已生效，正在自动续跑',
                   template: 'green',
                   body: '平台已收到用户身份授权，正在自动重新执行刚才的任务；不用重新发送。',
-                })
+                }).catch(() => {})
                 // 窄流刚通、注意力在场——跟发「一次补齐」对账卡（不阻塞续跑）
                 void followUpFullReauth(chatId)
-                await onAuthorized?.()
+                await entry.resume()
               } else {
+                entry.discard()
                 await sendCard(client, chatId, {
                   title: '⚠️ 飞书权限授权未完成',
                   template: 'orange',
@@ -2178,16 +2204,12 @@ async function startApp(cred, ctx, shared) {
         dashboardUrl: await dashboardUrl(),
         userAuthUrl,
       })
-      if (!card) return false
-      // 无论走 flow 还是 consoleOnly，都把重试闭包压进信箱——flow 成功续跑时
-      // 会清掉；console 路径（后台导入+审批）这是唯一的续跑通路。
-      if (typeof onAuthorized === 'function') {
-        pendingAuthRetry.set(chatId, { retry: onAuthorized, at: Date.now() })
-      }
+      if (!card) throw Error('授权卡生成失败')
       const messageId = await sendActionCard(client, chatId, card)
       // 应用侧就没配的权限，点这张授权卡是拿不到的（2026-07-31 某租户连点三轮）。
       // 单独发一条把「为什么点了没用 + 去哪改 + 粘什么」说清楚，不改授权卡本身。
-      await deliverConsoleGuidance(chatId, authGuidance)
+      entry.delivered(true)
+      await deliverConsoleGuidance(chatId, authGuidance).catch(() => {})
       log(
         'permission card sent',
         cls.kind,
@@ -2196,6 +2218,8 @@ async function startApp(cred, ctx, shared) {
       )
       return true
     } catch (e) {
+      notification?.discard()
+      notification?.delivered(false)
       log('permission card fail', String(e.message || e).slice(0, 120))
       return false
     }
@@ -3014,6 +3038,7 @@ async function startApp(cred, ctx, shared) {
     failureTitle = '任务执行失败',
     template = 'blue',
     source = 'operator',
+    seatSchedule,
     sessionKey = '',
     taskId = '',
     requestUuid = '',
@@ -3067,6 +3092,8 @@ async function startApp(cred, ctx, shared) {
         runnerRpcRequestId: normalizedRequestUuid,
         sessionKey: proactiveSessionKey,
         chatId: `proactive:${source}`,
+        ...(ctx.engine === 'antigravity' && source === 'schedule' && receiveIdType === 'open_id' &&
+          normalizedReceiveId === cred.openId && seatSchedule?.recipient === cred.openId ? { seatSchedule } : {}),
         cwd: ctx.cwd,
         mapStore,
         sessionRuntime: null,
@@ -3207,7 +3234,7 @@ async function startApp(cred, ctx, shared) {
         ].filter(Boolean).join('；'),
       }
     } catch (error) {
-      if (error?.code === 'DELIVERY_PENDING') throw error
+      if (error?.code === 'DELIVERY_PENDING' || error?.code === 'DELIVERY_BLOCKED') throw error
       const incomplete = incompleteDelivery(error, { durationMs: Date.now() - started, background: true })
       if (incomplete) {
         const receipt = await deliverIncomplete(incomplete, {
@@ -3339,6 +3366,13 @@ async function startApp(cred, ctx, shared) {
       )
       const chatId = data?.context?.open_chat_id || data?.open_chat_id || ''
       const openId = data?.operator?.open_id || data?.operator_id?.open_id || ''
+      if (isToolReviewCommand(cmd)) {
+        const result = await clickToolReview(ctx, cred, data)
+        const id = data.action?.value?.id
+        const ref = typeof id === 'string' && /^[a-f0-9]{8}-/.test(id) ? id.slice(0,8) : 'invalid'
+        log('card action', `cmd=${cmd}`, `review=${ref}`, `status=${result.toast.type}`)
+        return result
+      }
       log('card action', `cmd=${cmd}`, `chat=${String(chatId).slice(0, 12)}`, `by=${String(openId).slice(0, 12)}`)
       if (!cmd || !chatId) return { toast: { type: 'error', content: '按钮参数缺失' } }
 
@@ -3619,6 +3653,7 @@ async function startApp(cred, ctx, shared) {
       return { toast: { type: 'warning', content: `未知命令：${cmd}` } }
     },
     'im.message.receive_v1': async (data) => {
+      let arrival
       try {
         const message = data?.message || data
         const senderInfo = data?.sender || {}
@@ -3642,6 +3677,10 @@ async function startApp(cred, ctx, shared) {
         const inboundLagMs = restartReport.noteInbound({ createTime: message?.create_time })
         if (inboundLagMs !== null && inboundLagMs > 5_000) log('inbound lag', `ms=${inboundLagMs}`, messageId || '')
 
+        if (ctx.engine === 'antigravity' && chatType === 'p2p' && senderType === 'user' &&
+            senderOpenId && senderOpenId === cred.openId && chatId && messageId && !threadId) {
+          arrival = arrivals.reserve(chatId, (message.message_type || message.msg_type) !== 'text')
+        }
         const claim = await dedupe.claim(messageId)
         if (claim === 'duplicate' || claim === 'inflight') {
           log('dedupe', claim, messageId)
@@ -3682,6 +3721,25 @@ async function startApp(cred, ctx, shared) {
             .catch(() => {})
         }
 
+        const modeReply = await seatModeCommand({message, actor:senderOpenId, senderType})
+        if (modeReply) {
+          await dedupe.commit(messageId)
+          await sendText(client,chatId,modeReply)
+          return 'ok'
+        }
+        if (arrival) {
+          try {
+            const forwarded = await reserveForwarded(chatId,senderOpenId,message)
+            if (forwarded) { arrival.cancel(); arrival = forwarded }
+          } catch {
+            if (['file','image','audio','media'].includes(message.message_type || message.msg_type)) {
+              arrival.cancel(true)
+              await sendText(client,chatId,'本次未能核对飞书附件清单，附件任务尚未启动。请稍后重发整批消息。')
+              await dedupe.commit(messageId)
+              return 'ok'
+            }
+          }
+        }
         const parsed = parseInboundContent(message)
         const quotePilot = quotePilotEnabled(ctx, cred.appId)
         const quote = quotePilot && await resolveDmQuote({
@@ -3723,6 +3781,7 @@ async function startApp(cred, ctx, shared) {
           },
         })
         if (mediaResult.blockedReason || (!parsed.text.trim() && !mediaResult.files.length)) {
+          if (mediaResult.blockedReason) arrival?.cancel(true)
           if (chatId) {
             await sendText(
               client,
@@ -3838,11 +3897,8 @@ async function startApp(cred, ctx, shared) {
         const resolved = resolveRole({ text: roleSource, stickyEntry })
 
         if (resolved.isHelp) {
-          await sendCard(client, chatId, {
-            title: ctx.roleEnabled ? '🛠 执行型 Grok · 方案 L' : '🛠 执行型 Grok',
-            template: 'blue',
-            body: helpBody(),
-          })
+          const card = await buildHelpCard(ctx, cred, helpControls(), debounceMs)
+          await sendCard(client, chatId, card)
           await dedupe.commit(messageId)
           return 'ok'
         }
@@ -4206,7 +4262,7 @@ async function startApp(cred, ctx, shared) {
           resources.length ? `media=${resources.length}` : '',
         )
 
-        void inboundDebounce
+        void (arrival || inboundDebounce)
           .push(
             segmentedDocument ? `document:${sessionKey}:${messageId || randomUUID()}` : sessionKey,
             {
@@ -4382,6 +4438,11 @@ async function startApp(cred, ctx, shared) {
                 // 转后台后它继续在后台跑完，完成/失败卡照推、记账照做，
                 // **不抄第二份交付代码**（抄了必然漂移）。
                 const work = (async () => {
+                const seatContext = ctx.engine==='antigravity' && ids.length>0 ? {
+                  seatDelivery:{messageId:ids[0],messageIds:ids,sender:taskOpenId,chatType:meta.chatType||chatType},
+                  seatInputs:(meta.mediaFiles || []).map(({path,bytes})=>({path,bytes})),
+                } : {}
+                let retryAttempt = 0
                 let authRetryStarted = false
                 let followUpOutcome = 'failed'
                 // F5.3：主跑是否已收场/成功 + 半成品 + 「主跑期间授权完成」的
@@ -4392,7 +4453,7 @@ async function startApp(cred, ctx, shared) {
                 let userActionSeen = false
                 let pendingAuthRetry = null
                 const retryAfterAuth = async (reason = '飞书授权') => {
-                  if (authRetryStarted || incompleteRun) return
+                  if (authRetryStarted || incompleteRun || sessionRuntime.wasStopRequested(sessionKey)) return
                   // F5.3 门闸：原任务还在跑就不重跑——授权一完成，原进程里的
                   // lark-cli 轮询自己就通了；从零再起一份=双倍额度+撞同一堵墙
                   //（尉鸿轩 07-28 实锤：原任务与授权重跑并行，双双 12min 超时）。
@@ -4409,11 +4470,13 @@ async function startApp(cred, ctx, shared) {
                     return
                   }
                   authRetryStarted = true
-                  const retrySessionKey = `${sessionKey}:auth-retry:${Date.now()}`
+                  const retrySessionKey = seatContext.seatDelivery ? sessionKey : `${sessionKey}:auth-retry:${Date.now()}`
+                  const attempt = ++retryAttempt
                   try {
                     const retryReply = await runTask(mergedBody, {
-                      runnerTaskId: `${taskJournal.taskId}:auth-retry`,
-                      runnerRpcRequestId: `${taskJournal.runId}:auth-retry`,
+                      ...seatContext,
+                      runnerTaskId: `${taskJournal.taskId}:auth-retry:${attempt}`,
+                      runnerRpcRequestId: `${taskJournal.runId}:auth-retry:${attempt}`,
                       sessionKey: retrySessionKey,
                       chatId: taskChatId,
                       cwd: taskCwd,
@@ -4466,6 +4529,7 @@ async function startApp(cred, ctx, shared) {
                     })
                     log('auth retry delivered', `uid=${ctx.uid}`, reason, `message_id=${retryDelivery.messageId || '(missing)'}`)
                   } catch (retryErr) {
+                    if (retryErr?.code === 'DELIVERY_BLOCKED') return
                     if (retryErr?.code === 'DELIVERY_PENDING') {
                       log('auth retry result pending delivery', `uid=${ctx.uid}`, reason)
                       return
@@ -4645,10 +4709,7 @@ async function startApp(cred, ctx, shared) {
                   const runOptions = {
                     ...(quote ? { replayable: false } : {}),
                     ...(meta.segmentedDocument ? { segmentedDocument: meta.segmentedDocument, senderOpenId: taskOpenId, replayable: false } : {}),
-                    ...(ctx.engine==='antigravity' && ids.length>0 ? {
-                      seatDelivery:{messageId:ids[0],messageIds:ids,sender:taskOpenId,chatType:meta.chatType||chatType},
-                      seatInputs:(meta.mediaFiles || []).map(({path,bytes})=>({path,bytes})),
-                    } : {}),
+                    ...seatContext,
                     runnerTaskId: taskJournal.taskId,
                     sessionKey,
                     chatId: taskChatId,
@@ -4698,6 +4759,11 @@ async function startApp(cred, ctx, shared) {
                     // 一发现链接就发会话底部新卡，runner 保持运行等待授权完成。
                     onUserActionRequired: async (request) => {
                       userActionSeen = true
+                      if (request.kind === 'antigravity_permission') {
+                        return sendToolReview(client, ctx, cred, {
+                          actor: taskOpenId, chat: taskChatId, chatType: meta.chatType || chatType, source: ids[0],
+                        }, request)
+                      }
                       let actionUrl = request.kind === 'feishu_cli_auth' ? '' : request.url || ''
                       let actionBody = request.message || '任务正在等待你的操作，完成后会自动继续。'
                       let authGuidance = null
@@ -5024,6 +5090,13 @@ async function startApp(cred, ctx, shared) {
                   mainRunSettled = true
                   mainRunPartial = String(err?.partialOutput || '').trim()
                   const msg = String(err.message || err).slice(0, 800)
+                  if (err?.code === 'DELIVERY_BLOCKED') {
+                    followUpOutcome = 'delivery_blocked'
+                    health.lastError = err.message
+                    health.lastErrorAt = Date.now()
+                    for (const id of ids) await dedupe.commit(id)
+                    return
+                  }
                   if (err?.code === 'DELIVERY_PENDING') {
                     followUpOutcome = 'delivery_pending'
                     health.lastError = 'result delivery pending retry'
@@ -5031,6 +5104,20 @@ async function startApp(cred, ctx, shared) {
                     log('result pending durable delivery', `task=${taskJournal.taskId}`)
                     for (const id of ids) await dedupe.commit(id)
                     return
+                  }
+                  if (err?.code === LARK_PERMISSION_REQUIRED && !sessionRuntime.wasStopRequested(sessionKey)) {
+                    const sent = await maybeSendPermissionCard(client, taskChatId, err, {onAuthorized:retryAfterAuth})
+                    if (sent) {
+                      userActionSeen = true
+                      followUpOutcome = null
+                      await taskJournal.event('task_auth_pending', {retryable:true})
+                      for (const id of ids) await dedupe.commit(id)
+                      if (streaming && streamCard) {
+                        streaming=false
+                        await streamCard.finish({heading:bt(taskBadge,'🔐 等待飞书授权'),body:'请查看本私聊中的权限卡。授权后接着处理原消息。',template:'orange'}).catch(()=>{})
+                      }
+                      return
+                    }
                   }
                   if (incompleteStatus(err)) {
                     incompleteRun = true
@@ -5046,7 +5133,7 @@ async function startApp(cred, ctx, shared) {
                         taskJournal, receiveId: taskChatId, streamCard, streaming, backgroundHandle: bgHandle,
                         title: bt(taskBadge, incomplete.card.title + (bgHandle ? ` · 后台 #${bgHandle}` : '')),
                       })
-                      if (!receipt.pending) streaming = false
+                      if (!receipt.pending && !receipt.blocked) streaming = false
                       followUpOutcome = incomplete.status
                     } catch (deliveryError) {
                       log('incomplete receipt enqueue failed', `task=${taskJournal.taskId}`, deliveryError?.code || 'unknown')
@@ -5178,6 +5265,11 @@ async function startApp(cred, ctx, shared) {
                         ),
                     }),
                   })
+                  if (durableFailure.blocked) {
+                    followUpOutcome = 'delivery_blocked'
+                    for (const id of ids) await dedupe.commit(id)
+                    return
+                  }
                   if (!durableFailure.pending) streaming = durableFailure.result.streaming
                   if (!stopped) {
                     await maybeSendPermissionCard(client, taskChatId, err, {
@@ -5297,6 +5389,7 @@ async function startApp(cred, ctx, shared) {
             log('debounce/queue error', String(err.message || err).slice(0, 200))
           })
       } catch (err) {
+        arrival?.cancel(true)
         log('handler crash', String(err.message || err).slice(0, 300))
         health.lastError = String(err.message || err).slice(0, 300)
         health.lastErrorAt = Date.now()
@@ -5307,6 +5400,8 @@ async function startApp(cred, ctx, shared) {
         if (crashChatId) {
           await maybeSendPermissionCard(client, crashChatId, err).catch(() => {})
         }
+      } finally {
+        arrival?.cancel()
       }
       return 'ok'
     },

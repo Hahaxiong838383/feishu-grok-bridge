@@ -1,0 +1,89 @@
+{
+  "release": "78952b78b3b4c3f5bd188a0515c8f96b7d29b3b8",
+  "site": "dev198",
+  "branch": "refs/heads/codex/h-portal-tenant-release",
+  "tests": {
+    "node": 1659,
+    "linuxSeatPython": 23
+  },
+  "artifacts": {
+    "feishu-grok-bridge": {
+      "commit": "78952b78b3b4c3f5bd188a0515c8f96b7d29b3b8",
+      "manifestSha256": "31e61bdd48e8e688e4b98150f71c6e1734cd00a851d35476a7cd9ecde15912b2"
+    },
+    "feishu-grok-runner-worker": {
+      "commit": "78952b78b3b4c3f5bd188a0515c8f96b7d29b3b8",
+      "manifestSha256": "31e61bdd48e8e688e4b98150f71c6e1734cd00a851d35476a7cd9ecde15912b2"
+    }
+  },
+  "dependencyClosure": {
+    "entries": [
+      "bridge.mjs",
+      "runner-worker.mjs"
+    ],
+    "files": 160,
+    "sha256": "6ab555873a9e40cf5a903a6c3b50be6550b1c4ccd695974e1f5edff786ea721a"
+  },
+  "schedulerDelivery": {
+    "source": "schedule",
+    "privateRecipient": true,
+    "replyMatches": true,
+    "traceMatches": true,
+    "officialEngine": true,
+    "reply": "H-0094 每日链路自检正常",
+    "at": "2026-12-08T02:08:15.948Z",
+    "botMessageSha256": "d3a7e075e20d75d03c87a5d4fce3920eacdf9dea41c8d878032d016d095884b6",
+    "interactiveDm": {
+      "matched": true,
+      "botMessageSha256": "43ddacabff214c1c6ce6091d29e008d5d9c2be37bb95bc3df0c752ecd0846b30",
+      "at": "2026-12-08T02:08:30.010Z"
+    }
+  },
+  "workHourPreflight": {
+    "rev": "78952b78b3b4c3f5bd188a0515c8f96b7d29b3b8",
+    "workday": true,
+    "p2OwnerTasks": 2,
+    "calendarRead": true,
+    "dailySummaryRead": true,
+    "pendingRead": true,
+    "actualWrites": 0,
+    "mockedWrites": 2,
+    "matchedBothReadbacks": true
+  },
+  "officialSeatText": {
+    "candidate": "78952b78b3b4c3f5bd188a0515c8f96b7d29b3b8",
+    "selfCheckExactReplies": 2,
+    "hoursDraftOneLine": true,
+    "ownerP2Tasks": 2,
+    "actualBusinessWrites": 0,
+    "model": "gemini-4-neon-high"
+  },
+  "runtime": {
+    "sameBotSet": true,
+    "connected": 15,
+    "quietSeconds": {
+      "gw": 698,
+      "worker": 693
+    },
+    "preservedRetry": true
+  },
+  "rollback": {
+    "submitted": true,
+    "rollback": "/var/backups/h-dev198-schedule-ve43dqei/release.py",
+    "sha256": "55a9bbff6832be5bcfc9bd471be7e71913f1f062370bf95d0376837bd9b50fc2"
+  },
+  "previous": "f4e9d62c8f32cd5f89f38092b46a89b3e7aa8eb9",
+  "failedAttempts": [
+    {
+      "cause": "gateway stop exceeded original release client timeout",
+      "restored": "f4e9d62c8f32cd5f89f38092b46a89b3e7aa8eb9",
+      "connected": 15
+    },
+    {
+      "cause": "scheduler model attempted file inspection and command, no final reply",
+      "restored": "f4e9d62c8f32cd5f89f38092b46a89b3e7aa8eb9",
+      "connected": 15,
+      "sameRetry": true
+    }
+  ]
+}

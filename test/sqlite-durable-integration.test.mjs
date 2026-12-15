@@ -76,3 +76,34 @@ test('SQLite 模式下同一任务终态与同一送达 ACK 保持幂等', async
   assert.equal(store.count('task-session', 'u-idempotent'), 3)
   store.close()
 })
+
+test('已有重试遇到 230013 后，SQLite 和 JSONL 都保留原文、停止重发且不生成 ACK', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'h-outbox-blocked-'))
+  const file = path.join(root, 'state.sqlite')
+  const store = await createSqliteEventStore({ file, required: true })
+  t.after(async () => { store.close(); await fs.rm(root, {recursive:true,force:true}) })
+  let now = 0
+  const options = {root:path.join(root,'outbox'),eventStore:store,now:()=>now}
+  const outbox = createDeliveryOutbox(options)
+  const item = await outbox.enqueue('bot:user', {
+    deliveryId:'daily', taskId:'sched-daily', receiveIdType:'open_id', receiveId:'ou_fixture',
+    payload:{kind:'card',body:'private',title:'daily'}, terminalEvent:{type:'task_completed',payload:{}},
+  })
+  await outbox.attempt('bot:user', item.deliveryId, async () => { throw new Error('400') })
+  now = 600_000
+  await outbox.replay('bot:user', async () => { throw Object.assign(new Error('reject'),{code:230013}) })
+  const log = store.read('delivery-outbox', 'bot:user')
+  assert.equal(log.at(-1).feishuCode, 230013)
+  assert.equal(log.filter(x=>x.type==='delivery_acked').length,0)
+  assert.equal(log.at(-1).type,'delivery_cancelled')
+  for (const eventStore of [store, null]) {
+    const fresh = createDeliveryOutbox({...options,eventStore})
+    const [d] = await fresh.list('bot:user')
+    assert.equal(d.status,'blocked')
+    assert.equal(d.attempts,2)
+    assert.equal(d.payload.body,'private')
+    assert.equal(d.messageId,null)
+    assert.deepEqual(await fresh.pending('bot:user'),[])
+    await assert.rejects(fresh.ack('bot:user',item.deliveryId,'fake'))
+  }
+})

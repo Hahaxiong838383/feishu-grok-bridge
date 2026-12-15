@@ -1,0 +1,60 @@
+{
+  "artifacts": {
+    "feishu-grok-bridge": {
+      "commit": "78952b78b3b4c3f5bd188a0515c8f96b7d29b3b8",
+      "fileCount": 392,
+      "manifestSha256": "31e61bdd48e8e688e4b98150f71c6e1734cd00a851d35476a7cd9ecde15912b2"
+    },
+    "feishu-grok-runner-worker": {
+      "commit": "47637f186ad92d5b122c3725f22f0eb82d31cf65",
+      "fileCount": 392,
+      "manifestSha256": "fed62d5bc4975537268b1703e66cf7c931767680cf6ed10c6f4f2eecaf94bb41"
+    }
+  },
+  "connected": 15,
+  "sameGatewayPid": true,
+  "retainedDeliveryRetry": true,
+  "quietSeconds": 90,
+  "otherInFlight": 0,
+  "checkedAt": "2026-12-09T00:18:49.270905+00:00",
+  "fullNodeTests": 1663,
+  "linuxPythonTests": 23,
+  "preflight": {
+    "rev": "47637f186ad92d5b122c3725f22f0eb82d31cf65",
+    "privateHours": 8,
+    "p2OwnerTasks": 2,
+    "dailySummaryRead": true,
+    "pendingRead": true,
+    "actualWrites": 0,
+    "matchedBothReadbacks": true,
+    "twoStages": true,
+    "observedSameOwnerManagerPending": 7,
+    "simulatedCalls": 2,
+    "simulatedStageActions": 14
+  },
+  "privateChat": {
+    "at": "2026-12-09T00:18:46.532Z",
+    "sameSession": true,
+    "botMessageSha256": "208c966712bc7dad77a1e7dc2f246450c474c0ed5e03b34776deccb9f8e4af4b",
+    "userMessageSha256": "2f26ce2de952a83629c9891b3cf3a3efba7c90b5e5970f35c450d7356032703b",
+    "engine": "antigravity"
+  },
+  "matchedPrivateReply": true,
+  "rollback": {
+    "submitted": true,
+    "rollback": "/var/backups/h-dev198-schedule-67rhovka/release.py",
+    "sha256": "5868dcf8501a3692d741f686642e4542b79556959243b8bc4e9b3b1d96da8513"
+  },
+  "branch": "refs/heads/codex/h-portal-tenant-release",
+  "firstAttempt": {
+    "rolledBackTo": "78952b78b3b4c3f5bd188a0515c8f96b7d29b3b8",
+    "recoveredBots": 15,
+    "reason": "official CLI returned a content safety error instead of the private chat marker",
+    "baselineExactDm": "2026-12-09T00:15:56.206Z"
+  },
+  "secondAttempt": {
+    "privateReplyMatched": true,
+    "restored": "78952b78b3b4c3f5bd188a0515c8f96b7d29b3b8",
+    "reason": "acceptance client expected a structured receipt but got a boolean after storing the genuine private chat result"
+  }
+}

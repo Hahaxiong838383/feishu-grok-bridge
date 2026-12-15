@@ -1,0 +1,87 @@
+{
+  "site": "dev198",
+  "tenant": "rayman.chen",
+  "source_commit": "f4e9d62c8f32cd5f89f38092b46a89b3e7aa8eb9",
+  "source_ref": "refs/heads/main",
+  "maintenance_ref": "refs/heads/codex/h-portal-tenant-release",
+  "components": {
+    "gateway": {
+      "commit": "f4e9d62c8f32cd5f89f38092b46a89b3e7aa8eb9",
+      "entry": "bridge.mjs",
+      "manifestSha256": "933da1f93e7d934ac646828d52307bd80d22ba6e4e16c846d7abe6c2a2857974",
+      "files": 390
+    },
+    "worker": {
+      "commit": "f4e9d62c8f32cd5f89f38092b46a89b3e7aa8eb9",
+      "entry": "runner-worker.mjs",
+      "manifestSha256": "933da1f93e7d934ac646828d52307bd80d22ba6e4e16c846d7abe6c2a2857974",
+      "files": 390
+    }
+  },
+  "observedAt": "2026-12-07T09:54:11.518955+00:00",
+  "previous": {
+    "gateway": "b0f83737a871edb96c742d97e7e2a75d7093922b",
+    "worker": "2fb8a336ce2c01ff4b26e4654f9d3d29ff240ead"
+  },
+  "windows": {
+    "gateway": {
+      "inflight": 0,
+      "quietSeconds": 1467,
+      "connected": 15
+    },
+    "worker": {
+      "inflight": 0,
+      "quietSeconds": 60,
+      "connected": 15
+    }
+  },
+  "preAndPostBotSetSha256": "e3aa91882a4594739e4c4c4fc5969304c2ec36992a3cc06ed0754042f019caa6",
+  "connectedBots": 15,
+  "workerConnected": true,
+  "candidateInventory": {
+    "entries": [
+      "bridge.mjs",
+      "runner-worker.mjs"
+    ],
+    "files": 158,
+    "sha256": "ec1d17a87593cbdbda620787dd1ec8a1be550bf4f17adff356cbbcb292e02c4a"
+  },
+  "sourcePythonSha256": {
+    "personal_documents.py": "e48cd2e8c5d4af586612703833902279c03f73304c1c49f6548416cc803d9a9a",
+    "read_xlsx.py": "4adc721166da3db9f9bb069edded7c830861e6bab74f1813333c54250c0bb41f"
+  },
+  "seatLinuxTests": {
+    "runtime": 12,
+    "console": 11
+  },
+  "privateChatAggregate": {
+    "fixtureSha256": "24e6941df245c85520d4e5a07ed227f1575a73f8e36e6a137fdb455ba42b5304",
+    "fileMessageSha256": "b1198725da6b9ab3730f1c6ec63cafa2e958282a3019df2f84742a87cd2b2c02",
+    "userMessageSha256": "3fc34755d35b03b3c4e8ce0670a59f272b74339cd3bbe19a25182655fcc0d1b4",
+    "botMessageSha256": "3d4c055b717bea5fcc2f464041ab2291774681fbe1c3bd0e9f429f94c106d310",
+    "received": "H-EX-C72FCEAD 2笔 300元",
+    "at": "2026-12-07T09:51:53.194Z",
+    "engine": "antigravity",
+    "sameSession": true,
+    "aggregateScriptOpened": true
+  },
+  "scopeCard": {
+    "cardMessageSha256": "142a4b54e37cb486c816412c9e642aa225b62fc828eb31a47720e9053a2cfc2b",
+    "issuedAt": "2026-12-07T09:52:05.856Z",
+    "actionReportedByOwner": "enable_all",
+    "sameBoundMessage": true,
+    "sameActorAndChatCallbacks": 1,
+    "policyChangedAtUnixMs": 1796637135080,
+    "versionChanged": true,
+    "nonceChanged": true,
+    "enabledScopesBefore": 16,
+    "enabledScopesAfter": 16
+  },
+  "rollback": {
+    "directory": "/var/backups/h-dev198-pr4-f4e9d62-orht8ypw",
+    "manual": "/var/backups/h-dev198-pr4-f4e9d62-orht8ypw/manual-rollback.py",
+    "manualSha256": "36b7a513528c60696b3ec5b1c52920b220945e809f8067cd6d610707894d4b99",
+    "preflightVerified": true,
+    "transactionSha256": "acb1a1585148159e930356c5c01fc7d8e2d0f4c2aa62af2fd15d4442676b5c90"
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "sourceCommit": "f33305fd6af079406091048464698a3a4716ccce",
+  "components": {
+    "feishu-grok-bridge": {
+      "commit": "f33305fd6af079406091048464698a3a4716ccce",
+      "manifestSha256": "1836b877a507af44b0e732def73398426c9a00092ee27dabac62413221694bdb",
+      "fileCount": 395,
+      "sourceRef": "refs/heads/codex/h-portal-tenant-release"
+    },
+    "feishu-grok-runner-worker": {
+      "commit": "f33305fd6af079406091048464698a3a4716ccce",
+      "manifestSha256": "1836b877a507af44b0e732def73398426c9a00092ee27dabac62413221694bdb",
+      "fileCount": 395,
+      "sourceRef": "refs/heads/codex/h-portal-tenant-release"
+    }
+  },
+  "gateChecks": 9,
+  "stagedDependencies": {
+    "entries": [
+      "bridge.mjs",
+      "runner-worker.mjs"
+    ],
+    "files": 163,
+    "sha256": "e49cc3d29e9452fb30cdb32d11e89958195078bebff4a603676c8108797b3fd6"
+  },
+  "site": "dev198",
+  "botsOnline": 15,
+  "ownerScopeCount": 17,
+  "releaseWindows": {
+    "window": {
+      "count": 2,
+      "retained": 2,
+      "other": 0,
+      "same": true,
+      "quiet": 2660,
+      "workers": true,
+      "continuousIdleSeconds": 61
+    },
+    "gateway-window": {
+      "count": 2,
+      "retained": 2,
+      "other": 0,
+      "same": true,
+      "quiet": 2726,
+      "workers": true,
+      "continuousIdleSeconds": 61
+    }
+  },
+  "previousWorker": "08be37f9e800268aa906524e40dffbb2b137a27c",
+  "previousGateway": "c5fe485e8bd30c461be804ba8e3434142e090747",
+  "seatFiles": {
+    "approval_scopes.py": "c8e4b32b846d17be488923817086803b327685d471843781e6d397dbb8b4f12c",
+    "file_mcp.py": "a03ae3b0ea0bf930ce0df00d78d6860d53a9d77cb7dd700cff305deb066abeff"
+  },
+  "privateChat": {
+    "candidate": "f33305fd6af079406091048464698a3a4716ccce",
+    "originalPrivateChat": true,
+    "allSix": true,
+    "oneTask": true,
+    "word": true,
+    "pdf": true,
+    "colors": true,
+    "sheetConflict": true,
+    "wholeRowUnchanged": true,
+    "unique": true,
+    "noReview": true,
+    "dedicated": true,
+    "sheetWrites": 0,
+    "searches": 1,
+    "sheetReads": 2,
+    "productionSourceSpanMs": 906,
+    "row": 4,
+    "checkedAt": "2026-12-09T07:59:10.804Z"
+  },
+  "timedReplay": {
+    "candidate": "f33305fd6af079406091048464698a3a4716ccce",
+    "received": 7,
+    "mediaCount": 6,
+    "firstFlushMs": 17859,
+    "dispatchCount": 1,
+    "sourceCreateSpanMs": 660,
+    "observedDelayReplay": [
+      12733,
+      17855
+    ],
+    "syntheticCallbacks": true,
+    "liveBotList": true
+  },
+  "rollback": "/var/backups/h-dev198-forwarded-burst-0b6n1vh7",
+  "snapshotSha256": "c7780bddf1e57f50c170680c45f48f6618cc56b34566e0cd85f501a12e04e8fc",
+  "rollbackScriptSha256": "4fd25d8308f661683b558bf1772050ea59ecd632e87b6c2d6338aa5d0b3ed601",
+  "localNodeTests": 1673,
+  "localPythonTests": 3,
+  "devPythonTests": {
+    "runtime": 13,
+    "console": 11
+  }
+}

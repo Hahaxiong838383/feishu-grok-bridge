@@ -5,6 +5,14 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import cli_read, console, native_settings as settings
 
 class ConsoleTest(unittest.TestCase):
+    def test_form_navigation_preserves_origin_for_the_authenticated_post(self):
+        directory = Path(__file__).resolve().parent
+        headers = (directory/'cli-console-headers.inc').read_text()
+        self.assertRegex(headers, r'(?m)^\s*add_header Referrer-Policy same-origin always;$')
+        action = (directory/'edge.nginx').read_text().split('location = /cli-console/action {')[1]
+        self.assertIn('auth_request /_check;', action)
+        self.assertIn('if ($http_origin != "' + console.ORIGIN + '") { return 403; }', action)
+
     def test_settings_merge_version_and_reset(self):
         with tempfile.TemporaryDirectory() as tmp:
             d=Path(tmp)

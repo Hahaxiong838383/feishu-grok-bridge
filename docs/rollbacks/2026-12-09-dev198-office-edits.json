@@ -1,0 +1,112 @@
+{
+  "site": "dev198",
+  "seatCount": 1,
+  "officialLarkCli": "1.0.100",
+  "components": {
+    "feishu-grok-bridge": {
+      "commit": "f33305fd6af079406091048464698a3a4716ccce",
+      "manifestSha256": "1836b877a507af44b0e732def73398426c9a00092ee27dabac62413221694bdb",
+      "fileCount": 395,
+      "sourceRef": "refs/heads/codex/h-portal-tenant-release"
+    },
+    "feishu-grok-runner-worker": {
+      "commit": "37db2e4a97184f3ba9bff116ea641825bb95306b",
+      "manifestSha256": "3ae986b9c66ea1398cf7779bdad2a6408562a1723982d1b15ec64763e3f94bb9",
+      "fileCount": 396,
+      "sourceRef": "refs/heads/codex/h-portal-tenant-release"
+    }
+  },
+  "seatFiles": {
+    "approval_scopes.py": "0d59624f1a376b5247bde9fff9af1af131df4d7b740ee2d83d3c0932afac3059",
+    "file_mcp.py": "a9f3928299722e2084d23221efd1113fb4bdff43788e8f9630acfb8b0dc02879"
+  },
+  "qualificationChecks": 9,
+  "rollback": "/var/backups/h-dev198-office-edit-8w7i5ctx",
+  "rollbackProgramSha256": "387922a9742b198d80e470f2f0797035f723e93effc5dad7c078941cfea0c428",
+  "previousWorker": "f33305fd6af079406091048464698a3a4716ccce",
+  "deployWindow": {
+    "count": 2,
+    "retained": 2,
+    "other": 0,
+    "same": true,
+    "quiet": 883,
+    "workers": true,
+    "continuousIdleSeconds": 61
+  },
+  "botsOnline": 15,
+  "retainedDeliveryRetries": 2,
+  "actualOwnerCard": true,
+  "enabledScopesCount": 19,
+  "privateChat": [
+    {
+      "name": "五行分列编辑",
+      "sets": 1,
+      "finds": 15,
+      "gets": 19,
+      "docPatch": 0,
+      "docPost": 0,
+      "outside": 0
+    },
+    {
+      "name": "重复核对",
+      "sets": 0,
+      "finds": 5,
+      "gets": 6,
+      "docPatch": 0,
+      "docPost": 0,
+      "outside": 0
+    },
+    {
+      "name": "区域编辑",
+      "sets": 1,
+      "finds": 0,
+      "gets": 3,
+      "docPatch": 0,
+      "docPost": 0,
+      "outside": 0
+    },
+    {
+      "name": "云文档段落编辑",
+      "sets": 0,
+      "finds": 0,
+      "gets": 0,
+      "docPatch": 1,
+      "docPost": 1,
+      "outside": 0
+    }
+  ],
+  "verifiedDeliveredCards": [
+    {
+      "step": 1,
+      "verifiedCard": true,
+      "hasMarker": true,
+      "mentionsOutcome": true
+    },
+    {
+      "step": 2,
+      "verifiedCard": true,
+      "hasMarker": true,
+      "mentionsOutcome": true
+    },
+    {
+      "step": 3,
+      "verifiedCard": true,
+      "hasMarker": true,
+      "mentionsOutcome": true
+    },
+    {
+      "step": 4,
+      "verifiedCard": true,
+      "hasMarker": true,
+      "mentionsOutcome": true
+    }
+  ],
+  "checkedAt": "2026-12-09T09:57:01.296Z",
+  "localNode": 1677,
+  "localPython": 3,
+  "devPython": {
+    "runtime": 13,
+    "console": 11
+  },
+  "fixtureOnly": true
+}

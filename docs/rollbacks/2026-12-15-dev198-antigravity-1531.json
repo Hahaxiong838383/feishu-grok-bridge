@@ -1,0 +1,393 @@
+{
+  "outcome": "accepted",
+  "scope": "H 平台 HK 和 dev198。仅本人已验证的 Antigravity Bot 默认 Accept Edits。其他用户设置与既有授权不变。",
+  "maintenanceCommit": "27e1e617dc6d732e54ee3d2c7f19194b78e37b49",
+  "maintainerBranch": "codex/h-portal-tenant-release",
+  "control": {
+    "source_commit": "27e1e617dc6d732e54ee3d2c7f19194b78e37b49",
+    "source_ref": "refs/heads/codex/h-portal-tenant-release",
+    "maintainer_branch": "codex/h-portal-tenant-release",
+    "previous": "62869244f762894358f8cb97bacfacdf5e69de9b",
+    "sha256": "89b01af8a02b497c5fb6b99da781725f5cbe44b55299054dbc6d36512289f452",
+    "sourceRoot": "control-plane/",
+    "installedManifest": "/srv/h-control/app/runtime-release-provenance.json",
+    "manifestSha256": "4c9058b3f34262d56a758d7580e9b863f6f62abae22e01f28564b5fc5223e1a7",
+    "files": 59,
+    "mismatches": 0,
+    "selectorSha256": "aaee8b7491c080841a08651e878ea524fb716633917f1cc0739e3001fdc86c0d",
+    "proof": "核验 HK 正在运行的 h-control，按 runtime-release-provenance.json 中 files 的规范顺序拼接相对路径、NUL、文件内容 SHA256 小写十六进制、换行，整体再计算 SHA256。59 项逐项比对发布提交，健康检查及发布清单均无差异。",
+    "observation": {
+      "path": "/usr/local/lib/h-agy-observation/sampling.py",
+      "before": "300f1453b519206fd5e4587521c0973459725f25b477a201c9c56a18cc1eaeab",
+      "after": "f7846f36fdae878797d7e489e5aa8e4934682b464e8dbe0113c824dfa3b27ec8",
+      "method": "从本次 HK 备份的原始文件仅替换 server.mjs 的唯一摘要，重新核对采样服务绑定的源码。"
+    }
+  },
+  "dev198": {
+    "gateway": {
+      "source_commit": "c484355a60af1b702da0d93dc83f28f0b5f5fde3",
+      "source_ref": "refs/tags/release/dev198-agy-engine-gateway-20261215",
+      "maintainer_branch": "codex/h-portal-tenant-release",
+      "sha256": "620750bb38f4ab3ec854f7d101ad1d915688ce7b671f4bc0e5aeca71a92442f8",
+      "entry": "bridge.mjs",
+      "entrySha256": "fcaee4f9ac1a1686ffe4fa62f6da5d14eaf6cf55dfe7de9331dd46d58d57ae9f",
+      "files": 403,
+      "previous": "f243271800cf25f2333bc6b63c6d34c7836ee16c",
+      "changed": [
+        "bridge.mjs",
+        "lib/control-client.mjs",
+        "lib/antigravity-mode.mjs"
+      ],
+      "deltaSha256": "ab9b4c4b18d05dea6c1df1a7147c2768c74677393343ed1126963c0b4eb1b629",
+      "deltaProof": "各组件使用自身已上线的基线。仅对本组件变更文件比对 git diff，去掉 index 和 @@ 行后与维护提交增量逐字节一致。执行器保留原有的席位校验实现。"
+    },
+    "worker": {
+      "source_commit": "f6f8a93110ceb1343dd4bb9df1fae9cd41ddf6f7",
+      "source_ref": "refs/tags/release/dev198-agy-engine-worker-20261215",
+      "maintainer_branch": "codex/h-portal-tenant-release",
+      "sha256": "3f26fe298d904738221c017f7139c8fda2d5f0d18741902863bdd025e8c074dd",
+      "entry": "runner-worker.mjs",
+      "entrySha256": "e71ceec76bf09e2a9a5b7072b64f3a2b26f0785e0bb84caded17c531762a6735",
+      "files": 400,
+      "previous": "5c81e97121d4e31ee4c19d2113d0221ce89179c4",
+      "changed": [
+        "runner-worker.mjs",
+        "lib/control-client.mjs",
+        "lib/antigravity-acp.mjs",
+        "lib/antigravity-runner.mjs",
+        "lib/antigravity-mode.mjs"
+      ],
+      "deltaSha256": "5038aa85dd661ed0a1a42e7f7a3032eca968c6d227d7f119b6e950aaa17fb5c5",
+      "deltaProof": "各组件使用自身已上线的基线。仅对本组件变更文件比对 git diff，去掉 index 和 @@ 行后与维护提交增量逐字节一致。执行器保留原有的席位校验实现。"
+    }
+  },
+  "proof": "通过 systemd MainPID 读取 /proc/<pid>/cmdline，逐组件重算源码目录 lib/deploy-meta.mjs 的 buildDeployManifest。递归按 localeCompare 排序，逐条拼接相对路径、换行、内容 SHA256 小写十六进制、换行，再取 SHA256。符号链接内容为 symlink: 加链接目标。排除 .git、.env、.deploy-meta.json、data、node_modules、workspace、.DS_Store、AppleDouble。另列入口文件摘要。",
+  "officialCli": {
+    "version": "1.5.31",
+    "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.31-6688508300099584/linux-x64/cli_linux_x64.tar.gz",
+    "sha512": "b9ac5518d117a83a2e785a9d8e82f923a3b90fc2babf412fce90d374d82627a1b40e3b54896420e70b2cb2ecbdd92ba83f14b1400ca543d377da1ade3437bb9b",
+    "installedSha256": "e7d3e36a732ab4feca4021f6443ed154999314ae6674a250c7fee2c8acb05aec",
+    "size": 352691176,
+    "manifest": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json",
+    "previousVersion": "1.5.22",
+    "proof": "官方 Linux x64 发行包以清单 SHA512 逐字节校验。解包后与正式路径的二进制 SHA256 比对，并核验版本输出和正式 ACP 模式回读。上游未提供源码提交。"
+  },
+  "installed": {
+    "agy": {
+      "path": "/usr/lib/h-agy-personal-web/agy",
+      "before": "315ce537334df8812d7936b417e2e1adb6327fd4671b1826227b954b8163fb7f",
+      "after": "e7d3e36a732ab4feca4021f6443ed154999314ae6674a250c7fee2c8acb05aec"
+    },
+    "SHA256SUMS": {
+      "path": "/usr/lib/h-agy-personal-web/SHA256SUMS",
+      "before": "3095df099fdcfe87e3253c7c714c674499bebcdda3904acdd6882da4f4d18c62",
+      "after": "e7cc66fbbf405bd86264aad7251682ff43a5446f41dfebae7eb01dab8387a3f5"
+    },
+    "selector": {
+      "path": "/etc/h-platform/antigravity/execution/rayman.chen.json",
+      "before": "690c5eafc37e70f4887b9a9bce4c57d55f681da66691060d1cacc870c964898d",
+      "after": "dbced1a3a43d3cc396f8f1f3008ba84e082c4423f339a4ad1253c8233afd30c7"
+    },
+    "gw.conf": {
+      "path": "/home/chuan/.config/systemd/user/feishu-grok-bridge.service.d/70-h-agy-rayman-engine.conf",
+      "before": "190297f29ec2226210ee15165527ea8063223896a218c850305cb1a6310d4404",
+      "after": "9bff1d7b513bc36b0624813551584debd3af23869bdc0b223b5834cce0f83468"
+    },
+    "worker.conf": {
+      "path": "/home/chuan/.config/systemd/user/feishu-grok-runner-worker.service.d/70-h-agy-rayman-engine.conf",
+      "before": "7950bff2551137b34a718654039211dbeb2c0fe69b54d2d03c4dc0463334535a",
+      "after": "363249ddd4d28fe7694be58c03b85090fb971606629d5bbeff5872063568cb2f"
+    }
+  },
+  "updater": {
+    "source_commit": "27e1e617dc6d732e54ee3d2c7f19194b78e37b49",
+    "source_ref": "refs/heads/codex/h-portal-tenant-release",
+    "maintainer_branch": "codex/h-portal-tenant-release",
+    "sourceRoot": "ops/antigravity/engine-update/",
+    "files": {
+      "/etc/systemd/system/h-agy-update-probe@.service": "fdb71c2322459ab2b61c9ce91fcc0606339cfef6737b89b6868ea68d277c087f",
+      "/etc/systemd/system/h-agy-update-probe.socket": "d1ba58d4ee3919a1073cc8879fc3b39288a1d4550a3ab5607112bfc402fe4a75",
+      "/usr/local/lib/h-agy-update/update.py": "634a81dc31be75e7842d2183991491e9c9732e328dc256b0ab44f307e1d157d5",
+      "/usr/local/lib/h-agy-update/check.py": "2b627c9f9b1bec219c1c532b5cc3d3ccc5e97fa7fb54ef6233f358800b014312",
+      "/usr/local/lib/h-agy-update/report.mjs": "9671e19867a0ba7d72b8337a27a4b14dcf6e4beeca9c673ac1f7a62d31151032",
+      "/etc/systemd/system/h-agy-update.timer": "05a57e87f3e1d0d5699b8e4dcd7f436c9f6fcbb5e7dd4b2e3496ae86e6939782",
+      "/etc/systemd/system/h-agy-update.service": "cfc1ec1786fbb393362bb0996706e5e1bae272a7aa35d05bca4cff315ffede0b",
+      "/etc/systemd/system/h-agy-update.service.d/10-dev198-proxy.conf": "bb83f0ced973ee76651559e2d3ca5356163fee921d55a7e3addd0a9b0fc2de60"
+    },
+    "sha256": "aa191329ed23cd0841a7ac4c1876fa16f8b91e060b56dc4c28fbad652a2c05f7",
+    "proxy": {
+      "source_commit": "da0e075af8084afc6d0111043208b2234867bfc5",
+      "source_ref": "refs/heads/codex/h-portal-tenant-release",
+      "maintainer_branch": "codex/h-portal-tenant-release",
+      "installed": "/etc/systemd/system/h-agy-update.service.d/10-dev198-proxy.conf",
+      "sha256": "bb83f0ced973ee76651559e2d3ca5356163fee921d55a7e3addd0a9b0fc2de60",
+      "cache": true,
+      "source": "ops/antigravity/engine-update/dev198-proxy.conf"
+    },
+    "proof": "按实机绝对路径升序拼接路径、NUL、文件内容 SHA256 小写十六进制、换行，整体再取 SHA256。候选探测套接字和服务由 provision.py 基于现有席位单元及审批挂载生成。",
+    "network": "初次运行系统服务未继承本机代理，直连清单 TLS 失败。通过该服务专用配置使用 dev198 已有本地代理。没有更改其他服务的网络。",
+    "pollSeconds": 45,
+    "manifestCacheSeconds": 240
+  },
+  "autoCheck": [
+    {
+      "daemon": {
+        "Result": "success",
+        "ExecMainStartTimestamp": "Tue 2026-12-15 14:31:28 CST",
+        "ExecMainExitTimestamp": "Tue 2026-12-15 14:31:29 CST",
+        "ExecMainStatus": "0",
+        "unit": "h-agy-update.service",
+        "lastTrigger": "Tue 2026-12-15 14:31:28 CST",
+        "filesVerified": 8,
+        "checkedAt": "2026-12-15T06:29:57.504826+00:00",
+        "manifestSha256": "e17040f9d75d2de24163a227438a9bb1b7ebb8c607755950f51d125ce9316cde"
+      },
+      "control": {
+        "count": 1,
+        "ownerMatch": true,
+        "mode": "accept-edits",
+        "pending": false,
+        "current": "1.5.31",
+        "latest": "1.5.31",
+        "checkedAt": "2026-12-15T06:29:57.504826+00:00",
+        "status": "idle"
+      }
+    },
+    {
+      "daemon": {
+        "Result": "success",
+        "ExecMainStartTimestamp": "Tue 2026-12-15 14:34:33 CST",
+        "ExecMainExitTimestamp": "Tue 2026-12-15 14:34:35 CST",
+        "ExecMainStatus": "0",
+        "unit": "h-agy-update.service",
+        "lastTrigger": "Tue 2026-12-15 14:34:33 CST",
+        "filesVerified": 8,
+        "checkedAt": "2026-12-15T06:34:35.520440+00:00",
+        "manifestSha256": "e17040f9d75d2de24163a227438a9bb1b7ebb8c607755950f51d125ce9316cde"
+      },
+      "control": {
+        "count": 1,
+        "ownerMatch": true,
+        "mode": "accept-edits",
+        "pending": false,
+        "current": "1.5.31",
+        "latest": "1.5.31",
+        "checkedAt": "2026-12-15T06:34:35.520440+00:00",
+        "status": "idle"
+      }
+    }
+  ],
+  "validation": {
+    "local": [
+      {
+        "command": "umask 022 && npm test",
+        "exitCode": 0,
+        "nodePassed": 1711,
+        "pythonPassed": 4,
+        "logSha256": "2bdaec23b4107ed628f5813cb215b392a770c74a72eaa1312fd756f19be06d4e"
+      },
+      {
+        "command": "python3 -IB ops/antigravity/engine-update/test_update.py",
+        "exitCode": 0,
+        "pythonPassed": 5,
+        "coverage": "官方包校验、只检测不安装、手动更新、重复申请、忙时退出、禁止降级和探测失败恢复，使用测试环境。"
+      }
+    ],
+    "linux": {
+      "worker": "f6f8a93110ceb1343dd4bb9df1fae9cd41ddf6f7",
+      "gateway": "c484355a60af1b702da0d93dc83f28f0b5f5fde3",
+      "tests": {
+        "gateway": {
+          "passed": 6,
+          "sha256": "0ac4861a5a0c2d53689708113cdd4f6cc9cc8d742980afdfe849546a0b0224d3"
+        },
+        "worker": {
+          "passed": 6,
+          "sha256": "a042f0298aa306ac2581cb285975542ac249a724fcd9e74f9ff015a95cda0160"
+        },
+        "review": {
+          "passed": 8,
+          "sha256": "e681dae99958e797d80376c5f810fac9a67e9742a94947b4f6ff244df64c7d78"
+        }
+      },
+      "command": "node --test 使用已暂存的网关与执行器模块运行 antigravity-mode.test.mjs 和 antigravity-review-card.test.mjs",
+      "exitCode": 0
+    },
+    "offline": {
+      "gateway": {
+        "bridgeHealth": 503,
+        "release": "c484355a60af1b702da0d93dc83f28f0b5f5fde3",
+        "workerIpc": true,
+        "realBots": 0,
+        "fixtureApps": 1,
+        "privateNetwork": true,
+        "liveFeishuConnected": false
+      },
+      "worker": {
+        "bridgeHealth": 503,
+        "release": "f6f8a93110ceb1343dd4bb9df1fae9cd41ddf6f7",
+        "workerIpc": true,
+        "realBots": 0,
+        "fixtureApps": 1,
+        "privateNetwork": true,
+        "liveFeishuConnected": false
+      }
+    },
+    "qualifications": {
+      "index": "96eaba01c6789d734c0a25450961e1d9fb85d9d85e9646f7a6397e50d8d3e830",
+      "cli": "e7d3e36a732ab4feca4021f6443ed154999314ae6674a250c7fee2c8acb05aec",
+      "validated": {
+        "gateway": {
+          "changed": [
+            "bridge.mjs",
+            "lib/antigravity-mode.mjs",
+            "lib/control-client.mjs"
+          ],
+          "dependencies": 143,
+          "checkedDigest": "a701aa64a5591c5dac3b59f5e71ad417aba58a2f18d432027310af06b8affdae"
+        },
+        "worker": {
+          "changed": [
+            "lib/antigravity-acp.mjs",
+            "lib/antigravity-mode.mjs",
+            "lib/antigravity-runner.mjs",
+            "lib/control-client.mjs",
+            "runner-worker.mjs"
+          ],
+          "dependencies": 74,
+          "checkedDigest": "10ce7fe64b5092e1d5c2500ce0cc7a7e50886db2c918fc9f5f2a77d3836f2dba"
+        }
+      },
+      "prior": "5c81e97121d4e31ee4c19d2113d0221ce89179c4",
+      "checks": 9
+    },
+    "nativePreview": {
+      "default": "拒绝唯一写入请求，未生成文件",
+      "accept-edits": "免确认写入随机内容并回读一致",
+      "plan": "模式回读正确且未产生文件",
+      "turbo": "H 层在同一沙箱的独立测试会话通过原生命令读取随机文件，无人工批准。生产 Bot 未切换至 Turbo。"
+    },
+    "liveNative": {
+      "mode": "accept-edits",
+      "requests": [],
+      "returnedMarker": true,
+      "modeMatches": true,
+      "exists": true,
+      "contentMatches": true
+    },
+    "liveAcp": {
+      "protocol": 1,
+      "modes": [
+        "default",
+        "accept-edits",
+        "plan"
+      ],
+      "modelAvailable": true
+    },
+    "ownerDm": [
+      {
+        "command": "query",
+        "feishuReplyVerified": true,
+        "webMode": "accept-edits",
+        "internalMode": "accept-edits",
+        "observedAt": "2026-12-15T06:29:18.481Z"
+      },
+      {
+        "command": "default",
+        "feishuReplyVerified": true,
+        "webMode": "default",
+        "internalMode": "default",
+        "observedAt": "2026-12-15T06:30:14.327Z"
+      },
+      {
+        "command": "accept-edits",
+        "feishuReplyVerified": true,
+        "webMode": "accept-edits",
+        "internalMode": "accept-edits",
+        "observedAt": "2026-12-15T06:30:24.019Z"
+      }
+    ],
+    "web": {
+      "ready": true,
+      "onlyOwner": true,
+      "controls": true,
+      "modes": [
+        "default",
+        "accept-edits",
+        "plan",
+        "turbo"
+      ],
+      "scripts": 4,
+      "hasCatalog": true,
+      "webCode": 200,
+      "mode": "accept-edits",
+      "current": "1.5.31",
+      "latest": "1.5.31",
+      "canUpdate": false,
+      "stale": false,
+      "otherBlocked": true,
+      "internalWithoutToken": 401,
+      "webWithoutSession": 401,
+      "wrongActor": 403,
+      "internalCode": 200
+    },
+    "coverage": "生产使用本人授权的飞书私聊以及 H 控制端的网页处理器和内部 HTTP 接口核对，未模拟本人浏览器登录。生产无更高版本，按钮提交与回滚走隔离测试。"
+  },
+  "windows": {
+    "worker": {
+      "count": 8,
+      "retained": 8,
+      "other": 0,
+      "same": true,
+      "quiet": 69,
+      "workers": true,
+      "continuousIdleSeconds": 60
+    },
+    "gateway": {
+      "count": 8,
+      "retained": 8,
+      "other": 0,
+      "same": true,
+      "quiet": 1431,
+      "workers": true,
+      "continuousIdleSeconds": 60
+    }
+  },
+  "retained": "保留已获准的 8 条 HTTP 400 投递重试。两次切换前各观察至少 60 秒，其他在途数均为 0。没有删除重试或改为已送达。",
+  "accepted": {
+    "phase": "accepted",
+    "proof": "b98d0bff5c7f085678629e162ce105c1bc9660057d87ac83c2220702b19c9898"
+  },
+  "after": {
+    "phase": "accepted",
+    "observedAt": "2026-12-15T06:34:45.336065+00:00",
+    "connected": 15,
+    "total": 15,
+    "sameBots": true,
+    "contractVersion": "2026-12-10.1",
+    "sameRetryIds": true,
+    "retries": 8,
+    "grants": 20,
+    "sameGrants": true,
+    "temporaryDrainRemoved": true,
+    "holdCleared": true
+  },
+  "cleanup": {
+    "removedTempUnits": 2,
+    "removedTempArchive": true
+  },
+  "rollback": {
+    "dev198": {
+      "directory": "/var/backups/h-dev198-engine-hru5dn0q",
+      "snapshotSha256": "a0a7f037b4f6eb3d2ea9eb7de83a47c252a33e5480fb290a71fbe3e4357643a3",
+      "programSha256": "525506f86e83bc04f4dd22136c4995028a733e09fa76b2f6f1d44a5e9184e737"
+    },
+    "hk": {
+      "directory": "/srv/h-control-backups/h-agy-control-27e1e617dc6d-ai8vmdns",
+      "planSha256": "281e4f36863e74b21fa91579653bf94e3ae92bec8939b3cb49fba83692fd9598",
+      "programSha256": "9b3bd40a9a12a8524100dabbc199fce8e13c2a6036ea54bb1f9492a0b327adc5"
+    },
+    "procedure": "仅适用于本次发布。先核对两个回滚脚本、实机摘要和静默条件。停止更新定时器并确认更新服务没有在途安装。先在 dev198 后在 HK 以 root 执行各自备份内的 /usr/bin/python3 -IB <目录>/release.py restore。核对旧网关、执行器、CLI、选择器和 HK 控制面，停用候选探测套接字。保留原重试及核验凭据。若已发生后续发布，应先核对新版本对应的回滚点。"
+  },
+  "retention": "继续保留维护分支和发布标签，供正在运行的多租户服务定位源码与回滚。待后续发布替换对应组件、核对引用及回滚需求后再评估归档。"
+}
