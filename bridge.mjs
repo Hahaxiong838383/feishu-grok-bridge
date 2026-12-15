@@ -1108,6 +1108,13 @@ async function startApp(cred, ctx, shared) {
       const messageId = attempt.messageId || attempt.delivery?.messageId || ''
       return { pending: false, result: deliveryResult || messageId, messageId }
     }
+    if (attempt.delivery?.status === 'blocked') {
+      const error = new Error(attempt.delivery.lastSafeError)
+      error.code = 'DELIVERY_BLOCKED'
+      error.cause = attempt.error
+      if (!throwPending) return { blocked: true, pending: false, error }
+      throw error
+    }
     if (!throwPending) return { pending: true, error: attempt.error }
     const pendingError = new Error('任务回执进入可靠补发队列')
     pendingError.code = 'DELIVERY_PENDING'
@@ -1259,6 +1266,9 @@ async function startApp(cred, ctx, shared) {
                 }, 'chat_id', delivery.requestUuid),
               })
             } catch (error) {
+              if (error?.code === 'DELIVERY_BLOCKED') {
+                return { ok: false, code: error.code, message: error.message }
+              }
               if (error?.code !== 'DELIVERY_PENDING') throw error
             }
             if (replayRecord.requestId) {
@@ -1410,6 +1420,11 @@ async function startApp(cred, ctx, shared) {
         await followUpQueue.ack(deliveryScope, record.requestId, 'completed')
         results.push({ requestId: record.requestId, ok: true })
       } catch (err) {
+        if (err?.code === 'DELIVERY_BLOCKED') {
+          await followUpQueue.ack(deliveryScope, record.requestId, 'delivery_blocked')
+          results.push({ requestId: record.requestId, ok: false, deliveryBlocked: true })
+          continue
+        }
         if (err?.code === 'DELIVERY_PENDING') {
           await followUpQueue.ack(deliveryScope, record.requestId, 'delivery_pending')
           results.push({ requestId: record.requestId, ok: true, deliveryPending: true })
@@ -3219,7 +3234,7 @@ async function startApp(cred, ctx, shared) {
         ].filter(Boolean).join('；'),
       }
     } catch (error) {
-      if (error?.code === 'DELIVERY_PENDING') throw error
+      if (error?.code === 'DELIVERY_PENDING' || error?.code === 'DELIVERY_BLOCKED') throw error
       const incomplete = incompleteDelivery(error, { durationMs: Date.now() - started, background: true })
       if (incomplete) {
         const receipt = await deliverIncomplete(incomplete, {
@@ -4514,6 +4529,7 @@ async function startApp(cred, ctx, shared) {
                     })
                     log('auth retry delivered', `uid=${ctx.uid}`, reason, `message_id=${retryDelivery.messageId || '(missing)'}`)
                   } catch (retryErr) {
+                    if (retryErr?.code === 'DELIVERY_BLOCKED') return
                     if (retryErr?.code === 'DELIVERY_PENDING') {
                       log('auth retry result pending delivery', `uid=${ctx.uid}`, reason)
                       return
@@ -5074,6 +5090,13 @@ async function startApp(cred, ctx, shared) {
                   mainRunSettled = true
                   mainRunPartial = String(err?.partialOutput || '').trim()
                   const msg = String(err.message || err).slice(0, 800)
+                  if (err?.code === 'DELIVERY_BLOCKED') {
+                    followUpOutcome = 'delivery_blocked'
+                    health.lastError = err.message
+                    health.lastErrorAt = Date.now()
+                    for (const id of ids) await dedupe.commit(id)
+                    return
+                  }
                   if (err?.code === 'DELIVERY_PENDING') {
                     followUpOutcome = 'delivery_pending'
                     health.lastError = 'result delivery pending retry'
@@ -5110,7 +5133,7 @@ async function startApp(cred, ctx, shared) {
                         taskJournal, receiveId: taskChatId, streamCard, streaming, backgroundHandle: bgHandle,
                         title: bt(taskBadge, incomplete.card.title + (bgHandle ? ` · 后台 #${bgHandle}` : '')),
                       })
-                      if (!receipt.pending) streaming = false
+                      if (!receipt.pending && !receipt.blocked) streaming = false
                       followUpOutcome = incomplete.status
                     } catch (deliveryError) {
                       log('incomplete receipt enqueue failed', `task=${taskJournal.taskId}`, deliveryError?.code || 'unknown')
@@ -5242,6 +5265,11 @@ async function startApp(cred, ctx, shared) {
                         ),
                     }),
                   })
+                  if (durableFailure.blocked) {
+                    followUpOutcome = 'delivery_blocked'
+                    for (const id of ids) await dedupe.commit(id)
+                    return
+                  }
                   if (!durableFailure.pending) streaming = durableFailure.result.streaming
                   if (!stopped) {
                     await maybeSendPermissionCard(client, taskChatId, err, {
