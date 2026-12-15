@@ -7,8 +7,10 @@ import { spawnSync } from 'node:child_process'
 
 const worker = new URL('./fixtures/durable-chaos-worker.mjs', import.meta.url)
 
-function run(root, phase, expectedStatus = 0) {
-  const result = spawnSync(process.execPath, [worker.pathname, phase, root], {
+// Keep real process crashes, but advance the outbox clock explicitly. Process
+// startup itself can exceed the 500 ms retry interval on a loaded machine.
+function run(root, phase, expectedStatus = 0, clockMs = 0) {
+  const result = spawnSync(process.execPath, [worker.pathname, phase, root, String(clockMs)], {
     encoding: 'utf8',
     env: { ...process.env, NODE_NO_WARNINGS: '1' },
   })
@@ -34,20 +36,18 @@ test('真实进程退出点覆盖 enqueue、send/ACK、ACK/terminal、429 与副
   run(root, 'reconcile-terminal')
 
   run(root, 'rate-limit')
-  run(root, 'replay-rate-limit')
+  run(root, 'replay-rate-limit', 0, 499)
   const beforeRetry = JSON.parse(run(root, 'inspect'))
   assert.equal(delivery(beforeRetry, 'delivery-rate-limit').status, 'retrying')
   assert.equal(beforeRetry.recipient.requests, 4, '退避未到期不得提前重发')
-  await new Promise((resolve) => setTimeout(resolve, 550))
-  run(root, 'replay-rate-limit')
+  run(root, 'replay-rate-limit', 0, 500)
 
   run(root, 'network-fail')
-  run(root, 'replay-network')
+  run(root, 'replay-network', 0, 499)
   const beforeNetworkRetry = JSON.parse(run(root, 'inspect'))
   assert.equal(delivery(beforeNetworkRetry, 'delivery-network').status, 'retrying')
   assert.equal(beforeNetworkRetry.recipient.requests, 5, '断网退避未到期不得提前重发')
-  await new Promise((resolve) => setTimeout(resolve, 550))
-  run(root, 'replay-network')
+  run(root, 'replay-network', 0, 500)
 
   run(root, 'rpc-side-effect-crash', 75)
   run(root, 'rpc-retry')

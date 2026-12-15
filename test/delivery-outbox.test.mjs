@@ -156,7 +156,7 @@ test('恢复发送成功后触发 onAck，health 聚合不暴露 scope', async (
   )
   assert.equal(results[0].ok, true)
   assert.deepEqual(acks, ['message-ack'])
-  assert.deepEqual(outbox.snapshot(), { pending: 0, retrying: 0, oldestAgeMs: 0 })
+  assert.deepEqual(outbox.snapshot(), { pending: 0, retrying: 0, blocked: 0, oldestAgeMs: 0 })
 
   await outbox.enqueue('other-scope', record({ deliveryId: 'delivery-3', taskId: 'task-3' }))
   clock = 6_000
@@ -189,4 +189,55 @@ test('首次发送与周期 replay 并发时共用同一 inflight，只发送一
   assert.equal(replayResult[0].ok, true)
   assert.equal(sends, 1)
   assert.deepEqual(await outbox.pending('scope'), [])
+})
+
+test('230013 保留未送达原因和原内容，重启不再投递，同一用户的其他回执不受影响', async t => {
+  const root = await tempRoot()
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const first = createDeliveryOutbox({ root })
+  const d = await first.enqueue('scope', record())
+  const err = Object.assign(new Error('private user data'), {
+    cause: { response: { status: 400, data: { code: '230013' } } },
+  })
+  let calls = 0
+  let acks = 0
+  const send = async () => { calls++; throw err }
+  const res = await first.attempt('scope', d.deliveryId, send, { onAck: () => { acks++ } })
+  assert.equal(res.ok, false)
+  assert.equal(res.delivery.status, 'blocked')
+  assert.equal(res.delivery.messageId, null)
+  assert.match(res.delivery.lastSafeError, /230013/)
+  assert.equal(acks, 0)
+  const text = await fs.readFile(first.fileOf('scope'), 'utf8')
+  assert.doesNotMatch(text, /private user data|delivery_acked|delivery_retry_scheduled/)
+  assert.equal(JSON.parse(text.trim().split('\n').at(-1)).type, 'delivery_cancelled')
+  const next = createDeliveryOutbox({ root })
+  await next.prime()
+  assert.deepEqual(next.snapshot(), { pending: 0, retrying: 0, blocked: 1, oldestAgeMs: 0 })
+  assert.deepEqual(await next.replay('scope', send), [])
+  assert.equal((await next.attempt('scope', d.deliveryId, send)).skipped, 'blocked')
+  assert.equal((await next.enqueue('scope', record())).status, 'blocked')
+  assert.equal((await next.list('scope'))[0].payload.body, '结果正文')
+  assert.equal(calls, 1)
+  const other = await next.enqueue('scope', record({ deliveryId: 'next', taskId: 'task-2' }))
+  assert.ok((await next.attempt('scope', other.deliveryId, async () => 'message-2')).ok)
+  await next.enqueue('other-scope', record())
+  assert.equal((await next.pending('other-scope')).length, 1)
+})
+
+test('没有明确收件人错误码的失败继续重试，包括 400、限流、服务故障和网络异常', async t => {
+  const root = await tempRoot()
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  let now = 1000
+  const o = createDeliveryOutbox({ root, now: () => now })
+  const errs = [new Error('230013'), {response:{status:400}}, {response:{status:429,data:{code:99991400}}},
+    {response:{status:503}}, {code:'ETIMEDOUT'}, {response:{status:400,data:{code:230099}}}]
+  for (const [i,err] of errs.entries()) {
+    const scope = 'scope-' + i
+    const d = await o.enqueue(scope, record())
+    const r = await o.attempt(scope, d.deliveryId, async () => { throw err })
+    assert.equal(r.delivery.status, 'retrying')
+    now = r.delivery.nextAttemptAt
+    assert.ok((await o.replay(scope, async () => 'om_retry'))[0].ok)
+  }
 })

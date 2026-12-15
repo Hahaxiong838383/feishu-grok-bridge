@@ -141,3 +141,30 @@ test('recoverTerminalEvents 幂等补齐 delivery_acked 与 task_completed，不
   assert.equal(events.filter((item) => item.type === 'delivery_acked').length, 1)
   assert.equal(events.filter((item) => item.type === 'task_completed').length, 1)
 })
+
+test('明确拒收的回执无须重算或重投，不能补记为已送达', () => {
+  const plan = buildRecoveryPlan({
+    taskEvents: [event(1, 't1', 'task_accepted'), event(2, 't2', 'task_accepted')],
+    appliedFollowUps: [{taskId:'t1', requestId:'r1'}],
+    deliveries: [{status:'blocked', taskId:'t1', deliveryId:'d1', terminalEvent:{type:'task_completed'}}],
+  })
+  assert.deepEqual(plan.actions.map(a => [a.type,a.taskId]), [['orphaned_compute','t2']])
+  assert.equal(plan.summary.terminalTasks, 0)
+})
+
+test('拒收状态写盘后进程退出，启动恢复只结清对应跟进任务，不再次生成结果', async () => {
+  const { recoverIncompleteFollowUps } = await import('../lib/recovery-planner.mjs')
+  const acks = []
+  await recoverIncompleteFollowUps({
+    scope:'owner',
+    followUpQueue:{
+      inspect:async () => ({appliedRecords:[{taskId:'t1',requestId:'r1'}]}),
+      pending:async () => [{taskId:'other',requestId:'r2'}],
+      ack:async (...args) => acks.push(args),
+    },
+    runnerRpc:{incompleteByTask:async () => new Map()},
+    deliveryOutbox:{list:async () => [{taskId:'t1',status:'blocked',terminalEvent:{type:'task_completed'}}]},
+    deliver:async () => assert.fail('unexpected redelivery'),
+  })
+  assert.deepEqual(acks, [['owner','r1','delivery_blocked']])
+})
