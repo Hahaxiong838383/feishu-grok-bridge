@@ -16,6 +16,7 @@ import { LARK_PERMISSION_REQUIRED } from './lib/tenant-lark-permission.mjs'
  */
 import { buildHelpCard } from './lib/help-card.mjs'
 import { clickToolReview, sendToolReview, isToolReviewCommand } from './lib/antigravity-review-card.mjs'
+import { createSeatModeCommand } from './lib/antigravity-mode.mjs'
 import { clickScopeCard, raymanCardIdentity, scopeCardCommand, sendScopeCard } from './lib/antigravity-scope-card.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
@@ -694,6 +695,7 @@ async function startApp(cred, ctx, shared) {
   } = shared
   const arrivals = createArrivalBatches({delayMs:debounceMs, maxBatch:Math.max(1, Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH) || 8)})
   const { sendText, sendCard, updateCard, sendActionCard, sendRawCard, sendReply, sendJsonFile } = sender
+  const seatModeCommand = createSeatModeCommand({ctx,cred,call:controlClient?.antigravityEngine})
   const reserveForwarded = createForwardedMediaIntake({
     list: async (chat, start, end) => {
       const result = await client.im.message.list({params:{container_id_type:'chat',container_id:chat,
@@ -3704,6 +3706,12 @@ async function startApp(cred, ctx, shared) {
             .catch(() => {})
         }
 
+        const modeReply = await seatModeCommand({message, actor:senderOpenId, senderType})
+        if (modeReply) {
+          await dedupe.commit(messageId)
+          await sendText(client,chatId,modeReply)
+          return 'ok'
+        }
         if (arrival) {
           try {
             const forwarded = await reserveForwarded(chatId,senderOpenId,message)
