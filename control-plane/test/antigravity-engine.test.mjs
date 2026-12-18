@@ -55,6 +55,23 @@ test('默认只影响已验证的本人助手，网页和私聊双向同步，Tu
   assert.equal((await web({appId:'cli_replaced'})).body.mode,'accept-edits')
 })
 
+test('两个已验证租户共享 Turbo 规则，各自的网页、私聊和任务只读写本人的选择',async t=>{
+  const {chat,web,config}=await fixture(t)
+  const other={...user,uid:'u-second',appId:'cli_second',openId:'ou_second'}
+  config.lookup=id=>[user,other].find(u=>u.uid===id)
+  const second={uid:other.uid,appId:other.appId,actor:other.openId}
+  const on={op:'mode',mode:'turbo',confirmTurbo:true}
+  assert.equal((await chat({...second,...on})).body.mode,'turbo')
+  assert.equal((await web({appId:other.appId},other.uid)).body.mode,'turbo')
+  assert.equal((await chat()).body.mode,'accept-edits')
+  assert.equal((await web({...on,appId:other.appId})).code,403)
+  assert.equal((await chat({...second,actor})).code,403)
+  assert.equal((await web(on)).body.mode,'turbo')
+  assert.equal((await web({appId:other.appId,op:'mode',mode:'default'},other.uid)).body.mode,'default')
+  assert.equal((await chat(second)).body.mode,'default')
+  assert.equal((await chat()).body.mode,'turbo')
+})
+
 test('跨用户、非活跃助手、错 Bot、错站点、未通过执行验证和错操作人均不能读写',async t => {
   const {chat,web,report,config} = await fixture(t)
   for (const body of [{actor:'ou_else'},{actor:''},{uid:'else'},{appId:'cli_else'}]) {
@@ -135,6 +152,10 @@ test('引擎页面仅对已核验的执行席位提供双端模式与更新功�
     const hidden = dashboardPage(user,{...extras,...patch})
     assert.doesNotMatch(hidden,/id="agy-engine"|\/api\/antigravity\/engine/)
   }
+  const standalone=dashboardPage({...user,uid:'u-second'}, {agyVerifySeat:false,agyExecutionReady:true})
+  assert.match(standalone,/id="agy-mode"/)
+  assert.ok(standalone.includes('/api/antigravity/engine'))
+  assert.doesNotMatch(standalone,/id="agy-seat-frame"|agy-seat-01\.[^'"]+\/cli-/)
   const html = dashboardPage(user,extras)
   for (const id of ['agy-engine','agy-mode','agy-save-mode','agy-update']) assert.ok(html.includes('id="'+id+'"'))
   assert.match(html,/\/mode accept-edits/)
@@ -192,7 +213,9 @@ test('隔离控制面 HTTP 核对登录、跨站请求、服务令牌，以及�
   }
   const dir=await mkdtemp(path.join(tmpdir(),'h-agy-http-'))
   t.after(()=>rm(dir,{recursive:true,force:true}))
-  await writeFile(path.join(dir,'users.json'),JSON.stringify({users:{[uid]:user}}))
+  const second={...user,uid:'u-another',appId:'cli_another',openId:'ou_different'}
+  const users={[uid]:user,[second.uid]:second}
+  await writeFile(path.join(dir,'users.json'),JSON.stringify({users}))
   // Stub only machine-bound attestation and QR generation. Exercise the real
   // session, user store, seat registration, bearer auth and HTTP routes.
   const hook=path.join(dir,'resolve.mjs'), loader=path.join(dir,'loader.mjs')
@@ -215,7 +238,7 @@ test('隔离控制面 HTTP 核对登录、跨站请求、服务令牌，以及�
   const child=spawn(process.execPath,['--import',loader,fileURLToPath(new URL('../server.mjs',import.meta.url))],{
     cwd:dir,stdio:'ignore',env:{HOME:dir,PATH:path.dirname(process.execPath),HOST:'127.0.0.1',PORT:String(port),
       BASE_URL:origin,DATA_DIR:dir,VAULT_KEY_FILE:path.join(dir,'vault'),SERVICE_TOKEN:service,ADMIN_PASSWORD:secret(),
-      SESSION_SECRET:session,H_AGY_SEAT01_VERIFY:'1',H_AGY_LOGIN_SEATS:JSON.stringify([{owner:'agent:'+uid,seat:uid,site:'dev198',appId}])},
+      SESSION_SECRET:session,H_AGY_SEAT01_VERIFY:'1',H_AGY_LOGIN_SEATS:JSON.stringify(Object.values(users).map(u=>({owner:'agent:'+u.uid,seat:u.uid,site:'dev198',appId:u.appId})))},
   })
   try {
     let ready=false
@@ -241,6 +264,13 @@ test('隔离控制面 HTTP 核对登录、跨站请求、服务令牌，以及�
     assert.equal((await post(internal,auth,{...query,op:'mode',mode:'plan'})).status,200)
     assert.equal((await (await post(api,web,get)).json()).mode,'plan')
     assert.equal((await post(api,web,{appId,op:'mode',mode:'default'})).status,200)
+    assert.equal((await (await post(internal,auth,query)).json()).mode,'default')
+    const otherWeb={...web,Cookie:createSessions({secret:session,baseUrl:origin}).issueCookie(second.uid).split(';')[0]}
+    const enable={appId:second.appId,op:'mode',mode:'turbo',confirmTurbo:true}
+    assert.equal((await post(api,web,enable)).status,403)
+    assert.equal((await post(api,otherWeb,enable)).status,200)
+    const otherQuery={op:'get',uid:second.uid,appId:second.appId,actor:second.openId}
+    assert.equal((await (await post(internal,auth,otherQuery)).json()).mode,'turbo')
     assert.equal((await (await post(internal,auth,query)).json()).mode,'default')
     const report={uid,appId,current:'1.5.22',latest:'1.5.31',status:'idle',checkedAt:new Date().toISOString()}
     assert.equal((await post(updates,auth,report)).status,200)

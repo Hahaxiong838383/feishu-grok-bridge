@@ -1,0 +1,160 @@
+{
+  "outcome": "accepted",
+  "observed": {
+    "components": {
+      "gateway": {
+        "commit": "7c015bbc2cb1e245bac7c8478d8254cbfacf6e7d",
+        "manifestSha256": "f73b8eb2d14b57d78fcd239009a192bd2717963312ac524fd7961e05a996aa0d",
+        "fileCount": 404,
+        "sourceRef": "refs/tags/release/dev198-turbo-all-gateway-20261218",
+        "prior": "7c8ef0b0cb84d6edddedc708b4825617ce7d887c",
+        "delta": [
+          "lib/antigravity-mode.mjs",
+          "lib/antigravity-seat-paths.mjs",
+          "lib/antigravity-scope-card.mjs",
+          "bridge.mjs",
+          "lib/antigravity-review-card.mjs"
+        ],
+        "maintainerBranch": "codex/h-portal-tenant-release"
+      },
+      "worker": {
+        "commit": "31dab3e9b41f9df83f90eb7bbbdfe614b40ba2bd",
+        "manifestSha256": "9cb0dbb010cdfb385bd41bbc318dc8d669abd6dbdb1ea879f07931c58ef32c2d",
+        "fileCount": 401,
+        "sourceRef": "refs/tags/release/dev198-turbo-all-worker-20261218",
+        "prior": "e1da6db25a1074bdb83e607a9cad17f1638fa343",
+        "delta": [
+          "lib/antigravity-mode.mjs",
+          "lib/antigravity-seat-paths.mjs",
+          "lib/antigravity-scope-card.mjs",
+          "bridge.mjs",
+          "lib/antigravity-acp.mjs",
+          "lib/antigravity-runner.mjs",
+          "lib/antigravity-delivery.mjs",
+          "control-plane/lib/antigravity-execution.mjs",
+          "ops/antigravity/seat-runtime/personal_documents.py"
+        ],
+        "maintainerBranch": "codex/h-portal-tenant-release"
+      },
+      "control": {
+        "commit": "1a60fbcb854fe10d7570bc496d590b4d9f4c57ff",
+        "prior": "27e1e617dc6d732e54ee3d2c7f19194b78e37b49",
+        "sourceRef": "refs/heads/codex/h-portal-tenant-release",
+        "maintainerBranch": "codex/h-portal-tenant-release",
+        "fileCount": 59,
+        "fileSetHash": "06b07eaa05f9ad07718f82a5e7d84bf99a4ad508f2e14095a469aa12df3459af",
+        "manifestSha256": "b2a559af129ddff94a501d5bb0ca88ba4691dd9938cb181ae56ab693e89c90f5",
+        "delta": [
+          "server.mjs",
+          "lib/antigravity-engine.mjs",
+          "lib/antigravity-execution.mjs",
+          "lib/html.mjs"
+        ]
+      }
+    },
+    "inflight": 0,
+    "connected": 14,
+    "total": 14,
+    "quiet": 127,
+    "queue": {
+      "pending": 0,
+      "retrying": 0,
+      "blocked": 8
+    },
+    "pendingApprovals": 0,
+    "time": "2026-12-18T20:50:39+0800"
+  },
+  "maintenanceCommit": "1a60fbcb854fe10d7570bc496d590b4d9f4c57ff",
+  "cli": "e7d3e36a732ab4feca4021f6443ed154999314ae6674a250c7fee2c8acb05aec",
+  "activeEngines": {
+    "grok": 13,
+    "antigravity": 1
+  },
+  "audit": {
+    "web": {
+      "webCode": 200,
+      "internalCode": 200,
+      "ready": true,
+      "mode": "turbo",
+      "current": "1.5.31",
+      "otherBlocked": true,
+      "stale": false,
+      "turboInfo": true,
+      "wrongActor": 403,
+      "commit": "1a60fbcb854fe10d7570bc496d590b4d9f4c57ff"
+    },
+    "replay": {
+      "mode": "turbo",
+      "workflow": 1,
+      "simulated": 2,
+      "requests": 0,
+      "replayed": 3,
+      "externalWrites": 0
+    },
+    "postRelease": {
+      "native": {
+        "kind": "native",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 1,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true,
+          true
+        ],
+        "businessCalls": 0,
+        "requests": []
+      },
+      "flat": {
+        "kind": "flat",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 0,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true
+        ],
+        "businessCalls": 1,
+        "requests": []
+      },
+      "artifacts": {
+        "seatProof": true,
+        "foreignRejected": true,
+        "artifact": true,
+        "separateFiles": true,
+        "currentGate": "31dab3e9b41f9df83f90eb7bbbdfe614b40ba2bd"
+      }
+    },
+    "privateHandlerVerified": true,
+    "gatewayPolicyVerified": true,
+    "linux": {
+      "gateway": {
+        "passed": 11,
+        "sha256": "936e840ae706f4ce374cf9c66c2f4904ed533ce3e5b0634d020710db65643141"
+      },
+      "worker": {
+        "passed": 11,
+        "sha256": "560f927745b64d79565196eab5ca485b9f9e086b853f542645d9c128adcff99b"
+      },
+      "review": {
+        "passed": 8,
+        "sha256": "8e9234ddb7ddc19b4f3d5f0cf0ca9041c19dbb783bb2caa13357349d6860ca0c"
+      }
+    },
+    "approvalScopesUnchanged": true,
+    "continuousIdleSeconds": {
+      "gateway": 61,
+      "worker": 61
+    }
+  },
+  "rollback": {
+    "dev198": "/var/backups/h-dev198-turbo-w0x8b03m",
+    "programSha256": "13745364c06787ebf56b90f0060250d993903eb0bb7731bfa1b3e43fb68243bb",
+    "control": "/srv/h-control-backups/h-agy-control-1a60fbcb854f-wbck26se",
+    "controlProgramSha256": "6059f28067059ba66e912dc5dd2defcf1e23421d05a3f1de6d460550117fd77e"
+  }
+}

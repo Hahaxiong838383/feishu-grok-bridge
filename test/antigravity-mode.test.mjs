@@ -5,8 +5,10 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { seatPaths } from '../lib/antigravity-seat-paths.mjs'
 import { runSeatTurn } from '../lib/antigravity-acp.mjs'
-import { createSeatModeCommand, readSeatMode } from '../lib/antigravity-mode.mjs'
+import { createSeatModeCommand, readSeatMode, seatActionReview } from '../lib/antigravity-mode.mjs'
+import { runLarkBusiness } from '../lib/tenant-lark-business.mjs'
 import { createControlClient } from '../lib/control-client.mjs'
 
 const ctx={kind:'user', uid:'rayman.chen', engine:'antigravity', executionSite:'dev198'}
@@ -40,7 +42,7 @@ test('飞书仅接受席位本人独立的纯文本私聊，不解析引用、�
   assert.equal(await command({...msg,senderType:'app'}),null)
   assert.equal(await command(input('请帮我 /mode default')),null)
   assert.equal(await command(input('/mode default\n继续工作')),null)
-  for(const patch of [{uid:'other'},{engine:'grok'},{executionSite:'mini'},{kind:'owner'}]){
+  for(const patch of [{uid:''},{engine:'grok'},{executionSite:'mini'},{kind:'owner'}]){
     assert.equal(await createSeatModeCommand({ctx:{...ctx,...patch},cred})(msg),null)
   }
   assert.deepEqual(requests,[])
@@ -66,6 +68,7 @@ test('Turbo 必须经同一私聊第二条消息限时确认，重复确认、�
   const ask=async msg=>{
     const reply=await command(msg)
     assert.match(reply,/删除文件/)
+    assert.match(reply,/高风险.*不再逐项确认/)
     return reply.match(/「(执行模式 确认 Turbo [a-f0-9]+)」/)[1]
   }
   const request=input('/mode turbo')
@@ -174,39 +177,46 @@ test('ACP 每轮核对已选择模式，恢复旧会话也必须显式设置；�
   assert.equal(schedule.decision.optionId,'no')
 })
 
-test('Turbo 仅在对应 ACP 会话内逐次批准原生工具，不能放行陌生会话、长期权限、H 业务和附件',async t=>{
-  for(const tool of ['run_command','view_file','write_to_file','write_file']){
-    const s=await acp(t,{mode:'turbo',tool})
+test('Turbo 自动批准本轮的工作流、MCP、附件及未知工具，恢复会话也不弹卡',async t=>{
+  for(const spec of [
+    {tool:'run_workflow',kind:'other',rawInput:{Description:'fixture',ScriptPath:'test'}},
+    {tool:'mcp_h-private-file_deliver_private_file'}, {tool:'call_mcp_tool',kind:'execute',
+      rawInput:{ServerName:'h-private-file',ToolName:'lark_business'}},
+    {tool:'unknown'}, {tool:'run_command'}, {tool:'view_file'}, {tool:'write_to_file'},
+  ]){
+    const s=await acp(t,{mode:'turbo',resume:true,...spec})
     assert.deepEqual(s.changes,[['model',model],['mode','accept-edits']])
-    assert.equal(s.reviews,0)
-    assert.equal(s.decision.optionId,'yes')
-  }
-  for(const tool of ['mcp_h-private-file_deliver_private_file','call_mcp_tool','lark_business','unknown']){
-    const s=await acp(t,{mode:'turbo',tool})
-    assert.equal(s.reviews,1)
-    assert.equal(s.decision.optionId,'no')
-  }
-  assert.equal((await acp(t,{mode:'turbo',foreign:true})).decision.optionId,'no')
-  assert.equal((await acp(t,{mode:'turbo',noOnce:true})).decision.optionId,'no')
-})
-
-test('Turbo 按当前会话的原生操作类别自动响应，工具名称变化不再逐个弹窗',async t=>{
-  for(const kind of ['read','search','edit','move','delete','execute','fetch']){
-    const s=await acp(t,{mode:'turbo',kind,tool:'new_workspace_operation',resume:true})
     assert.equal(s.reviews,0)
     assert.equal(s.decision.optionId,'yes')
     assert.deepEqual(s.meta.permissions,{automatic:1,requested:0,declined:0})
   }
-  for(const spec of [
-    {tool:'mcp_remote_read'}, {tool:'call_mcp_tool'}, {tool:'lark_business'},
-    {tool:'view_file',rawInput:{ServerName:'external',ToolName:'view_file'}},
-    {tool:'unknown',kind:'other'}, {tool:'modify_policy',kind:'switch_mode'},
-  ]){
-    const s=await acp(t,{mode:'turbo',kind:'execute',...spec})
-    assert.equal(s.reviews,1)
-    assert.equal(s.decision.optionId,'no')
-    assert.equal(s.meta.permissions.automatic,0)
+})
+
+test('飞书高风险协作操作仅在 Turbo 免卡，撤销、终止和写入去重仍有效',async t=>{
+  const directory=await mkdtemp(path.join(os.tmpdir(),'agy-review-'))
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  const task=new AbortController()
+  let cards=0,writes=0,revoked=false
+  const run=mode=>{
+    const review=seatActionReview(mode,async()=>{cards++;return false})
+    return runLarkBusiness({directory,origin:['tenant','dm','message'],request:{mode:'run',command:['drive','+member-add']},
+      plan:async args=>args.includes('--help')?'Risk: high-risk-write':JSON.stringify({ok:true,identity:'user',dry_run:true,
+        data:{api:[{method:'POST',url:'/open-apis/drive/v1/permissions/Fake/members',body:{member_id:'fixture'}}]}}),
+      check:async()=>{if(revoked)throw Error('revoked')},
+      confirm:()=>review({options:[{kind:'allow_once'}]},task.signal),
+      cli:async()=>{writes++;return {ok:true}}})
   }
+  for(const mode of ['default','plan','accept-edits']) assert.equal((await run(mode)).verified,false)
+  assert.equal(writes,0)
+  revoked=true
+  await assert.rejects(run('turbo'),/revoked/)
+  revoked=false
+  assert.equal((await run('turbo')).verified,true)
+  assert.equal((await run('turbo')).verified,true)
+  assert.equal(writes,1)
+  task.abort()
+  assert.equal(await seatActionReview('turbo',()=>true)({options:[{kind:'allow_once'}]},task.signal),false)
+  assert.equal(cards,3)
 })
 
 test('缺少可用的单次授权或允许与长期授权共用编号时，不发无效卡',async t=>{
@@ -228,4 +238,28 @@ test('并行任务按各自模式处理，Turbo 结束后恢复同一助手仍�
     assert.equal(back.reviews,1)
     assert.equal(back.decision.optionId,'no')
   }
+})
+
+test('另一个租户可用本人私聊切换 Turbo，确认码按 Bot 隔离',async()=>{
+  const other={...ctx,uid:'u-second'}
+  const bot={appId:'cli_second',openId:'ou_second'}
+  const requests=[]
+  const command=createSeatModeCommand({ctx:other,cred:bot,call:async body=>{
+    requests.push(body)
+    return {ok:true,mode:body.mode}
+  }})
+  const send=text=>command({...input(text),actor:bot.openId})
+  const confirm=(await send('/mode turbo')).match(/「(执行模式 确认 Turbo [a-f0-9]+)」/)[1]
+  assert.match(await fixture().command(input(confirm)),/无效/)
+  assert.equal(await command(input(confirm)),null)
+  assert.match(await send(confirm),/已开启 Turbo/)
+  assert.deepEqual(requests,[{uid:other.uid,appId:bot.appId,actor:bot.openId,op:'mode',mode:'turbo',confirmTurbo:true}])
+})
+
+test('独立席位的执行、审批和附件目录互不复用，已部署路径保持兼容',()=>{
+  const first=seatPaths(ctx.uid),other=seatPaths('u-second')
+  assert.equal(first.socket,'/run/h-agy-rayman-exec/cli.sock')
+  for(const key of Object.keys(first))assert.notEqual(first[key],other[key])
+  assert.ok(Buffer.byteLength(other.files+'/'+randomUUID())<108)
+  assert.throws(()=>seatPaths('../rayman.chen'))
 })

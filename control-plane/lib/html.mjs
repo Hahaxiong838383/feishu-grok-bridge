@@ -4353,7 +4353,7 @@ const AGY_ENGINE_SCRIPT = `
     'default':'编辑工作区文件或执行命令前按权限规则确认。',
     'accept-edits':'允许自动编辑工作区文件。执行命令仍按权限规则确认。',
     'plan':'先分析需求并拟定计划，适合在改动前核对方案。',
-    'turbo':'自动批准原生工具调用，可能修改或删除工作区文件、执行命令。H 平台隔离和高风险业务审批仍然生效。'
+    'turbo':'Turbo 自动允许工具、工作流和已授权的飞书操作，包括添加协作者等高风险操作，不再逐项确认。可能执行命令、修改或删除文件。'
   }
   let view = null, busy = false, dirty = false
   function controls() {
@@ -4463,6 +4463,8 @@ export function dashboardPage(user, extras = {}) {
   // H-P3.3：本部门负责人可发布到公司部门层（服务端 canWriteLayer 复核）
   const isLeader = Boolean(user.org) && (user.role === 'leader' || user.role === 'admin')
   const engine = sanitizeEngine(user.engine)
+  // A verified runner may have no native console on the seat-01 domain.
+  const standaloneMode = extras.agyExecutionReady && extras.agyVerifySeat === false && !extras.agyCatalog && engine==='antigravity'
   // Phase A · 同一个人的多个助手（server 按 personId 给的，≥2 才渲染切换器；
   // 单助手 / 身份未齐的用户看到的页面与从前逐字节一致）。切换真正的授权判定
   // 在服务端 /api/agent-switch（samePerson 门），这里只是入口。
@@ -4703,7 +4705,8 @@ ${shellPane('overview', {
         ? `<label><input type="radio" name="engine" value="antigravity" ${engine==='antigravity'?'checked':''} onchange="setEngine('antigravity')"><span>Antigravity</span></label>`
         : '<label title="助手兼容验收进行中"><input type="radio" name="engine" value="antigravity" disabled><span>Antigravity · 待验收</span></label>') : ''}
     </div>
-    ${agyCatalog ? agyConsolePanel(agyCatalog,user.antigravityModelPreference || '',extras.agyExecutionReady,engine==='antigravity',user.appId) : ''}
+    ${agyCatalog ? agyConsolePanel(agyCatalog,user.antigravityModelPreference || '',extras.agyExecutionReady,engine==='antigravity',user.appId)
+      : standaloneMode ? agyEnginePanel(user.appId) : ''}
     ${(() => {
       // v1.62.0 · grok 线路一键切换（订阅 ⇄ 自定义接口）。只在**两份配置都在**
       // 时渲染——只有一份时没得切，入口噪音比没有入口更糟。切换只改指针，
@@ -5041,7 +5044,7 @@ window.addEventListener('message', async event => {
     if (status) status.textContent = '席位查询结果可在下方查看，总览同步未完成。'
   }
 })
-${agyCatalog && extras.agyExecutionReady ? AGY_ENGINE_SCRIPT : ''}
+${standaloneMode || (agyCatalog && extras.agyExecutionReady) ? AGY_ENGINE_SCRIPT : ''}
 async function saveAgyPreference(button) {
   const feedback = document.getElementById('agy-pref-status')
   const select = document.getElementById('agy-pref')
