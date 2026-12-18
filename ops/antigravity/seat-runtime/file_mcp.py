@@ -125,6 +125,20 @@ def read_xlsx(path, args):
     return read(request)
 
 
+def business_arguments(args):
+    # Preserve canonical strings and normalize the two ACP object forms.
+    # Never merge an outer payload with a nested request or discard extra fields.
+    value = args.get('request') if args.keys() == {'request'} else args
+    if isinstance(value, str):
+        return args
+    if not (isinstance(value, dict) and {'mode', 'command'} <= value.keys() <= {'mode', 'command', 'options'}
+            and value['mode'] in ('help', 'preview', 'run')
+            and isinstance(value['command'], list) and all(isinstance(v, str) for v in value['command'])
+            and isinstance(value.get('options', {}), dict)):
+        raise ValueError('invalid business arguments')
+    return {'request':json.dumps(value, ensure_ascii=False, allow_nan=False)}
+
+
 def invoke(path, directory, req):
     rid = req.get('id')
     method = req.get('method')
@@ -137,6 +151,8 @@ def invoke(path, directory, req):
     elif method=='tools/call' and req.get('params',{}).get('name') in TOOLS:
         tool=req['params']['name']
         args=req['params'].get('arguments',{})
+        if tool == 'lark_business' and isinstance(args, dict):
+            args = business_arguments(args)
         required = set(TOOLS[tool][1])
         allowed = required | {'description'} if tool == 'book_my_room' else required
         if tool == 'read_linked_office':

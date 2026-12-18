@@ -62,6 +62,26 @@ class ApprovalTest(unittest.TestCase):
         ev=self.event('pwd');ev['toolCall']['name']='another-tool'
         self.assertFalse(scopes.granted(ev,self.all))
 
+    def test_lark_business_structured_call_requires_the_same_grant(self):
+        e = self.event('pwd')
+        wrapper = {'ServerName':'h-private-file', 'ToolName':'lark_business'}
+        e['toolCall'] = {'name':'call_mcp_tool', 'args':wrapper}
+        args = {'mode':'run', 'command':['wiki', '+node-list'], 'options':{'page-size':3}}
+        for payload in [args, {'mode':'help','command':['sheets']}, {'request':args},
+                        {'request':json.dumps(args)}]:
+            wrapper['Arguments'] = payload
+            self.assertTrue(scopes.granted(e, {'office-business'}))
+            self.assertFalse(scopes.granted(e, self.all - {'office-business'}))
+        for payload in [dict(args, actor='other'), dict(args, request='{}'),
+                        dict(args, mode='other'), dict(args, options=[]), dict(args, command='wiki'),
+                        {'request':dict(args, extra=1)}, {'mode':'run'}, None]:
+            wrapper['Arguments'] = payload
+            self.assertFalse(scopes.granted(e, self.all))
+        wrapper['Arguments'] = args
+        for change in [{'ServerName':'foreign'}, {'ToolName':'deliver_private_file'}, {'extra':1}]:
+            e['toolCall']['args'] = dict(wrapper, **change)
+            self.assertFalse(scopes.granted(e, self.all))
+
     def test_typed_scopes_and_revocation(self):
         for name,key,args in [
             ('lark_business','office-business',{'request':'{}'}),

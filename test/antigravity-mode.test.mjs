@@ -109,7 +109,7 @@ test('控制面逐任务认证和回读，不缓存 Turbo，失败或未知模�
 })
 
 const model='gemini-test'
-async function acp(t,{mode,tool='run_command',mismatch=false,foreign=false,resume=false,noOnce=false}) {
+async function acp(t,{mode,tool='run_command',kind,rawInput={},ambiguous=false,mismatch=false,foreign=false,resume=false,noOnce=false}) {
   const tmp=await mkdtemp(path.join(os.tmpdir(),'agy-mode-'))
   const socketPath=path.join(tmp,'s'), sid=randomUUID(), seen={prompts:0,changes:[],reviews:0}
   const config=value=>({configOptions:[
@@ -138,8 +138,8 @@ async function acp(t,{mode,tool='run_command',mismatch=false,foreign=false,resum
           send({id:99,method:'session/request_permission',params:{
             sessionId:foreign?randomUUID():sid,
             options:[{kind:'allow_always',optionId:'persist'},{kind:'reject_once',optionId:'no'},
-              ...noOnce?[]:[{kind:'allow_once',optionId:'yes'}]],
-            toolCall:{name:tool,toolCallId:'fixture',title:'fixture',rawInput:{}},
+              ...noOnce?[]:[{kind:'allow_once',optionId:ambiguous?'persist':'yes'}]],
+            toolCall:{name:tool,kind,toolCallId:'fixture',title:'fixture',rawInput},
           }})
         }else if(id===99){
           seen.decision=result.outcome
@@ -155,7 +155,7 @@ async function acp(t,{mode,tool='run_command',mismatch=false,foreign=false,resum
   const turn=runSeatTurn({socketPath,cwd:'/work',previousId:resume?sid:null,model,mode,servers:[],
     prompt:'fixture',timeoutMs:5000,review:async()=>{seen.reviews++;return false}})
   if(mismatch)await assert.rejects(turn,/执行模式回读不一致/)
-  else assert.equal((await turn).meta.mode,mode)
+  else {seen.meta=(await turn).meta;assert.equal(seen.meta.mode,mode)}
   return seen
 }
 
@@ -188,4 +188,44 @@ test('Turbo 仅在对应 ACP 会话内逐次批准原生工具，不能放行陌
   }
   assert.equal((await acp(t,{mode:'turbo',foreign:true})).decision.optionId,'no')
   assert.equal((await acp(t,{mode:'turbo',noOnce:true})).decision.optionId,'no')
+})
+
+test('Turbo 按当前会话的原生操作类别自动响应，工具名称变化不再逐个弹窗',async t=>{
+  for(const kind of ['read','search','edit','move','delete','execute','fetch']){
+    const s=await acp(t,{mode:'turbo',kind,tool:'new_workspace_operation',resume:true})
+    assert.equal(s.reviews,0)
+    assert.equal(s.decision.optionId,'yes')
+    assert.deepEqual(s.meta.permissions,{automatic:1,requested:0,declined:0})
+  }
+  for(const spec of [
+    {tool:'mcp_remote_read'}, {tool:'call_mcp_tool'}, {tool:'lark_business'},
+    {tool:'view_file',rawInput:{ServerName:'external',ToolName:'view_file'}},
+    {tool:'unknown',kind:'other'}, {tool:'modify_policy',kind:'switch_mode'},
+  ]){
+    const s=await acp(t,{mode:'turbo',kind:'execute',...spec})
+    assert.equal(s.reviews,1)
+    assert.equal(s.decision.optionId,'no')
+    assert.equal(s.meta.permissions.automatic,0)
+  }
+})
+
+test('缺少可用的单次授权或允许与长期授权共用编号时，不发无效卡',async t=>{
+  for(const extra of [{noOnce:true},{ambiguous:true},{foreign:true}]){
+    const s=await acp(t,{mode:'turbo',...extra})
+    assert.equal(s.reviews,0)
+    assert.equal(s.decision.optionId,'no')
+  }
+})
+
+test('并行任务按各自模式处理，Turbo 结束后恢复同一助手仍按新设置审批',async t=>{
+  const opts={kind:'execute',tool:'new_workspace_operation'}
+  const [auto,manual]=await Promise.all([acp(t,{...opts,mode:'turbo'}),acp(t,{...opts,mode:'default'})])
+  assert.equal(auto.decision.optionId,'yes')
+  assert.equal(manual.decision.optionId,'no')
+  assert.deepEqual(manual.meta.permissions,{automatic:0,requested:1,declined:1})
+  for(const mode of ['plan','accept-edits','default',undefined]){
+    const back=await acp(t,{...opts,mode,resume:true})
+    assert.equal(back.reviews,1)
+    assert.equal(back.decision.optionId,'no')
+  }
 })
