@@ -1,0 +1,127 @@
+{
+  "outcome": "accepted",
+  "observed": {
+    "components": {
+      "gateway": {
+        "commit": "7c015bbc2cb1e245bac7c8478d8254cbfacf6e7d",
+        "manifestSha256": "f73b8eb2d14b57d78fcd239009a192bd2717963312ac524fd7961e05a996aa0d",
+        "fileCount": 404,
+        "sourceRef": "refs/tags/release/dev198-turbo-all-gateway-20261218",
+        "restarted": false
+      },
+      "worker": {
+        "commit": "7434a9e2b4740a81958c07587eb63298c44b6858",
+        "manifestSha256": "1a57d90e8b111b424f3623a6196dfc65ffa225026799c50a0a16c2c337fe51af",
+        "fileCount": 401,
+        "sourceRef": "refs/tags/release/dev198-agy-timeout-worker-20261218",
+        "prior": "fe6e6caae42d7966c15db182c7b5bffe6ed8084d",
+        "delta": [
+          "lib/antigravity-acp.mjs",
+          "lib/antigravity-delivery.mjs",
+          "lib/antigravity-runner.mjs"
+        ],
+        "maintainerBranch": "codex/h-portal-tenant-release",
+        "changedSHA256": {
+          "lib/antigravity-acp.mjs": "26681fd98c2de58ba0c794d81294922163a0fb01ebcf95a2abe117c634777794",
+          "lib/antigravity-delivery.mjs": "25aee386626bdb16ce0abe1bdb08d36e02c1e0a5dd27ab2144d959245bf2143b",
+          "lib/antigravity-runner.mjs": "e0aaaae6a1dc6bd0dc635c6c05b25da4f0a9ac1f93822586fff02742963735f1"
+        }
+      }
+    },
+    "inflight": 0,
+    "connected": 14,
+    "total": 14,
+    "quiet": 3903,
+    "queue": {
+      "pending": 0,
+      "retrying": 0,
+      "blocked": 8
+    },
+    "pendingApprovals": 0,
+    "time": "2026-12-18T22:33:43+0800"
+  },
+  "maintenanceCommit": "bb57b90219b3b5e2c7ce516239a6dc9770eca8d9",
+  "cliSha256": "e7d3e36a732ab4feca4021f6443ed154999314ae6674a250c7fee2c8acb05aec",
+  "audit": {
+    "node": {
+      "tests": 1733,
+      "pass": 1733,
+      "fail": 0,
+      "skipped": 0
+    },
+    "postRelease": {
+      "native": {
+        "kind": "native",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 1,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true,
+          true
+        ],
+        "businessCalls": 0,
+        "requests": []
+      },
+      "flat": {
+        "kind": "flat",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 0,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true
+        ],
+        "businessCalls": 1,
+        "requests": []
+      }
+    },
+    "webAndPrivateVerified": true,
+    "linuxTests": {
+      "worker": {
+        "passed": 12,
+        "sha256": "c1a80ae7220e53879b100373e4adc28775d564e8e6ec685aac3e8e76a6d46c79"
+      },
+      "review": {
+        "passed": 8,
+        "sha256": "0b9d89e92d4fb4b4cacee9a605b71b9c36be5b76f3bfee55a46bdfd63b76fe7b"
+      },
+      "business": {
+        "passed": 9,
+        "sha256": "a13a185fe9e028935bfcda949c0b89545784e86ea24aa69606f663fdf05e57cd"
+      },
+      "budget": {
+        "passed": 3,
+        "sha256": "164ba74b00e0c157ad5f35f7af5d87a21d759a2f75d44b316844ce5ae29cd72a"
+      }
+    },
+    "approvalScopesUnchanged": true,
+    "continuousIdleSeconds": 61,
+    "linuxAcpTiming": {
+      "method": "线上产物使用独立模拟 ACP 套接字，初始 250 ms，最长 800 ms。依次验证空闲截止、工具完成后成功跨过原时限、持续完成也按上限截止。",
+      "elapsedMs": {
+        "idle": 252,
+        "active": 453,
+        "saturated": 801
+      }
+    },
+    "python": {
+      "tests": 4,
+      "pass": 4
+    },
+    "commands": [
+      "npm test",
+      "node --test test/antigravity-{budget,mode}.test.mjs"
+    ],
+    "exitCode": 0,
+    "limits": "仅 Antigravity 本人私聊按实际工具进展续时。保留原空闲时限，按剩余执行预算提示收尾，不承诺自动重放未确定的写请求。"
+  },
+  "rollback": {
+    "dev198": "/var/backups/h-dev198-agy-timeout-5wqicl_b",
+    "programSha256": "8c026afa443db1314575b0746977272d6c3ba5f007a34f58fddf03d90082d2a5"
+  }
+}

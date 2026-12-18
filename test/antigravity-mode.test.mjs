@@ -112,7 +112,7 @@ test('控制面逐任务认证和回读，不缓存 Turbo，失败或未知模�
 })
 
 const model='gemini-test'
-async function acp(t,{mode,tool='run_command',kind,rawInput={},ambiguous=false,mismatch=false,foreign=false,resume=false,noOnce=false}) {
+async function acp(t,{mode,tool='run_command',kind,rawInput={},ambiguous=false,mismatch=false,foreign=false,resume=false,noOnce=false,budget}) {
   const tmp=await mkdtemp(path.join(os.tmpdir(),'agy-mode-'))
   const socketPath=path.join(tmp,'s'), sid=randomUUID(), seen={prompts:0,changes:[],reviews:0}
   const config=value=>({configOptions:[
@@ -131,6 +131,8 @@ async function acp(t,{mode,tool='run_command',kind,rawInput={},ambiguous=false,m
         if(method==='initialize')send({id,result:{protocolVersion:1}})
         else if(method==='session/new'||method==='session/load'){
           seen.session=method
+          if(budget)send({method:'session/update',params:{sessionId:sid,update:{
+            sessionUpdate:'tool_call_update',toolCallId:'replay',status:'completed'}}})
           send({id,result:{...config('plan'),sessionId:sid}})
         }else if(method==='session/set_config_option'){
           seen.changes.push([params.configId,params.value])
@@ -146,6 +148,14 @@ async function acp(t,{mode,tool='run_command',kind,rawInput={},ambiguous=false,m
           }})
         }else if(id===99){
           seen.decision=result.outcome
+          if(budget){
+            const update=(sessionId,toolCallId,status='completed')=>send({method:'session/update',params:{
+              sessionId,update:{sessionUpdate:'tool_call_update',toolCallId,status}}})
+            update(randomUUID(),'foreign')
+            update(sid,'cancelled','failed')
+            update(sid,'done')
+            update(sid,'done')
+          }
           send({method:'session/update',params:{sessionId:sid,
             update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'done'}}}})
           send({id:promptId,result:{stopReason:'end_turn'}})
@@ -156,7 +166,7 @@ async function acp(t,{mode,tool='run_command',kind,rawInput={},ambiguous=false,m
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(socketPath,resolve)})
   t.after(async()=>{server.close();await rm(tmp,{recursive:true,force:true})})
   const turn=runSeatTurn({socketPath,cwd:'/work',previousId:resume?sid:null,model,mode,servers:[],
-    prompt:'fixture',timeoutMs:5000,review:async()=>{seen.reviews++;return false}})
+    prompt:'fixture',budget,timeoutMs:5000,review:async()=>{seen.reviews++;return false}})
   if(mismatch)await assert.rejects(turn,/执行模式回读不一致/)
   else {seen.meta=(await turn).meta;assert.equal(seen.meta.mode,mode)}
   return seen
@@ -262,4 +272,10 @@ test('独立席位的执行、审批和附件目录互不复用，已部署路�
   for(const key of Object.keys(first))assert.notEqual(first[key],other[key])
   assert.ok(Buffer.byteLength(other.files+'/'+randomUUID())<108)
   assert.throws(()=>seatPaths('../rayman.chen'))
+})
+
+test('ACP 只认本轮本会话首次完成的工具，忽略历史、异步串台、失败、重复和文本',async t=>{
+  let calls=0
+  await acp(t,{mode:'turbo',resume:true,budget:{remainingMs:()=>5000,progress:()=>{calls++}}})
+  assert.equal(calls,1)
 })
