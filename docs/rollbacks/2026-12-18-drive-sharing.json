@@ -1,0 +1,138 @@
+{
+  "outcome": "accepted",
+  "observed": {
+    "components": {
+      "gateway": {
+        "commit": "7c015bbc2cb1e245bac7c8478d8254cbfacf6e7d",
+        "manifestSha256": "f73b8eb2d14b57d78fcd239009a192bd2717963312ac524fd7961e05a996aa0d",
+        "fileCount": 404,
+        "sourceRef": "refs/tags/release/dev198-turbo-all-gateway-20261218",
+        "restarted": false
+      },
+      "worker": {
+        "commit": "fe6e6caae42d7966c15db182c7b5bffe6ed8084d",
+        "manifestSha256": "9d2f8b4d4bc3733b8691b839c3640a79a02dd93a444d9c7c7244e4620c27583a",
+        "fileCount": 401,
+        "sourceRef": "refs/tags/release/dev198-drive-sharing-worker-20261218",
+        "prior": "31dab3e9b41f9df83f90eb7bbbdfe614b40ba2bd",
+        "delta": [
+          "lib/tenant-lark-business.mjs",
+          "lib/tenant-lark-cli.mjs"
+        ],
+        "maintainerBranch": "codex/h-portal-tenant-release",
+        "changedSHA256": {
+          "lib/tenant-lark-business.mjs": "1abda3317fc2e4bc1935cbee169e74851757ce69819d152429125594f1da0147",
+          "lib/tenant-lark-cli.mjs": "25a8b0ac059e9d521b741124f1e0be36c22211bcca65a6ebbabd156b9bd8952a"
+        }
+      }
+    },
+    "inflight": 0,
+    "connected": 14,
+    "total": 14,
+    "quiet": 1595,
+    "queue": {
+      "pending": 0,
+      "retrying": 0,
+      "blocked": 8
+    },
+    "pendingApprovals": 0,
+    "time": "2026-12-18T21:23:19+0800"
+  },
+  "maintenanceCommit": "4c37d2e060a33c4a0bb237cf951ffbfd3507836c",
+  "cliSha256": "e7d3e36a732ab4feca4021f6443ed154999314ae6674a250c7fee2c8acb05aec",
+  "audit": {
+    "node": {
+      "tests": 1729,
+      "pass": 1729,
+      "fail": 0,
+      "skipped": 0
+    },
+    "personalSeat": {
+      "personalSeatPreview": true,
+      "expectedTarget": true,
+      "risk": "high-risk-write",
+      "method": "PATCH",
+      "setting": true,
+      "actualWrites": 0,
+      "reviews": 0
+    },
+    "blankSheet": {
+      "created": true,
+      "cleaned": true,
+      "writes": 1,
+      "reads": 1,
+      "manual": 0,
+      "stage": "done",
+      "before": "closed",
+      "initialLabel": "内部公开",
+      "rejectedAs": 91011,
+      "updatedLabel": true,
+      "controlled": true,
+      "verified": true,
+      "after": "open",
+      "independent": true,
+      "linkUnchanged": true,
+      "deduplicated": true,
+      "closed": true
+    },
+    "postRelease": {
+      "native": {
+        "kind": "native",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 1,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true,
+          true
+        ],
+        "businessCalls": 0,
+        "requests": []
+      },
+      "flat": {
+        "kind": "flat",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 0,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true
+        ],
+        "businessCalls": 1,
+        "requests": []
+      },
+      "sharing": {
+        "preview": 3,
+        "readback": true,
+        "denied": true,
+        "actualWrites": 0,
+        "mode": "turbo"
+      }
+    },
+    "webAndPrivateVerified": true,
+    "linuxTests": {
+      "worker": {
+        "passed": 11,
+        "sha256": "c22dedd8ffebdb68904e3b0f6ab82ddcf240eae115c339343857dd72f0abd359"
+      },
+      "review": {
+        "passed": 8,
+        "sha256": "2751de9d9b1b2425a7635c303cc66c90b03c81b9934d3d6ea4dd029604e549c3"
+      },
+      "business": {
+        "passed": 9,
+        "sha256": "5129766eaff31bf6498230fd78bac055053449e03d2e0ef68748e8ceeb2d272f"
+      }
+    },
+    "approvalScopesUnchanged": true,
+    "continuousIdleSeconds": 61
+  },
+  "rollback": {
+    "dev198": "/var/backups/h-dev198-external-access-i3qznc1z",
+    "programSha256": "c63ded27ce9a1d13426d35fe6c9e89d55c6438853978fbbac6f872d159b9e4ba"
+  }
+}
