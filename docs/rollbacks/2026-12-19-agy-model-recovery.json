@@ -1,0 +1,131 @@
+{
+  "outcome": "accepted",
+  "observed": {
+    "components": {
+      "gateway": {
+        "commit": "5df3da1956d54f7323dc70f693cd5a4bc5c0a42c",
+        "manifestSha256": "296adc2ee2141c3d8d5ecac637ad1d94c5b66891ea391352c4ea99559f86f675",
+        "fileCount": 405,
+        "sourceRef": "refs/tags/release/dev198-agy-slices-gateway-20261219",
+        "restarted": false
+      },
+      "worker": {
+        "commit": "42f005ac1acc95a49c3119bf7bbfb367f09b31cf",
+        "manifestSha256": "92504afc12ac8fb0c916b9135b02a7abdd17d3b6988f75ca44519b68450bb083",
+        "fileCount": 402,
+        "sourceRef": "refs/tags/release/dev198-agy-model-recovery-worker-20261219",
+        "prior": "d37ae14437c1be8a26caee1be1b7b58530714c08",
+        "delta": [
+          "lib/antigravity-acp.mjs"
+        ],
+        "maintainerBranch": "codex/h-portal-tenant-release",
+        "changedSHA256": {
+          "lib/antigravity-acp.mjs": "6d48ade436be101ad0f60903deba2212c6e4e6a725d7ca2fac753ba6444a9568"
+        }
+      }
+    },
+    "inflight": 0,
+    "connected": 14,
+    "total": 14,
+    "quiet": 5606,
+    "queue": {
+      "pending": 0,
+      "retrying": 0,
+      "blocked": 8
+    },
+    "pendingApprovals": 0,
+    "time": "2026-12-19T01:50:48+0800"
+  },
+  "maintenanceCommit": "23e58940d0fd847f786b3465321317909704dc63",
+  "cliSha256": "e7d3e36a732ab4feca4021f6443ed154999314ae6674a250c7fee2c8acb05aec",
+  "audit": {
+    "node": {
+      "tests": 1748,
+      "pass": 1748,
+      "fail": 0,
+      "skipped": 0
+    },
+    "originalSessionCheckedBeforePrompt": true,
+    "originalStateUnchanged": true,
+    "injection": "独立验收连接屏蔽首次目录。校验同一会话、偏好、思考档位和执行模式，只发送一次无业务提示词。",
+    "pythonTests": 4,
+    "command": "npm test",
+    "exitCode": 0,
+    "postRelease": {
+      "native": {
+        "kind": "native",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 1,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true,
+          true
+        ],
+        "businessCalls": 0,
+        "requests": []
+      },
+      "flat": {
+        "kind": "flat",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 0,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true
+        ],
+        "businessCalls": 1,
+        "requests": []
+      },
+      "recovery": {
+        "ok": true,
+        "attempts": 2,
+        "prompts": 1,
+        "matching": true,
+        "readback": [
+          "gemini-4-neon",
+          "high",
+          "accept-edits"
+        ],
+        "requested": 0
+      }
+    },
+    "webAndPrivateVerified": true,
+    "linuxTests": {
+      "worker": {
+        "passed": 12,
+        "sha256": "cd89a235c8fc98be4ef01e66fed44124168b1fbc1e35441c017f4dd2e1c9d253"
+      },
+      "review": {
+        "passed": 8,
+        "sha256": "55d231cfe1de8c50ca7f4c5fbdcf1cf15b702f7155025a848707a9bba1031331"
+      },
+      "business": {
+        "passed": 9,
+        "sha256": "cf0754d036ca18a7430aa4189ece9b4dbfcf6a9f9a501598e26963d5bf7e7202"
+      },
+      "budget": {
+        "passed": 3,
+        "sha256": "8f273125fcee8591e65c3a981e2047543c00af30190510df34f96bb284e9c522"
+      },
+      "slices": {
+        "passed": 8,
+        "sha256": "48a62d69613c4ff9068f50e1bc1cda34382b0cdfd00062ec25d2c871d94f4e81"
+      },
+      "model": {
+        "passed": 7,
+        "sha256": "289ed15a33ba9291f740e77b666b3555b4864f44cdb15298e99847a35e1a8eb1"
+      }
+    },
+    "approvalScopesUnchanged": true,
+    "continuousIdleSeconds": 61
+  },
+  "rollback": {
+    "dev198": "/var/backups/h-dev198-agy-model-recovery-wmxwotjr",
+    "programSha256": "4ddd4814a26f27a70e1b00f6070b6cedcf5e71fcc1a9add3de55f136a8e4db03"
+  }
+}
