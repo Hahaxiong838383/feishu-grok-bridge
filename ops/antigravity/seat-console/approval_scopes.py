@@ -102,6 +102,18 @@ def required_scopes(command):
     return set()
 
 
+def business_arguments(args):
+    # ACP can unpack the string request before calling the registered MCP tool.
+    # Check its shape only. The seat broker still validates identity, scope and risk.
+    value = args.get('request') if args.keys() == {'request'} else args
+    if isinstance(value, str):
+        return True
+    return (isinstance(value, dict) and {'mode', 'command'} <= value.keys() <= {'mode', 'command', 'options'}
+            and value['mode'] in ('help', 'preview', 'run')
+            and isinstance(value['command'], list) and all(isinstance(v, str) for v in value['command'])
+            and isinstance(value.get('options', {}), dict))
+
+
 def granted_tool(name, args, cwd, selected):
     if name == 'call_mcp_tool' and args.get('ServerName') in ('h-private-file', 'h-seat-memory'):
         if args.keys() - {'ServerName','ToolName','Arguments','toolSummary'}:
@@ -143,6 +155,8 @@ def granted_tool(name, args, cwd, selected):
     if name.startswith(prefix) and name[len(prefix):] in tools:
         tool = name[len(prefix):]
         scope, fields = tools[tool]
+        if tool == 'lark_business' and isinstance(args, dict):
+            return scope in selected and business_arguments({k:v for k,v in args.items() if k != 'toolSummary'})
         if tool == 'read_linked_base' and 'linked-office-read' in selected:
             scope = 'linked-office-read'
         if tool == 'read_linked_office' and isinstance(args,dict):
