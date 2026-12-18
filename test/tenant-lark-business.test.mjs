@@ -152,8 +152,44 @@ test('飞书 91011 是安全标签禁止，按文档回执返回，不发授权�
     assert.equal(result.providerCode,91011)
     assert.match(result.message,/安全标签/)
     assert.ok(!JSON.stringify(result).includes('sensitive'))
-    assert.deepEqual(await run(),result)
+    assert.match(result.message,/外部受控/)
   }
   assert.equal(writes,2)
   assert.equal(auth,0)
+})
+
+test('同一条任务在密级调整后可重试已明确拒绝的外分享，成功后仍去重',async t=>{
+  const directory=await mkdtemp(path.join(tmpdir(),'h-reclassify-'))
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  const options={token,type:'sheet',data:{external_access:true}}
+  const call={method:'PATCH',url:target,body:options.data,params:{type:options.type}}
+  let writes=0
+  const run=()=>runLarkBusiness({directory,origin:['tenant','same-message'],check:async()=>{},confirm:async()=>true,
+    request:{command:shareCommand,mode:'run',options},
+    plan:async args=>args.includes('--help')?'Risk: high-risk-write':JSON.stringify({ok:true,identity:'user',dry_run:true,data:{api:[call]}}),
+    cli:async args=>{
+      if(args[0]==='api' && ++writes===1)throw Object.assign(Error(),{providerCode:91011})
+      return {permission_public:{external_access_entity:'open'}}
+    }})
+  assert.equal((await run()).providerCode,91011)
+  assert.equal((await run()).verified,true)
+  assert.equal((await run()).verified,true)
+  assert.equal(writes,2)
+})
+
+test('飞书要求密级审批时标记文档待审批，不触发 OAuth，不循环提交',async t=>{
+  const {buildSandboxSpec}=await import('../lib/sandbox.mjs')
+  const {createTenantLarkCli}=await import('../lib/tenant-lark-cli.mjs')
+  const directory=await mkdtemp(path.join(tmpdir(),'h-label-approval-'))
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  let writes=0
+  const cli=createTenantLarkCli(buildSandboxSpec({kind:'user',uid:'one',allowedRoots:['/tmp/one']}),undefined,{
+    executeCli:async()=>{writes++;return {stdout:JSON.stringify({ok:false,error:{type:'api',code:1063013}})}}})
+  const call={method:'PATCH',url:'/open-apis/drive/v2/files/'+token+'/secure_label',body:{id:'123'},params:{type:'sheet'}}
+  const run=()=>runLarkBusiness({directory,origin:['seat','msg'],cli,check:async()=>{},confirm:async()=>true,
+    request:{command:['drive','+secure-label-update'],mode:'run',options:{token,type:'sheet','label-id':'123'}},
+    plan:async args=>args.includes('--help')?'Risk: write':JSON.stringify({ok:true,identity:'user',dry_run:true,data:{api:[call]}})})
+  assert.equal((await run()).providerCode,1063013)
+  assert.match((await run()).message,/审批/)
+  assert.equal(writes,1)
 })
