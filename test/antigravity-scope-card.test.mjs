@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {clickScopeCard, raymanCardIdentity, sendScopeCard} from '../lib/antigravity-scope-card.mjs'
+import {clickScopeCard, seatCardIdentity, sendScopeCard} from '../lib/antigravity-scope-card.mjs'
 const state={nonce:'a'.repeat(40),selected:[],active:[],choices:{'task-list':['ls','当前任务']}}
 const ctx={uid:'rayman.chen',kind:'user',executionSite:'dev198'}
 const cred={appId:'cli_1',openId:'ou_1'}
@@ -29,5 +29,5 @@ test('authenticated callback requires exact tenant, owner and original context',
   assert.equal((await clickScopeCard(ctx,cred,{...event,operator:{open_id:'ou_2'}},call)).toast.type,'error')
   assert.equal((await clickScopeCard(ctx,cred,{...event,context:{}},call)).toast.type,'error')
   assert.equal(calls,1)
-  assert.equal(raymanCardIdentity(ctx,{appId:'cli_1'},undefined),false)
+  assert.equal(seatCardIdentity(ctx,{appId:'cli_1'},undefined),false)
 })

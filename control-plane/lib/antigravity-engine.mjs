@@ -58,7 +58,7 @@ export function createAntigravityEngine({dataDir, lookup, ready, now=Date.now}) 
     const updater = channel === 'updates'
     if (!body || typeof body !== 'object' || Array.isArray(body)) return fail(400,'参数无效')
     const uid = browser ? sessionUid : body.uid
-    const user = uid === 'rayman.chen' && lookup(uid)
+    const user = typeof uid === 'string' && uid && lookup(uid)
     if (!user || user.uid !== uid || user.active !== true || !user.openId ||
         (user.executionSite || 'dev198') !== 'dev198' || !user.appId || user.appId !== body.appId ||
         (!browser && !updater && (channel !== 'engine' || body.actor !== user.openId || user.engine !== 'antigravity'))) {

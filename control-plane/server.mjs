@@ -1028,7 +1028,7 @@ async function main() {
   const releaseProvenance = createRuntimeReleaseProvenanceInspector({ appRoot: __dirname })
 
   async function executionReady(user,seat) {
-    if (user.uid !== 'rayman.chen' || !canVerifySeat(seat)) return false
+    if (!seat || seat !== user.uid || (seat === 'rayman.chen' && !canVerifySeat(seat))) return false
     const release=await releaseProvenance.inspect()
     return release.state==='in_sync' && await canRunAntigravity({...user,executionSite:user.executionSite||'dev198'},seat,release.sourceCommit)
   }

@@ -46,7 +46,7 @@ async function task({root,dirs}, overrides={}, request=tool, signal) {
       ref=request
       return sendToolReview(client,ctx,cred,target,request,root)
     },...overrides}
-  const result=humanReview(request,signal || controller.signal,options,dirs,cred.appId)
+  const result=humanReview(request,signal || controller.signal,options,dirs,cred.appId,ctx.uid)
   // A failed or missing IPC delivery must never be mistaken for a published interactive card.
   await Promise.race([published,result])
   const buttons=card?.elements.at(-1).actions || []
@@ -115,7 +115,7 @@ test('网关和执行器通过实际 IPC 传递飞书回执，审批卡隐藏凭
   const controller=new AbortController()
   const privateTool={...tool,toolCall:{...tool.toolCall,rawInput:{...args,password:'example-private-value'}}}
   const server=await createRunnerWorkerServer({socketPath,createAppExecutor:async()=>({
-    execute:(_method,{options})=>humanReview(privateTool,controller.signal,options,dirs,cred.appId),
+    execute:(_method,{options})=>humanReview(privateTool,controller.signal,options,dirs,cred.appId,ctx.uid),
   })})
   const ipc=createRunnerWorkerClient({socketPath})
   try {
