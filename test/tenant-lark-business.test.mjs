@@ -127,3 +127,33 @@ test('拒绝审批、读回关闭和读回权限不足都不能返回假成功',
   await g.run(opts).catch(()=>{})
   assert.equal(g.calls.filter(a=>a[1]==='PATCH').length,1)
 })
+
+test('飞书 91011 是安全标签禁止，按文档回执返回，不发授权卡、不重复提交或泄露诊断',async t=>{
+  const {buildSandboxSpec}=await import('../lib/sandbox.mjs')
+  const {createTenantLarkCli}=await import('../lib/tenant-lark-cli.mjs')
+  const spec=buildSandboxSpec({kind:'user',uid:'one',allowedRoots:['/tmp/one']})
+  const directory=await mkdtemp(path.join(tmpdir(),'h-label-test-'))
+  t.after(()=>rm(directory,{recursive:true,force:true}))
+  let writes=0,auth=0
+  const diagnostic=JSON.stringify({ok:false,error:{type:'api',subtype:'unknown',code:91011,message:'sensitive message',log_id:'sensitive log'}})
+  for(const failedExit of [true,false]){
+    const cli=createTenantLarkCli(spec,undefined,{onPermission:()=>auth++,executeCli:async()=>{
+      writes++
+      if(failedExit)throw Object.assign(new Error('private'),{code:1,stderr:diagnostic})
+      return {stdout:diagnostic}
+    }})
+    const options={token,type:'sheet',data:{external_access:true}}
+    const call={method:'PATCH',url:target,body:options.data,params:{type:options.type}}
+    const run=()=>runLarkBusiness({directory,origin:['tenant',failedExit],cli,check:async()=>{},confirm:async()=>true,
+      request:{command:shareCommand,mode:'run',options},
+      plan:async args=>args.includes('--help')?'Risk: high-risk-write (confirm)':JSON.stringify({ok:true,identity:'user',dry_run:true,data:{api:[call]}})})
+    const result=await run()
+    assert.equal(result.verified,false)
+    assert.equal(result.providerCode,91011)
+    assert.match(result.message,/安全标签/)
+    assert.ok(!JSON.stringify(result).includes('sensitive'))
+    assert.deepEqual(await run(),result)
+  }
+  assert.equal(writes,2)
+  assert.equal(auth,0)
+})
