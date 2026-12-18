@@ -1,4 +1,4 @@
-"""File operations for the H worker. All caller paths are relative to Rayman's documents."""
+"""File operations for the H worker. All caller paths are relative to the verified seat's documents."""
 import contextlib
 import fcntl
 import hashlib
@@ -10,7 +10,6 @@ import stat
 import sys
 from pathlib import Path
 
-WORKSPACE = Path('/srv/h-platform/users/rayman.chen/workspace')
 DOCUMENTS = '我的文件'
 LOG = 'FEISHU_TASKLOG.md'
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -137,6 +136,10 @@ def operate(root, op, args, message=''):
 
 
 def main():
+    # Only the trusted worker supplies these arguments. Never take paths from tool input.
+    uid, runtime = sys.argv[1:]
+    if not re.fullmatch(r'(?:u-[A-Za-z0-9_-]+|[a-z0-9]+(?:\.[a-z0-9]+)+)',uid) or not re.fullmatch(r'rayman|[0-9a-f]{32}',runtime):
+        raise ValueError('席位无效')
     raw=sys.stdin.buffer.readline(640*1024+1)
     if len(raw)>640*1024:raise ValueError('请求过大')
     req=json.loads(raw)
@@ -146,10 +149,10 @@ def main():
             key=req['workKey'];name=req['args']['filename']
             if not re.fullmatch(r'[0-9a-f]{64}',key) or not re.fullmatch(r'[\w][\w ().-]{0,100}\.(?:txt|md|csv|json|pdf|png|jpe?g|docx|xlsx|pptx)',name,re.I):
                 raise ValueError('任务附件无效')
-            with directory(fd,['var','lib','h-agy-rayman-runtime','work',key,'artifacts'],create=False) as parent:
+            with directory(fd,['var','lib','h-agy-'+runtime+'-runtime','work',key,'artifacts'],create=False) as parent:
                 result=read_file(parent,name)
         else:
-            with directory(fd,WORKSPACE.parts[1:],create=False) as root:
+            with directory(fd,['srv','h-platform','users',uid,'workspace'],create=False) as root:
                 result=operate(root,req['op'],req['args'],req.get('message',''))
     finally:os.close(fd)
     if isinstance(result,bytes):sys.stdout.buffer.write(result)

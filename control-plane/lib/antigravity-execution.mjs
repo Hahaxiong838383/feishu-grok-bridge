@@ -2,8 +2,8 @@ import { constants } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
+import { validAgyTenantId } from './antigravity-tenant-id.mjs'
 
-const seat='rayman.chen'
 const root='/etc/h-platform/antigravity/execution'
 const checks=['owner-routing','model','memory','harness','skills','permission','private-file','long-task','switch-back']
 const sha=x=>/^[a-f0-9]{64}$/.test(x||'')
@@ -20,10 +20,14 @@ async function rootFile(file,max) {
   } finally {await fd.close()}
 }
 export async function canRunAntigravity(user,boundSeat,build,actualCli) {
-  if(user?.uid!==seat || (user.org||null)!=='d-aea827' || boundSeat!==seat || user.active!==true || !user.appId || user.executionSite!=='dev198' ||
+  const seat=user?.uid
+  if(!validAgyTenantId(seat) || boundSeat!==seat || user.active!==true || !user.appId || user.executionSite!=='dev198' ||
      !/^[a-f0-9]{40}$/.test(build||'')) return false
   try {
     const r=JSON.parse(await rootFile(path.join(root,seat+'.json'),8192))
+    // New seats bind the organisation in the root-owned execution receipt.
+    const org=seat==='rayman.chen'?'d-aea827':r.org
+    if(org!==(user.org||null))return false
     if(r.schema!==1 || r.uid!==seat || r.appId!==user.appId || r.site!=='dev198' || r.commit!==build ||
        !sha(r.cliSha256) || (actualCli && actualCli!==r.cliSha256) || !sha(r.evidenceSha256)) return false
     const bytes=await rootFile(path.join(root,r.evidenceSha256+'.json'),160000)

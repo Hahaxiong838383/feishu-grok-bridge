@@ -14,7 +14,7 @@ import { LARK_PERMISSION_REQUIRED } from './lib/tenant-lark-permission.mjs'
  * L: 身份通道 leader 默认 · 产品/AI 短粘滞 · 自然前缀
  * H-P1: 多 App 连接池（owner + 内测 user）· users.json 注册表 · 显式 owner 锚定
  */
-import { clickScopeCard, raymanCardIdentity, scopeCardCommand, sendScopeCard } from './lib/antigravity-scope-card.mjs'
+import { clickScopeCard, seatCardIdentity, scopeCardCommand, sendScopeCard } from './lib/antigravity-scope-card.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs/promises'
 import { readFileSync, realpathSync } from 'node:fs'
@@ -2783,7 +2783,7 @@ async function startApp(cred, ctx, shared) {
         log('omp harness fail', String(err.message || err).slice(0, 140))
       }
     } else if (sandbox.engine === 'antigravity') {
-      if (ctx.uid !== 'rayman.chen' || ctx.executionSite !== 'dev198') throw new Error('Antigravity 席位归属不匹配')
+      if (!ctx.uid || sandbox.uid !== ctx.uid || ctx.executionSite !== 'dev198') throw new Error('Antigravity 席位归属不匹配')
     } else {
       await ensureUserGrokScaffold(sandbox, { log })
       // P1（契约 2026-08-03.4）：下发 Stop 验证门 hook——写后未读/零调用交付
@@ -3785,9 +3785,9 @@ async function startApp(cred, ctx, shared) {
         // 文本 —— 再 gate 住就会让 owner 点气泡后消息掉进 agent。owner 走管理台
         // 分支（与 card.action.trigger 里既有的 owner 兜底同一套）。
         {
-          if (cleaned === '自动批准' && ctx.uid === 'rayman.chen') {
-            if (senderType === 'user' && chatType === 'p2p' && !quote && raymanCardIdentity(ctx,cred,senderOpenId)) {
-              await sendScopeCard(client,{app:cred.appId,actor:senderOpenId,chat:chatId}).catch(() =>
+          if (cleaned === '自动批准' && ctx.engine === 'antigravity') {
+            if (senderType === 'user' && chatType === 'p2p' && !quote && seatCardIdentity(ctx,cred,senderOpenId)) {
+              await sendScopeCard(client,{uid:ctx.uid,app:cred.appId,actor:senderOpenId,chat:chatId}).catch(() =>
                 sendText(client,chatId,'授权卡暂时不可用，请稍后发送「自动批准」重试。'))
             }
             await dedupe.commit(messageId)
