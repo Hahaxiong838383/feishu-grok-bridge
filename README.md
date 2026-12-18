@@ -31,6 +31,14 @@ H 为同一席位、应用、本人、私聊和入站消息保留独立的工具
 
 验收命令为 `node --test test/antigravity-slices.test.mjs`。参见[分片实机验收和回滚记录](docs/rollbacks/2026-12-19-agy-slices.json)。
 
+### Antigravity 模型连接恢复
+
+初次连接和恢复分片时，执行器都会核对官方席位返回的模型、思考档位与执行模式。目录暂空、选项缺失、握手断线或初始化内部错误时，在本片剩余时间内分别等待 1、3、8、20、40 秒后重试。拿到会话 ID 后始终恢复该会话。用户停止会中止等待。
+
+日志中的 `antigravity seat setup` 只记录尝试次数、原因、是否恢复旧会话和能否重试。持续缺少模型列表与偏好不可用分别报错，不自动降档。进入 `onReady` 后不再走握手重试，避免断线重发提示词。
+
+验收命令为 `node --test test/antigravity-model-recovery.test.mjs`。参见[实机模型重连与回滚记录](docs/rollbacks/2026-12-19-agy-model-recovery.json)。
+
 ## 运行（dev198）
 
 ```bash
