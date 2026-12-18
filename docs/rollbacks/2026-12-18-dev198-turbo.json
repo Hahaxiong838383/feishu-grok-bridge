@@ -1,0 +1,133 @@
+{
+  "outcome": "accepted",
+  "maintainerBranch": "codex/h-portal-tenant-release",
+  "observed": {
+    "components": {
+      "gateway": {
+        "commit": "7c8ef0b0cb84d6edddedc708b4825617ce7d887c",
+        "manifestSha256": "6b06a9fe8300bd951256ca3b09ce48134ac568cd11fda892609ee94a457729cd",
+        "fileCount": 403,
+        "sourceRef": "refs/tags/release/dev198-delivery-blocked-gateway-20261215",
+        "restarted": false
+      },
+      "worker": {
+        "commit": "e1da6db25a1074bdb83e607a9cad17f1638fa343",
+        "manifestSha256": "99bc3b7918e0ec17847e67f9ed7c4e1fb431ff8f0bf2a153829a195ffa75b7db",
+        "fileCount": 400,
+        "sourceRef": "refs/tags/release/dev198-turbo-worker-20261218",
+        "maintainerSource": "b5463495ca11923a01230401e410f9d5040f2dd0",
+        "prior": "f6f8a93110ceb1343dd4bb9df1fae9cd41ddf6f7",
+        "changedFiles": {
+          "lib/antigravity-mode.mjs": "9b388bbf71b0ed6ee9924ea9a1eae4dbc406c8fdeab270b3a94334dcff678532",
+          "lib/antigravity-acp.mjs": "8e1f2d9323b5b102f0f05327024b6ff8b9a84cf24b0f55e952fa52c241e8cb10"
+        },
+        "grokRunnerUnchangedSha256": "17d780bdda3b4cf0290743293f8554f6dc1797ed3fdf058fa16173c805f41506",
+        "verifiedDependencies": 168
+      },
+      "seatScripts": {
+        "commit": "f820727436feb9ac3ec23b8ea1e373227b4246b5",
+        "sourceRef": "refs/heads/codex/h-portal-tenant-release",
+        "files": {
+          "ops/antigravity/seat-runtime/file_mcp.py": "db90ed8e9264e9582bdfaf242ea600536be52e162bd5c71a1418cdf09b8a4f54",
+          "ops/antigravity/seat-console/approval_scopes.py": "d2d0976b4fb4ad856369596e5b50015cb8a697f11ae823584abc22c34c8488e9"
+        },
+        "algorithm": "SHA256 of deployed bytes, compared with git show at commit"
+      },
+      "control": {
+        "commit": "27e1e617dc6d732e54ee3d2c7f19194b78e37b49",
+        "verification": "read-only web and internal mode handlers",
+        "changedCode": false
+      }
+    },
+    "inflight": 0,
+    "connected": 14,
+    "total": 14,
+    "quiet": 13542,
+    "queue": {
+      "pending": 0,
+      "retrying": 0,
+      "blocked": 8
+    },
+    "pendingApprovals": 0,
+    "time": "2026-12-18T15:55:33+0800"
+  },
+  "mode": {
+    "before": "accept-edits",
+    "web": "turbo",
+    "cli": "1.5.31",
+    "privateHandler": "当前执行模式为 Turbo",
+    "runner": "turbo",
+    "unboundRejected": true,
+    "otherBotsChanged": false
+  },
+  "samples": {
+    "day": "2026-12-17",
+    "approvalCards": 35,
+    "allowCallbacks": 35,
+    "commandArguments": 21,
+    "pathArguments": 5,
+    "larkBusinessArguments": 9,
+    "authorizedMockExchange": 9,
+    "revocationDenied": 9,
+    "replayedBusinessOperations": 0
+  },
+  "tests": {
+    "nodeNpm": {
+      "pass": 1720,
+      "fail": 0,
+      "skipped": 0
+    },
+    "linuxSeatPython": 30,
+    "linuxCandidate": {
+      "worker": {
+        "passed": 9,
+        "sha256": "3b1888b9e8f1805cffb06c9e88cd5e649a70762083d32d04283a292e8bb27d18"
+      },
+      "review": {
+        "passed": 8,
+        "sha256": "f26457cf5ce73633aa34c1216fde18910b8f8eed51448692b77c80c165b823df"
+      }
+    },
+    "isolatedOfficialSessions": {
+      "native": {
+        "kind": "native",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 1,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true,
+          true
+        ],
+        "businessCalls": 0,
+        "requests": []
+      },
+      "flat": {
+        "kind": "flat",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 0,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true
+        ],
+        "businessCalls": 1,
+        "requests": []
+      }
+    },
+    "sentAsUser": false,
+    "liveBusinessWrites": 0
+  },
+  "rollout": {
+    "quietSeconds": 61,
+    "sameBotSet": true,
+    "sameGatewayProcess": true,
+    "seatGrantsUnchanged": 20,
+    "workerRollback": "h-dev198-turbo-hd3mh2ul",
+    "seatBackup": "h-seat-args-f820727436fe"
+  }
+}
