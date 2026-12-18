@@ -214,7 +214,8 @@ test('隔离控制面 HTTP 核对登录、跨站请求、服务令牌，以及�
   const dir=await mkdtemp(path.join(tmpdir(),'h-agy-http-'))
   t.after(()=>rm(dir,{recursive:true,force:true}))
   const second={...user,uid:'u-another',appId:'cli_another',openId:'ou_different'}
-  const users={[uid]:user,[second.uid]:second}
+  const grok={...user,engine:'xai',uid:'u-grok',appId:'cli_grok',openId:'ou_grok'}
+  const users={[uid]:user,[second.uid]:second,[grok.uid]:grok}
   await writeFile(path.join(dir,'users.json'),JSON.stringify({users}))
   // Stub only machine-bound attestation and QR generation. Exercise the real
   // session, user store, seat registration, bearer auth and HTTP routes.
@@ -238,7 +239,7 @@ test('隔离控制面 HTTP 核对登录、跨站请求、服务令牌，以及�
   const child=spawn(process.execPath,['--import',loader,fileURLToPath(new URL('../server.mjs',import.meta.url))],{
     cwd:dir,stdio:'ignore',env:{HOME:dir,PATH:path.dirname(process.execPath),HOST:'127.0.0.1',PORT:String(port),
       BASE_URL:origin,DATA_DIR:dir,VAULT_KEY_FILE:path.join(dir,'vault'),SERVICE_TOKEN:service,ADMIN_PASSWORD:secret(),
-      SESSION_SECRET:session,H_AGY_SEAT01_VERIFY:'1',H_AGY_LOGIN_SEATS:JSON.stringify(Object.values(users).map(u=>({owner:'agent:'+u.uid,seat:u.uid,site:'dev198',appId:u.appId})))},
+      SESSION_SECRET:session,H_AGY_SEAT01_VERIFY:'1',H_AGY_LOGIN_SEATS:JSON.stringify([user,second].map(u=>({owner:'agent:'+u.uid,seat:u.uid,site:'dev198',appId:u.appId})))},
   })
   try {
     let ready=false
@@ -253,6 +254,19 @@ test('隔离控制面 HTTP 核对登录、跨站请求、服务令牌，以及�
     const post=(route,headers,body)=>fetch(origin+route,{method:'POST',headers:{'Content-Type':'application/json',...headers},
       body:JSON.stringify(body),signal:AbortSignal.timeout(3000)})
     const api='/api/antigravity/engine',internal='/internal/antigravity/engine',updates='/internal/antigravity/updates'
+    const grokApi='/api/grok/mode', grokInternal='/internal/grok/mode'
+    const grokWeb={...web,Cookie:createSessions({secret:session,baseUrl:origin}).issueCookie(grok.uid).split(';')[0]}
+    const params={op:'get',appId:grok.appId}
+    const bound={...params,uid:grok.uid,actor:grok.openId}
+    assert.equal((await post(grokApi,web,params)).status,403)
+    assert.equal((await post(grokApi,{...grokWeb,Origin:'https://other.example'},params)).status,403)
+    assert.equal((await post(grokInternal,grokWeb,bound)).status,401)
+    assert.equal((await post(grokInternal,auth,{...bound,actor})).status,403)
+    assert.equal((await (await post(grokApi,grokWeb,params)).json()).mode,'turbo')
+    assert.equal((await post(grokApi,grokWeb,{...params,op:'mode',mode:'default'})).status,200)
+    assert.equal((await (await post(grokInternal,auth,bound)).json()).mode,'default')
+    assert.equal((await post(grokInternal,auth,{...bound,op:'mode',mode:'accept-edits'})).status,200)
+    assert.equal((await (await post(grokApi,grokWeb,params)).json()).mode,'accept-edits')
     assert.equal((await post(api,{},get)).status,401)
     assert.equal((await post(api,{...web,Origin:'https://other.example'},get)).status,403)
     assert.equal((await post(api,{...web,'Content-Type':'text/plain'},get)).status,403)

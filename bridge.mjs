@@ -695,7 +695,7 @@ async function startApp(cred, ctx, shared) {
   } = shared
   const arrivals = createArrivalBatches({delayMs:debounceMs, maxBatch:Math.max(1, Number(process.env.INBOUND_DEBOUNCE_MAX_BATCH) || 8)})
   const { sendText, sendCard, updateCard, sendActionCard, sendRawCard, sendReply, sendJsonFile } = sender
-  const seatModeCommand = createSeatModeCommand({ctx,cred,call:controlClient?.antigravityEngine})
+  const seatModeCommand = createSeatModeCommand({ctx,cred,call:controlClient?.antigravityEngine,grokCall:controlClient?.grokMode})
   const reserveForwarded = createForwardedMediaIntake({
     list: async (chat, start, end) => {
       const result = await client.im.message.list({params:{container_id_type:'chat',container_id:chat,
@@ -2843,7 +2843,7 @@ async function startApp(cred, ctx, shared) {
   }
   const runnerWorkerKey = createHash('sha256').update(deliveryScope).digest('hex')
   await runnerWorkerClient.registerApp(runnerWorkerKey, {
-    ...(ctx.kind === 'user' && ctx.engine === 'grok' ? { boundOpenId: cred.openId || '' } : {}),
+    ...(ctx.kind === 'user' && ctx.engine === 'grok' ? { boundOpenId: cred.openId || '', appId:cred.appId, executionSite:ctx.executionSite } : {}),
     engine: ctx.engine,
     ...(ctx.engine === 'antigravity' ? { executionSite:ctx.executionSite, appId:cred.appId, boundOpenId:cred.openId } : {}),
     uid: ctx.kind === 'user' ? ctx.uid : '',
@@ -2883,6 +2883,7 @@ async function startApp(cred, ctx, shared) {
     const runnerTaskId = String(options.runnerTaskId || randomUUID()).slice(0, 128)
     const requestId = String(options.runnerRpcRequestId || randomUUID()).slice(0, 128)
     const requestTimeoutMs = estimateRunnerRpcTimeoutMs(prompt, {
+      grokInteractive: Boolean(options.grokTurn),
       engine: ctx.engine,
       taskMode: options.taskMode,
       hasMedia: options.hasMedia,
@@ -4441,7 +4442,9 @@ async function startApp(cred, ctx, shared) {
                 const seatContext = ctx.engine==='antigravity' && ids.length>0 ? {
                   seatDelivery:{messageId:ids[0],messageIds:ids,sender:taskOpenId,chatType:meta.chatType||chatType},
                   seatInputs:(meta.mediaFiles || []).map(({path,bytes})=>({path,bytes})),
-                } : {}
+                } : ctx.engine==='grok' && ids.length && (meta.chatType||chatType)==='p2p' &&
+                  (ctx.kind==='owner' || (ctx.executionSite==='dev198' && taskOpenId && taskOpenId===cred.openId))
+                  ? {grokTurn:{appId:cred.appId,sender:taskOpenId,messageIds:ids}, replayable:false} : {}
                 let retryAttempt = 0
                 let authRetryStarted = false
                 let followUpOutcome = 'failed'

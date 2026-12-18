@@ -100,6 +100,14 @@ async function createAppExecutor(config = {}) {
       : createGrokRunner({
           log,
           liveTracker,
+          readGrokMode: config.kind === 'user' && engine === 'grok' && config.executionSite === 'dev198'
+            ? async sender => {
+                if (!sender || sender !== config.boundOpenId || !config.appId || config.uid !== sandbox?.uid)
+                  throw Error('Grok 助手绑定已变化，请刷新')
+                const state = await controlClient.grokMode({op:'get',uid:config.uid,appId:config.appId,actor:sender})
+                if (!state?.ok) throw Error('无法核对 Grok 执行模式')
+                return state.mode
+              } : null,
           archiveSessionDir,
           extraEnv: config.extraEnv || {},
           engine,

@@ -47,6 +47,7 @@ import {
 } from './lib/html.mjs'
 import { createScopeImportStore } from './lib/scope-import-store.mjs'
 import { canRunAntigravity } from './lib/antigravity-execution.mjs'
+import { createGrokMode, grokModeEnabled } from './lib/grok-mode.mjs'
 import { createAntigravityEngine } from './lib/antigravity-engine.mjs'
 import { acceptCatalogReadback, readSeatCatalog } from './lib/antigravity-catalog.mjs'
 import { createAgyLoginSeats } from './lib/antigravity-login-seats.mjs'
@@ -1032,6 +1033,20 @@ async function main() {
     const release=await releaseProvenance.inspect()
     return release.state==='in_sync' && await canRunAntigravity({...user,executionSite:user.executionSite||'dev198'},seat,release.sourceCommit)
   }
+  function grokVersionSummary() {
+    try {
+      const {seen,report} = cliJobs.read()
+      if (report?.sandbox && seen && Date.now()-seen <= 120000)
+        return {current:report.sandbox,latest:report.latest,checkedAt:report.checkedAt}
+    } catch {}
+    return null
+  }
+  const grokMode = createGrokMode({dataDir:DATA_DIR, lookup:uid=>store.get(uid)})
+  async function handleGrokMode(req,res,uid) {
+    const body = await readBody(req,4096).catch(() => null)
+    const result = await grokMode(body,uid)
+    return json(res,result.code,result.body)
+  }
   const agyEngine = createAntigravityEngine({
     dataDir: DATA_DIR, lookup: uid => store.get(uid), ready: user => executionReady(user,loginSeatFor(user)),
   })
@@ -1297,6 +1312,7 @@ async function main() {
       // ── internal（执行面，Bearer SERVICE_TOKEN）────────────
       if (p.startsWith('/internal/')) {
         if (!bearerOk(req, SERVICE_TOKEN)) return json(res, 401, { ok: false, error: 'unauthorized' })
+        if (req.method === 'POST' && p === '/internal/grok/mode') return await handleGrokMode(req,res)
         if (req.method === 'POST' && p === '/internal/antigravity/engine') return await handleAgyEngine(req,res,'engine')
         if (req.method === 'POST' && p === '/internal/antigravity/updates') return await handleAgyEngine(req,res,'updates')
         if (req.method === 'POST' && p === '/internal/grok-cli/dev198') {
@@ -3179,6 +3195,8 @@ async function main() {
             subs,
             schedules: store.listSchedules(uid),
             agyVerifySeat,
+            grokModeReady: grokModeEnabled(user),
+            grokVersion: grokModeEnabled(user) ? grokVersionSummary() : null,
             agyExecutionReady: await executionReady(user,loginSeat),
             agyCatalog: agyVerifySeat ? await readSeatCatalog(user, loginSeat) : null,
             agyLoginReachable: !agyVerifySeat && Boolean(await lookupLoginApp(user, loginSeat)),
@@ -3212,10 +3230,11 @@ async function main() {
         if (!uid) return json(res, 401, { ok: false, error: 'unauthorized' })
         const user = store.get(uid)
         if (!user) return json(res, 401, { ok: false, error: 'unknown user' })
-        if (req.method === 'POST' && p === '/api/antigravity/engine') {
+        if (req.method === 'POST' && ['/api/antigravity/engine','/api/grok/mode'].includes(p)) {
           if (req.headers.origin !== new URL(BASE_URL).origin ||
               req.headers['content-type']?.split(';')[0].trim() !== 'application/json')
             return json(res,403,{ok:false,error:'请在本人后台操作'})
+          if (p === '/api/grok/mode') return await handleGrokMode(req,res,uid)
           return await handleAgyEngine(req,res,'web',uid)
         }
 
