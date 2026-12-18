@@ -1,0 +1,136 @@
+{
+  "outcome": "accepted",
+  "observed": {
+    "components": {
+      "gateway": {
+        "commit": "5df3da1956d54f7323dc70f693cd5a4bc5c0a42c",
+        "manifestSha256": "296adc2ee2141c3d8d5ecac637ad1d94c5b66891ea391352c4ea99559f86f675",
+        "fileCount": 405,
+        "sourceRef": "refs/tags/release/dev198-agy-slices-gateway-20261219",
+        "prior": "7c015bbc2cb1e245bac7c8478d8254cbfacf6e7d",
+        "delta": [
+          "lib/antigravity-slices.mjs",
+          "lib/runner-timeout.mjs"
+        ],
+        "maintainerBranch": "codex/h-portal-tenant-release"
+      },
+      "worker": {
+        "commit": "d37ae14437c1be8a26caee1be1b7b58530714c08",
+        "manifestSha256": "256b42bc1c95de2eeefeaf1ee8b6a682a01ac6ed544827cb85f777339cbb384e",
+        "fileCount": 402,
+        "sourceRef": "refs/tags/release/dev198-agy-slices-worker-20261219",
+        "prior": "7434a9e2b4740a81958c07587eb63298c44b6858",
+        "delta": [
+          "lib/antigravity-slices.mjs",
+          "lib/runner-timeout.mjs",
+          "lib/antigravity-acp.mjs",
+          "lib/antigravity-runner.mjs",
+          "lib/antigravity-delivery.mjs"
+        ],
+        "maintainerBranch": "codex/h-portal-tenant-release"
+      }
+    },
+    "inflight": 0,
+    "connected": 14,
+    "total": 14,
+    "quiet": 148,
+    "queue": {
+      "pending": 0,
+      "retrying": 0,
+      "blocked": 8
+    },
+    "pendingApprovals": 0,
+    "time": "2026-12-19T00:06:30+0800"
+  },
+  "maintenanceCommit": "2cd2ddd5a3925835c2a5a442bafeb1f5f3a6cfbc",
+  "cliSha256": "e7d3e36a732ab4feca4021f6443ed154999314ae6674a250c7fee2c8acb05aec",
+  "audit": {
+    "node": {
+      "tests": 1741,
+      "pass": 1741,
+      "fail": 0,
+      "skipped": 0
+    },
+    "realSeatTwoSlices": {
+      "sameSession": true,
+      "verified": true,
+      "calls": [
+        0
+      ],
+      "updates": 1,
+      "receipts": 1
+    },
+    "testInterface": "真实席位和两次 ACP 连接，飞书接口使用只读模拟数据",
+    "postRelease": {
+      "native": {
+        "kind": "native",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 1,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true,
+          true
+        ],
+        "businessCalls": 0,
+        "requests": []
+      },
+      "flat": {
+        "kind": "flat",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 0,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true
+        ],
+        "businessCalls": 1,
+        "requests": []
+      }
+    },
+    "webAndPrivateVerified": true,
+    "linuxTests": {
+      "gateway": {
+        "passed": 12,
+        "sha256": "f6c5870f115022f6b9642c65151785b22169912e69b4795240119e158216888d"
+      },
+      "worker": {
+        "passed": 12,
+        "sha256": "8165027497deb19274e7621d29733627f945d26f9141db7ce4c1f391c88c06d1"
+      },
+      "review": {
+        "passed": 8,
+        "sha256": "40de40300067ccd015d6f76146c4f659960a979d675856e98bff1a5fff841163"
+      },
+      "business": {
+        "passed": 9,
+        "sha256": "2a5b8853fd76cac8e056cc1438bea7e5684ee88ce0e621f9f72cd07dd9ad2556"
+      },
+      "budget": {
+        "passed": 3,
+        "sha256": "e52980001c77d47d4d925c7f058bb0ea163e5754e4004f92876789350d73fc54"
+      },
+      "slices": {
+        "passed": 8,
+        "sha256": "0cfa8bb63fc0464ab2cc909910be1bc027e805d5af7a29e8e7c1f1203fef02c0"
+      }
+    },
+    "approvalScopesUnchanged": true,
+    "continuousIdleSeconds": {
+      "gateway": 61,
+      "worker": 61
+    },
+    "pythonTests": 4,
+    "command": "npm test",
+    "exitCode": 0,
+    "scope": "Antigravity 私聊的 H 工具回执断点。自动恢复只处理有新增回执的中断或主动分片。"
+  },
+  "rollback": {
+    "dev198": "/var/backups/h-dev198-agy-slices-e_ik2812",
+    "programSha256": "b28e54058ac99f5a1e4264ef4179a37ee91eb75ade8e67ab2fb9304e8955fa04"
+  }
+}
