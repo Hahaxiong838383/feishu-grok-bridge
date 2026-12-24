@@ -1,0 +1,221 @@
+{
+  "outcome": "accepted",
+  "observed": {
+    "components": {
+      "gateway": {
+        "commit": "fa72a6782202616e9ec1cb84a00f70fe95793892",
+        "manifestSha256": "a53fedf2a7799b444122ca815c4d702e694b6c63c22b8cdd212f660c71a185f4",
+        "fileCount": 405,
+        "sourceRef": "refs/tags/release/dev198-agy-network-gateway-20261224",
+        "prior": "5df3da1956d54f7323dc70f693cd5a4bc5c0a42c",
+        "delta": [
+          "bridge.mjs",
+          "lib/inbound-debounce.mjs",
+          "lib/command-probe.mjs"
+        ],
+        "maintainerBranch": "fix/h-agy-feishu-network-20261224"
+      },
+      "worker": {
+        "commit": "70069b2a4caa3035ab86027de03dc49cc5a83376",
+        "manifestSha256": "1b90b24f687b35ff7ee16b670dad74571fba7ac8bedd6e7d17f5794b76f72376",
+        "fileCount": 402,
+        "sourceRef": "refs/tags/release/dev198-agy-network-worker-20261224",
+        "prior": "42f005ac1acc95a49c3119bf7bbfb367f09b31cf",
+        "delta": [
+          "lib/antigravity-acp.mjs",
+          "lib/antigravity-delivery.mjs",
+          "lib/antigravity-linked-office.mjs",
+          "lib/antigravity-runner.mjs",
+          "lib/antigravity-slices.mjs"
+        ],
+        "maintainerBranch": "fix/h-agy-feishu-network-20261224"
+      }
+    },
+    "inflight": 0,
+    "connected": 14,
+    "total": 14,
+    "quiet": 125,
+    "queue": {
+      "pending": 0,
+      "retrying": 0,
+      "blocked": 8
+    },
+    "pendingApprovals": 0,
+    "time": "2026-12-24T16:51:47+0800"
+  },
+  "maintenanceCommit": "4b02810deb26fcc6388266246c9a422b8fa51834",
+  "cliSha256": "e7d3e36a732ab4feca4021f6443ed154999314ae6674a250c7fee2c8acb05aec",
+  "audit": {
+    "node": {
+      "tests": 1755,
+      "pass": 1755,
+      "fail": 0,
+      "skipped": 0
+    },
+    "networkSimulation": {
+      "ok": true,
+      "originals": 1,
+      "turns": 2,
+      "reloaded": true,
+      "alerts": 1,
+      "exact": true,
+      "simulatedWarning": true,
+      "realSeat": true
+    },
+    "gatewayReplay": {
+      "syntheticEvents": true,
+      "batches": 1,
+      "status": "progress",
+      "hasOriginal": true,
+      "errorsLocalized": true
+    },
+    "linkedDocumentRead": {
+      "calls": 1,
+      "complete": true
+    },
+    "postRelease": {
+      "native": {
+        "kind": "native",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 1,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true,
+          true
+        ],
+        "businessCalls": 0,
+        "requests": 0
+      },
+      "flat": {
+        "kind": "flat",
+        "mode": "turbo",
+        "permissions": {
+          "automatic": 0,
+          "requested": 0,
+          "declined": 0
+        },
+        "verified": [
+          true
+        ],
+        "businessCalls": 1,
+        "requests": 0
+      }
+    },
+    "mode": "turbo",
+    "modeProbe": "control API + simulated private command, no outbound message",
+    "linuxTests": {
+      "gateway": {
+        "passed": 12,
+        "sha256": "aafe9aa2d2997e2db43f96fd33f25301a056d6de9a4e15d40cbd27a46648314c"
+      },
+      "worker": {
+        "passed": 12,
+        "sha256": "d6d00223a1681136ff7d61a086e2c625bc698e4aef5085ede365d1cf8db6257a"
+      },
+      "review": {
+        "passed": 8,
+        "sha256": "646b6ce838ea066831d2c9d002b4f79eb4492e33de1fc3c6367188e87c2cf927"
+      },
+      "budget": {
+        "passed": 3,
+        "sha256": "0826e98fd06461f7040654210946c9d7dabbbefd5c9bfcd5d3ccba8ebd874243"
+      },
+      "slices": {
+        "passed": 10,
+        "sha256": "50e0ee3cb7d14aa05a3dd5e126b32181a6d880dbd0752cb0ef9feceddbed441f"
+      },
+      "business": {
+        "passed": 9,
+        "sha256": "082922ef10796d6ef2a1503bc3ce07a0732ba879e8d5485549e202fc6e7571b0"
+      },
+      "model": {
+        "passed": 8,
+        "sha256": "22093ba6c479bb4665281c666f15959e73b43986559ae4c5b53a484db8687435"
+      },
+      "office": {
+        "passed": 6,
+        "sha256": "499ecec123440510cf5f255a196f95459cb82beaa1375e6d067cea7d70cb82e5"
+      },
+      "inbound": {
+        "passed": 8,
+        "sha256": "1302e1517779c1202de204e18846e6b991d2f0c07e3561ccef5193ed3cc918f4"
+      },
+      "commands": {
+        "passed": 21,
+        "sha256": "ef97b975bd232e960a8ffe8cc2f0885e9b2d3b9fb133833df8f3b4148eba8ba1"
+      }
+    },
+    "approvalScopesUnchanged": true,
+    "continuousIdleSeconds": {
+      "gateway": 61,
+      "worker": 61
+    },
+    "pythonTests": 4,
+    "command": "npm test",
+    "exitCode": 0,
+    "scope": "Antigravity 私聊文档合批、读取、进度查询与网络提示处理。原生只读工具用独立会话，飞书工具走模拟接口，真实文档另在租户沙箱回读。未重放原任务。"
+  },
+  "rollback": {
+    "dev198": "/var/backups/h-dev198-agy-network-1qwspuuv",
+    "programSha256": "456c9155efe79afb92810a9f6ed1ab83575cea15234dee1d7d4f6c3c33e5ff85"
+  },
+  "transport": {
+    "commit": "bf4e83ac42de24b1348e310fbb909d147bcd41c8",
+    "sourceRef": "refs/tags/release/dev198-agy-network-transport-20261224",
+    "maintainerBranch": "fix/h-agy-feishu-network-20261224",
+    "priorConfigSha256": {
+      "egress.cfg": "15aedb1fc54ce57eff578508bc330b2c3956ce8beced1c580476039b895920c8",
+      "forward.cfg": "7edd59bd8a85b82cfd91b307d3eddf607bbadcc896ac4f2aa59cd032454a6480"
+    },
+    "manifestAlgorithm": "SHA256 of each deployed file in ops/antigravity/seat-console",
+    "observed": {
+      "sha256": {
+        "egress.cfg": "c7fb1cb7246baa4a7f573c5e933b5b3eced79eaf16b5dc6f2f1adf39a2c0cd2f",
+        "forward.cfg": "5dcdcc9d348a2e96b7f1b4db91d29a68391815bde1b0abb526dce8353746530b"
+      },
+      "seconds": 64,
+      "services": [
+        "h-agy-seat01-query-egress.service",
+        "h-agy-seat01-query-forward.service"
+      ],
+      "coldStart": true,
+      "time": "2026-12-24T16:52:55+0800"
+    },
+    "isolatedTest": {
+      "oldClosed": true,
+      "newContinues": true,
+      "blockedOther": true,
+      "seconds": 55
+    },
+    "postChangePing": {
+      "ok": true,
+      "ms": 8142,
+      "model": "gemini-4-neon-high",
+      "permissions": {
+        "automatic": 0,
+        "requested": 0,
+        "declined": 0
+      }
+    },
+    "health": {
+      "apps": 14,
+      "connected": 14,
+      "workerReady": true,
+      "busy": 0,
+      "delivery": {
+        "pending": 0,
+        "retrying": 0,
+        "blocked": 8
+      },
+      "sampledAt": "2026-12-24T16:53:17+0800"
+    },
+    "rollback": {
+      "program": "transport.py",
+      "argument": "restore",
+      "programSha256": "210fe45de663bf353fa43d8abf70073d22437fa98a680ccdfaaea25db0c2f0b2"
+    }
+  }
+}
