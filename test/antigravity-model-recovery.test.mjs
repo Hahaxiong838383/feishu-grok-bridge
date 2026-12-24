@@ -57,8 +57,9 @@ async function fixture(t,steps,{fresh=false,preference=chosen,stop=false}={}){
         }else if(method==='session/prompt'){
           seen.prompts++
           assert.equal(params.sessionId,sid)
+          if(which==='tool-network')send({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'tool_call',toolCallId:'write'}}})
           if(which==='drop-after-prompt'){s.destroy();return}
-          send({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'ok'}}}})
+          send({method:'session/update',params:{sessionId:sid,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:which==='network'||which==='tool-network'?warning:which==='explain'?'解释：'+warning:'ok'}}}})
           send({id,result:{stopReason:'end_turn'}})
         }
       }
@@ -130,4 +131,15 @@ test('初始化内部错误重连，不把未选择的其他模型当作默认�
   await assert.rejects(b.turn,/模型偏好/)
   assert.equal(b.seen.prompts,0)
   assert.deepEqual(b.seen.models,[])
+})
+
+const warning='⚠ There was a network issue connecting to the server, please try again.'
+test('网络提示即使带 end_turn 也不能交付成功，有工具活动时不可重试',async t=>{
+  for(const step of ['network','tool-network']){
+    const {turn,seen}=await fixture(t,[step])
+    await assert.rejects(turn,e=>e.code==='H_AGY_NETWORK' && e.canContinue===(step==='network'))
+    assert.equal(seen.prompts,1)
+  }
+  const {turn}=await fixture(t,['explain'])
+  assert.equal((await turn).text,'解释：'+warning)
 })

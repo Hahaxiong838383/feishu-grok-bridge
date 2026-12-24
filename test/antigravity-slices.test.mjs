@@ -170,3 +170,31 @@ test('真实 ACP 连接中途超时，换连接恢复原 session，重复命令�
   assert.equal(writes,1)
   assert.equal(checkpoint.size,1)
 })
+
+test('网络告警只允许在无工具活动时回到同一会话续一次，不重放原请求',async t=>{
+  const {checkpoint}=await setup(t)
+  const network=canContinue=>Object.assign(Error('网络异常'),{code:'H_AGY_NETWORK',canContinue})
+  const turns=[]
+  await assert.rejects(runSeatSlices({checkpoint,run:async({index,resume})=>{
+    turns.push(resume)
+    if(!index){await checkpoint.record(request(1),good);throw cut()}
+    throw network(true)
+  }}),/网络异常/)
+  assert.equal(turns.length,3)
+  assert.match(turns[2],/网络/)
+  assert.match(turns[2],/回读/)
+  let calls=0
+  await assert.rejects(runSeatSlices({checkpoint,run:async()=>{
+    await checkpoint.record(request(2),good);calls++;throw network(false)
+  }}),/网络异常/)
+  assert.equal(calls,1)
+})
+test('首片无工具回执，网络提示后只续接一次，保留原任务上下文',async t=>{
+  const {checkpoint}=await setup(t)
+  const result=await runSeatSlices({checkpoint,run:async({index,resume})=>{
+    if(!index)throw Object.assign(Error('网络异常'),{code:'H_AGY_NETWORK',canContinue:true})
+    assert.match(resume,/网络/)
+    return {text:'恢复成功'}
+  }})
+  assert.equal(result.text,'恢复成功')
+})

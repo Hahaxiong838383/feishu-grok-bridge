@@ -43,3 +43,23 @@ test('readback rejects clipped or shifted Sheets results and preserves empty cel
     {ranges:[{...part,col_indices:['B']}]},{ranges:[{...part,actual_range:'A2:A2'}]},{ranges:[{...part,cells:[]}]}])
     await assert.rejects(read(body))
 })
+
+test('完整的小文档直接读取 Markdown，保留表格结构，不为每页重扫前缀',async()=>{
+  let calls=0
+  const text='标题\n|列一|列二|\n|1|2|'
+  const r=await run('docx/Example',{},async argv=>{
+    calls++
+    assert.deepEqual(argv,['docs','+fetch','--doc','Example','--doc-format','markdown','--as','user','--format','json'])
+    return {document:{document_id:'Example',content:text}}
+  })
+  assert.deepEqual(r,{kind:'document',page:0,text,more:false})
+  assert.equal(calls,1)
+})
+test('文档正文过长或被截断时回到原分块读取，始终校验权限和对象',async()=>{
+  for(const extra of [{has_more:true},{truncated:true},{document:{document_id:'Example',content:'文'.repeat(15000)}}]){
+    const r=await run('docx/Example',{},async argv=>argv[0]==='docs'?
+      {document:{document_id:'Example',content:'前缀'},...extra}:{items:[],has_more:true,page_token:'next'})
+    assert.deepEqual(r,{kind:'document',page:0,blocks:[],more:true})
+  }
+  await assert.rejects(run('docx/Example',{},async()=>({document:{document_id:'Other',content:'x'}})))
+})

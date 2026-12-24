@@ -170,3 +170,12 @@ test('model 档：不与授权/权限档互抢', () => {
   assert.equal(matchCommand('授权状态'), 'auth')
   assert.equal(matchCommand('我的权限'), 'scopes')
 })
+
+test('复制后台编号和计时的纯进度追问不进入模型',()=>{
+  for(const s of ['#abcd · 已跑 24 分 54s · ，这个任务什么情况，完成到哪了，怎么没有输出','后台 #abcd 进度如何？','#1234 · 已跑 5s · 完成了吗']){
+    assert.equal(matchCommand(s),'progress')
+  }
+  for(const s of ['#abcd 任务失败了，帮我修复后执行','#abcd 任务进度如何，完成后发邮件','#abcd 飞书任务完成了吗','#abcd 停止这个任务']){
+    assert.equal(matchCommand(s),'')
+  }
+})

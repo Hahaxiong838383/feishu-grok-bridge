@@ -114,3 +114,17 @@ test('a missing callback reports a single incomplete batch; its late media never
   const late=await intake('dm','owner',forwarded[1]);await late.push('session',{text:'file'},()=>runs++)
   assert.equal(notices,1);assert.equal(runs,0)
 })
+
+test('私聊指向文档的指令等候随后发来的独立链接，不混入别的任务',async()=>{
+  const input='<p>请读这个文档，整理成本表</p>', link='https://example.feishu.cn/docx/abc123?from=im'
+  for(const [next,join] of [[link,true],['不要读了，查询会议室',false],['https://example.feishu.cn.untrusted.com/docx/abc',false]]){
+    const batches=createArrivalBatches({delayMs:3,linkWaitMs:500})
+    const seen=[]
+    const send=text=>batches.reserve('dm',false,text).push('session',{text},b=>seen.push(b.texts))
+    const first=send(input)
+    await new Promise(r=>setTimeout(r,20))
+    assert.equal(seen.length,0)
+    await Promise.all([first,send(next)])
+    assert.deepEqual(seen,join?[[input,link]]:[[input],[next]])
+  }
+})

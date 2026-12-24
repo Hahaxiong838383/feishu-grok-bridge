@@ -3679,7 +3679,7 @@ async function startApp(cred, ctx, shared) {
 
         if (ctx.engine === 'antigravity' && chatType === 'p2p' && senderType === 'user' &&
             senderOpenId && senderOpenId === cred.openId && chatId && messageId && !threadId) {
-          arrival = arrivals.reserve(chatId, (message.message_type || message.msg_type) !== 'text')
+          arrival = arrivals.reserve(chatId, (message.message_type || message.msg_type) !== 'text', extractText(message))
         }
         const claim = await dedupe.claim(messageId)
         if (claim === 'duplicate' || claim === 'inflight') {
