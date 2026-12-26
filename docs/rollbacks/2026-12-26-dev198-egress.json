@@ -1,0 +1,86 @@
+{
+  "outcome": "accepted",
+  "source": "722e025261fc082be8e946b3f148d7a07d64445b",
+  "observed": {
+    "components": {
+      "gateway": {
+        "commit": "d4985fd93ab2923a8711f5f92d4d54e08cb17c10",
+        "sourceRef": "refs/tags/release/dev198-egress-gateway-20261226",
+        "prior": "fa72a6782202616e9ec1cb84a00f70fe95793892",
+        "maintainerBranch": "fix/h-agy-feishu-network-20261224",
+        "delta": [
+          "bridge.mjs",
+          "lib/egress-health.mjs",
+          "lib/schedule-runner.mjs"
+        ],
+        "manifestSha256": "150833f39cb56e000cdaf7f1c0ec84f69153a73a6635bf43beed59cc02f57316",
+        "fileCount": 405
+      },
+      "worker": {
+        "commit": "70069b2a4caa3035ab86027de03dc49cc5a83376",
+        "sourceRef": "refs/tags/release/dev198-agy-network-worker-20261224",
+        "maintainerBranch": "fix/h-agy-feishu-network-20261224",
+        "delta": [],
+        "manifestSha256": "1b90b24f687b35ff7ee16b670dad74571fba7ac8bedd6e7d17f5794b76f72376",
+        "fileCount": 402
+      }
+    },
+    "at": "2026-12-26T14:17:23.238319+00:00",
+    "algorithm": "lib/deploy-meta.mjs buildDeployManifest, recalculated from both running release directories",
+    "quietSeconds": 61,
+    "sameWorkerProcess": true,
+    "sameApprovalPolicy": true,
+    "health": {
+      "at": "2026-12-26T22:18:40+08:00",
+      "route_ok": {
+        "daily-cloudcode-pa.googleapis.com": 22,
+        "oauth2.googleapis.com": 2,
+        "cli-chat-proxy.grok.com": 37,
+        "api.x.ai": 6,
+        "auth.x.ai": 1,
+        "www.googleapis.com": 1,
+        "grok.com": 21,
+        "lh3.googleusercontent.com": 1
+      },
+      "hash": "91848d0600fd8be47c96f6b94a3117e091a8ee86a966a7b9d8a0626b2b131394",
+      "engines": {
+        "grok": {
+          "target": "cli-chat-proxy.grok.com:443",
+          "ok": true,
+          "checks": 2,
+          "lastOkAt": "2026-12-26T14:18:13.608Z",
+          "lastFailAt": null,
+          "consecutiveFails": 0
+        },
+        "antigravity": {
+          "target": "daily-cloudcode-pa.googleapis.com:443",
+          "ok": true,
+          "checks": 2,
+          "lastOkAt": "2026-12-26T14:18:14.354Z",
+          "lastFailAt": null,
+          "consecutiveFails": 0
+        }
+      },
+      "online": 14,
+      "apps": 14,
+      "worker": true,
+      "queue": {
+        "pending": 0,
+        "retrying": 0,
+        "blocked": 8
+      },
+      "orphaned": 0
+    }
+  },
+  "validation": {
+    "command": "npm test",
+    "umask": "022",
+    "nodePassed": 1760,
+    "pythonPassed": 4,
+    "exitCode": 0,
+    "linuxFocusedPassed": 65,
+    "liveBusinessReplay": false
+  },
+  "proxyEvidence": "https://github.com/Hahaxiong838383/oh-my-ccwork/blob/37af61ba5fbbc089d2e1aef9379e395ed54476c3/tasks/evidence/2026-12-26-dev198-xray.json",
+  "rollback": "Use the protected gateway release transaction with operator-restore only after verifying current commit, idle window, worker identity and unchanged drop-in. Xray has an independent protected backup. Revalidate both probes and outbound policy after any change."
+}
