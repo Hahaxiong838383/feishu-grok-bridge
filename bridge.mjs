@@ -130,7 +130,7 @@ import { createForwardedMediaIntake } from './lib/forwarded-media-batch.mjs'
 import { runInBatches } from './lib/batched.mjs'
 import { createWorkerRestartStateReader } from './lib/worker-restart-state.mjs'
 import { createDispatchHold } from './lib/dispatch-hold.mjs'
-import { createEgressHealth } from './lib/egress-health.mjs'
+import { createEngineEgress } from './lib/egress-health.mjs'
 import { createSandboxSelfTest } from './lib/sandbox-selftest.mjs'
 import {
   DEFAULT_WORKSPACE_AGENTS,
@@ -370,7 +370,7 @@ const dispatchHold = createDispatchHold({
 
 // 2026-09-11 出口事故：模型调用全挂 3 小时，healthz 一直 18/18 connected——
 // 飞书流量在 NO_PROXY 白名单里不走代理，「Bot 在线」证明不了「模型调用通」。
-const egressHealth = createEgressHealth({ log })
+const egress = createEngineEgress({ log })
 
 // 2026-09-17 事故：grok 自动更新删掉旧版本，冻结的 bwrap 参数变死路径，
 // 全部沙箱租户任务在模型启动前就挂七天，而 healthz 一直 18/18 connected。
@@ -2858,6 +2858,10 @@ async function startApp(cred, ctx, shared) {
   })
   if (sandbox) liveSandboxSpecs.set(runnerWorkerKey, sandbox)
   const runnerAdapter = runnerWorkerClient.forApp(runnerWorkerKey)
+  const egressHealth = egress.forEngine(ctx.engine)
+  if (egressHealth === egress.antigravity && egressHealth.start()) {
+    log('egress probe started', 'engine=antigravity', `target=${egressHealth.snapshot().target}`)
+  }
   const runnerRpc = createRunnerRpc({
     root: process.env.H_RUNNER_RPC_ROOT || path.join(ROOT, 'workspace', '.runner-rpc'),
     eventStore: durableEventStore,
@@ -5419,6 +5423,7 @@ async function startApp(cred, ctx, shared) {
     // 相同的任务链路（runner 级——轨迹/harness/凭据同步全套生效）。
     runScheduledTask: (prompt, opts = {}) => runTask(prompt, { mapStore, cwd: ctx.cwd, ...opts }),
     runProactiveTask,
+    egressHealth,
     sendEvolveAdvice: ({ receiveId = cred.openId, receiveIdType = 'open_id', role = 'all', force = true } = {}) =>
       maybeProactiveEvolveAdvise(client, receiveId, { role, force, receiveIdType }),
     triggerEvolveCardAction: ({
@@ -5588,6 +5593,7 @@ async function main() {
   // 用户秒级收到「没发出去、没消耗」的提示，而不是等 32 分钟（2026-09-11 事故的真实体验）。
   stopSandboxSelfTest = sandboxSelfTest.start()
   log('sandbox selftest watcher started', `nightlyHour=${sandboxSelfTest.snapshot().nightlyHour}`)
+  const egressHealth = egress.grok
   if (egressHealth.start()) {
     log('egress probe started', `target=${egressHealth.snapshot().target}`, `proxy=${egressHealth.snapshot().proxy}`, `gate=${egressHealth.snapshot().gate}`)
   } else {
@@ -6100,8 +6106,9 @@ async function main() {
         // Phase 0 第 4 项：worker 是否在跑旧代码（pending）/ 是否处于派发保持
         workerRestart: readWorkerRestartState(),
         dispatchHold: dispatchHold.snapshot(),
-      egress: egressHealth.snapshot(),
-      sandboxSelfTest: sandboxSelfTest.snapshot(),
+        egress: egress.grok.snapshot(), // Legacy Grok monitor.
+        egressByEngine: { grok: egress.grok.snapshot(), antigravity: egress.antigravity.snapshot() },
+        sandboxSelfTest: sandboxSelfTest.snapshot(),
         queueStats: sessionQueue.stats(),
         runtime: sessionRuntime.snapshot(),
         appCount: handles.length,
@@ -6183,7 +6190,8 @@ async function main() {
   const shutdown = async (signal) => {
     log('shutdown', signal || 'exit')
     restartReport.markShutdown({ inflight: Number(runnerWorkerClient?.snapshot?.()?.active ?? 0) })
-    egressHealth.stop()
+    egress.grok.stop()
+    egress.antigravity.stop()
     stopSandboxSelfTest?.()
     baseIntakeWorker?.stop?.()
     proactiveAcceptance?.stop?.()
