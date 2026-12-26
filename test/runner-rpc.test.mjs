@@ -435,3 +435,30 @@ test('出口探针判死时，run 在派发前被拦（worker 一次都不被调
   assert.deepEqual(calls, ['run'])
   await fs.rm(dir, { recursive: true, force: true })
 })
+
+test('同一代理 Grok TLS 超时仅拦 Grok，Antigravity 定时 runText 仍派发一次', async (t) => {
+  const { createEngineEgress } = await import('../lib/egress-health.mjs')
+  const egress = createEngineEgress({
+    proxy: 'http://localhost:10808', gate: true, failThreshold: 2,
+    connect: async () => ({
+      write() {}, destroy() {}, async readLine() { return 'HTTP/1.1 200' },
+      async startTls(host) { if (host === 'cli-chat-proxy.grok.com') throw Error('tls timeout') },
+    }),
+  })
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'engine-egress-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  let dispatched = 0
+  const worker = { supportsAck: false, execute: async () => { dispatched++; return { ok: true } } }
+  const submit = async engine => {
+    const egressHealth = egress.forEngine(engine)
+    await egressHealth.probeOnce()
+    await egressHealth.probeOnce()
+    return createRunnerRpc({ worker, root, egressHealth }).call(
+      engine + ':u', { requestId:'job', taskId:'daily', method:'runText', args:{} },
+    )
+  }
+  await assert.rejects(submit('grok'), { code: 'EGRESS_DOWN' })
+  assert.equal(dispatched, 0)
+  await submit('antigravity')
+  assert.equal(dispatched, 1)
+})

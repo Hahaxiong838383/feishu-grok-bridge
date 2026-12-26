@@ -460,3 +460,75 @@ test('daily 的 RPC 请求键跨天必须不同（2026-08-12 晨报冻结事故�
   assert.notEqual(boundedRequestId(captured[0]), boundedRequestId(captured[1]))
   assert.ok(boundedRequestId(captured[0]).length <= 50)
 })
+
+test('每日任务只等自己的出口，跨重启保留待发，恢复后只运行一次', async () => {
+  const nowRef = { t: fixedNow('2026-12-26T08:59:00+08:00') }
+  const jobs = [DEF(), DEF({ appId:'app2', uid:'u2', name:'自检', defHash:'h2' })]
+  const calls = []
+  const deps = mkDeps({ defs: () => jobs, nowRef })
+  let blocked = true
+  deps.getHandle = id => ({
+    client: {}, egressHealth: { isDown: () => id === 'app1' && blocked },
+    runProactiveTask: async () => { calls.push(id); return {} },
+  })
+  let scheduler = createScheduler(deps)
+  await scheduler.tickOnce()
+  nowRef.t += 60000
+  await scheduler.tickOnce()
+  assert.deepEqual(calls, ['app2'])
+  const waiting = Object.values(JSON.parse(await fs.readFile(deps.stateFile)).entries).find(e => e.pendingSince)
+  assert.equal(waiting.startedAt, undefined)
+  scheduler = createScheduler(deps)
+  nowRef.t += 60000
+  await scheduler.tickOnce()
+  assert.deepEqual(calls, ['app2'])
+  blocked = false
+  nowRef.t += 60000
+  await scheduler.tickOnce()
+  await scheduler.tickOnce()
+  assert.deepEqual(calls, ['app2', 'app1'])
+})
+
+test('每日任务出口持续异常时最多等待五分钟，进入原失败流程后不重放', async () => {
+  const nowRef = { t: fixedNow('2026-12-26T08:59:00+08:00') }
+  const deps = mkDeps({ defs: () => [DEF()], nowRef })
+  let attempts = 0
+  deps.getHandle = () => ({
+    client: {}, egressHealth: { isDown: () => true },
+    runProactiveTask: async () => { attempts++; throw Error('H_EGRESS_DOWN') },
+  })
+  const s = createScheduler(deps)
+  await s.tickOnce()
+  for (let i=0; i<5; i++) {
+    nowRef.t += 60000
+    await s.tickOnce()
+    assert.equal(attempts, 0)
+  }
+  nowRef.t += 60000
+  await s.tickOnce()
+  await s.tickOnce()
+  assert.equal(attempts, 1)
+})
+
+test('等待出口时更改任务定义会取消旧任务，直发提醒不等模型', async () => {
+  const nowRef = { t: fixedNow('2026-12-26T08:59:00+08:00') }
+  const delivered = []
+  const fired = []
+  let def = DEF()
+  const once = ONCE({ runAt:'2026-12-26T01:00:00Z' })
+  const deps = mkDeps({ defs: () => [def, once], nowRef, fired, delivered })
+  const h = deps.getHandle()
+  let down = true
+  deps.getHandle = () => ({ ...h, egressHealth: { isDown: () => down } })
+  const s = createScheduler(deps)
+  await s.tickOnce()
+  nowRef.t += 60000
+  await s.tickOnce()
+  assert.equal(delivered.length, 1)
+  assert.equal(fired.length, 0)
+  def = DEF({ defHash: 'changed' })
+  down = false
+  nowRef.t += 60000
+  await s.tickOnce()
+  assert.equal(fired.length, 0)
+})
